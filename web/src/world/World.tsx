@@ -3,6 +3,7 @@ import { Player } from "../player/Player";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
 import { Water } from "./Water";
+import { Caves } from "./Caves";
 import { cancelStaleChunkRequests, getChunkQueueDepth, loadChunk } from "./loadWorld";
 import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldDiagnostics } from "./types";
 
@@ -147,6 +148,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         >
           <Terrain world={snapshot} collision={collision} />
           <Water world={snapshot} />
+          <Caves world={snapshot} collision={collision} />
           <Scenery trees={snapshot.trees} shrubs={snapshot.shrubs} rocks={snapshot.rocks} />
         </group>
       ))}

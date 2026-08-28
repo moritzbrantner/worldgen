@@ -26,6 +26,8 @@ export type ChunkSnapshot = {
   waterPositions: Float32Array;
   waterIndices: Uint32Array;
   waterDepths: Float32Array;
+  cavePositions: Float32Array;
+  caveIndices: Uint32Array;
   trees: WorldInstance[];
   shrubs: WorldInstance[];
   rocks: WorldInstance[];

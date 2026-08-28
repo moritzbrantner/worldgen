@@ -3,19 +3,37 @@ import { Player } from "../player/Player";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
 import { cancelStaleChunkRequests, loadChunk } from "./loadWorld";
-import type { ChunkCoord, ChunkSnapshot } from "./types";
+import type { ChunkConfig, ChunkCoord, ChunkSnapshot } from "./types";
 
-type WorldProps = {
-  seed: string;
-  spawn: [number, number, number];
-};
+type WorldProps = { seed: string; spawn: [number, number, number] };
+type LodChoice = { config: ChunkConfig; lod: number; collision: boolean };
+type StreamedChunk = { snapshot: ChunkSnapshot; lod: number; collision: boolean };
+type RequestedChunk = ChunkCoord & LodChoice & { distance: number };
 
-const CHUNK_CONFIG = { size: 64, resolution: 32 };
-const ACTIVE_RADIUS = 2;
-const CACHE_LIMIT = 24;
+const CHUNK_SIZE = 64;
+const ACTIVE_RADIUS = 3;
+const CACHE_LIMIT = 96;
+const LOD_LEVELS = [
+  { maximumDistance: 1, resolution: 32, collision: true },
+  { maximumDistance: 2, resolution: 16, collision: false },
+  { maximumDistance: Number.POSITIVE_INFINITY, resolution: 8, collision: false },
+] as const;
 
-function key({ x, z }: ChunkCoord) {
+function coordKey({ x, z }: ChunkCoord) {
   return `${x}:${z}`;
+}
+function cacheKey(coord: ChunkCoord, resolution: number) {
+  return `${coordKey(coord)}:${resolution}`;
+}
+function lodForDistance(distance: number): LodChoice {
+  const lod = LOD_LEVELS.findIndex((level) => distance <= level.maximumDistance);
+  const level = LOD_LEVELS[lod];
+  if (!level) throw new Error("Terrain LOD configuration must cover every distance");
+  return {
+    config: { size: CHUNK_SIZE, resolution: level.resolution },
+    lod,
+    collision: level.collision,
+  };
 }
 
 export function World({ seed, spawn }: WorldProps) {
@@ -23,47 +41,46 @@ export function World({ seed, spawn }: WorldProps) {
   const activeCenter = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const lastPosition = useRef<[number, number, number] | undefined>(undefined);
-  const [chunks, setChunks] = useState<ChunkSnapshot[]>([]);
+  const [chunks, setChunks] = useState<StreamedChunk[]>([]);
 
   const updateChunks = useCallback(
     (position: [number, number, number]) => {
-      const priorPosition = lastPosition.current;
+      const prior = lastPosition.current;
       lastPosition.current = position;
-      const movementX = position[0] - (priorPosition?.[0] ?? position[0]);
-      const movementZ = position[2] - (priorPosition?.[2] ?? position[2]);
-      const movementLength = Math.hypot(movementX, movementZ);
-      const direction =
-        movementLength > 0
-          ? { x: movementX / movementLength, z: movementZ / movementLength }
-          : { x: 0, z: 0 };
+      const dx = position[0] - (prior?.[0] ?? position[0]);
+      const dz = position[2] - (prior?.[2] ?? position[2]);
+      const length = Math.hypot(dx, dz);
+      const direction = length ? { x: dx / length, z: dz / length } : { x: 0, z: 0 };
       const center = {
-        x: Math.floor((position[0] + CHUNK_CONFIG.size / 2) / CHUNK_CONFIG.size),
-        z: Math.floor((position[2] + CHUNK_CONFIG.size / 2) / CHUNK_CONFIG.size),
+        x: Math.floor((position[0] + CHUNK_SIZE / 2) / CHUNK_SIZE),
+        z: Math.floor((position[2] + CHUNK_SIZE / 2) / CHUNK_SIZE),
       };
-      const centerKey = key(center);
-      if (activeCenter.current === centerKey) return;
-      activeCenter.current = centerKey;
-      generation.current += 1;
-      const requestGeneration = generation.current;
+      if (activeCenter.current === coordKey(center)) return;
+      activeCenter.current = coordKey(center);
+      const requestGeneration = ++generation.current;
       cancelStaleChunkRequests(requestGeneration);
-      const requested: ChunkCoord[] = [];
+      const requested: RequestedChunk[] = [];
       for (let z = center.z - ACTIVE_RADIUS; z <= center.z + ACTIVE_RADIUS; z += 1)
-        for (let x = center.x - ACTIVE_RADIUS; x <= center.x + ACTIVE_RADIUS; x += 1)
-          requested.push({ x, z });
-      const requestedKeys = new Set(requested.map(key));
+        for (let x = center.x - ACTIVE_RADIUS; x <= center.x + ACTIVE_RADIUS; x += 1) {
+          const distance = Math.max(Math.abs(x - center.x), Math.abs(z - center.z));
+          requested.push({ x, z, distance, ...lodForDistance(distance) });
+        }
+      const requestedKeys = new Set(
+        requested.map((request) => cacheKey(request, request.config.resolution)),
+      );
       void Promise.all(
-        requested.map(async (coord) => {
-          const chunkKey = key(coord);
-          if (!cache.current.has(chunkKey))
+        requested.map(async (request) => {
+          const key = cacheKey(request, request.config.resolution);
+          if (!cache.current.has(key))
             cache.current.set(
-              chunkKey,
+              key,
               await loadChunk(
                 seed,
-                coord,
-                CHUNK_CONFIG,
-                Math.abs(coord.x - center.x) +
-                  Math.abs(coord.z - center.z) -
-                  ((coord.x - center.x) * direction.x + (coord.z - center.z) * direction.z) * 0.25,
+                request,
+                request.config,
+                request.distance -
+                  ((request.x - center.x) * direction.x + (request.z - center.z) * direction.z) *
+                    0.25,
                 requestGeneration,
               ),
             );
@@ -72,21 +89,18 @@ export function World({ seed, spawn }: WorldProps) {
         .then(() => {
           if (requestGeneration !== generation.current) return;
           while (cache.current.size > CACHE_LIMIT) {
-            const stale = [...cache.current.keys()].find(
-              (chunkKey) => !requestedKeys.has(chunkKey),
-            );
+            const stale = [...cache.current.keys()].find((key) => !requestedKeys.has(key));
             if (!stale) break;
             cache.current.delete(stale);
           }
           setChunks(
-            requested
-              .map((coord) => cache.current.get(key(coord)))
-              .filter((chunk): chunk is ChunkSnapshot => Boolean(chunk)),
+            requested.flatMap((request) => {
+              const snapshot = cache.current.get(cacheKey(request, request.config.resolution));
+              return snapshot ? [{ snapshot, lod: request.lod, collision: request.collision }] : [];
+            }),
           );
         })
-        .catch(() => {
-          // Cancellation is expected when a newer player position supersedes this ring.
-        });
+        .catch(() => {});
     },
     [seed],
   );
@@ -100,10 +114,13 @@ export function World({ seed, spawn }: WorldProps) {
 
   return (
     <group>
-      {chunks.map((chunk) => (
-        <group key={key(chunk.coord)}>
-          <Terrain world={chunk} />
-          <Scenery trees={chunk.trees} rocks={chunk.rocks} />
+      {chunks.map(({ snapshot, lod, collision }) => (
+        <group
+          key={cacheKey(snapshot.coord, snapshot.config.resolution)}
+          userData={{ lod, coord: snapshot.coord }}
+        >
+          <Terrain world={snapshot} collision={collision} />
+          <Scenery trees={snapshot.trees} rocks={snapshot.rocks} />
         </group>
       ))}
       <Player spawn={spawn} onPosition={updateChunks} />

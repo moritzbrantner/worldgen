@@ -1,0 +1,154 @@
+import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
+import { WorldCanvas } from "./render/WorldCanvas";
+import { loadWorld } from "./world/loadWorld";
+import type { RendererBackend, WorldSnapshot } from "./world/types";
+
+const DEFAULT_SEED = "green hills";
+
+function createRandomSeed(): string {
+  const values = new Uint32Array(2);
+  crypto.getRandomValues(values);
+  return `${values[0]?.toString(36) ?? "world"}-${values[1]?.toString(36) ?? "seed"}`;
+}
+
+export function App() {
+  const [seedInput, setSeedInput] = useState(DEFAULT_SEED);
+  const [activeSeed, setActiveSeed] = useState(DEFAULT_SEED);
+  const [world, setWorld] = useState<WorldSnapshot>();
+  const [error, setError] = useState<string>();
+  const [loading, setLoading] = useState(true);
+  const [backend, setBackend] = useState<RendererBackend>("initializing");
+
+  const forceWebGl = useMemo(
+    () => new URLSearchParams(window.location.search).get("renderer") === "webgl",
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(undefined);
+
+    void loadWorld(activeSeed)
+      .then((nextWorld) => {
+        if (cancelled) return;
+        startTransition(() => setWorld(nextWorld));
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        setError(reason instanceof Error ? reason.message : String(reason));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSeed]);
+
+  const handleRendererReady = useCallback((nextBackend: Exclude<RendererBackend, "initializing">) => {
+    setBackend(nextBackend);
+  }, []);
+
+  return (
+    <main className="relative h-full w-full overflow-hidden bg-slate-950 text-white">
+      {world ? (
+        <WorldCanvas
+          key={world.seed}
+          world={world}
+          forceWebGl={forceWebGl}
+          onRendererReady={handleRendererReady}
+        />
+      ) : (
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
+      )}
+
+      <section className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-3 p-4">
+        <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/75 p-3 shadow-lg backdrop-blur-md">
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
+            <span>worldgen</span>
+            <span className="rounded-full border border-white/15 px-2 py-0.5 normal-case tracking-normal text-slate-200">
+              {backend === "initializing"
+                ? "renderer initializing"
+                : backend === "webgpu"
+                  ? "WebGPU"
+                  : "WebGL 2 fallback"}
+            </span>
+          </div>
+
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const trimmed = seedInput.trim();
+              if (trimmed) setActiveSeed(trimmed);
+            }}
+          >
+            <label className="sr-only" htmlFor="seed">
+              World seed
+            </label>
+            <input
+              id="seed"
+              value={seedInput}
+              onChange={(event) => setSeedInput(event.currentTarget.value)}
+              className="h-10 w-44 rounded-lg border border-white/15 bg-white/10 px-3 text-sm text-white outline-none transition focus:border-white/40"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button
+              type="submit"
+              disabled={loading}
+              className="h-10 rounded-lg bg-white px-3 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-wait disabled:opacity-60"
+            >
+              Generate
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const seed = createRandomSeed();
+                setSeedInput(seed);
+                setActiveSeed(seed);
+              }}
+              className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+            >
+              Random
+            </button>
+          </form>
+
+          <p className="mt-2 text-xs text-slate-400">
+            WASD · mouse · Shift sprint · Space jump · Esc unlock
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-white/15 bg-slate-950/70 px-3 py-2 text-right text-xs text-slate-300 backdrop-blur-md">
+          <div>{world ? `seed hash ${world.seed}` : "generating terrain"}</div>
+          <div>{world ? `${world.trees.length} trees · ${world.rocks.length} rocks` : "Rust → WASM"}</div>
+        </div>
+      </section>
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-5 z-10 flex justify-center">
+        <div className="rounded-full border border-white/15 bg-slate-950/65 px-4 py-2 text-xs text-slate-200 backdrop-blur-md">
+          Click the world to capture the mouse
+        </div>
+      </div>
+
+      {loading && (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">
+          <div className="rounded-full border border-white/15 bg-slate-950/80 px-4 py-2 text-sm text-slate-200 backdrop-blur">
+            Generating {activeSeed}…
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/90 p-6">
+          <div className="max-w-lg rounded-2xl border border-red-400/30 bg-red-950/30 p-5">
+            <h1 className="font-semibold text-red-100">World generation failed</h1>
+            <p className="mt-2 break-words text-sm text-red-200/80">{error}</p>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

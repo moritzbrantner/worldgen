@@ -1,0 +1,6 @@
+target/
+web/node_modules/
+web/dist/
+web/src/generated/worldgen_wasm/
+.DS_Store
+*.log

@@ -73,6 +73,8 @@ Use `?diagnostics=1` to show the active renderer, frame time, player chunk, acti
 
 Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
 
+Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continentalness` to visualize the authoritative fields emitted from Rust for the active chunks.
+
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.

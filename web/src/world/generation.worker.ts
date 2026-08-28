@@ -47,6 +47,7 @@ function processNext() {
   void wasmReady
     .then(() => {
       if (next.generation < minimumGeneration) return;
+      const startedAt = performance.now();
       const chunk = generate_chunk(next.seed, next.coordinate, next.config) as RawChunkSnapshot;
       const positions = new Float32Array(chunk.positions);
       const colors = new Float32Array(chunk.colors);
@@ -56,6 +57,7 @@ function processNext() {
           type: "chunk",
           id: next.id,
           generation: next.generation,
+          generationMs: performance.now() - startedAt,
           chunk: { ...chunk, positions, colors, indices },
         },
         [positions.buffer, colors.buffer, indices.buffer],

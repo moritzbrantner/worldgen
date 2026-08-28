@@ -2,12 +2,12 @@ import type { ChunkConfig, ChunkCoord, ChunkSnapshot } from "./types";
 
 type PendingRequest = {
   generation: number;
-  resolve: (chunk: ChunkSnapshot) => void;
+  resolve: (result: ChunkGenerationResult) => void;
   reject: (reason: Error) => void;
 };
 
 type WorkerResponse =
-  | { type: "chunk"; id: number; generation: number; chunk: ChunkSnapshot }
+  | { type: "chunk"; id: number; generation: number; generationMs: number; chunk: ChunkSnapshot }
   | { type: "error"; id: number; generation: number; message: string };
 
 export class ChunkGenerator {
@@ -24,7 +24,8 @@ export class ChunkGenerator {
       if (!pending) return;
       this.pending.delete(data.id);
       if (data.generation < this.minimumGeneration) return;
-      if (data.type === "chunk") pending.resolve(data.chunk);
+      if (data.type === "chunk")
+        pending.resolve({ chunk: data.chunk, generationMs: data.generationMs });
       else pending.reject(new Error(data.message));
     };
   }
@@ -48,7 +49,7 @@ export class ChunkGenerator {
     generation: number,
   ) {
     const id = this.nextId++;
-    return new Promise<ChunkSnapshot>((resolve, reject) => {
+    return new Promise<ChunkGenerationResult>((resolve, reject) => {
       this.pending.set(id, { generation, resolve, reject });
       this.worker.postMessage({
         type: "generate",
@@ -61,4 +62,10 @@ export class ChunkGenerator {
       });
     });
   }
+
+  get queueDepth() {
+    return this.pending.size;
+  }
 }
+
+export type ChunkGenerationResult = { chunk: ChunkSnapshot; generationMs: number };

@@ -67,6 +67,12 @@ The default renderer is Three.js `WebGPURenderer`. It prefers WebGPU and falls b
 
 Use `?renderer=webgl` to force the fallback path for testing.
 
+## Diagnostics and traversal benchmark
+
+Use `?diagnostics=1` to show the active renderer, frame time, player chunk, active/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
+
+Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
+
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.

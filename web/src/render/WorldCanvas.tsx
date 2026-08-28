@@ -1,9 +1,9 @@
 import { Suspense } from "react";
-import { Canvas, extend, type ThreeToJSXElements } from "@react-three/fiber";
+import { Canvas, extend, type ThreeToJSXElements, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { World } from "../world/World";
-import type { RendererBackend, WorldSnapshot } from "../world/types";
+import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "../world/types";
 
 extend(THREE as never);
 
@@ -16,6 +16,9 @@ type WorldCanvasProps = {
   seed: string;
   forceWebGl: boolean;
   onRendererReady: (backend: Exclude<RendererBackend, "initializing">) => void;
+  benchmark: boolean;
+  onDiagnostics: (diagnostics: WorldDiagnostics) => void;
+  onFrameMs: (frameMs: number) => void;
 };
 
 type RendererWithBackend = THREE.WebGPURenderer & {
@@ -44,7 +47,20 @@ function createRenderer({ canvas, alpha, depth, stencil }: RendererProps, forceW
   });
 }
 
-export function WorldCanvas({ world, seed, forceWebGl, onRendererReady }: WorldCanvasProps) {
+function FrameMetrics({ onFrameMs }: { onFrameMs: (frameMs: number) => void }) {
+  useFrame((_, delta) => onFrameMs(delta * 1000));
+  return null;
+}
+
+export function WorldCanvas({
+  world,
+  seed,
+  forceWebGl,
+  onRendererReady,
+  benchmark,
+  onDiagnostics,
+  onFrameMs,
+}: WorldCanvasProps) {
   return (
     <Canvas
       className="absolute inset-0"
@@ -101,7 +117,13 @@ export function WorldCanvas({ world, seed, forceWebGl, onRendererReady }: WorldC
 
       <Suspense fallback={null}>
         <Physics gravity={[0, -24, 0]} timeStep={1 / 60} colliders={false}>
-          <World seed={seed} spawn={world.spawn} />
+          <World
+            seed={seed}
+            spawn={world.spawn}
+            benchmark={benchmark}
+            onDiagnostics={onDiagnostics}
+          />
+          <FrameMetrics onFrameMs={onFrameMs} />
         </Physics>
       </Suspense>
     </Canvas>

@@ -81,6 +81,10 @@ Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continen
 
 Hydrology is generated in `worldgen-core` from world-space coordinates. A deterministic 512-unit region chooses at most one lake center and level; a continuous meandering river corridor uses the same seed and world-space samples on either side of every chunk edge. The core carves banks below each water surface and emits water mesh indices as part of the chunk snapshot. The frontend only renders that mesh, so chunk order and streaming cannot change water topology.
 
+## Hybrid caves and overhangs
+
+Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider. This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
+
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.

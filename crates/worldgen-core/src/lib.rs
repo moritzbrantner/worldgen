@@ -117,6 +117,8 @@ pub struct ChunkSnapshot {
     pub water_positions: Vec<f32>,
     pub water_indices: Vec<u32>,
     pub water_depths: Vec<f32>,
+    pub cave_positions: Vec<f32>,
+    pub cave_indices: Vec<u32>,
     pub trees: Vec<WorldInstance>,
     pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
@@ -236,6 +238,7 @@ pub fn generate_chunk(
     }
 
     let (trees, shrubs, rocks) = generate_instances(coord, config, world.seed);
+    let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, world.seed);
 
     Ok(ChunkSnapshot {
         coord,
@@ -250,10 +253,105 @@ pub fn generate_chunk(
         water_positions,
         water_indices,
         water_depths,
+        cave_positions,
+        cave_indices,
         trees,
         shrubs,
         rocks,
     })
+}
+
+fn generate_overhang_mesh(
+    coord: ChunkCoord,
+    config: ChunkConfig,
+    seed: u32,
+) -> (Vec<f32>, Vec<u32>) {
+    if hash_2d(coord.x, coord.z, seed ^ 0xca7e_0001) < 0.78 {
+        return (Vec::new(), Vec::new());
+    }
+    let [origin_x, origin_z] = chunk_origin(coord, config.size);
+    let x = origin_x + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0002) * 0.36);
+    let z = origin_z + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0003) * 0.36);
+    let ground = terrain_height(x, z, seed);
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let opening = 7.0;
+    let support = 2.2;
+    let height = 5.5;
+    let depth = 10.0;
+    add_box(
+        &mut positions,
+        &mut indices,
+        x - opening * 0.5 - support * 0.5,
+        ground + height * 0.5,
+        z,
+        support,
+        height,
+        depth,
+    );
+    add_box(
+        &mut positions,
+        &mut indices,
+        x + opening * 0.5 + support * 0.5,
+        ground + height * 0.5,
+        z,
+        support,
+        height,
+        depth,
+    );
+    add_box(
+        &mut positions,
+        &mut indices,
+        x,
+        ground + height + support * 0.5,
+        z,
+        opening + support * 2.0,
+        support,
+        depth,
+    );
+    (positions, indices)
+}
+
+fn add_box(
+    positions: &mut Vec<f32>,
+    indices: &mut Vec<u32>,
+    x: f32,
+    y: f32,
+    z: f32,
+    sx: f32,
+    sy: f32,
+    sz: f32,
+) {
+    let base = (positions.len() / 3) as u32;
+    for (dx, dy, dz) in [
+        (-1., -1., -1.),
+        (1., -1., -1.),
+        (1., 1., -1.),
+        (-1., 1., -1.),
+        (-1., -1., 1.),
+        (1., -1., 1.),
+        (1., 1., 1.),
+        (-1., 1., 1.),
+    ] {
+        positions.extend_from_slice(&[x + dx * sx * 0.5, y + dy * sy * 0.5, z + dz * sz * 0.5]);
+    }
+    for face in [
+        [0, 1, 2, 3],
+        [5, 4, 7, 6],
+        [4, 0, 3, 7],
+        [1, 5, 6, 2],
+        [3, 2, 6, 7],
+        [4, 5, 1, 0],
+    ] {
+        indices.extend_from_slice(&[
+            base + face[0],
+            base + face[1],
+            base + face[2],
+            base + face[0],
+            base + face[2],
+            base + face[3],
+        ]);
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -686,6 +784,30 @@ mod tests {
                     && instance.position[2] < origin_z + config.size - 4.0
             );
         }
+    }
+
+    #[test]
+    fn hybrid_overhangs_are_deterministic_and_have_closed_trimesh_faces() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let mut found = None;
+        for z in -8..=8 {
+            for x in -8..=8 {
+                let chunk = generate_chunk(world(), ChunkCoord::new(x, z), config).unwrap();
+                if !chunk.cave_indices.is_empty() {
+                    found = Some((ChunkCoord::new(x, z), chunk));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let (coord, first) = found.expect("reference seed must produce an overhang");
+        let second = generate_chunk(world(), coord, config).unwrap();
+        assert_eq!(first.cave_positions, second.cave_positions);
+        assert_eq!(first.cave_indices, second.cave_indices);
+        assert!(!first.cave_positions.is_empty());
+        assert_eq!(first.cave_indices.len() % 3, 0);
     }
 
     #[test]

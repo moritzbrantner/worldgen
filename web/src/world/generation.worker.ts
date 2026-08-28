@@ -28,6 +28,8 @@ type RawChunkSnapshot = {
   waterPositions: number[];
   waterIndices: number[];
   waterDepths: number[];
+  cavePositions: number[];
+  caveIndices: number[];
   trees: WorldInstance[];
   rocks: WorldInstance[];
 };
@@ -67,6 +69,8 @@ function processNext() {
       const waterPositions = new Float32Array(chunk.waterPositions);
       const waterIndices = new Uint32Array(chunk.waterIndices);
       const waterDepths = new Float32Array(chunk.waterDepths);
+      const cavePositions = new Float32Array(chunk.cavePositions);
+      const caveIndices = new Uint32Array(chunk.caveIndices);
       send(
         {
           type: "chunk",
@@ -85,6 +89,8 @@ function processNext() {
             waterPositions,
             waterIndices,
             waterDepths,
+            cavePositions,
+            caveIndices,
           },
         },
         [
@@ -98,6 +104,8 @@ function processNext() {
           waterPositions.buffer,
           waterIndices.buffer,
           waterDepths.buffer,
+          cavePositions.buffer,
+          caveIndices.buffer,
         ],
       );
     })

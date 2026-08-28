@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Player } from "../player/Player";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
+import { Water } from "./Water";
 import { cancelStaleChunkRequests, getChunkQueueDepth, loadChunk } from "./loadWorld";
 import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldDiagnostics } from "./types";
 
@@ -145,6 +146,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
           userData={{ lod, coord: snapshot.coord }}
         >
           <Terrain world={snapshot} collision={collision} />
+          <Water world={snapshot} />
           <Scenery trees={snapshot.trees} rocks={snapshot.rocks} />
         </group>
       ))}

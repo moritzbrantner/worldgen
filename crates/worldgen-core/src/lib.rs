@@ -114,6 +114,9 @@ pub struct ChunkSnapshot {
     pub moistures: Vec<f32>,
     pub continentalness: Vec<f32>,
     pub indices: Vec<u32>,
+    pub water_positions: Vec<f32>,
+    pub water_indices: Vec<u32>,
+    pub water_depths: Vec<f32>,
     pub trees: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
 }
@@ -176,6 +179,8 @@ pub fn generate_chunk(
     let mut temperatures = Vec::with_capacity(vertex_count);
     let mut moistures = Vec::with_capacity(vertex_count);
     let mut continentalness = Vec::with_capacity(vertex_count);
+    let mut water_positions = Vec::with_capacity(vertex_count * 3);
+    let mut water_depths = Vec::with_capacity(vertex_count);
 
     for row in 0..vertices_per_side {
         let z = vertex_world_coordinate(coord.z, row, config.resolution, step, config.size);
@@ -183,7 +188,9 @@ pub fn generate_chunk(
             let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
             let climate = climate_at(x, z, world.seed);
             let biome = biome_at(climate);
-            let y = terrain_height_with_climate(x, z, world.seed, climate, biome);
+            let natural_y = terrain_height_with_climate(x, z, world.seed, climate, biome);
+            let hydrology = hydrology_at(x, z, world.seed);
+            let y = natural_y.min(hydrology.surface - hydrology.depth * 0.7);
             let slope = terrain_slope(x, z, world.seed);
 
             positions.extend_from_slice(&[x, y, z]);
@@ -192,6 +199,27 @@ pub fn generate_chunk(
             temperatures.push(climate.temperature);
             moistures.push(climate.moisture);
             continentalness.push(climate.continentalness);
+            water_positions.extend_from_slice(&[x, hydrology.surface, z]);
+            water_depths.push((hydrology.surface - y).max(0.0));
+        }
+    }
+
+    let mut water_indices = Vec::new();
+    for row in 0..config.resolution {
+        for column in 0..config.resolution {
+            let a = (row * vertices_per_side + column) as usize;
+            let b = a + 1;
+            let c = a + vertices_per_side as usize;
+            let d = c + 1;
+            if water_depths[a] > 0.03
+                && water_depths[b] > 0.03
+                && water_depths[c] > 0.03
+                && water_depths[d] > 0.03
+            {
+                water_indices.extend_from_slice(&[
+                    a as u32, c as u32, b as u32, b as u32, c as u32, d as u32,
+                ]);
+            }
         }
     }
 
@@ -218,9 +246,43 @@ pub fn generate_chunk(
         moistures,
         continentalness,
         indices,
+        water_positions,
+        water_indices,
+        water_depths,
         trees,
         rocks,
     })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Hydrology {
+    surface: f32,
+    depth: f32,
+}
+
+fn hydrology_at(x: f32, z: f32, seed: u32) -> Hydrology {
+    let region_x = (x / 512.0).floor() as i32;
+    let region_z = (z / 512.0).floor() as i32;
+    let lake_x = region_x as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x41) * 332.0;
+    let lake_z = region_z as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x42) * 332.0;
+    let lake_radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
+    let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
+    let lake_depth = ((lake_radius - lake_distance) / lake_radius).clamp(0.0, 1.0) * 3.2;
+    let river_x = (z * 0.012 + fbm(z * 0.003, 17.0, seed ^ 0x44, 3) * 4.0).sin() * 115.0;
+    let river_depth = ((7.5 - (x - river_x).abs()) / 7.5).clamp(0.0, 1.0) * 2.3;
+    let center_height = terrain_height(river_x, z, seed);
+    let lake_height = terrain_height(lake_x, lake_z, seed);
+    if lake_depth > river_depth {
+        Hydrology {
+            surface: lake_height - 0.4,
+            depth: lake_depth,
+        }
+    } else {
+        Hydrology {
+            surface: center_height - 0.3,
+            depth: river_depth,
+        }
+    }
 }
 
 /// Compatibility path for the original finite demo. It renders the origin
@@ -554,6 +616,23 @@ mod tests {
             biomes.len() >= 4,
             "expected at least four generated biome types"
         );
+    }
+
+    #[test]
+    fn hydrology_is_deterministic_and_continuous_at_chunk_borders() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let west = generate_chunk(world(), ChunkCoord::new(-1, 0), config).unwrap();
+        let east = generate_chunk(world(), ChunkCoord::new(0, 0), config).unwrap();
+        let side = (config.resolution + 1) as usize;
+        for row in 0..side {
+            let west_index = row * side + config.resolution as usize;
+            let east_index = row * side;
+            assert_eq!(
+                west.water_positions[west_index * 3..west_index * 3 + 3],
+                east.water_positions[east_index * 3..east_index * 3 + 3]
+            );
+            assert_eq!(west.water_depths[west_index], east.water_depths[east_index]);
+        }
     }
 
     #[test]

@@ -1,0 +1,21 @@
+# Procedural world roadmap
+
+All planned vertical capabilities are implemented and locally verified:
+
+- [x] A1 — deterministic chunk generation contracts (#2, PR #14)
+- [x] A2 — bounded chunk streaming (#3, PR #15)
+- [x] A3 — Rust/WASM worker generation (#4, PR #16)
+- [x] A4 — crack-free terrain LOD (#5, PR #17)
+- [x] A5 — diagnostics and traversal benchmarking (#6, PR #18)
+- [x] A6 — climate fields and biome terrain (#7, PR #19)
+- [x] A7 — regional hydrology (#8, PR #20)
+- [x] A8 — biome-aware ecosystems (#9, PR #21)
+- [x] A9 — TSL materials and atmosphere (#10, PR #22)
+- [x] A10 — hybrid cave-capable terrain (#11, PR #23)
+- [x] A11 — optional WebGPU compute ground cover (#12, PR #24)
+
+The intended architecture remains: deterministic browser-agnostic Rust generation;
+a thin WASM adapter; R3F/Three.js rendering; Rapier runtime physics; and a
+WebGPU-first renderer with a WebGL 2 fallback. Mining/crafting, persistence,
+multiplayer, generic engine frameworks, and general voxel terrain remain out of
+scope.

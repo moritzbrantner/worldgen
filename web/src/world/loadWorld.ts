@@ -25,8 +25,12 @@ export async function loadChunk(
   config: ChunkConfig,
   priority: number,
   generation: number,
-): Promise<ChunkSnapshot> {
+): Promise<import("./chunkGenerator").ChunkGenerationResult> {
   return chunks.generate(seed, coordinate, config, priority, generation);
+}
+
+export function getChunkQueueDepth() {
+  return chunks.queueDepth;
 }
 
 export function cancelStaleChunkRequests(generation: number) {

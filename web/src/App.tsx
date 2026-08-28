@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
 import { WorldCanvas } from "./render/WorldCanvas";
 import { loadWorld } from "./world/loadWorld";
-import type { RendererBackend, WorldSnapshot } from "./world/types";
+import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "./world/types";
 
 const DEFAULT_SEED = "green hills";
 
@@ -18,9 +18,18 @@ export function App() {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [backend, setBackend] = useState<RendererBackend>("initializing");
+  const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
 
   const forceWebGl = useMemo(
     () => new URLSearchParams(window.location.search).get("renderer") === "webgl",
+    [],
+  );
+  const diagnosticsEnabled = useMemo(
+    () => new URLSearchParams(window.location.search).get("diagnostics") === "1",
+    [],
+  );
+  const benchmark = useMemo(
+    () => new URLSearchParams(window.location.search).get("benchmark") === "1",
     [],
   );
 
@@ -63,6 +72,11 @@ export function App() {
           seed={activeSeed}
           forceWebGl={forceWebGl}
           onRendererReady={handleRendererReady}
+          benchmark={benchmark}
+          onDiagnostics={setDiagnostics}
+          onFrameMs={(frameMs) =>
+            setDiagnostics((current) => (current ? { ...current, frameMs } : current))
+          }
         />
       ) : (
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
@@ -130,6 +144,12 @@ export function App() {
           <div>{world ? "streaming Rust → WASM chunks" : "Rust → WASM"}</div>
         </div>
       </section>
+
+      {diagnosticsEnabled && diagnostics && (
+        <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
+          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nactive/cache/queue: ${diagnostics.activeChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}${benchmark ? "\nbenchmark: square route" : ""}`}
+        </pre>
+      )}
 
       <div className="pointer-events-none absolute inset-x-0 bottom-5 z-10 flex justify-center">
         <div className="rounded-full border border-white/15 bg-slate-950/65 px-4 py-2 text-xs text-slate-200 backdrop-blur-md">

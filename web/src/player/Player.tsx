@@ -7,6 +7,7 @@ import * as THREE from "three/webgpu";
 type PlayerProps = {
   spawn: [number, number, number];
   onPosition: (position: [number, number, number]) => void;
+  benchmark: boolean;
 };
 
 type KeyState = {
@@ -29,7 +30,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
 }
 
-export function Player({ spawn, onPosition }: PlayerProps) {
+export function Player({ spawn, onPosition, benchmark }: PlayerProps) {
   const rigidBody = useRef<RapierRigidBody>(null);
   const grounded = useRef(false);
   const jumpQueued = useRef(false);
@@ -91,7 +92,7 @@ export function Player({ spawn, onPosition }: PlayerProps) {
     };
   }, []);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const body = rigidBody.current;
     if (!body) return;
 
@@ -111,8 +112,19 @@ export function Player({ spawn, onPosition }: PlayerProps) {
     vectors.forward.normalize();
     vectors.right.crossVectors(vectors.forward, vectors.up).normalize();
 
-    const forwardInput = Number(keys.current.forward) - Number(keys.current.backward);
-    const rightInput = Number(keys.current.right) - Number(keys.current.left);
+    const segment = Math.floor(state.clock.getElapsedTime() / 12) % 4;
+    const benchmarkDirection = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ][segment] ?? [0, 0];
+    const forwardInput = benchmark
+      ? (benchmarkDirection[1] ?? 0)
+      : Number(keys.current.forward) - Number(keys.current.backward);
+    const rightInput = benchmark
+      ? (benchmarkDirection[0] ?? 0)
+      : Number(keys.current.right) - Number(keys.current.left);
     vectors.movement
       .copy(vectors.forward)
       .multiplyScalar(forwardInput)
@@ -120,7 +132,7 @@ export function Player({ spawn, onPosition }: PlayerProps) {
 
     if (vectors.movement.lengthSq() > 1) vectors.movement.normalize();
 
-    const speed = keys.current.sprint ? 13.0 : 8.0;
+    const speed = benchmark || keys.current.sprint ? 13.0 : 8.0;
     const targetX = vectors.movement.x * speed;
     const targetZ = vectors.movement.z * speed;
     const nextX = THREE.MathUtils.damp(velocity.x, targetX, 14, delta);

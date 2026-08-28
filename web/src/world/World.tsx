@@ -2,10 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Player } from "../player/Player";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
-import { cancelStaleChunkRequests, loadChunk } from "./loadWorld";
-import type { ChunkConfig, ChunkCoord, ChunkSnapshot } from "./types";
+import { cancelStaleChunkRequests, getChunkQueueDepth, loadChunk } from "./loadWorld";
+import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldDiagnostics } from "./types";
 
-type WorldProps = { seed: string; spawn: [number, number, number] };
+type WorldProps = {
+  seed: string;
+  spawn: [number, number, number];
+  benchmark: boolean;
+  onDiagnostics: (diagnostics: WorldDiagnostics) => void;
+};
 type LodChoice = { config: ChunkConfig; lod: number; collision: boolean };
 type StreamedChunk = { snapshot: ChunkSnapshot; lod: number; collision: boolean };
 type RequestedChunk = ChunkCoord & LodChoice & { distance: number };
@@ -36,7 +41,7 @@ function lodForDistance(distance: number): LodChoice {
   };
 }
 
-export function World({ seed, spawn }: WorldProps) {
+export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
   const cache = useRef(new Map<string, ChunkSnapshot>());
   const activeCenter = useRef<string | undefined>(undefined);
   const generation = useRef(0);
@@ -68,22 +73,24 @@ export function World({ seed, spawn }: WorldProps) {
       const requestedKeys = new Set(
         requested.map((request) => cacheKey(request, request.config.resolution)),
       );
+      const integrationStartedAt = performance.now();
+      let workerGenerationMs = 0;
       void Promise.all(
         requested.map(async (request) => {
           const key = cacheKey(request, request.config.resolution);
-          if (!cache.current.has(key))
-            cache.current.set(
-              key,
-              await loadChunk(
-                seed,
-                request,
-                request.config,
-                request.distance -
-                  ((request.x - center.x) * direction.x + (request.z - center.z) * direction.z) *
-                    0.25,
-                requestGeneration,
-              ),
+          if (!cache.current.has(key)) {
+            const result = await loadChunk(
+              seed,
+              request,
+              request.config,
+              request.distance -
+                ((request.x - center.x) * direction.x + (request.z - center.z) * direction.z) *
+                  0.25,
+              requestGeneration,
             );
+            workerGenerationMs = Math.max(workerGenerationMs, result.generationMs);
+            cache.current.set(key, result.chunk);
+          }
         }),
       )
         .then(() => {
@@ -99,10 +106,28 @@ export function World({ seed, spawn }: WorldProps) {
               return snapshot ? [{ snapshot, lod: request.lod, collision: request.collision }] : [];
             }),
           );
+          onDiagnostics({
+            playerChunk: center,
+            activeChunks: requested.length,
+            cachedChunks: cache.current.size,
+            queueDepth: getChunkQueueDepth(),
+            workerGenerationMs,
+            integrationMs: performance.now() - integrationStartedAt,
+            triangles: requested.reduce(
+              (total, request) =>
+                total +
+                (cache.current.get(cacheKey(request, request.config.resolution))?.indices.length ??
+                  0) /
+                  3,
+              0,
+            ),
+            terrainColliders: requested.filter((request) => request.collision).length,
+            frameMs: 0,
+          });
         })
         .catch(() => {});
     },
-    [seed],
+    [onDiagnostics, seed],
   );
 
   useEffect(() => {
@@ -123,7 +148,7 @@ export function World({ seed, spawn }: WorldProps) {
           <Scenery trees={snapshot.trees} rocks={snapshot.rocks} />
         </group>
       ))}
-      <Player spawn={spawn} onPosition={updateChunks} />
+      <Player spawn={spawn} onPosition={updateChunks} benchmark={benchmark} />
     </group>
   );
 }

@@ -108,6 +108,7 @@ pub struct ChunkSnapshot {
     pub coord: ChunkCoord,
     pub config: ChunkConfig,
     pub positions: Vec<f32>,
+    pub normals: Vec<f32>,
     pub colors: Vec<f32>,
     pub biomes: Vec<u8>,
     pub temperatures: Vec<f32>,
@@ -177,6 +178,7 @@ pub fn generate_chunk(
     let step = config.size / config.resolution as f32;
     let vertex_count = (vertices_per_side * vertices_per_side) as usize;
     let mut positions = Vec::with_capacity(vertex_count * 3);
+    let mut normals = Vec::with_capacity(vertex_count * 3);
     let mut colors = Vec::with_capacity(vertex_count * 3);
     let mut biomes = Vec::with_capacity(vertex_count);
     let mut temperatures = Vec::with_capacity(vertex_count);
@@ -199,9 +201,10 @@ pub fn generate_chunk(
             } else {
                 natural_y
             };
-            let slope = terrain_slope(x, z, world.seed);
+            let (normal, slope) = terrain_normal_and_slope(x, z, world.seed);
 
             positions.extend_from_slice(&[x, y, z]);
+            normals.extend_from_slice(&normal);
             colors.extend_from_slice(&terrain_color(y, slope, biome));
             biomes.push(biome as u8);
             temperatures.push(climate.temperature);
@@ -253,6 +256,7 @@ pub fn generate_chunk(
         coord,
         config,
         positions,
+        normals,
         colors,
         biomes,
         temperatures,
@@ -557,11 +561,21 @@ fn biome_at(climate: Climate) -> Biome {
     }
 }
 
-fn terrain_slope(x: f32, z: f32, seed: u32) -> f32 {
+fn terrain_normal_and_slope(x: f32, z: f32, seed: u32) -> ([f32; 3], f32) {
     let epsilon = 1.0;
-    let dx = terrain_height(x + epsilon, z, seed) - terrain_height(x - epsilon, z, seed);
-    let dz = terrain_height(x, z + epsilon, seed) - terrain_height(x, z - epsilon, seed);
-    ((dx * dx + dz * dz).sqrt()) / (2.0 * epsilon)
+    let gradient_x = (terrain_height(x + epsilon, z, seed) - terrain_height(x - epsilon, z, seed))
+        / (2.0 * epsilon);
+    let gradient_z = (terrain_height(x, z + epsilon, seed) - terrain_height(x, z - epsilon, seed))
+        / (2.0 * epsilon);
+    let length = (gradient_x * gradient_x + 1.0 + gradient_z * gradient_z).sqrt();
+    (
+        [-gradient_x / length, 1.0 / length, -gradient_z / length],
+        (gradient_x * gradient_x + gradient_z * gradient_z).sqrt(),
+    )
+}
+
+fn terrain_slope(x: f32, z: f32, seed: u32) -> f32 {
+    terrain_normal_and_slope(x, z, seed).1
 }
 
 fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
@@ -678,6 +692,32 @@ mod tests {
             assert_eq!(
                 &west.colors[west_edge..west_edge + 3],
                 &east.colors[east_edge..east_edge + 3],
+            );
+        }
+    }
+
+    #[test]
+    fn neighbouring_chunks_share_identical_terrain_border_normals() {
+        let fine_config = ChunkConfig::new(64.0, 32).unwrap();
+        let coarse_config = ChunkConfig::new(64.0, 16).unwrap();
+        let west = generate_chunk(world(), ChunkCoord::new(-1, 4), fine_config).unwrap();
+        let east = generate_chunk(world(), ChunkCoord::new(0, 4), coarse_config).unwrap();
+        let west_side = (fine_config.resolution + 1) as usize;
+        let east_side = (coarse_config.resolution + 1) as usize;
+
+        assert_eq!(west.normals.len(), west.positions.len());
+        assert_eq!(east.normals.len(), east.positions.len());
+        for east_row in 0..east_side {
+            let west_row = east_row * 2;
+            let west_edge = (west_row * west_side + fine_config.resolution as usize) * 3;
+            let east_edge = east_row * east_side * 3;
+            assert_eq!(
+                &west.positions[west_edge..west_edge + 3],
+                &east.positions[east_edge..east_edge + 3],
+            );
+            assert_eq!(
+                &west.normals[west_edge..west_edge + 3],
+                &east.normals[east_edge..east_edge + 3],
             );
         }
     }
@@ -852,6 +892,13 @@ mod tests {
             (vertices_per_side * vertices_per_side * 3) as usize
         );
         assert_eq!(chunk.colors.len(), chunk.positions.len());
+        assert_eq!(chunk.normals.len(), chunk.positions.len());
+        for normal in chunk.normals.chunks_exact(3) {
+            let length_squared =
+                normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+            assert!((length_squared - 1.0).abs() < 0.000_01);
+            assert!(normal[1] > 0.0);
+        }
         assert_eq!(
             chunk.indices.len(),
             (config.resolution * config.resolution * 6) as usize

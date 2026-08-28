@@ -13,6 +13,7 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
   const geometry = useMemo(() => {
     const nextGeometry = new THREE.BufferGeometry();
     const positions = Array.from(world.positions);
+    const normals = Array.from(world.normals);
     const colors = Array.from(world.colors);
     const debug = new URLSearchParams(window.location.search).get("debug");
     if (debug) {
@@ -51,6 +52,7 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
           (positions[source + 1] ?? 0) - 10,
           positions[source + 2] ?? 0,
         );
+        normals.push(normals[source] ?? 0, normals[source + 1] ?? 1, normals[source + 2] ?? 0);
         colors.push(colors[source] ?? 0, colors[source + 1] ?? 0, colors[source + 2] ?? 0);
         return next;
       });
@@ -93,8 +95,11 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
       "color",
       new THREE.Float32BufferAttribute(new Float32Array(colors), 3),
     );
+    nextGeometry.setAttribute(
+      "normal",
+      new THREE.Float32BufferAttribute(new Float32Array(normals), 3),
+    );
     nextGeometry.setIndex(new THREE.Uint32BufferAttribute(new Uint32Array(indices), 1));
-    nextGeometry.computeVertexNormals();
     nextGeometry.computeBoundingBox();
     nextGeometry.computeBoundingSphere();
     return nextGeometry;

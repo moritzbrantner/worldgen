@@ -17,6 +17,7 @@ export type ChunkSnapshot = {
   coord: ChunkCoord;
   config: ChunkConfig;
   positions: Float32Array;
+  normals: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
   biomes: Uint8Array;

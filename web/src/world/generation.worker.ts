@@ -18,6 +18,7 @@ type RawChunkSnapshot = {
   coord: ChunkCoord;
   config: ChunkConfig;
   positions: number[];
+  normals: number[];
   colors: number[];
   indices: number[];
   biomes: number[];
@@ -60,6 +61,7 @@ function processNext() {
       const startedAt = performance.now();
       const chunk = generate_chunk(next.seed, next.coordinate, next.config) as RawChunkSnapshot;
       const positions = new Float32Array(chunk.positions);
+      const normals = new Float32Array(chunk.normals);
       const colors = new Float32Array(chunk.colors);
       const indices = new Uint32Array(chunk.indices);
       const biomes = new Uint8Array(chunk.biomes);
@@ -80,6 +82,7 @@ function processNext() {
           chunk: {
             ...chunk,
             positions,
+            normals,
             colors,
             indices,
             biomes,
@@ -95,6 +98,7 @@ function processNext() {
         },
         [
           positions.buffer,
+          normals.buffer,
           colors.buffer,
           indices.buffer,
           biomes.buffer,

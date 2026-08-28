@@ -147,7 +147,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         >
           <Terrain world={snapshot} collision={collision} />
           <Water world={snapshot} />
-          <Scenery trees={snapshot.trees} rocks={snapshot.rocks} />
+          <Scenery trees={snapshot.trees} shrubs={snapshot.shrubs} rocks={snapshot.rocks} />
         </group>
       ))}
       <Player spawn={spawn} onPosition={updateChunks} benchmark={benchmark} />

@@ -4,6 +4,7 @@ import type { WorldInstance } from "./types";
 
 type SceneryProps = {
   trees: WorldInstance[];
+  shrubs: WorldInstance[];
   rocks: WorldInstance[];
 };
 
@@ -98,10 +99,36 @@ function RockInstances({ instances }: { instances: WorldInstance[] }) {
   );
 }
 
-export function Scenery({ trees, rocks }: SceneryProps) {
+function ShrubInstances({ instances }: { instances: WorldInstance[] }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const transform = new THREE.Object3D();
+    instances.forEach((instance, index) => {
+      transform.position.set(...instance.position);
+      transform.rotation.set(0, instance.rotation, 0);
+      transform.scale.setScalar(instance.scale);
+      transform.updateMatrix();
+      mesh.setMatrixAt(index, transform.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [instances]);
+  if (instances.length === 0) return null;
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, instances.length]}>
+      <sphereGeometry args={[1, 6, 5]} />
+      <meshStandardMaterial color="#3e6f2e" roughness={1} />
+    </instancedMesh>
+  );
+}
+
+export function Scenery({ trees, shrubs, rocks }: SceneryProps) {
   return (
     <group>
       <TreeInstances instances={trees} />
+      <ShrubInstances instances={shrubs} />
       <RockInstances instances={rocks} />
     </group>
   );

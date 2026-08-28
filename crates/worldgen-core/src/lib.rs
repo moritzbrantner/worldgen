@@ -118,6 +118,7 @@ pub struct ChunkSnapshot {
     pub water_indices: Vec<u32>,
     pub water_depths: Vec<f32>,
     pub trees: Vec<WorldInstance>,
+    pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
 }
 
@@ -234,7 +235,7 @@ pub fn generate_chunk(
         }
     }
 
-    let (trees, rocks) = generate_instances(coord, config, world.seed);
+    let (trees, shrubs, rocks) = generate_instances(coord, config, world.seed);
 
     Ok(ChunkSnapshot {
         coord,
@@ -250,6 +251,7 @@ pub fn generate_chunk(
         water_indices,
         water_depths,
         trees,
+        shrubs,
         rocks,
     })
 }
@@ -330,43 +332,72 @@ fn generate_instances(
     coord: ChunkCoord,
     config: ChunkConfig,
     seed: u32,
-) -> (Vec<WorldInstance>, Vec<WorldInstance>) {
+) -> (Vec<WorldInstance>, Vec<WorldInstance>, Vec<WorldInstance>) {
     let mut trees = Vec::new();
+    let mut shrubs = Vec::new();
     let mut rocks = Vec::new();
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
     let inset = 5.0_f32.min(config.size * 0.5);
     let cells = ((config.size - inset * 2.0).max(0.0) / TREE_SPACING).floor() as i32;
+    let base_cell_x = coord.x * cells;
+    let base_cell_z = coord.z * cells;
 
     for row in 0..cells {
         for column in 0..cells {
+            let world_cell_x = base_cell_x + column;
+            let world_cell_z = base_cell_z + row;
             let base_x = origin_x + inset + (column as f32 + 0.5) * TREE_SPACING;
             let base_z = origin_z + inset + (row as f32 + 0.5) * TREE_SPACING;
-            let jitter_x = (hash_2d(column, row, seed ^ 0x51ed_270b) - 0.5) * TREE_SPACING * 0.72;
-            let jitter_z = (hash_2d(column, row, seed ^ 0x68bc_21eb) - 0.5) * TREE_SPACING * 0.72;
+            let jitter_x = (hash_2d(world_cell_x, world_cell_z, seed ^ 0x51ed_270b) - 0.5)
+                * TREE_SPACING
+                * 0.72;
+            let jitter_z = (hash_2d(world_cell_x, world_cell_z, seed ^ 0x68bc_21eb) - 0.5)
+                * TREE_SPACING
+                * 0.72;
             let x = base_x + jitter_x;
             let z = base_z + jitter_z;
             let y = terrain_height(x, z, seed);
             let slope = terrain_slope(x, z, seed);
-            let moisture = fbm(x * 0.02, z * 0.02, seed ^ 0xa511_e9b3, 3);
-            let choice = hash_2d(column, row, seed ^ 0x7f4a_7c15);
+            let biome = biome_at(climate_at(x, z, seed));
+            let water = hydrology_at(x, z, seed);
+            let choice = hash_2d(world_cell_x, world_cell_z, seed ^ 0x7f4a_7c15);
+            let near_water = water.depth > 0.05 || (water.surface - y).abs() < 1.2;
+            let tree_threshold = match biome {
+                Biome::Forest => 0.18,
+                Biome::Plains => 0.58,
+                Biome::Tundra => 0.72,
+                Biome::Drylands => 0.84,
+                Biome::Alpine => 0.9,
+            };
 
-            if y > -3.5 && y < 10.5 && slope < 1.05 && moisture > -0.24 && choice > 0.28 {
+            if !near_water && slope < 0.95 && choice > tree_threshold {
                 trees.push(WorldInstance {
                     position: [x, y, z],
-                    rotation: hash_2d(column, row, seed ^ 0x243f_6a88) * std::f32::consts::TAU,
-                    scale: 0.72 + hash_2d(column, row, seed ^ 0xb7e1_5163) * 0.82,
+                    rotation: hash_2d(world_cell_x, world_cell_z, seed ^ 0x243f_6a88)
+                        * std::f32::consts::TAU,
+                    scale: 0.58
+                        + hash_2d(world_cell_x, world_cell_z, seed ^ 0xb7e1_5163)
+                            * if biome == Biome::Forest { 1.2 } else { 0.72 },
                 });
-            } else if slope < 1.8 && choice < 0.16 {
+            } else if !near_water && slope < 1.25 && choice > 0.34 {
+                shrubs.push(WorldInstance {
+                    position: [x, y, z],
+                    rotation: hash_2d(world_cell_x, world_cell_z, seed ^ 0x223f_6a88)
+                        * std::f32::consts::TAU,
+                    scale: 0.24 + hash_2d(world_cell_x, world_cell_z, seed ^ 0x917e_5163) * 0.48,
+                });
+            } else if slope < 1.8 && choice < 0.24 {
                 rocks.push(WorldInstance {
                     position: [x, y + 0.18, z],
-                    rotation: hash_2d(column, row, seed ^ 0x1319_8a2e) * std::f32::consts::TAU,
-                    scale: 0.42 + hash_2d(column, row, seed ^ 0x0370_7344) * 1.2,
+                    rotation: hash_2d(world_cell_x, world_cell_z, seed ^ 0x1319_8a2e)
+                        * std::f32::consts::TAU,
+                    scale: 0.42 + hash_2d(world_cell_x, world_cell_z, seed ^ 0x0370_7344) * 1.2,
                 });
             }
         }
     }
 
-    (trees, rocks)
+    (trees, shrubs, rocks)
 }
 
 fn terrain_height(x: f32, z: f32, seed: u32) -> f32 {
@@ -632,6 +663,28 @@ mod tests {
                 east.water_positions[east_index * 3..east_index * 3 + 3]
             );
             assert_eq!(west.water_depths[west_index], east.water_depths[east_index]);
+        }
+    }
+
+    #[test]
+    fn ecology_is_deterministic_and_keeps_instances_inside_chunk_ownership() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let coord = ChunkCoord::new(3, -2);
+        let first = generate_chunk(world(), coord, config).unwrap();
+        let second = generate_chunk(world(), coord, config).unwrap();
+        assert_eq!(first.trees, second.trees);
+        assert_eq!(first.shrubs, second.shrubs);
+        assert_eq!(first.rocks, second.rocks);
+        let [origin_x, origin_z] = chunk_origin(coord, config.size);
+        for instance in first.trees.iter().chain(&first.shrubs).chain(&first.rocks) {
+            assert!(
+                instance.position[0] > origin_x + 4.0
+                    && instance.position[0] < origin_x + config.size - 4.0
+            );
+            assert!(
+                instance.position[2] > origin_z + 4.0
+                    && instance.position[2] < origin_z + config.size - 4.0
+            );
         }
     }
 

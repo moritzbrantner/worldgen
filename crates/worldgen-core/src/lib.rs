@@ -193,7 +193,12 @@ pub fn generate_chunk(
             let biome = biome_at(climate);
             let natural_y = terrain_height_with_climate(x, z, world.seed, climate, biome);
             let hydrology = hydrology_at(x, z, world.seed);
-            let y = natural_y.min(hydrology.surface - hydrology.depth * 0.7);
+            let has_water = hydrology.depth > 0.0;
+            let y = if has_water {
+                natural_y.min(hydrology.surface - hydrology.depth * 0.7)
+            } else {
+                natural_y
+            };
             let slope = terrain_slope(x, z, world.seed);
 
             positions.extend_from_slice(&[x, y, z]);
@@ -203,7 +208,11 @@ pub fn generate_chunk(
             moistures.push(climate.moisture);
             continentalness.push(climate.continentalness);
             water_positions.extend_from_slice(&[x, hydrology.surface, z]);
-            water_depths.push((hydrology.surface - y).max(0.0));
+            water_depths.push(if has_water {
+                (hydrology.surface - y).max(0.0)
+            } else {
+                0.0
+            });
         }
     }
 
@@ -762,6 +771,28 @@ mod tests {
             );
             assert_eq!(west.water_depths[west_index], east.water_depths[east_index]);
         }
+    }
+
+    #[test]
+    fn dry_land_is_not_lowered_or_flooded_by_an_inactive_watercourse() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let world = WorldConfig::from_seed_text("green hills");
+        let chunk = generate_chunk(world, ChunkCoord::ORIGIN, config).unwrap();
+        let mut dry_vertex_count = 0;
+
+        for (vertex_index, position) in chunk.positions.chunks_exact(3).enumerate() {
+            let [x, generated_y, z] = [position[0], position[1], position[2]];
+            if hydrology_at(x, z, world.seed).depth == 0.0 {
+                dry_vertex_count += 1;
+                assert_eq!(generated_y, terrain_height(x, z, world.seed));
+                assert_eq!(chunk.water_depths[vertex_index], 0.0);
+            }
+        }
+
+        assert!(
+            dry_vertex_count > 0,
+            "the fixture must exercise dry terrain"
+        );
     }
 
     #[test]

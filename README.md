@@ -75,6 +75,10 @@ Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route fo
 
 Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continentalness` to visualize the authoritative fields emitted from Rust for the active chunks.
 
+## Hydrology
+
+Hydrology is generated in `worldgen-core` from world-space coordinates. A deterministic 512-unit region chooses at most one lake center and level; a continuous meandering river corridor uses the same seed and world-space samples on either side of every chunk edge. The core carves banks below each water surface and emits water mesh indices as part of the chunk snapshot. The frontend only renders that mesh, so chunk order and streaming cannot change water topology.
+
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.

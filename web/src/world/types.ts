@@ -23,6 +23,9 @@ export type ChunkSnapshot = {
   temperatures: Float32Array;
   moistures: Float32Array;
   continentalness: Float32Array;
+  waterPositions: Float32Array;
+  waterIndices: Uint32Array;
+  waterDepths: Float32Array;
   trees: WorldInstance[];
   rocks: WorldInstance[];
 };

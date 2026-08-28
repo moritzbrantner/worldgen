@@ -1,10 +1,16 @@
 import { Suspense } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, extend, type ThreeToJSXElements } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { Player } from "../player/Player";
 import { World } from "../world/World";
 import type { RendererBackend, WorldSnapshot } from "../world/types";
+
+extend(THREE as never);
+
+declare module "@react-three/fiber" {
+  interface ThreeElements extends ThreeToJSXElements<typeof THREE> {}
+}
 
 type WorldCanvasProps = {
   world: WorldSnapshot;

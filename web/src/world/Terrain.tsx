@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { RigidBody } from "@react-three/rapier";
-import * as THREE from "three";
+import * as THREE from "three/webgpu";
 import type { WorldSnapshot } from "./types";
 
 type TerrainProps = {

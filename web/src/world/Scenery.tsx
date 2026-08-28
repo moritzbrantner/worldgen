@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import * as THREE from "three";
+import * as THREE from "three/webgpu";
 import type { WorldInstance } from "./types";
 
 type SceneryProps = {

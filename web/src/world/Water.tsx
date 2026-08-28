@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import * as THREE from "three/webgpu";
+import { color } from "three/tsl";
 import type { ChunkSnapshot } from "./types";
 
 export function Water({ world }: { world: ChunkSnapshot }) {
@@ -13,16 +14,20 @@ export function Water({ world }: { world: ChunkSnapshot }) {
   }, [world]);
 
   useEffect(() => () => geometry?.dispose(), [geometry]);
+  const material = useMemo(() => {
+    const nextMaterial = new THREE.MeshPhysicalNodeMaterial();
+    nextMaterial.colorNode = color("#2d78a0");
+    nextMaterial.roughness = 0.18;
+    nextMaterial.metalness = 0.08;
+    nextMaterial.transparent = true;
+    nextMaterial.opacity = 0.76;
+    return nextMaterial;
+  }, []);
+  useEffect(() => () => material.dispose(), [material]);
   if (!geometry) return null;
   return (
     <mesh geometry={geometry} receiveShadow>
-      <meshStandardMaterial
-        color="#2d78a0"
-        roughness={0.24}
-        metalness={0.05}
-        transparent
-        opacity={0.78}
-      />
+      <primitive object={material} attach="material" />
     </mesh>
   );
 }

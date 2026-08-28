@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, useMemo } from "react";
 import { Canvas, extend, type ThreeToJSXElements, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
@@ -61,6 +61,12 @@ export function WorldCanvas({
   onDiagnostics,
   onFrameMs,
 }: WorldCanvasProps) {
+  const timeOfDay = useMemo(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get("time"));
+    return Number.isFinite(requested) ? requested - Math.floor(requested) : 0.35;
+  }, []);
+  const sunAngle = timeOfDay * Math.PI * 2;
+  const sunHeight = Math.max(0.12, Math.sin(sunAngle));
   return (
     <Canvas
       className="absolute inset-0"
@@ -99,13 +105,13 @@ export function WorldCanvas({
         return renderer;
       }}
     >
-      <color attach="background" args={["#9bc8ef"]} />
-      <fog attach="fog" args={["#9bc8ef", 95, 310]} />
+      <color attach="background" args={[sunHeight > 0.35 ? "#78b7df" : "#27375d"]} />
+      <fog attach="fog" args={[sunHeight > 0.35 ? "#8ec3df" : "#455271", 90, 330]} />
       <hemisphereLight args={["#dcefff", "#526044", 1.6]} />
       <directionalLight
         castShadow
-        position={[65, 85, 35]}
-        intensity={3.1}
+        position={[Math.cos(sunAngle) * 120, sunHeight * 130, Math.sin(sunAngle) * 120]}
+        intensity={1.2 + sunHeight * 2.4}
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-90}
         shadow-camera-right={90}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { RigidBody } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
+import { attribute } from "three/tsl";
 import type { ChunkSnapshot } from "./types";
 
 type TerrainProps = {
@@ -100,10 +101,18 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
   }, [world]);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
+  const material = useMemo(() => {
+    const nextMaterial = new THREE.MeshStandardNodeMaterial();
+    nextMaterial.colorNode = attribute("color", "vec3");
+    nextMaterial.roughness = 0.92;
+    nextMaterial.metalness = 0;
+    return nextMaterial;
+  }, []);
+  useEffect(() => () => material.dispose(), [material]);
 
   return (
     <mesh geometry={geometry} receiveShadow>
-      <meshStandardMaterial vertexColors roughness={0.96} metalness={0} />
+      <primitive object={material} attach="material" />
     </mesh>
   );
 }

@@ -67,6 +67,8 @@ The default renderer is Three.js `WebGPURenderer`. It prefers WebGPU and falls b
 
 Use `?renderer=webgl` to force the fallback path for testing.
 
+Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so the same material graph transpiles to WebGPU or the WebGL 2 backend. `?time=0.0…1.0` selects the static time-of-day sun direction and atmosphere palette. The fallback preserves world topology, climate colors, water, and lighting; its shader compilation and visual quality may differ from native WebGPU.
+
 ## Diagnostics and traversal benchmark
 
 Use `?diagnostics=1` to show the active renderer, frame time, player chunk, active/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.

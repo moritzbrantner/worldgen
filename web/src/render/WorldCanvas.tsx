@@ -3,6 +3,7 @@ import { Canvas, extend, type ThreeToJSXElements, useFrame } from "@react-three/
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { World } from "../world/World";
+import { GroundCover } from "./GroundCover";
 import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "../world/types";
 
 extend(THREE as never);
@@ -19,6 +20,8 @@ type WorldCanvasProps = {
   benchmark: boolean;
   onDiagnostics: (diagnostics: WorldDiagnostics) => void;
   onFrameMs: (frameMs: number) => void;
+  computeGroundCover: boolean;
+  onComputeStatus: (status: string) => void;
 };
 
 type RendererWithBackend = THREE.WebGPURenderer & {
@@ -60,6 +63,8 @@ export function WorldCanvas({
   benchmark,
   onDiagnostics,
   onFrameMs,
+  computeGroundCover,
+  onComputeStatus,
 }: WorldCanvasProps) {
   const timeOfDay = useMemo(() => {
     const requested = Number(new URLSearchParams(window.location.search).get("time"));
@@ -129,6 +134,7 @@ export function WorldCanvas({
             benchmark={benchmark}
             onDiagnostics={onDiagnostics}
           />
+          <GroundCover enabled={computeGroundCover} onStatus={onComputeStatus} />
           <FrameMetrics onFrameMs={onFrameMs} />
         </Physics>
       </Suspense>

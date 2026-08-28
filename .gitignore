@@ -4,3 +4,6 @@ web/dist/
 web/src/generated/worldgen_wasm/
 .DS_Store
 *.log
+
+# Local agent-loop run evidence
+.agent-loop/runs/

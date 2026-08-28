@@ -60,6 +60,7 @@ export function App() {
         <WorldCanvas
           key={world.seed}
           world={world}
+          seed={activeSeed}
           forceWebGl={forceWebGl}
           onRendererReady={handleRendererReady}
         />

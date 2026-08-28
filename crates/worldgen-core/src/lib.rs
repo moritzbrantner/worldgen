@@ -1,10 +1,120 @@
-use serde::Serialize;
+use std::{error::Error, fmt};
+
+use serde::{Deserialize, Serialize};
 
 const DEFAULT_SIZE: f32 = 240.0;
 const DEFAULT_RESOLUTION: u32 = 128;
 const TREE_SPACING: f32 = 7.0;
 
-#[derive(Debug, Clone, Serialize)]
+/// An integer address for one terrain chunk in the world grid.
+///
+/// Chunk `(0, 0)` is centred on the world origin, which preserves the finite
+/// demo's existing coordinate system. Positive coordinates extend east and
+/// south; negative coordinates extend west and north.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkCoord {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl ChunkCoord {
+    pub const ORIGIN: Self = Self { x: 0, z: 0 };
+
+    pub const fn new(x: i32, z: i32) -> Self {
+        Self { x, z }
+    }
+}
+
+/// World-wide generation inputs shared by every chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldConfig {
+    pub seed: u32,
+}
+
+impl WorldConfig {
+    pub const fn new(seed: u32) -> Self {
+        Self { seed }
+    }
+
+    pub fn from_seed_text(seed_text: &str) -> Self {
+        Self::new(hash_seed(seed_text))
+    }
+}
+
+/// Per-chunk mesh and scenery density inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkConfig {
+    pub size: f32,
+    pub resolution: u32,
+}
+
+impl ChunkConfig {
+    pub const DEMO: Self = Self {
+        size: DEFAULT_SIZE,
+        resolution: DEFAULT_RESOLUTION,
+    };
+
+    pub fn new(size: f32, resolution: u32) -> Result<Self, ChunkGenerationError> {
+        let config = Self { size, resolution };
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(self) -> Result<(), ChunkGenerationError> {
+        if !self.size.is_finite() || self.size <= 0.0 {
+            return Err(ChunkGenerationError::InvalidSize);
+        }
+        if self.resolution == 0 {
+            return Err(ChunkGenerationError::ZeroResolution);
+        }
+        Ok(())
+    }
+}
+
+impl Default for ChunkConfig {
+    fn default() -> Self {
+        Self::DEMO
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkGenerationError {
+    InvalidSize,
+    ZeroResolution,
+}
+
+impl fmt::Display for ChunkGenerationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSize => {
+                formatter.write_str("chunk size must be finite and greater than zero")
+            }
+            Self::ZeroResolution => {
+                formatter.write_str("chunk resolution must be greater than zero")
+            }
+        }
+    }
+}
+
+impl Error for ChunkGenerationError {}
+
+/// A self-contained, deterministic logical representation of one terrain chunk.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkSnapshot {
+    pub coord: ChunkCoord,
+    pub config: ChunkConfig,
+    pub positions: Vec<f32>,
+    pub colors: Vec<f32>,
+    pub indices: Vec<u32>,
+    pub trees: Vec<WorldInstance>,
+    pub rocks: Vec<WorldInstance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldSnapshot {
     pub seed: u32,
@@ -18,7 +128,7 @@ pub struct WorldSnapshot {
     pub spawn: [f32; 3],
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldInstance {
     pub position: [f32; 3],
@@ -26,34 +136,42 @@ pub struct WorldInstance {
     pub scale: f32,
 }
 
-pub fn generate_world(seed_text: &str) -> WorldSnapshot {
-    let seed = hash_seed(seed_text);
-    let size = DEFAULT_SIZE;
-    let resolution = DEFAULT_RESOLUTION;
-    let vertices_per_side = resolution + 1;
-    let step = size / resolution as f32;
-    let half = size * 0.5;
+/// Generates one chunk exclusively from its world-space address and inputs.
+/// Calling this function in any order produces the same output for an address.
+pub fn generate_chunk(
+    world: WorldConfig,
+    coord: ChunkCoord,
+    config: ChunkConfig,
+) -> Result<ChunkSnapshot, ChunkGenerationError> {
+    config.validate()?;
 
+    let vertices_per_side = config.resolution + 1;
+    let step = config.size / config.resolution as f32;
     let vertex_count = (vertices_per_side * vertices_per_side) as usize;
     let mut positions = Vec::with_capacity(vertex_count * 3);
     let mut colors = Vec::with_capacity(vertex_count * 3);
 
     for row in 0..vertices_per_side {
-        let z = -half + row as f32 * step;
+        let z = vertex_world_coordinate(coord.z, row, config.resolution, step, config.size);
         for column in 0..vertices_per_side {
-            let x = -half + column as f32 * step;
-            let y = terrain_height(x, z, seed);
-            let slope = terrain_slope(x, z, seed);
-            let moisture = fbm(x * 0.018 + 41.0, z * 0.018 - 19.0, seed ^ 0x9e37_79b9, 4);
+            let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
+            let y = terrain_height(x, z, world.seed);
+            let slope = terrain_slope(x, z, world.seed);
+            let moisture = fbm(
+                x * 0.018 + 41.0,
+                z * 0.018 - 19.0,
+                world.seed ^ 0x9e37_79b9,
+                4,
+            );
 
             positions.extend_from_slice(&[x, y, z]);
             colors.extend_from_slice(&terrain_color(y, slope, moisture));
         }
     }
 
-    let mut indices = Vec::with_capacity((resolution * resolution * 6) as usize);
-    for row in 0..resolution {
-        for column in 0..resolution {
+    let mut indices = Vec::with_capacity((config.resolution * config.resolution * 6) as usize);
+    for row in 0..config.resolution {
+        for column in 0..config.resolution {
             let a = row * vertices_per_side + column;
             let b = a + 1;
             let c = a + vertices_per_side;
@@ -62,32 +180,75 @@ pub fn generate_world(seed_text: &str) -> WorldSnapshot {
         }
     }
 
-    let (trees, rocks) = generate_instances(size, seed);
-    let spawn_y = terrain_height(0.0, 0.0, seed) + 4.0;
+    let (trees, rocks) = generate_instances(coord, config, world.seed);
 
-    WorldSnapshot {
-        seed,
-        size,
-        resolution,
+    Ok(ChunkSnapshot {
+        coord,
+        config,
         positions,
         colors,
         indices,
         trees,
         rocks,
+    })
+}
+
+/// Compatibility path for the original finite demo. It renders the origin
+/// chunk using the original dimensions and spawn point.
+pub fn generate_world(seed_text: &str) -> WorldSnapshot {
+    let world = WorldConfig::from_seed_text(seed_text);
+    let config = ChunkConfig::DEMO;
+    let chunk = generate_chunk(world, ChunkCoord::ORIGIN, config)
+        .unwrap_or_else(|error| panic!("the built-in demo chunk config must be valid: {error}"));
+    let spawn_y = terrain_height(0.0, 0.0, world.seed) + 4.0;
+
+    WorldSnapshot {
+        seed: world.seed,
+        size: config.size,
+        resolution: config.resolution,
+        positions: chunk.positions,
+        colors: chunk.colors,
+        indices: chunk.indices,
+        trees: chunk.trees,
+        rocks: chunk.rocks,
         spawn: [0.0, spawn_y, 0.0],
     }
 }
 
-fn generate_instances(size: f32, seed: u32) -> (Vec<WorldInstance>, Vec<WorldInstance>) {
+fn chunk_origin(coord: ChunkCoord, size: f32) -> [f32; 2] {
+    [
+        coord.x as f32 * size - size * 0.5,
+        coord.z as f32 * size - size * 0.5,
+    ]
+}
+
+fn vertex_world_coordinate(
+    chunk_coordinate: i32,
+    vertex_index: u32,
+    resolution: u32,
+    step: f32,
+    size: f32,
+) -> f32 {
+    let world_vertex_index =
+        i64::from(chunk_coordinate) * i64::from(resolution) + i64::from(vertex_index);
+    world_vertex_index as f32 * step - size * 0.5
+}
+
+fn generate_instances(
+    coord: ChunkCoord,
+    config: ChunkConfig,
+    seed: u32,
+) -> (Vec<WorldInstance>, Vec<WorldInstance>) {
     let mut trees = Vec::new();
     let mut rocks = Vec::new();
-    let half = size * 0.5 - 5.0;
-    let cells = ((size - 10.0) / TREE_SPACING).floor() as i32;
+    let [origin_x, origin_z] = chunk_origin(coord, config.size);
+    let inset = 5.0_f32.min(config.size * 0.5);
+    let cells = ((config.size - inset * 2.0).max(0.0) / TREE_SPACING).floor() as i32;
 
     for row in 0..cells {
         for column in 0..cells {
-            let base_x = -half + (column as f32 + 0.5) * TREE_SPACING;
-            let base_z = -half + (row as f32 + 0.5) * TREE_SPACING;
+            let base_x = origin_x + inset + (column as f32 + 0.5) * TREE_SPACING;
+            let base_z = origin_z + inset + (row as f32 + 0.5) * TREE_SPACING;
             let jitter_x = (hash_2d(column, row, seed ^ 0x51ed_270b) - 0.5) * TREE_SPACING * 0.72;
             let jitter_z = (hash_2d(column, row, seed ^ 0x68bc_21eb) - 0.5) * TREE_SPACING * 0.72;
             let x = base_x + jitter_x;
@@ -219,40 +380,121 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn generation_is_deterministic() {
-        let first = generate_world("same seed");
-        let second = generate_world("same seed");
+    fn config() -> ChunkConfig {
+        ChunkConfig::new(64.0, 16).unwrap()
+    }
 
-        assert_eq!(first.seed, second.seed);
-        assert_eq!(first.positions, second.positions);
-        assert_eq!(first.indices, second.indices);
-        assert_eq!(first.trees.len(), second.trees.len());
-        assert_eq!(first.rocks.len(), second.rocks.len());
+    fn world() -> WorldConfig {
+        WorldConfig::from_seed_text("same seed")
     }
 
     #[test]
-    fn different_seeds_change_the_world() {
-        let first = generate_world("alpha");
-        let second = generate_world("beta");
+    fn chunk_generation_is_exactly_deterministic() {
+        let first = generate_chunk(world(), ChunkCoord::new(3, -2), config()).unwrap();
+        let second = generate_chunk(world(), ChunkCoord::new(3, -2), config()).unwrap();
 
-        assert_ne!(first.seed, second.seed);
-        assert_ne!(first.positions, second.positions);
+        assert_eq!(first, second);
     }
 
     #[test]
-    fn mesh_has_expected_shape() {
-        let world = generate_world("mesh");
-        let vertices_per_side = world.resolution + 1;
+    fn neighbouring_chunks_share_identical_terrain_borders() {
+        let config = ChunkConfig::new(37.5, 7).unwrap();
+        let west = generate_chunk(world(), ChunkCoord::new(-1, 4), config).unwrap();
+        let east = generate_chunk(world(), ChunkCoord::new(0, 4), config).unwrap();
+        let vertices_per_side = (config.resolution + 1) as usize;
+
+        for row in 0..vertices_per_side {
+            let west_edge = (row * vertices_per_side + config.resolution as usize) * 3;
+            let east_edge = row * vertices_per_side * 3;
+            assert_eq!(
+                &west.positions[west_edge..west_edge + 3],
+                &east.positions[east_edge..east_edge + 3],
+            );
+            assert_eq!(
+                &west.colors[west_edge..west_edge + 3],
+                &east.colors[east_edge..east_edge + 3],
+            );
+        }
+    }
+
+    #[test]
+    fn negative_chunk_coordinates_have_the_expected_world_space_origin() {
+        let config = config();
+        let chunk = generate_chunk(world(), ChunkCoord::new(-2, -3), config).unwrap();
+
+        assert_eq!(&chunk.positions[..3], &[-160.0, chunk.positions[1], -224.0]);
+    }
+
+    #[test]
+    fn generation_order_does_not_change_any_chunk() {
+        let config = config();
+        let target = ChunkCoord::new(2, -1);
+        let before = generate_chunk(world(), target, config).unwrap();
+
+        for coord in [
+            ChunkCoord::new(-3, 2),
+            ChunkCoord::new(0, 0),
+            ChunkCoord::new(1, 4),
+            ChunkCoord::new(-2, -3),
+        ] {
+            let _ = generate_chunk(world(), coord, config).unwrap();
+        }
+
+        let after = generate_chunk(world(), target, config).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn different_seeds_change_chunk_output() {
+        let coordinate = ChunkCoord::new(1, 1);
+        let alpha =
+            generate_chunk(WorldConfig::from_seed_text("alpha"), coordinate, config()).unwrap();
+        let beta =
+            generate_chunk(WorldConfig::from_seed_text("beta"), coordinate, config()).unwrap();
+
+        assert_ne!(alpha.positions, beta.positions);
+    }
+
+    #[test]
+    fn chunk_mesh_has_the_requested_shape() {
+        let config = config();
+        let chunk = generate_chunk(world(), ChunkCoord::ORIGIN, config).unwrap();
+        let vertices_per_side = config.resolution + 1;
 
         assert_eq!(
-            world.positions.len(),
+            chunk.positions.len(),
             (vertices_per_side * vertices_per_side * 3) as usize
         );
-        assert_eq!(world.colors.len(), world.positions.len());
+        assert_eq!(chunk.colors.len(), chunk.positions.len());
         assert_eq!(
-            world.indices.len(),
-            (world.resolution * world.resolution * 6) as usize
+            chunk.indices.len(),
+            (config.resolution * config.resolution * 6) as usize
+        );
+    }
+
+    #[test]
+    fn compatibility_world_uses_the_origin_chunk() {
+        let seed = "finite demo";
+        let compatibility = generate_world(seed);
+        let world = WorldConfig::from_seed_text(seed);
+        let chunk = generate_chunk(world, ChunkCoord::ORIGIN, ChunkConfig::DEMO).unwrap();
+
+        assert_eq!(compatibility.positions, chunk.positions);
+        assert_eq!(compatibility.colors, chunk.colors);
+        assert_eq!(compatibility.indices, chunk.indices);
+        assert_eq!(compatibility.trees, chunk.trees);
+        assert_eq!(compatibility.rocks, chunk.rocks);
+    }
+
+    #[test]
+    fn invalid_chunk_config_is_rejected() {
+        assert_eq!(
+            ChunkConfig::new(0.0, 16),
+            Err(ChunkGenerationError::InvalidSize)
+        );
+        assert_eq!(
+            ChunkConfig::new(32.0, 0),
+            Err(ChunkGenerationError::ZeroResolution)
         );
     }
 }

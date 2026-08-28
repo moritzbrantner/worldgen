@@ -13,6 +13,32 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
     const nextGeometry = new THREE.BufferGeometry();
     const positions = Array.from(world.positions);
     const colors = Array.from(world.colors);
+    const debug = new URLSearchParams(window.location.search).get("debug");
+    if (debug) {
+      for (let index = 0; index < world.biomes.length; index += 1) {
+        const value =
+          debug === "temperature"
+            ? world.temperatures[index]
+            : debug === "moisture"
+              ? world.moistures[index]
+              : debug === "continentalness"
+                ? world.continentalness[index]
+                : world.biomes[index];
+        const color =
+          debug === "biome"
+            ? [
+                [0.32, 0.52, 0.22],
+                [0.12, 0.36, 0.16],
+                [0.55, 0.42, 0.18],
+                [0.36, 0.38, 0.34],
+                [0.42, 0.52, 0.46],
+              ][value ?? 0]
+            : [((value ?? 0) + 1) / 2, 0.2, 1 - ((value ?? 0) + 1) / 2];
+        colors[index * 3] = color?.[0] ?? 0;
+        colors[index * 3 + 1] = color?.[1] ?? 0;
+        colors[index * 3 + 2] = color?.[2] ?? 0;
+      }
+    }
     const indices = Array.from(world.indices);
     const verticesPerSide = world.config.resolution + 1;
     const addSkirt = (edge: number[]) => {

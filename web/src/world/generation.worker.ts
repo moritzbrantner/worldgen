@@ -20,6 +20,10 @@ type RawChunkSnapshot = {
   positions: number[];
   colors: number[];
   indices: number[];
+  biomes: number[];
+  temperatures: number[];
+  moistures: number[];
+  continentalness: number[];
   trees: WorldInstance[];
   rocks: WorldInstance[];
 };
@@ -52,15 +56,36 @@ function processNext() {
       const positions = new Float32Array(chunk.positions);
       const colors = new Float32Array(chunk.colors);
       const indices = new Uint32Array(chunk.indices);
+      const biomes = new Uint8Array(chunk.biomes);
+      const temperatures = new Float32Array(chunk.temperatures);
+      const moistures = new Float32Array(chunk.moistures);
+      const continentalness = new Float32Array(chunk.continentalness);
       send(
         {
           type: "chunk",
           id: next.id,
           generation: next.generation,
           generationMs: performance.now() - startedAt,
-          chunk: { ...chunk, positions, colors, indices },
+          chunk: {
+            ...chunk,
+            positions,
+            colors,
+            indices,
+            biomes,
+            temperatures,
+            moistures,
+            continentalness,
+          },
         },
-        [positions.buffer, colors.buffer, indices.buffer],
+        [
+          positions.buffer,
+          colors.buffer,
+          indices.buffer,
+          biomes.buffer,
+          temperatures.buffer,
+          moistures.buffer,
+          continentalness.buffer,
+        ],
       );
     })
     .catch((reason: unknown) => {

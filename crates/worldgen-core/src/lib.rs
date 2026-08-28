@@ -109,9 +109,31 @@ pub struct ChunkSnapshot {
     pub config: ChunkConfig,
     pub positions: Vec<f32>,
     pub colors: Vec<f32>,
+    pub biomes: Vec<u8>,
+    pub temperatures: Vec<f32>,
+    pub moistures: Vec<f32>,
+    pub continentalness: Vec<f32>,
     pub indices: Vec<u32>,
     pub trees: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[repr(u8)]
+pub enum Biome {
+    Plains = 0,
+    Forest = 1,
+    Drylands = 2,
+    Alpine = 3,
+    Tundra = 4,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Climate {
+    temperature: f32,
+    moisture: f32,
+    continentalness: f32,
+    ruggedness: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -150,22 +172,26 @@ pub fn generate_chunk(
     let vertex_count = (vertices_per_side * vertices_per_side) as usize;
     let mut positions = Vec::with_capacity(vertex_count * 3);
     let mut colors = Vec::with_capacity(vertex_count * 3);
+    let mut biomes = Vec::with_capacity(vertex_count);
+    let mut temperatures = Vec::with_capacity(vertex_count);
+    let mut moistures = Vec::with_capacity(vertex_count);
+    let mut continentalness = Vec::with_capacity(vertex_count);
 
     for row in 0..vertices_per_side {
         let z = vertex_world_coordinate(coord.z, row, config.resolution, step, config.size);
         for column in 0..vertices_per_side {
             let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
-            let y = terrain_height(x, z, world.seed);
+            let climate = climate_at(x, z, world.seed);
+            let biome = biome_at(climate);
+            let y = terrain_height_with_climate(x, z, world.seed, climate, biome);
             let slope = terrain_slope(x, z, world.seed);
-            let moisture = fbm(
-                x * 0.018 + 41.0,
-                z * 0.018 - 19.0,
-                world.seed ^ 0x9e37_79b9,
-                4,
-            );
 
             positions.extend_from_slice(&[x, y, z]);
-            colors.extend_from_slice(&terrain_color(y, slope, moisture));
+            colors.extend_from_slice(&terrain_color(y, slope, biome));
+            biomes.push(biome as u8);
+            temperatures.push(climate.temperature);
+            moistures.push(climate.moisture);
+            continentalness.push(climate.continentalness);
         }
     }
 
@@ -187,6 +213,10 @@ pub fn generate_chunk(
         config,
         positions,
         colors,
+        biomes,
+        temperatures,
+        moistures,
+        continentalness,
         indices,
         trees,
         rocks,
@@ -278,6 +308,11 @@ fn generate_instances(
 }
 
 fn terrain_height(x: f32, z: f32, seed: u32) -> f32 {
+    let climate = climate_at(x, z, seed);
+    terrain_height_with_climate(x, z, seed, climate, biome_at(climate))
+}
+
+fn terrain_height_with_climate(x: f32, z: f32, seed: u32, climate: Climate, biome: Biome) -> f32 {
     let warp_x = fbm(x * 0.006, z * 0.006, seed ^ 0x85eb_ca6b, 3) * 22.0;
     let warp_z = fbm(x * 0.006 + 73.0, z * 0.006 - 41.0, seed ^ 0xc2b2_ae35, 3) * 22.0;
     let wx = x + warp_x;
@@ -289,7 +324,37 @@ fn terrain_height(x: f32, z: f32, seed: u32) -> f32 {
     let ridges = (1.0 - ridge_noise.abs()).powi(3) * 7.0 - 2.2;
     let continental = value_noise(x * 0.0035, z * 0.0035, seed ^ 0xd3a2_646c) * 4.5;
 
-    broad + detail + ridges + continental
+    let base = broad + detail + ridges + continental;
+    match biome {
+        Biome::Plains => base * 0.62 + fbm(x * 0.035, z * 0.035, seed ^ 0xa1, 2) * 0.8,
+        Biome::Forest => base * 0.82 + fbm(x * 0.022, z * 0.022, seed ^ 0xb2, 3) * 1.5,
+        Biome::Drylands => base * 0.48 + fbm(x * 0.075, z * 0.018, seed ^ 0xc3, 2) * 2.0,
+        Biome::Alpine => base * (1.35 + climate.ruggedness * 0.45) + ridges.abs() * 5.0,
+        Biome::Tundra => base * 0.9 + fbm(x * 0.012, z * 0.012, seed ^ 0xd4, 2) * 1.2,
+    }
+}
+
+fn climate_at(x: f32, z: f32, seed: u32) -> Climate {
+    Climate {
+        temperature: fbm(x * 0.0018 + 130.0, z * 0.0018 - 90.0, seed ^ 0x6d2b_79f5, 4),
+        moisture: fbm(x * 0.0022 - 210.0, z * 0.0022 + 70.0, seed ^ 0x9e37_79b9, 4),
+        continentalness: fbm(x * 0.0013, z * 0.0013, seed ^ 0xd3a2_646c, 4),
+        ruggedness: fbm(x * 0.0031 + 55.0, z * 0.0031 - 30.0, seed ^ 0x27d4_eb2f, 3),
+    }
+}
+
+fn biome_at(climate: Climate) -> Biome {
+    if climate.temperature < -0.28 {
+        Biome::Tundra
+    } else if climate.continentalness > 0.22 && climate.ruggedness > -0.05 {
+        Biome::Alpine
+    } else if climate.moisture < -0.2 {
+        Biome::Drylands
+    } else if climate.moisture > 0.12 {
+        Biome::Forest
+    } else {
+        Biome::Plains
+    }
 }
 
 fn terrain_slope(x: f32, z: f32, seed: u32) -> f32 {
@@ -299,7 +364,7 @@ fn terrain_slope(x: f32, z: f32, seed: u32) -> f32 {
     ((dx * dx + dz * dz).sqrt()) / (2.0 * epsilon)
 }
 
-fn terrain_color(height: f32, slope: f32, moisture: f32) -> [f32; 3] {
+fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
     if height > 12.0 {
         return [0.72, 0.73, 0.70];
     }
@@ -309,12 +374,12 @@ fn terrain_color(height: f32, slope: f32, moisture: f32) -> [f32; 3] {
     if height < -2.0 {
         return [0.56, 0.52, 0.34];
     }
-    if moisture > 0.2 {
-        [0.18, 0.42, 0.18]
-    } else if moisture < -0.35 {
-        [0.42, 0.46, 0.22]
-    } else {
-        [0.27, 0.49, 0.20]
+    match biome {
+        Biome::Plains => [0.32, 0.52, 0.22],
+        Biome::Forest => [0.12, 0.36, 0.16],
+        Biome::Drylands => [0.55, 0.42, 0.18],
+        Biome::Alpine => [0.36, 0.38, 0.34],
+        Biome::Tundra => [0.42, 0.52, 0.46],
     }
 }
 
@@ -453,6 +518,42 @@ mod tests {
             generate_chunk(WorldConfig::from_seed_text("beta"), coordinate, config()).unwrap();
 
         assert_ne!(alpha.positions, beta.positions);
+    }
+
+    #[test]
+    fn climate_fields_and_biomes_are_deterministic_across_chunk_borders() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let west = generate_chunk(world(), ChunkCoord::new(-1, 2), config).unwrap();
+        let east = generate_chunk(world(), ChunkCoord::new(0, 2), config).unwrap();
+        let side = (config.resolution + 1) as usize;
+
+        for row in 0..side {
+            let west_index = row * side + config.resolution as usize;
+            let east_index = row * side;
+            assert_eq!(west.biomes[west_index], east.biomes[east_index]);
+            assert_eq!(west.temperatures[west_index], east.temperatures[east_index]);
+            assert_eq!(west.moistures[west_index], east.moistures[east_index]);
+            assert_eq!(
+                west.continentalness[west_index],
+                east.continentalness[east_index]
+            );
+        }
+    }
+
+    #[test]
+    fn climate_model_produces_multiple_biomes_over_world_space() {
+        let mut biomes = std::collections::BTreeSet::new();
+        for z in -24..=24 {
+            for x in -24..=24 {
+                biomes.insert(
+                    biome_at(climate_at(x as f32 * 64.0, z as f32 * 64.0, world().seed)) as u8,
+                );
+            }
+        }
+        assert!(
+            biomes.len() >= 4,
+            "expected at least four generated biome types"
+        );
     }
 
     #[test]

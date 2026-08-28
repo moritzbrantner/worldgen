@@ -24,6 +24,7 @@ type RawChunkSnapshot = {
   temperatures: number[];
   moistures: number[];
   continentalness: number[];
+  shrubs: WorldInstance[];
   waterPositions: number[];
   waterIndices: number[];
   waterDepths: number[];

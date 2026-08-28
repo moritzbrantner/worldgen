@@ -16,4 +16,18 @@ export type WorldSnapshot = {
   spawn: [number, number, number];
 };
 
+export type ChunkCoord = { x: number; z: number };
+
+export type ChunkConfig = { size: number; resolution: number };
+
+export type ChunkSnapshot = {
+  coord: ChunkCoord;
+  config: ChunkConfig;
+  positions: number[];
+  colors: number[];
+  indices: number[];
+  trees: WorldInstance[];
+  rocks: WorldInstance[];
+};
+
 export type RendererBackend = "initializing" | "webgpu" | "webgl2";

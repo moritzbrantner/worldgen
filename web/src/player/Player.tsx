@@ -6,6 +6,7 @@ import * as THREE from "three/webgpu";
 
 type PlayerProps = {
   spawn: [number, number, number];
+  onPosition: (position: [number, number, number]) => void;
 };
 
 type KeyState = {
@@ -28,7 +29,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
 }
 
-export function Player({ spawn }: PlayerProps) {
+export function Player({ spawn, onPosition }: PlayerProps) {
   const rigidBody = useRef<RapierRigidBody>(null);
   const grounded = useRef(false);
   const jumpQueued = useRef(false);
@@ -95,6 +96,7 @@ export function Player({ spawn }: PlayerProps) {
     if (!body) return;
 
     const position = body.translation();
+    onPosition([position.x, position.y, position.z]);
     const velocity = body.linvel();
 
     if (position.y < -35) {

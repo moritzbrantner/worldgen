@@ -2,7 +2,6 @@ import { Suspense } from "react";
 import { Canvas, extend, type ThreeToJSXElements } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
-import { Player } from "../player/Player";
 import { World } from "../world/World";
 import type { RendererBackend, WorldSnapshot } from "../world/types";
 
@@ -14,6 +13,7 @@ declare module "@react-three/fiber" {
 
 type WorldCanvasProps = {
   world: WorldSnapshot;
+  seed: string;
   forceWebGl: boolean;
   onRendererReady: (backend: Exclude<RendererBackend, "initializing">) => void;
 };
@@ -44,7 +44,7 @@ function createRenderer({ canvas, alpha, depth, stencil }: RendererProps, forceW
   });
 }
 
-export function WorldCanvas({ world, forceWebGl, onRendererReady }: WorldCanvasProps) {
+export function WorldCanvas({ world, seed, forceWebGl, onRendererReady }: WorldCanvasProps) {
   return (
     <Canvas
       className="absolute inset-0"
@@ -101,8 +101,7 @@ export function WorldCanvas({ world, forceWebGl, onRendererReady }: WorldCanvasP
 
       <Suspense fallback={null}>
         <Physics gravity={[0, -24, 0]} timeStep={1 / 60} colliders={false}>
-          <World world={world} />
-          <Player spawn={world.spawn} />
+          <World seed={seed} spawn={world.spawn} />
         </Physics>
       </Suspense>
     </Canvas>

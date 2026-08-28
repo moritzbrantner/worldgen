@@ -5,20 +5,68 @@ import type { ChunkSnapshot } from "./types";
 
 type TerrainProps = {
   world: ChunkSnapshot;
+  collision: boolean;
 };
 
-export function Terrain({ world }: TerrainProps) {
+function TerrainSurface({ world }: { world: ChunkSnapshot }) {
   const geometry = useMemo(() => {
     const nextGeometry = new THREE.BufferGeometry();
+    const positions = Array.from(world.positions);
+    const colors = Array.from(world.colors);
+    const indices = Array.from(world.indices);
+    const verticesPerSide = world.config.resolution + 1;
+    const addSkirt = (edge: number[]) => {
+      const skirt = edge.map((index) => {
+        const source = index * 3;
+        const next = positions.length / 3;
+        positions.push(
+          positions[source] ?? 0,
+          (positions[source + 1] ?? 0) - 10,
+          positions[source + 2] ?? 0,
+        );
+        colors.push(colors[source] ?? 0, colors[source + 1] ?? 0, colors[source + 2] ?? 0);
+        return next;
+      });
+      for (let index = 0; index < edge.length - 1; index += 1) {
+        const next = index + 1;
+        indices.push(
+          edge[index] ?? 0,
+          edge[next] ?? 0,
+          skirt[next] ?? 0,
+          edge[index] ?? 0,
+          skirt[next] ?? 0,
+          skirt[index] ?? 0,
+        );
+      }
+    };
+    addSkirt(Array.from({ length: verticesPerSide }, (_, index) => index));
+    addSkirt(
+      Array.from(
+        { length: verticesPerSide },
+        (_, index) => index * verticesPerSide + world.config.resolution,
+      ),
+    );
+    addSkirt(
+      Array.from(
+        { length: verticesPerSide },
+        (_, index) => world.config.resolution * verticesPerSide + world.config.resolution - index,
+      ),
+    );
+    addSkirt(
+      Array.from(
+        { length: verticesPerSide },
+        (_, index) => (world.config.resolution - index) * verticesPerSide,
+      ),
+    );
     nextGeometry.setAttribute(
       "position",
-      new THREE.Float32BufferAttribute(new Float32Array(world.positions), 3),
+      new THREE.Float32BufferAttribute(new Float32Array(positions), 3),
     );
     nextGeometry.setAttribute(
       "color",
-      new THREE.Float32BufferAttribute(new Float32Array(world.colors), 3),
+      new THREE.Float32BufferAttribute(new Float32Array(colors), 3),
     );
-    nextGeometry.setIndex(new THREE.Uint32BufferAttribute(new Uint32Array(world.indices), 1));
+    nextGeometry.setIndex(new THREE.Uint32BufferAttribute(new Uint32Array(indices), 1));
     nextGeometry.computeVertexNormals();
     nextGeometry.computeBoundingBox();
     nextGeometry.computeBoundingSphere();
@@ -28,10 +76,17 @@ export function Terrain({ world }: TerrainProps) {
   useEffect(() => () => geometry.dispose(), [geometry]);
 
   return (
+    <mesh geometry={geometry} receiveShadow>
+      <meshStandardMaterial vertexColors roughness={0.96} metalness={0} />
+    </mesh>
+  );
+}
+
+export function Terrain({ world, collision }: TerrainProps) {
+  if (!collision) return <TerrainSurface world={world} />;
+  return (
     <RigidBody type="fixed" colliders="trimesh">
-      <mesh geometry={geometry} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.96} metalness={0} />
-      </mesh>
+      <TerrainSurface world={world} />
     </RigidBody>
   );
 }

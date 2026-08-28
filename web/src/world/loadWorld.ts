@@ -5,12 +5,10 @@ type WasmModule = typeof import("../generated/worldgen_wasm/worldgen_wasm.js");
 let modulePromise: Promise<WasmModule> | undefined;
 
 async function loadWasm(): Promise<WasmModule> {
-  modulePromise ??= import("../generated/worldgen_wasm/worldgen_wasm.js").then(
-    async (module) => {
-      await module.default();
-      return module;
-    },
-  );
+  modulePromise ??= import("../generated/worldgen_wasm/worldgen_wasm.js").then(async (module) => {
+    await module.default();
+    return module;
+  });
 
   return modulePromise;
 }

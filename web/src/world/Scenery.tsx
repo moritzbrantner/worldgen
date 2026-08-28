@@ -86,7 +86,12 @@ function RockInstances({ instances }: { instances: WorldInstance[] }) {
   if (instances.length === 0) return null;
 
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, instances.length]} castShadow receiveShadow>
+    <instancedMesh
+      ref={ref}
+      args={[undefined, undefined, instances.length]}
+      castShadow
+      receiveShadow
+    >
       <dodecahedronGeometry args={[0.72, 0]} />
       <meshStandardMaterial color="#77756f" roughness={0.98} />
     </instancedMesh>

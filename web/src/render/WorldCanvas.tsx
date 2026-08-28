@@ -26,9 +26,22 @@ type RendererWithBackend = THREE.WebGPURenderer & {
   };
 };
 
+type RendererProps = Pick<THREE.WebGPURendererParameters, "alpha" | "canvas" | "depth" | "stencil">;
+
 function detectBackend(renderer: THREE.WebGPURenderer): Exclude<RendererBackend, "initializing"> {
   const name = (renderer as RendererWithBackend).backend?.constructor?.name ?? "";
   return name.includes("WebGPU") ? "webgpu" : "webgl2";
+}
+
+function createRenderer({ canvas, alpha, depth, stencil }: RendererProps, forceWebGL: boolean) {
+  return new THREE.WebGPURenderer({
+    alpha,
+    antialias: true,
+    canvas,
+    depth,
+    forceWebGL,
+    stencil,
+  });
 }
 
 export function WorldCanvas({ world, forceWebGl, onRendererReady }: WorldCanvasProps) {
@@ -39,11 +52,18 @@ export function WorldCanvas({ world, forceWebGl, onRendererReady }: WorldCanvasP
       dpr={[1, 1.75]}
       shadows
       gl={async (props) => {
-        let renderer = new THREE.WebGPURenderer({
-          ...props,
-          antialias: true,
-          forceWebGL: forceWebGl,
-        });
+        const canvas = props.canvas;
+        if (!(canvas instanceof HTMLCanvasElement)) {
+          throw new Error("WorldCanvas requires an HTML canvas");
+        }
+
+        const rendererProps: RendererProps = {
+          alpha: props.alpha,
+          canvas,
+          depth: props.depth,
+          stencil: props.stencil,
+        };
+        let renderer = createRenderer(rendererProps, forceWebGl);
 
         try {
           await renderer.init();
@@ -52,11 +72,7 @@ export function WorldCanvas({ world, forceWebGl, onRendererReady }: WorldCanvasP
 
           renderer.dispose();
           console.warn("WebGPU initialization failed; retrying with WebGL 2", error);
-          renderer = new THREE.WebGPURenderer({
-            ...props,
-            antialias: true,
-            forceWebGL: true,
-          });
+          renderer = createRenderer(rendererProps, true);
           await renderer.init();
         }
 

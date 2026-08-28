@@ -188,9 +188,8 @@ fn value_noise(x: f32, z: f32, seed: u32) -> f32 {
 }
 
 fn hash_2d(x: i32, z: i32, seed: u32) -> f32 {
-    let mut value = seed
-        ^ (x as u32).wrapping_mul(0x9e37_79b1)
-        ^ (z as u32).wrapping_mul(0x85eb_ca77);
+    let mut value =
+        seed ^ (x as u32).wrapping_mul(0x9e37_79b1) ^ (z as u32).wrapping_mul(0x85eb_ca77);
     value ^= value >> 16;
     value = value.wrapping_mul(0x7feb_352d);
     value ^= value >> 15;
@@ -246,8 +245,14 @@ mod tests {
         let world = generate_world("mesh");
         let vertices_per_side = world.resolution + 1;
 
-        assert_eq!(world.positions.len(), (vertices_per_side * vertices_per_side * 3) as usize);
+        assert_eq!(
+            world.positions.len(),
+            (vertices_per_side * vertices_per_side * 3) as usize
+        );
         assert_eq!(world.colors.len(), world.positions.len());
-        assert_eq!(world.indices.len(), (world.resolution * world.resolution * 6) as usize);
+        assert_eq!(
+            world.indices.len(),
+            (world.resolution * world.resolution * 6) as usize
+        );
     }
 }

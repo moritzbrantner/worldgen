@@ -5,14 +5,7 @@ export type WorldInstance = {
 };
 
 export type WorldSnapshot = {
-  seed: number;
-  size: number;
-  resolution: number;
-  positions: number[];
-  colors: number[];
-  indices: number[];
-  trees: WorldInstance[];
-  rocks: WorldInstance[];
+  seed: string;
   spawn: [number, number, number];
 };
 
@@ -23,9 +16,9 @@ export type ChunkConfig = { size: number; resolution: number };
 export type ChunkSnapshot = {
   coord: ChunkCoord;
   config: ChunkConfig;
-  positions: number[];
-  colors: number[];
-  indices: number[];
+  positions: Float32Array;
+  colors: Float32Array;
+  indices: Uint32Array;
   trees: WorldInstance[];
   rocks: WorldInstance[];
 };

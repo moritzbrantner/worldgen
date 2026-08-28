@@ -1,8 +1,10 @@
 import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldSnapshot } from "./types";
+import { ChunkGenerator } from "./chunkGenerator";
 
 type WasmModule = typeof import("../generated/worldgen_wasm/worldgen_wasm.js");
 
 let modulePromise: Promise<WasmModule> | undefined;
+const chunks = new ChunkGenerator();
 
 async function loadWasm(): Promise<WasmModule> {
   modulePromise ??= import("../generated/worldgen_wasm/worldgen_wasm.js").then(async (module) => {
@@ -14,15 +16,19 @@ async function loadWasm(): Promise<WasmModule> {
 }
 
 export async function loadWorld(seed: string): Promise<WorldSnapshot> {
-  const wasm = await loadWasm();
-  return wasm.generate_world(seed) as WorldSnapshot;
+  return { seed, spawn: [0, 24, 0] };
 }
 
 export async function loadChunk(
   seed: string,
   coordinate: ChunkCoord,
   config: ChunkConfig,
+  priority: number,
+  generation: number,
 ): Promise<ChunkSnapshot> {
-  const wasm = await loadWasm();
-  return wasm.generate_chunk(seed, coordinate, config) as ChunkSnapshot;
+  return chunks.generate(seed, coordinate, config, priority, generation);
+}
+
+export function cancelStaleChunkRequests(generation: number) {
+  chunks.reset(generation);
 }

@@ -126,10 +126,8 @@ export function App() {
         </div>
 
         <div className="rounded-xl border border-white/15 bg-slate-950/70 px-3 py-2 text-right text-xs text-slate-300 backdrop-blur-md">
-          <div>{world ? `seed hash ${world.seed}` : "generating terrain"}</div>
-          <div>
-            {world ? `${world.trees.length} trees · ${world.rocks.length} rocks` : "Rust → WASM"}
-          </div>
+          <div>{world ? `seed ${world.seed}` : "preparing world"}</div>
+          <div>{world ? "streaming Rust → WASM chunks" : "Rust → WASM"}</div>
         </div>
       </section>
 

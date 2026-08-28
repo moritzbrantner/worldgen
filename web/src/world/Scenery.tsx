@@ -8,15 +8,24 @@ type SceneryProps = {
   rocks: WorldInstance[];
 };
 
+function useInstanceCapacity(instanceCount: number): number {
+  const capacity = useRef(1);
+  capacity.current = Math.max(capacity.current, THREE.MathUtils.ceilPowerOfTwo(instanceCount));
+  return capacity.current;
+}
+
 function TreeInstances({ instances }: { instances: WorldInstance[] }) {
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const crownRef = useRef<THREE.InstancedMesh>(null);
+  const capacity = useInstanceCapacity(instances.length);
 
   useLayoutEffect(() => {
     const trunk = trunkRef.current;
     const crown = crownRef.current;
     if (!trunk || !crown) return;
 
+    trunk.count = instances.length;
+    crown.count = instances.length;
     const transform = new THREE.Object3D();
 
     instances.forEach((instance, index) => {
@@ -41,20 +50,13 @@ function TreeInstances({ instances }: { instances: WorldInstance[] }) {
     crown.computeBoundingSphere();
   }, [instances]);
 
-  if (instances.length === 0) return null;
-
   return (
     <>
-      <instancedMesh ref={trunkRef} args={[undefined, undefined, instances.length]} castShadow>
+      <instancedMesh ref={trunkRef} args={[undefined, undefined, capacity]}>
         <cylinderGeometry args={[0.18, 0.28, 2.1, 7]} />
         <meshStandardMaterial color="#5a3b22" roughness={1} />
       </instancedMesh>
-      <instancedMesh
-        ref={crownRef}
-        args={[undefined, undefined, instances.length]}
-        castShadow
-        receiveShadow
-      >
+      <instancedMesh ref={crownRef} args={[undefined, undefined, capacity]}>
         <coneGeometry args={[1.05, 2.9, 8]} />
         <meshStandardMaterial color="#245b2c" roughness={0.94} />
       </instancedMesh>
@@ -64,11 +66,13 @@ function TreeInstances({ instances }: { instances: WorldInstance[] }) {
 
 function RockInstances({ instances }: { instances: WorldInstance[] }) {
   const ref = useRef<THREE.InstancedMesh>(null);
+  const capacity = useInstanceCapacity(instances.length);
 
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
 
+    mesh.count = instances.length;
     const transform = new THREE.Object3D();
 
     instances.forEach((instance, index) => {
@@ -84,15 +88,8 @@ function RockInstances({ instances }: { instances: WorldInstance[] }) {
     mesh.computeBoundingSphere();
   }, [instances]);
 
-  if (instances.length === 0) return null;
-
   return (
-    <instancedMesh
-      ref={ref}
-      args={[undefined, undefined, instances.length]}
-      castShadow
-      receiveShadow
-    >
+    <instancedMesh ref={ref} args={[undefined, undefined, capacity]}>
       <dodecahedronGeometry args={[0.72, 0]} />
       <meshStandardMaterial color="#77756f" roughness={0.98} />
     </instancedMesh>
@@ -101,9 +98,11 @@ function RockInstances({ instances }: { instances: WorldInstance[] }) {
 
 function ShrubInstances({ instances }: { instances: WorldInstance[] }) {
   const ref = useRef<THREE.InstancedMesh>(null);
+  const capacity = useInstanceCapacity(instances.length);
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
+    mesh.count = instances.length;
     const transform = new THREE.Object3D();
     instances.forEach((instance, index) => {
       transform.position.set(...instance.position);
@@ -115,9 +114,8 @@ function ShrubInstances({ instances }: { instances: WorldInstance[] }) {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
   }, [instances]);
-  if (instances.length === 0) return null;
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, instances.length]}>
+    <instancedMesh ref={ref} args={[undefined, undefined, capacity]}>
       <sphereGeometry args={[1, 6, 5]} />
       <meshStandardMaterial color="#3e6f2e" roughness={1} />
     </instancedMesh>

@@ -15,7 +15,7 @@ export function Caves({ world, collision }: { world: ChunkSnapshot; collision: b
   useEffect(() => () => geometry?.dispose(), [geometry]);
   if (!geometry) return null;
   const mesh = (
-    <mesh geometry={geometry} castShadow receiveShadow>
+    <mesh geometry={geometry}>
       <meshStandardMaterial color="#4b4a45" roughness={0.98} />
     </mesh>
   );

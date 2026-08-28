@@ -111,7 +111,7 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
   useEffect(() => () => material.dispose(), [material]);
 
   return (
-    <mesh geometry={geometry} receiveShadow>
+    <mesh geometry={geometry}>
       <primitive object={material} attach="material" />
     </mesh>
   );

@@ -1,17 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player } from "../player/Player";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
 import { Water } from "./Water";
 import { Caves } from "./Caves";
 import { cancelStaleChunkRequests, getChunkQueueDepth, loadChunk } from "./loadWorld";
-import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldDiagnostics } from "./types";
+import type {
+  ChunkConfig,
+  ChunkCoord,
+  ChunkSnapshot,
+  WorldDiagnostics,
+  WorldInstance,
+} from "./types";
 
 type WorldProps = {
   seed: string;
   spawn: [number, number, number];
   benchmark: boolean;
-  onDiagnostics: (diagnostics: WorldDiagnostics) => void;
+  onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
 };
 type LodChoice = { config: ChunkConfig; lod: number; collision: boolean };
 type StreamedChunk = { snapshot: ChunkSnapshot; lod: number; collision: boolean };
@@ -49,6 +55,17 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
   const generation = useRef(0);
   const lastPosition = useRef<[number, number, number] | undefined>(undefined);
   const [chunks, setChunks] = useState<StreamedChunk[]>([]);
+  const scenery = useMemo(() => {
+    const trees: WorldInstance[] = [];
+    const shrubs: WorldInstance[] = [];
+    const rocks: WorldInstance[] = [];
+    for (const { snapshot } of chunks) {
+      trees.push(...snapshot.trees);
+      shrubs.push(...snapshot.shrubs);
+      rocks.push(...snapshot.rocks);
+    }
+    return { trees, shrubs, rocks };
+  }, [chunks]);
 
   const updateChunks = useCallback(
     (position: [number, number, number]) => {
@@ -108,7 +125,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
               return snapshot ? [{ snapshot, lod: request.lod, collision: request.collision }] : [];
             }),
           );
-          onDiagnostics({
+          onDiagnostics?.({
             playerChunk: center,
             activeChunks: requested.length,
             cachedChunks: cache.current.size,
@@ -149,9 +166,9 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
           <Terrain world={snapshot} collision={collision} />
           <Water world={snapshot} />
           <Caves world={snapshot} collision={collision} />
-          <Scenery trees={snapshot.trees} shrubs={snapshot.shrubs} rocks={snapshot.rocks} />
         </group>
       ))}
+      <Scenery trees={scenery.trees} shrubs={scenery.shrubs} rocks={scenery.rocks} />
       <Player spawn={spawn} onPosition={updateChunks} benchmark={benchmark} />
     </group>
   );

@@ -1,4 +1,4 @@
-import { Suspense, useMemo } from "react";
+import { memo, Suspense, useMemo, useRef } from "react";
 import { Canvas, extend, type ThreeToJSXElements, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
@@ -18,8 +18,8 @@ type WorldCanvasProps = {
   forceWebGl: boolean;
   onRendererReady: (backend: Exclude<RendererBackend, "initializing">) => void;
   benchmark: boolean;
-  onDiagnostics: (diagnostics: WorldDiagnostics) => void;
-  onFrameMs: (frameMs: number) => void;
+  onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
+  onFrameMs?: (frameMs: number) => void;
   computeGroundCover: boolean;
   onComputeStatus: (status: string) => void;
 };
@@ -51,11 +51,23 @@ function createRenderer({ canvas, alpha, depth, stencil }: RendererProps, forceW
 }
 
 function FrameMetrics({ onFrameMs }: { onFrameMs: (frameMs: number) => void }) {
-  useFrame((_, delta) => onFrameMs(delta * 1000));
+  const elapsedSinceReport = useRef(0);
+  const smoothedFrameMs = useRef(0);
+  useFrame((_, delta) => {
+    const frameMs = delta * 1000;
+    smoothedFrameMs.current =
+      smoothedFrameMs.current === 0
+        ? frameMs
+        : THREE.MathUtils.lerp(smoothedFrameMs.current, frameMs, 0.15);
+    elapsedSinceReport.current += delta;
+    if (elapsedSinceReport.current < 0.25) return;
+    elapsedSinceReport.current = 0;
+    onFrameMs(smoothedFrameMs.current);
+  });
   return null;
 }
 
-export function WorldCanvas({
+export const WorldCanvas = memo(function WorldCanvas({
   world,
   seed,
   forceWebGl,
@@ -77,7 +89,6 @@ export function WorldCanvas({
       className="absolute inset-0"
       camera={{ fov: 72, near: 0.1, far: 700, position: world.spawn }}
       dpr={[1, 1.75]}
-      shadows
       gl={async (props) => {
         const canvas = props.canvas;
         if (!(canvas instanceof HTMLCanvasElement)) {
@@ -114,16 +125,8 @@ export function WorldCanvas({
       <fog attach="fog" args={[sunHeight > 0.35 ? "#8ec3df" : "#455271", 90, 330]} />
       <hemisphereLight args={["#dcefff", "#526044", 1.6]} />
       <directionalLight
-        castShadow
         position={[Math.cos(sunAngle) * 120, sunHeight * 130, Math.sin(sunAngle) * 120]}
         intensity={1.2 + sunHeight * 2.4}
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-90}
-        shadow-camera-right={90}
-        shadow-camera-top={90}
-        shadow-camera-bottom={-90}
-        shadow-camera-near={1}
-        shadow-camera-far={240}
       />
 
       <Suspense fallback={null}>
@@ -135,9 +138,9 @@ export function WorldCanvas({
             onDiagnostics={onDiagnostics}
           />
           <GroundCover enabled={computeGroundCover} onStatus={onComputeStatus} />
-          <FrameMetrics onFrameMs={onFrameMs} />
+          {onFrameMs && <FrameMetrics onFrameMs={onFrameMs} />}
         </Physics>
       </Suspense>
     </Canvas>
   );
-}
+});

@@ -26,7 +26,7 @@ export function Water({ world }: { world: ChunkSnapshot }) {
   useEffect(() => () => material.dispose(), [material]);
   if (!geometry) return null;
   return (
-    <mesh geometry={geometry} receiveShadow>
+    <mesh geometry={geometry}>
       <primitive object={material} attach="material" />
     </mesh>
   );

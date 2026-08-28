@@ -67,6 +67,9 @@ export function App() {
     },
     [],
   );
+  const handleFrameMs = useCallback((frameMs: number) => {
+    setDiagnostics((current) => (current ? { ...current, frameMs } : current));
+  }, []);
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950 text-white">
@@ -78,10 +81,8 @@ export function App() {
           forceWebGl={forceWebGl}
           onRendererReady={handleRendererReady}
           benchmark={benchmark}
-          onDiagnostics={setDiagnostics}
-          onFrameMs={(frameMs) =>
-            setDiagnostics((current) => (current ? { ...current, frameMs } : current))
-          }
+          onDiagnostics={diagnosticsEnabled ? setDiagnostics : undefined}
+          onFrameMs={diagnosticsEnabled ? handleFrameMs : undefined}
           computeGroundCover={computeGroundCover}
           onComputeStatus={setComputeStatus}
         />

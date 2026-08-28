@@ -1,3 +1,72 @@
 # worldgen
 
-Procedural 3D world generation tech demo.
+A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, rendered with React Three Fiber and Three.js, with Rapier physics and first-person exploration.
+
+## MVP
+
+- Seeded smooth terrain generated in Rust.
+- Rust runs in-browser through WASM; no backend is required for the static build.
+- WebGPU-first rendering through Three.js `WebGPURenderer`.
+- Automatic WebGL 2 fallback, plus an explicit `?renderer=webgl` diagnostic override.
+- Rapier rigid-body physics for the player and terrain collision.
+- WASD movement, mouse look, sprint, jump, and automatic respawn after falling out of the world.
+- Deterministic instanced trees and rocks.
+- Static GitHub Pages deployment.
+
+## Architecture
+
+```text
+worldgen-core (pure Rust, deterministic)
+        |
+worldgen-wasm (thin wasm-bindgen adapter)
+        |
+React / R3F viewer
+        |
+Three WebGPURenderer -> WebGPU or WebGL 2 fallback
+        |
+Rapier physics
+```
+
+The generation boundary is intentional: the frontend visualizes a generated `WorldSnapshot`; it does not contain a second terrain-generation implementation.
+
+## Local development
+
+Requirements: stable Rust, `wasm-pack`, and Bun.
+
+```bash
+cd web
+bun install
+bun run dev
+```
+
+`bun run dev` builds the Rust WASM package before starting Vite.
+
+Useful checks:
+
+```bash
+cargo test --workspace
+cargo fmt --all -- --check
+cd web
+bun run typecheck
+bun run format:check
+bun run build
+```
+
+## Controls
+
+- Click the scene to capture the mouse.
+- `WASD`: move
+- Mouse: look
+- `Shift`: sprint
+- `Space`: jump
+- `Esc`: release pointer lock
+
+## Rendering fallback
+
+The default renderer is Three.js `WebGPURenderer`. It prefers WebGPU and falls back to its WebGL 2 backend when WebGPU is unavailable. If WebGPU initialization itself throws, the app retries with `forceWebGL: true`.
+
+Use `?renderer=webgl` to force the fallback path for testing.
+
+## Deliberately out of scope for the first slice
+
+Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.

@@ -1,0 +1,32 @@
+{
+  "name": "worldgen-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "wasm-pack build ../crates/worldgen-wasm --target web --out-dir ../../web/src/generated/worldgen_wasm --out-name worldgen_wasm",
+    "dev": "bun run build:wasm && vite",
+    "build": "bun run build:wasm && tsc --noEmit && vite build",
+    "typecheck": "bun run build:wasm && tsc --noEmit",
+    "format": "oxfmt src/App.tsx src/main.tsx src/player src/render src/world vite.config.ts",
+    "format:check": "oxfmt --check src/App.tsx src/main.tsx src/player src/render src/world vite.config.ts"
+  },
+  "dependencies": {
+    "@react-three/drei": "10.7.8",
+    "@react-three/fiber": "9.7.0",
+    "@react-three/rapier": "2.2.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.5",
+    "@vitejs/plugin-react": "6.1.0",
+    "oxfmt": "0.65.0",
+    "tailwindcss": "4.3.3",
+    "typescript": "7.0.2",
+    "vite": "8.2.2"
+  }
+}

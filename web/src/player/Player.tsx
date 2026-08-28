@@ -1,0 +1,163 @@
+import { useEffect, useMemo, useRef } from "react";
+import { PointerLockControls } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
+import { CapsuleCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
+import * as THREE from "three/webgpu";
+
+type PlayerProps = {
+  spawn: [number, number, number];
+};
+
+type KeyState = {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  sprint: boolean;
+};
+
+const INITIAL_KEYS: KeyState = {
+  forward: false,
+  backward: false,
+  left: false,
+  right: false,
+  sprint: false,
+};
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+}
+
+export function Player({ spawn }: PlayerProps) {
+  const rigidBody = useRef<RapierRigidBody>(null);
+  const grounded = useRef(false);
+  const jumpQueued = useRef(false);
+  const keys = useRef<KeyState>({ ...INITIAL_KEYS });
+  const camera = useThree((state) => state.camera);
+
+  const vectors = useMemo(
+    () => ({
+      forward: new THREE.Vector3(),
+      right: new THREE.Vector3(),
+      movement: new THREE.Vector3(),
+      up: new THREE.Vector3(0, 1, 0),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const setKey = (event: KeyboardEvent, pressed: boolean) => {
+      if (pressed && isEditableTarget(event.target)) return;
+
+      switch (event.code) {
+        case "KeyW":
+          keys.current.forward = pressed;
+          break;
+        case "KeyS":
+          keys.current.backward = pressed;
+          break;
+        case "KeyA":
+          keys.current.left = pressed;
+          break;
+        case "KeyD":
+          keys.current.right = pressed;
+          break;
+        case "ShiftLeft":
+        case "ShiftRight":
+          keys.current.sprint = pressed;
+          break;
+        case "Space":
+          if (pressed && !event.repeat) jumpQueued.current = true;
+          break;
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => setKey(event, true);
+    const onKeyUp = (event: KeyboardEvent) => setKey(event, false);
+    const onBlur = () => {
+      keys.current = { ...INITIAL_KEYS };
+      jumpQueued.current = false;
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  useFrame((_, delta) => {
+    const body = rigidBody.current;
+    if (!body) return;
+
+    const position = body.translation();
+    const velocity = body.linvel();
+
+    if (position.y < -35) {
+      body.setTranslation({ x: spawn[0], y: spawn[1], z: spawn[2] }, true);
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      grounded.current = false;
+      return;
+    }
+
+    vectors.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    vectors.forward.y = 0;
+    vectors.forward.normalize();
+    vectors.right.crossVectors(vectors.forward, vectors.up).normalize();
+
+    const forwardInput = Number(keys.current.forward) - Number(keys.current.backward);
+    const rightInput = Number(keys.current.right) - Number(keys.current.left);
+    vectors.movement
+      .copy(vectors.forward)
+      .multiplyScalar(forwardInput)
+      .addScaledVector(vectors.right, rightInput);
+
+    if (vectors.movement.lengthSq() > 1) vectors.movement.normalize();
+
+    const speed = keys.current.sprint ? 13.0 : 8.0;
+    const targetX = vectors.movement.x * speed;
+    const targetZ = vectors.movement.z * speed;
+    const nextX = THREE.MathUtils.damp(velocity.x, targetX, 14, delta);
+    const nextZ = THREE.MathUtils.damp(velocity.z, targetZ, 14, delta);
+    let nextY = velocity.y;
+
+    if (jumpQueued.current) {
+      if (grounded.current) {
+        nextY = 8.8;
+        grounded.current = false;
+      }
+      jumpQueued.current = false;
+    }
+
+    body.setLinvel({ x: nextX, y: nextY, z: nextZ }, true);
+    camera.position.set(position.x, position.y + 0.55, position.z);
+  });
+
+  return (
+    <>
+      <RigidBody
+        ref={rigidBody}
+        type="dynamic"
+        position={spawn}
+        colliders={false}
+        canSleep={false}
+        ccd
+        lockRotations
+        linearDamping={0.15}
+        onCollisionEnter={() => {
+          grounded.current = true;
+        }}
+        onCollisionExit={() => {
+          grounded.current = false;
+        }}
+      >
+        <CapsuleCollider args={[0.55, 0.35]} friction={0} restitution={0} />
+      </RigidBody>
+      <PointerLockControls makeDefault />
+    </>
+  );
+}

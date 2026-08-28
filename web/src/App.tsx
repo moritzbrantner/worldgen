@@ -19,6 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [backend, setBackend] = useState<RendererBackend>("initializing");
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
+  const [computeStatus, setComputeStatus] = useState("Ground cover initializing");
 
   const forceWebGl = useMemo(
     () => new URLSearchParams(window.location.search).get("renderer") === "webgl",
@@ -30,6 +31,10 @@ export function App() {
   );
   const benchmark = useMemo(
     () => new URLSearchParams(window.location.search).get("benchmark") === "1",
+    [],
+  );
+  const computeGroundCover = useMemo(
+    () => new URLSearchParams(window.location.search).get("compute") !== "0",
     [],
   );
 
@@ -77,6 +82,8 @@ export function App() {
           onFrameMs={(frameMs) =>
             setDiagnostics((current) => (current ? { ...current, frameMs } : current))
           }
+          computeGroundCover={computeGroundCover}
+          onComputeStatus={setComputeStatus}
         />
       ) : (
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
@@ -147,7 +154,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nactive/cache/queue: ${diagnostics.activeChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}${benchmark ? "\nbenchmark: square route" : ""}`}
+          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nactive/cache/queue: ${diagnostics.activeChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${computeStatus}${benchmark ? "\nbenchmark: square route" : ""}`}
         </pre>
       )}
 

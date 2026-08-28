@@ -85,6 +85,10 @@ Hydrology is generated in `worldgen-core` from world-space coordinates. A determ
 
 Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider. This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
 
+## Optional WebGPU compute
+
+Ground cover has an optional compute lane enabled by default on native WebGPU (`?compute=0` disables it). It dispatches a real TSL storage-buffer compute job to derive per-instance cover offsets and renders those results through a node material. WebGL 2, unavailable compute, and disabled compute use the same ground-cover category as ordinary instanced meshes. The diagnostics HUD reports which lane is active and the compute dispatch time. This is purely a secondary visual workload: it never changes Rust-generated terrain, water, caves, climate, or ecosystem topology.
+
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.

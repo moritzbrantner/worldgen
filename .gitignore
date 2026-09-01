@@ -1,7 +1,7 @@
 target/
-web/node_modules/
-web/dist/
-web/src/generated/worldgen_wasm/
+apps/web-three/node_modules/
+apps/web-three/dist/
+apps/web-three/src/generated/worldgen_wasm/
 .DS_Store
 *.log
 

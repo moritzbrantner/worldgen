@@ -13,9 +13,11 @@ All planned vertical capabilities are implemented and locally verified:
 - [x] A9 — TSL materials and atmosphere (#10, PR #22)
 - [x] A10 — hybrid cave-capable terrain (#11, PR #23)
 - [x] A11 — optional WebGPU compute ground cover (#12, PR #24)
+- [x] A12 — streamed `physics-engine` open-world probe with structural diagnostics
 
 The intended architecture remains: deterministic browser-agnostic Rust generation;
-a thin WASM adapter; R3F/Three.js rendering; Rapier runtime physics; and a
+a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive
+physics; an optional non-authoritative `physics-engine` stress probe; and a
 WebGPU-first renderer with a WebGL 2 fallback. Mining/crafting, persistence,
 multiplayer, generic engine frameworks, and general voxel terrain remain out of
 scope.

@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player } from "../player/Player";
+import {
+  activeChunkList,
+  integrateCompletedChunk,
+  reconcileActiveChunks,
+  runtimeChunkKey,
+  type StreamedChunk,
+} from "./activeChunks";
 import { Caves } from "./Caves";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
@@ -27,18 +34,26 @@ type WorldProps = {
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
 };
 
-type StreamedChunk = {
-  snapshot: ChunkSnapshot;
-  lod: number;
-  collision: boolean;
-};
-
-function keyString(request: RuntimePlannedChunk) {
-  return `${request.key.x}:${request.key.z}:${request.key.resolution}`;
-}
+const StreamedChunkView = memo(function StreamedChunkView({
+  chunk,
+}: {
+  chunk: StreamedChunk;
+}) {
+  const { snapshot, lod, collision } = chunk;
+  return (
+    <group
+      userData={{ lod, coord: snapshot.coord }}
+    >
+      <Terrain world={snapshot} collision={collision} />
+      <Water world={snapshot} />
+      <Caves world={snapshot} collision={collision} />
+    </group>
+  );
+});
 
 export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
   const cache = useRef(new Map<string, ChunkSnapshot>());
+  const activeChunks = useRef<ReadonlyMap<string, StreamedChunk>>(new Map());
   const planner = useRef<WorldStreamingPlanner | undefined>(undefined);
   const desired = useRef<RuntimePlannedChunk[]>([]);
   const center = useRef({ x: 0, z: 0 });
@@ -50,6 +65,8 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
   const workerGenerationMs = useRef(0);
   const [chunks, setChunks] = useState<StreamedChunk[]>([]);
 
+  // TODO(#29): retain the global three-draw-call scenery layout while updating only changed
+  // chunk instance slots instead of re-flattening every visible chunk on each publication.
   const scenery = useMemo(() => {
     const trees: WorldInstance[] = [];
     const shrubs: WorldInstance[] = [];
@@ -62,34 +79,33 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
     return { trees, shrubs, rocks };
   }, [chunks]);
 
-  const publishIfComplete = useCallback(() => {
-    const requested = desired.current;
-    if (requested.length === 0 || requested.some((request) => !cache.current.has(keyString(request)))) {
-      return;
-    }
+  const publishActive = useCallback(
+    (next: ReadonlyMap<string, StreamedChunk>, integrationStartedAt: number) => {
+      const nextChunks = activeChunkList(next);
+      const changed = next !== activeChunks.current;
+      activeChunks.current = next;
+      if (changed) {
+        setChunks(nextChunks);
+      }
 
-    const integrationStartedAt = performance.now();
-    const nextChunks = requested.flatMap((request) => {
-      const snapshot = cache.current.get(keyString(request));
-      return snapshot ? [{ snapshot, lod: request.lod, collision: request.collision }] : [];
-    });
-    setChunks(nextChunks);
-
-    onDiagnostics?.({
-      playerChunk: center.current,
-      activeChunks: runtimeDiagnostics.current.desiredChunks,
-      cachedChunks: runtimeDiagnostics.current.cachedChunks,
-      queueDepth: runtimeDiagnostics.current.inFlightChunks,
-      workerGenerationMs: workerGenerationMs.current,
-      integrationMs: performance.now() - integrationStartedAt,
-      triangles: requested.reduce(
-        (total, request) => total + (cache.current.get(keyString(request))?.indices.length ?? 0) / 3,
-        0,
-      ),
-      terrainColliders: requested.filter((request) => request.collision).length,
-      frameMs: 0,
-    });
-  }, [onDiagnostics]);
+      onDiagnostics?.({
+        playerChunk: center.current,
+        activeChunks: nextChunks.length,
+        desiredChunks: runtimeDiagnostics.current.desiredChunks,
+        cachedChunks: runtimeDiagnostics.current.cachedChunks,
+        queueDepth: runtimeDiagnostics.current.inFlightChunks,
+        workerGenerationMs: workerGenerationMs.current,
+        integrationMs: performance.now() - integrationStartedAt,
+        triangles: nextChunks.reduce(
+          (total, chunk) => total + chunk.snapshot.indices.length / 3,
+          0,
+        ),
+        terrainColliders: nextChunks.filter((chunk) => chunk.collision).length,
+        frameMs: 0,
+      });
+    },
+    [onDiagnostics],
+  );
 
   const updateChunks = useCallback(
     (position: [number, number, number]) => {
@@ -107,6 +123,10 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
       cancelChunkRequests(plan.cancel, plan.revision);
       reprioritizeChunkRequests(plan.reprioritize, plan.revision);
 
+      const integrationStartedAt = performance.now();
+      const reconciled = reconcileActiveChunks(activeChunks.current, plan.desired, cache.current);
+      publishActive(reconciled, integrationStartedAt);
+
       for (const request of plan.requests) {
         void loadChunk(seed, request, plan.revision)
           .then((result) => {
@@ -116,15 +136,18 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
             runtimeDiagnostics.current = completion.diagnostics;
             if (!completion.accepted) return;
 
-            cache.current.set(keyString(request), result.chunk);
+            cache.current.set(runtimeChunkKey(request.key), result.chunk);
             for (const evicted of completion.evict) {
-              cache.current.delete(`${evicted.x}:${evicted.z}:${evicted.resolution}`);
+              cache.current.delete(runtimeChunkKey(evicted));
             }
             workerGenerationMs.current = Math.max(
               workerGenerationMs.current,
               result.generationMs,
             );
-            publishIfComplete();
+
+            const chunkIntegrationStartedAt = performance.now();
+            const next = integrateCompletedChunk(activeChunks.current, request, result.chunk);
+            publishActive(next, chunkIntegrationStartedAt);
           })
           .catch(() => {
             if (planner.current === currentPlanner) {
@@ -132,16 +155,20 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
             }
           });
       }
-
-      publishIfComplete();
     },
-    [publishIfComplete, seed],
+    [publishActive, seed],
   );
 
   useEffect(() => {
     let cancelled = false;
     cache.current.clear();
+    activeChunks.current = new Map();
     desired.current = [];
+    runtimeDiagnostics.current = {
+      desiredChunks: 0,
+      cachedChunks: 0,
+      inFlightChunks: 0,
+    };
     workerGenerationMs.current = 0;
     setChunks([]);
 
@@ -152,7 +179,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
       const reset = currentPlanner.resetWorld();
       resetChunkRequests(reset.revision);
       for (const evicted of reset.evict) {
-        cache.current.delete(`${evicted.x}:${evicted.z}:${evicted.resolution}`);
+        cache.current.delete(runtimeChunkKey(evicted));
       }
       updateChunks(spawn);
     });
@@ -170,15 +197,14 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
 
   return (
     <group>
-      {chunks.map(({ snapshot, lod, collision }) => (
-        <group
-          key={`${snapshot.coord.x}:${snapshot.coord.z}:${snapshot.config.resolution}`}
-          userData={{ lod, coord: snapshot.coord }}
-        >
-          <Terrain world={snapshot} collision={collision} />
-          <Water world={snapshot} />
-          <Caves world={snapshot} collision={collision} />
-        </group>
+      {chunks.map((chunk) => (
+        <StreamedChunkView
+          key={runtimeChunkKey({
+            ...chunk.snapshot.coord,
+            resolution: chunk.snapshot.config.resolution,
+          })}
+          chunk={chunk}
+        />
       ))}
       <Scenery trees={scenery.trees} shrubs={scenery.shrubs} rocks={scenery.rocks} />
       <Player spawn={spawn} onPosition={updateChunks} benchmark={benchmark} />

@@ -67,6 +67,7 @@ Useful checks:
 cargo test --workspace
 cargo fmt --all -- --check
 cd apps/web-three
+bun run test
 bun run typecheck
 bun run format:check
 bun run build
@@ -91,9 +92,9 @@ Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so th
 
 ## Diagnostics and traversal benchmark
 
-Use `?diagnostics=1` to show the active renderer, frame time, player chunk, active/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
+Use `?diagnostics=1` to show the active renderer, frame time, player chunk, visible/desired/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
 
-Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
+Chunks become visible independently as their generation completes; overlapping active chunks keep their existing renderer resources while new edge chunks are still pending. Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
 
 Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continentalness` to visualize the authoritative fields emitted from Rust for the active chunks.
 

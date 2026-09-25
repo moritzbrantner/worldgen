@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player } from "../player/Player";
+import { Caves } from "./Caves";
+import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
 import { Water } from "./Water";
-import { Caves } from "./Caves";
 import { cancelStaleChunkRequests, getChunkQueueDepth, loadChunk } from "./loadWorld";
 import type {
   ChunkConfig,
   ChunkCoord,
   ChunkSnapshot,
+  PhysicsProbeDiagnostics,
   WorldDiagnostics,
   WorldInstance,
 } from "./types";
@@ -17,6 +19,7 @@ type WorldProps = {
   seed: string;
   spawn: [number, number, number];
   benchmark: boolean;
+  physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
 };
 type LodChoice = { config: ChunkConfig; lod: number; collision: boolean };
@@ -35,13 +38,17 @@ const LOD_LEVELS = [
 function coordKey({ x, z }: ChunkCoord) {
   return `${x}:${z}`;
 }
+
 function cacheKey(coord: ChunkCoord, resolution: number) {
   return `${coordKey(coord)}:${resolution}`;
 }
+
 function lodForDistance(distance: number): LodChoice {
   const lod = LOD_LEVELS.findIndex((level) => distance <= level.maximumDistance);
   const level = LOD_LEVELS[lod];
-  if (!level) throw new Error("Terrain LOD configuration must cover every distance");
+  if (!level) {
+    throw new Error("Terrain LOD configuration must cover every distance");
+  }
   return {
     config: { size: CHUNK_SIZE, resolution: level.resolution },
     lod,
@@ -49,12 +56,22 @@ function lodForDistance(distance: number): LodChoice {
   };
 }
 
-export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
+export function World({
+  seed,
+  spawn,
+  benchmark,
+  physicsProbe,
+  onDiagnostics,
+}: WorldProps) {
   const cache = useRef(new Map<string, ChunkSnapshot>());
   const activeCenter = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const lastPosition = useRef<[number, number, number] | undefined>(undefined);
+  const playerPosition = useRef<[number, number, number]>(spawn);
+  const latestDiagnostics = useRef<WorldDiagnostics | undefined>(undefined);
+  const physicsDiagnostics = useRef<PhysicsProbeDiagnostics | null>(null);
   const [chunks, setChunks] = useState<StreamedChunk[]>([]);
+
   const scenery = useMemo(() => {
     const trees: WorldInstance[] = [];
     const shrubs: WorldInstance[] = [];
@@ -66,6 +83,11 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
     }
     return { trees, shrubs, rocks };
   }, [chunks]);
+
+  const collisionChunks = useMemo(
+    () => chunks.filter((chunk) => chunk.collision).map((chunk) => chunk.snapshot),
+    [chunks],
+  );
 
   const updateChunks = useCallback(
     (position: [number, number, number]) => {
@@ -79,16 +101,19 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         x: Math.floor((position[0] + CHUNK_SIZE / 2) / CHUNK_SIZE),
         z: Math.floor((position[2] + CHUNK_SIZE / 2) / CHUNK_SIZE),
       };
-      if (activeCenter.current === coordKey(center)) return;
+      if (activeCenter.current === coordKey(center)) {
+        return;
+      }
       activeCenter.current = coordKey(center);
       const requestGeneration = ++generation.current;
       cancelStaleChunkRequests(requestGeneration);
       const requested: RequestedChunk[] = [];
-      for (let z = center.z - ACTIVE_RADIUS; z <= center.z + ACTIVE_RADIUS; z += 1)
+      for (let z = center.z - ACTIVE_RADIUS; z <= center.z + ACTIVE_RADIUS; z += 1) {
         for (let x = center.x - ACTIVE_RADIUS; x <= center.x + ACTIVE_RADIUS; x += 1) {
           const distance = Math.max(Math.abs(x - center.x), Math.abs(z - center.z));
           requested.push({ x, z, distance, ...lodForDistance(distance) });
         }
+      }
       const requestedKeys = new Set(
         requested.map((request) => cacheKey(request, request.config.resolution)),
       );
@@ -113,10 +138,14 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         }),
       )
         .then(() => {
-          if (requestGeneration !== generation.current) return;
+          if (requestGeneration !== generation.current) {
+            return;
+          }
           while (cache.current.size > CACHE_LIMIT) {
             const stale = [...cache.current.keys()].find((key) => !requestedKeys.has(key));
-            if (!stale) break;
+            if (!stale) {
+              break;
+            }
             cache.current.delete(stale);
           }
           setChunks(
@@ -125,7 +154,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
               return snapshot ? [{ snapshot, lod: request.lod, collision: request.collision }] : [];
             }),
           );
-          onDiagnostics?.({
+          const nextDiagnostics: WorldDiagnostics = {
             playerChunk: center,
             activeChunks: requested.length,
             cachedChunks: cache.current.size,
@@ -142,17 +171,45 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
             ),
             terrainColliders: requested.filter((request) => request.collision).length,
             frameMs: 0,
-          });
+            physicsProbe: physicsDiagnostics.current,
+          };
+          latestDiagnostics.current = nextDiagnostics;
+          onDiagnostics?.(nextDiagnostics);
         })
         .catch(() => {});
     },
     [onDiagnostics, seed],
   );
 
+  const handlePlayerPosition = useCallback(
+    (position: [number, number, number]) => {
+      playerPosition.current = position;
+      updateChunks(position);
+    },
+    [updateChunks],
+  );
+
+  const handlePhysicsDiagnostics = useCallback(
+    (diagnostics: PhysicsProbeDiagnostics) => {
+      physicsDiagnostics.current = diagnostics;
+      const current = latestDiagnostics.current;
+      if (!current) {
+        return;
+      }
+      const next = { ...current, physicsProbe: diagnostics };
+      latestDiagnostics.current = next;
+      onDiagnostics?.(next);
+    },
+    [onDiagnostics],
+  );
+
   useEffect(() => {
     cache.current.clear();
     activeCenter.current = undefined;
     lastPosition.current = undefined;
+    playerPosition.current = spawn;
+    latestDiagnostics.current = undefined;
+    physicsDiagnostics.current = null;
     updateChunks(spawn);
   }, [seed, spawn, updateChunks]);
 
@@ -169,7 +226,14 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         </group>
       ))}
       <Scenery trees={scenery.trees} shrubs={scenery.shrubs} rocks={scenery.rocks} />
-      <Player spawn={spawn} onPosition={updateChunks} benchmark={benchmark} />
+      {physicsProbe && (
+        <PhysicsProbeRunner
+          chunks={collisionChunks}
+          focus={playerPosition}
+          onDiagnostics={handlePhysicsDiagnostics}
+        />
+      )}
+      <Player spawn={spawn} onPosition={handlePlayerPosition} benchmark={benchmark} />
     </group>
   );
 }

@@ -41,7 +41,7 @@ export function PhysicsProbeRunner({
   focus,
   onDiagnostics,
 }: PhysicsProbeRunnerProps) {
-  const probe = useRef<PhysicsProbeHandle>();
+  const probe = useRef<PhysicsProbeHandle | undefined>(undefined);
   const syncedChunks = useRef(new Map<string, ChunkSnapshot>());
   const failed = useRef(false);
   const smoothedStepMs = useRef(0);
@@ -74,7 +74,11 @@ export function PhysicsProbeRunner({
         probe.current = nextProbe;
         setReady(true);
       })
-      .catch(fail);
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          fail(reason);
+        }
+      });
 
     return () => {
       cancelled = true;

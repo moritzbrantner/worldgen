@@ -223,6 +223,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "worldgen-core",
+]
+
+[[package]]
 name = "worldgen-wasm"
 version = "0.1.0"
 dependencies = [
@@ -230,4 +238,5 @@ dependencies = [
  "serde-wasm-bindgen",
  "wasm-bindgen",
  "worldgen-core",
+ "worldgen-runtime",
 ]

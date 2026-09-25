@@ -5,6 +5,7 @@
 This repository is a procedural-world generation tech demo, not a general game engine.
 
 - `worldgen-core` owns deterministic world generation and must remain browser-agnostic.
+- `worldgen-runtime` owns deterministic chunk/LOD streaming policy and logical desired, in-flight, cache, revision, priority, and eviction state. Platform workers, renderers, GPU resources, and physics handles stay outside it.
 - `worldgen-wasm` is an adapter only. Do not put generation rules there.
 - Applications under `apps/` are consumers of shared Rust behavior; reusable crates must not depend on application code.
 - `apps/web-three` consumes generated snapshots. Do not duplicate the Rust generation algorithm in TypeScript.

@@ -36,6 +36,21 @@ export type ChunkSnapshot = {
 
 export type RendererBackend = "initializing" | "webgpu" | "webgl2";
 
+export type PhysicsProbeDiagnostics = {
+  stepIndex: number;
+  activeChunks: number;
+  fixedBodies: number;
+  dynamicBodies: number;
+  sleepingBodies: number;
+  pairTests: number;
+  narrowTests: number;
+  contactPoints: number;
+  integratedBodies: number;
+  sweptContacts: number;
+  stepMs: number;
+  error: string | null;
+};
+
 export type WorldDiagnostics = {
   playerChunk: ChunkCoord;
   activeChunks: number;
@@ -46,4 +61,5 @@ export type WorldDiagnostics = {
   triangles: number;
   terrainColliders: number;
   frameMs: number;
+  physicsProbe: PhysicsProbeDiagnostics | null;
 };

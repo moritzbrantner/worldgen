@@ -1,9 +1,19 @@
-import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldSnapshot } from "./types";
+import type {
+  RuntimeChunkKey,
+  RuntimeCompletion,
+  RuntimePlan,
+  RuntimePlannedChunk,
+  RuntimePriorityUpdate,
+  RuntimeReset,
+  WorldSnapshot,
+} from "./types";
 import { ChunkGenerator } from "./chunkGenerator";
 
 type WasmModule = typeof import("../generated/worldgen_wasm/worldgen_wasm.js");
+type WasmStreamingRuntime = InstanceType<WasmModule["WorldStreamingRuntime"]>;
 
 let modulePromise: Promise<WasmModule> | undefined;
+let plannerPromise: Promise<WorldStreamingPlanner> | undefined;
 const chunks = new ChunkGenerator();
 
 async function loadWasm(): Promise<WasmModule> {
@@ -15,24 +25,57 @@ async function loadWasm(): Promise<WasmModule> {
   return modulePromise;
 }
 
+export class WorldStreamingPlanner {
+  constructor(private readonly runtime: WasmStreamingRuntime) {}
+
+  resetWorld(): RuntimeReset {
+    return this.runtime.reset_world() as RuntimeReset;
+  }
+
+  planView(position: [number, number, number]): RuntimePlan {
+    return this.runtime.plan_view(position[0], position[2]) as RuntimePlan;
+  }
+
+  completeChunk(key: RuntimeChunkKey, revision: number): RuntimeCompletion {
+    return this.runtime.complete_chunk(key.x, key.z, key.resolution, revision) as RuntimeCompletion;
+  }
+
+  failChunk(key: RuntimeChunkKey, revision: number): boolean {
+    return this.runtime.fail_chunk(key.x, key.z, key.resolution, revision);
+  }
+}
+
+export async function getWorldStreamingPlanner(): Promise<WorldStreamingPlanner> {
+  plannerPromise ??= loadWasm().then(
+    (module) => new WorldStreamingPlanner(new module.WorldStreamingRuntime()),
+  );
+  return plannerPromise;
+}
+
 export async function loadWorld(seed: string): Promise<WorldSnapshot> {
   return { seed, spawn: [0, 24, 0] };
 }
 
 export async function loadChunk(
   seed: string,
-  coordinate: ChunkCoord,
-  config: ChunkConfig,
-  priority: number,
-  generation: number,
+  request: RuntimePlannedChunk,
+  revision: number,
 ): Promise<import("./chunkGenerator").ChunkGenerationResult> {
-  return chunks.generate(seed, coordinate, config, priority, generation);
+  return chunks.generate(seed, request, revision);
 }
 
 export function getChunkQueueDepth() {
   return chunks.queueDepth;
 }
 
-export function cancelStaleChunkRequests(generation: number) {
-  chunks.reset(generation);
+export function reprioritizeChunkRequests(updates: RuntimePriorityUpdate[], revision: number) {
+  chunks.reprioritize(updates, revision);
+}
+
+export function cancelChunkRequests(keys: RuntimeChunkKey[], revision: number) {
+  chunks.cancel(keys, revision);
+}
+
+export function resetChunkRequests(revision: number) {
+  chunks.resetWorld(revision);
 }

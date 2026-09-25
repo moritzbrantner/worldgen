@@ -23,6 +23,7 @@ worldgen/
 │   └── web-three/         # React / R3F / Three.js browser application
 ├── crates/
 │   ├── worldgen-core/     # deterministic, browser-agnostic world generation
+│   ├── worldgen-runtime/  # renderer-independent streaming/LOD lifecycle policy
 │   └── worldgen-wasm/     # thin wasm-bindgen adapter for browser consumers
 ├── docs/
 └── Cargo.toml
@@ -35,6 +36,8 @@ Additional applications may be added under `apps/` while reusable Rust behavior 
 ```text
 worldgen-core (pure Rust, deterministic)
         |
+worldgen-runtime (desired/in-flight/cache/LOD policy)
+        |
 worldgen-wasm (thin wasm-bindgen adapter)
         |
 apps/web-three (React / R3F viewer)
@@ -44,7 +47,7 @@ Three WebGPURenderer -> WebGPU or WebGL 2 fallback
 Rapier physics
 ```
 
-The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. Application-specific rendering, input, platform execution, and GPU-resource ownership remain outside `worldgen-core`.
+The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. `worldgen-runtime` decides which chunk/LOD keys are desired, retained, requested, reprioritized, cancelled, cached, or evicted while application adapters execute that work. Application-specific rendering, input, platform execution, worker handles, physics handles, and GPU-resource ownership remain outside the reusable Rust crates.
 
 ## Local development
 

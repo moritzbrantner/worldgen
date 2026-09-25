@@ -1,21 +1,31 @@
-import type { ChunkConfig, ChunkCoord, ChunkSnapshot } from "./types";
+import type {
+  ChunkSnapshot,
+  RuntimeChunkKey,
+  RuntimePlannedChunk,
+  RuntimePriorityUpdate,
+} from "./types";
 
 type PendingRequest = {
-  generation: number;
+  revision: number;
+  key: string;
   resolve: (result: ChunkGenerationResult) => void;
   reject: (reason: Error) => void;
 };
 
 type WorkerResponse =
-  | { type: "chunk"; id: number; generation: number; generationMs: number; chunk: ChunkSnapshot }
-  | { type: "error"; id: number; generation: number; message: string };
+  | { type: "chunk"; id: number; revision: number; generationMs: number; chunk: ChunkSnapshot }
+  | { type: "error"; id: number; revision: number; message: string };
+
+function keyString({ x, z, resolution }: RuntimeChunkKey) {
+  return `${x}:${z}:${resolution}`;
+}
 
 export class ChunkGenerator {
   readonly worker = new Worker(new URL("./generation.worker.ts", import.meta.url), {
     type: "module",
   });
   private nextId = 0;
-  private minimumGeneration = 0;
+  private minimumRevision = 0;
   private readonly pending = new Map<number, PendingRequest>();
 
   constructor() {
@@ -23,42 +33,68 @@ export class ChunkGenerator {
       const pending = this.pending.get(data.id);
       if (!pending) return;
       this.pending.delete(data.id);
-      if (data.generation < this.minimumGeneration) return;
-      if (data.type === "chunk")
+      if (data.revision < this.minimumRevision) return;
+      if (data.type === "chunk") {
         pending.resolve({ chunk: data.chunk, generationMs: data.generationMs });
-      else pending.reject(new Error(data.message));
+      } else {
+        pending.reject(new Error(data.message));
+      }
     };
   }
 
-  reset(generation: number) {
-    this.minimumGeneration = generation;
+  resetWorld(revision: number) {
+    this.minimumRevision = Math.max(this.minimumRevision, revision);
     for (const [id, pending] of this.pending) {
-      if (pending.generation < generation) {
+      if (pending.revision < this.minimumRevision) {
         this.pending.delete(id);
-        pending.reject(new Error("Chunk request was superseded by a newer world"));
+        pending.reject(new Error("Chunk request belongs to an older world revision"));
       }
     }
-    this.worker.postMessage({ type: "cancel", generation });
+    this.worker.postMessage({ type: "reset", revision: this.minimumRevision });
   }
 
-  generate(
-    seed: string,
-    coordinate: ChunkCoord,
-    config: ChunkConfig,
-    priority: number,
-    generation: number,
-  ) {
+  cancel(keys: RuntimeChunkKey[], revision: number) {
+    if (keys.length === 0) return;
+    const requestedKeys = new Set(keys.map(keyString));
+    for (const [id, pending] of this.pending) {
+      if (pending.revision === revision && requestedKeys.has(pending.key)) {
+        this.pending.delete(id);
+        pending.reject(new Error("Chunk request is no longer desired"));
+      }
+    }
+    this.worker.postMessage({
+      type: "cancel",
+      revision,
+      keys: [...requestedKeys],
+    });
+  }
+
+  reprioritize(updates: RuntimePriorityUpdate[], revision: number) {
+    if (updates.length === 0) return;
+    this.worker.postMessage({
+      type: "reprioritize",
+      revision,
+      updates: updates.map((update) => ({
+        key: keyString(update.key),
+        priority: update.priority,
+      })),
+    });
+  }
+
+  generate(seed: string, request: RuntimePlannedChunk, revision: number) {
     const id = this.nextId++;
+    const key = keyString(request.key);
     return new Promise<ChunkGenerationResult>((resolve, reject) => {
-      this.pending.set(id, { generation, resolve, reject });
+      this.pending.set(id, { revision, key, resolve, reject });
       this.worker.postMessage({
         type: "generate",
         id,
-        generation,
-        priority,
+        key,
+        revision,
+        priority: request.priority,
         seed,
-        coordinate,
-        config,
+        coordinate: request.coord,
+        config: request.config,
       });
     });
   }

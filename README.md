@@ -1,6 +1,6 @@
 # worldgen
 
-A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, rendered with React Three Fiber and Three.js, with Rapier physics and first-person exploration.
+A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, rendered with React Three Fiber and Three.js, with Rapier-authoritative first-person physics and an optional `physics-engine` open-world stress probe.
 
 ## MVP
 
@@ -8,7 +8,8 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 - Rust runs in-browser through WASM; no backend is required for the static build.
 - WebGPU-first rendering through Three.js `WebGPURenderer`.
 - Automatic WebGL 2 fallback, plus an explicit `?renderer=webgl` diagnostic override.
-- Rapier rigid-body physics for the player and terrain collision.
+- Rapier rigid-body physics remains authoritative for player and terrain collision.
+- Optional `physics-engine` shadow workload over streamed near-field terrain for open-world scaling diagnostics.
 - WASD movement, mouse look, sprint, jump, and automatic respawn after falling out of the world.
 - Deterministic instanced trees and rocks.
 - Static GitHub Pages deployment.
@@ -22,12 +23,15 @@ worldgen-wasm (thin wasm-bindgen adapter)
         |
 React / R3F viewer
         |
-Three WebGPURenderer -> WebGPU or WebGL 2 fallback
+        +-- Three WebGPURenderer -> WebGPU or WebGL 2 fallback
+        +-- Rapier authoritative player/terrain physics
         |
-Rapier physics
+        +-- optional worldgen-physics-probe
+                    |
+                    +-- physics-engine diagnostic workload
 ```
 
-The generation boundary is intentional: the frontend visualizes a generated `WorldSnapshot`; it does not contain a second terrain-generation implementation.
+The generation boundary is intentional: the frontend visualizes generated snapshots; it does not contain a second terrain-generation implementation. `worldgen-physics-probe` consumes those snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.
 
 ## Local development
 
@@ -74,6 +78,8 @@ Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so th
 Use `?diagnostics=1` to show the active renderer, frame time, player chunk, active/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
 
 Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
+
+Add `?physics=probe` to run the same streamed near-field chunks through `physics-engine` as a non-authoritative stress workload. Each of the 9 near-field chunks is reduced to at most an 8×8 grid of fixed box columns because `physics-engine` does not yet expose equivalent heightfield/trimesh terrain shapes. The probe also runs 48 mixed box, sphere, capsule, and wedge bodies and reports fixed/dynamic/sleeping body counts, pair tests, narrow-phase tests, contact points, swept contacts, and advisory step time. Use `?benchmark=1&physics=probe` for the repeatable traversal comparison. These results measure scaling behavior, not collision-shape parity with Rapier.
 
 Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continentalness` to visualize the authoritative fields emitted from Rust for the active chunks.
 

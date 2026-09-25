@@ -39,12 +39,13 @@ const StreamedChunkView = memo(function StreamedChunkView({
   chunk: StreamedChunk;
 }) {
   const { snapshot, lod, collision } = chunk;
-  return <group userData={{ lod, coord: snapshot.coord }}>
+  return (
+    <group userData={{ lod, coord: snapshot.coord }}>
       <Terrain world={snapshot} collision={collision} />
       <Water world={snapshot} />
       <Caves world={snapshot} collision={collision} />
-    </group>;
-
+    </group>
+  );
 });
 
 export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
@@ -144,7 +145,11 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
             );
 
             const chunkIntegrationStartedAt = performance.now();
-            const next = integrateCompletedChunk(activeChunks.current, request, result.chunk);
+            const next = integrateCompletedChunk(
+              activeChunks.current,
+              request,
+              result.chunk,
+            );
             publishActive(next, chunkIntegrationStartedAt);
           })
           .catch(() => {

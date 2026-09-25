@@ -237,6 +237,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-physics-probe-wasm"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "worldgen-physics-probe",
+]
+
+[[package]]
 name = "worldgen-wasm"
 version = "0.1.0"
 dependencies = [
@@ -244,5 +254,4 @@ dependencies = [
  "serde-wasm-bindgen",
  "wasm-bindgen",
  "worldgen-core",
- "worldgen-physics-probe",
 ]

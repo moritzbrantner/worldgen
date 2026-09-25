@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build:wasm": "wasm-pack build ../crates/worldgen-wasm --target web --out-dir ../../web/src/generated/worldgen_wasm --out-name worldgen_wasm",
+    "build:wasm": "wasm-pack build ../crates/worldgen-wasm --target web --out-dir ../../web/src/generated/worldgen_wasm --out-name worldgen_wasm && wasm-pack build ../crates/worldgen-physics-probe-wasm --target web --out-dir ../../web/src/generated/worldgen_physics_probe_wasm --out-name worldgen_physics_probe_wasm",
     "dev": "bun run build:wasm && vite",
     "build": "bun run build:wasm && tsc --noEmit && vite build",
     "typecheck": "bun run build:wasm && tsc --noEmit",

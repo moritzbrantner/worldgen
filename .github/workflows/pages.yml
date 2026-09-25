@@ -30,16 +30,16 @@ jobs:
       - name: Install wasm-pack
         run: cargo install wasm-pack --locked
       - name: Install frontend dependencies
-        working-directory: web
+        working-directory: apps/web-three
         run: bun install
       - name: Build
-        working-directory: web
+        working-directory: apps/web-three
         env:
           VITE_BASE_PATH: /worldgen/
         run: bun run build
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
-          path: web/dist
+          path: apps/web-three/dist
 
   deploy:
     environment:

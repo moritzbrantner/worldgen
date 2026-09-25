@@ -13,6 +13,23 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 - Deterministic instanced trees and rocks.
 - Static GitHub Pages deployment.
 
+## Repository layout
+
+`worldgen` is a monorepo whose applications consume reusable Rust crates rather than defining the shared architecture themselves.
+
+```text
+worldgen/
+├── apps/
+│   └── web-three/         # React / R3F / Three.js browser application
+├── crates/
+│   ├── worldgen-core/     # deterministic, browser-agnostic world generation
+│   └── worldgen-wasm/     # thin wasm-bindgen adapter for browser consumers
+├── docs/
+└── Cargo.toml
+```
+
+Additional applications may be added under `apps/` while reusable Rust behavior remains under `crates/`. The current browser application is one consumer of the generated world, not the architectural center of the repository.
+
 ## Architecture
 
 ```text
@@ -20,21 +37,21 @@ worldgen-core (pure Rust, deterministic)
         |
 worldgen-wasm (thin wasm-bindgen adapter)
         |
-React / R3F viewer
+apps/web-three (React / R3F viewer)
         |
 Three WebGPURenderer -> WebGPU or WebGL 2 fallback
         |
 Rapier physics
 ```
 
-The generation boundary is intentional: the frontend visualizes a generated `WorldSnapshot`; it does not contain a second terrain-generation implementation.
+The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. Application-specific rendering, input, platform execution, and GPU-resource ownership remain outside `worldgen-core`.
 
 ## Local development
 
 Requirements: stable Rust, `wasm-pack`, and Bun.
 
 ```bash
-cd web
+cd apps/web-three
 bun install
 bun run dev
 ```
@@ -46,7 +63,7 @@ Useful checks:
 ```bash
 cargo test --workspace
 cargo fmt --all -- --check
-cd web
+cd apps/web-three
 bun run typecheck
 bun run format:check
 bun run build

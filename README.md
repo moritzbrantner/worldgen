@@ -26,9 +26,11 @@ React / R3F viewer
         +-- Three WebGPURenderer -> WebGPU or WebGL 2 fallback
         +-- Rapier authoritative player/terrain physics
         |
-        +-- optional worldgen-physics-probe
+        +-- optional worldgen-physics-probe-wasm (lazy)
                     |
-                    +-- physics-engine diagnostic workload
+                    +-- worldgen-physics-probe
+                              |
+                              +-- physics-engine diagnostic workload
 ```
 
 The generation boundary is intentional: the frontend visualizes generated snapshots; it does not contain a second terrain-generation implementation. `worldgen-physics-probe` consumes those snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.

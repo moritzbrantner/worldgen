@@ -22,7 +22,6 @@ import {
 import type {
   ChunkSnapshot,
   RuntimeDiagnostics,
-  RuntimePlannedChunk,
   WorldDiagnostics,
   WorldInstance,
 } from "./types";
@@ -40,22 +39,18 @@ const StreamedChunkView = memo(function StreamedChunkView({
   chunk: StreamedChunk;
 }) {
   const { snapshot, lod, collision } = chunk;
-  return (
-    <group
-      userData={{ lod, coord: snapshot.coord }}
-    >
+  return <group userData={{ lod, coord: snapshot.coord }}>
       <Terrain world={snapshot} collision={collision} />
       <Water world={snapshot} />
       <Caves world={snapshot} collision={collision} />
-    </group>
-  );
+    </group>;
+
 });
 
 export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
   const cache = useRef(new Map<string, ChunkSnapshot>());
   const activeChunks = useRef<ReadonlyMap<string, StreamedChunk>>(new Map());
   const planner = useRef<WorldStreamingPlanner | undefined>(undefined);
-  const desired = useRef<RuntimePlannedChunk[]>([]);
   const center = useRef({ x: 0, z: 0 });
   const runtimeDiagnostics = useRef<RuntimeDiagnostics>({
     desiredChunks: 0,
@@ -115,7 +110,6 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
       const plan = currentPlanner.planView(position);
       if (!plan.changed) return;
 
-      desired.current = plan.desired;
       center.current = plan.center;
       runtimeDiagnostics.current = plan.diagnostics;
       workerGenerationMs.current = 0;
@@ -124,7 +118,11 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
       reprioritizeChunkRequests(plan.reprioritize, plan.revision);
 
       const integrationStartedAt = performance.now();
-      const reconciled = reconcileActiveChunks(activeChunks.current, plan.desired, cache.current);
+      const reconciled = reconcileActiveChunks(
+        activeChunks.current,
+        plan.desired,
+        cache.current,
+      );
       publishActive(reconciled, integrationStartedAt);
 
       for (const request of plan.requests) {
@@ -163,7 +161,6 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
     let cancelled = false;
     cache.current.clear();
     activeChunks.current = new Map();
-    desired.current = [];
     runtimeDiagnostics.current = {
       desiredChunks: 0,
       cachedChunks: 0,

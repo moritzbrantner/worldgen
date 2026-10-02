@@ -245,7 +245,7 @@ fn terrain_column_bodies(
         return Err(ProbeError::NonFinitePosition);
     }
 
-    let stride = (resolution / TERRAIN_COLUMNS_PER_SIDE).max(1);
+    let stride = resolution.div_ceil(TERRAIN_COLUMNS_PER_SIDE).max(1);
     let mut bodies = Vec::new();
     let mut next_body_id = start_body_id;
     let mut row = 0;
@@ -337,6 +337,26 @@ mod tests {
     }
 
     #[test]
+    fn terrain_probe_caps_columns_for_non_multiple_resolutions() {
+        for resolution in [1, 7, 9, 15, 17, 33] {
+            let chunk = worldgen_core::generate_chunk(
+                worldgen_core::WorldConfig::new(42),
+                worldgen_core::ChunkCoord::ORIGIN,
+                worldgen_core::ChunkConfig::new(64.0, resolution).expect("valid test chunk"),
+            )
+            .expect("generated test chunk");
+            let (bodies, _) = terrain_column_bodies(resolution, &chunk.positions, 1)
+                .expect("valid terrain columns");
+            let per_side = TERRAIN_COLUMNS_PER_SIDE.min(resolution) as usize;
+            assert!(
+                bodies.len() <= per_side * per_side,
+                "resolution {resolution} produced {} columns",
+                bodies.len()
+            );
+        }
+    }
+
+    #[test]
     fn terrain_probe_geometry_is_deterministic() {
         let chunk = generated_chunk();
         let left = terrain_column_bodies(chunk.config.resolution, &chunk.positions, 100)
@@ -359,9 +379,7 @@ mod tests {
                 &chunk.positions,
             )
             .expect("valid chunk");
-        probe
-            .recenter([0.0, 24.0, 0.0])
-            .expect("valid probe focus");
+        probe.recenter([0.0, 24.0, 0.0]).expect("valid probe focus");
 
         let report = probe.step().expect("probe step");
 

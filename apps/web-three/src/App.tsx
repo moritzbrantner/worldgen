@@ -11,6 +11,30 @@ function createRandomSeed(): string {
   return `${values[0]?.toString(36) ?? "world"}-${values[1]?.toString(36) ?? "seed"}`;
 }
 
+function rendererLabel(backend: RendererBackend): string {
+  if (backend === "initializing") {
+    return "renderer initializing";
+  }
+  if (backend === "webgpu") {
+    return "WebGPU";
+  }
+  return "WebGL 2 fallback";
+}
+
+function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: boolean): string {
+  if (!enabled) {
+    return "";
+  }
+  const probe = diagnostics?.physicsProbe;
+  if (!probe) {
+    return "\nphysics-engine probe: initializing";
+  }
+  if (probe.error) {
+    return `\nphysics-engine probe: error ${probe.error}`;
+  }
+  return `\nphysics-engine probe: ${probe.stepMs.toFixed(2)} ms/step\nprobe chunks/fixed/dynamic/sleeping: ${probe.activeChunks}/${probe.fixedBodies}/${probe.dynamicBodies}/${probe.sleepingBodies}\nprobe pairs/narrow/contacts: ${probe.pairTests}/${probe.narrowTests}/${probe.contactPoints}\nprobe integrated/swept: ${probe.integratedBodies}/${probe.sweptContacts}`;
+}
+
 export function App() {
   const [seedInput, setSeedInput] = useState(DEFAULT_SEED);
   const [activeSeed, setActiveSeed] = useState(DEFAULT_SEED);
@@ -21,22 +45,12 @@ export function App() {
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
   const [computeStatus, setComputeStatus] = useState("Ground cover initializing");
 
-  const forceWebGl = useMemo(
-    () => new URLSearchParams(window.location.search).get("renderer") === "webgl",
-    [],
-  );
-  const diagnosticsEnabled = useMemo(
-    () => new URLSearchParams(window.location.search).get("diagnostics") === "1",
-    [],
-  );
-  const benchmark = useMemo(
-    () => new URLSearchParams(window.location.search).get("benchmark") === "1",
-    [],
-  );
-  const computeGroundCover = useMemo(
-    () => new URLSearchParams(window.location.search).get("compute") !== "0",
-    [],
-  );
+  const query = useMemo(() => new URLSearchParams(window.location.search), []);
+  const forceWebGl = query.get("renderer") === "webgl";
+  const physicsProbe = query.get("physics") === "probe";
+  const diagnosticsEnabled = query.get("diagnostics") === "1" || physicsProbe;
+  const benchmark = query.get("benchmark") === "1";
+  const computeGroundCover = query.get("compute") !== "0";
 
   useEffect(() => {
     let cancelled = false;
@@ -45,15 +59,21 @@ export function App() {
 
     void loadWorld(activeSeed)
       .then((nextWorld) => {
-        if (cancelled) return;
+        if (cancelled) {
+          return;
+        }
         startTransition(() => setWorld(nextWorld));
       })
       .catch((reason: unknown) => {
-        if (cancelled) return;
+        if (cancelled) {
+          return;
+        }
         setError(reason instanceof Error ? reason.message : String(reason));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       });
 
     return () => {
@@ -67,6 +87,12 @@ export function App() {
     },
     [],
   );
+  const handleDiagnostics = useCallback((next: WorldDiagnostics) => {
+    setDiagnostics((current) => ({
+      ...next,
+      frameMs: current?.frameMs ?? next.frameMs,
+    }));
+  }, []);
   const handleFrameMs = useCallback((frameMs: number) => {
     setDiagnostics((current) => (current ? { ...current, frameMs } : current));
   }, []);
@@ -81,7 +107,8 @@ export function App() {
           forceWebGl={forceWebGl}
           onRendererReady={handleRendererReady}
           benchmark={benchmark}
-          onDiagnostics={diagnosticsEnabled ? setDiagnostics : undefined}
+          physicsProbe={physicsProbe}
+          onDiagnostics={diagnosticsEnabled ? handleDiagnostics : undefined}
           onFrameMs={diagnosticsEnabled ? handleFrameMs : undefined}
           computeGroundCover={computeGroundCover}
           onComputeStatus={setComputeStatus}
@@ -95,11 +122,7 @@ export function App() {
           <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
             <span>worldgen</span>
             <span className="rounded-full border border-white/15 px-2 py-0.5 normal-case tracking-normal text-slate-200">
-              {backend === "initializing"
-                ? "renderer initializing"
-                : backend === "webgpu"
-                  ? "WebGPU"
-                  : "WebGL 2 fallback"}
+              {rendererLabel(backend)}
             </span>
           </div>
 
@@ -108,7 +131,9 @@ export function App() {
             onSubmit={(event) => {
               event.preventDefault();
               const trimmed = seedInput.trim();
-              if (trimmed) setActiveSeed(trimmed);
+              if (trimmed) {
+                setActiveSeed(trimmed);
+              }
             }}
           >
             <label className="sr-only" htmlFor="seed">
@@ -155,7 +180,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${computeStatus}${benchmark ? "\nbenchmark: square route" : ""}`}
+          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${computeStatus}${benchmark ? "\nbenchmark: square route" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 

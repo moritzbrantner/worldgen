@@ -66,6 +66,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "physics-engine"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/physics-engine?rev=298fc14ba508146a548410a524f9aaac3365de22#298fc14ba508146a548410a524f9aaac3365de22"
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -220,6 +225,25 @@ name = "worldgen-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "worldgen-physics-probe"
+version = "0.1.0"
+dependencies = [
+ "physics-engine",
+ "serde",
+ "worldgen-core",
+]
+
+[[package]]
+name = "worldgen-physics-probe-wasm"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "worldgen-physics-probe",
 ]
 
 [[package]]

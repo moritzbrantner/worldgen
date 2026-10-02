@@ -1,0 +1,13 @@
+[package]
+name = "worldgen-physics-probe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev = "298fc14ba508146a548410a524f9aaac3365de22" }
+serde.workspace = true
+
+[dev-dependencies]
+worldgen-core = { path = "../worldgen-core" }

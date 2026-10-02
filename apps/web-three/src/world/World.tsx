@@ -8,6 +8,7 @@ import {
   type StreamedChunk,
 } from "./activeChunks";
 import { Caves } from "./Caves";
+import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
 import { Water } from "./Water";
@@ -19,12 +20,19 @@ import {
   resetChunkRequests,
   type WorldStreamingPlanner,
 } from "./loadWorld";
-import type { ChunkSnapshot, RuntimeDiagnostics, WorldDiagnostics, WorldInstance } from "./types";
+import type {
+  ChunkSnapshot,
+  PhysicsProbeDiagnostics,
+  RuntimeDiagnostics,
+  WorldDiagnostics,
+  WorldInstance,
+} from "./types";
 
 type WorldProps = {
   seed: string;
   spawn: [number, number, number];
   benchmark: boolean;
+  physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
 };
 
@@ -39,7 +47,7 @@ const StreamedChunkView = memo(function StreamedChunkView({ chunk }: { chunk: St
   );
 });
 
-export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
+export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: WorldProps) {
   const cache = useRef(new Map<string, ChunkSnapshot>());
   const activeChunks = useRef<ReadonlyMap<string, StreamedChunk>>(new Map());
   const planner = useRef<WorldStreamingPlanner | undefined>(undefined);
@@ -50,6 +58,9 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
     inFlightChunks: 0,
   });
   const workerGenerationMs = useRef(0);
+  const playerPosition = useRef<[number, number, number]>(spawn);
+  const latestDiagnostics = useRef<WorldDiagnostics | undefined>(undefined);
+  const physicsDiagnostics = useRef<PhysicsProbeDiagnostics | null>(null);
   const [chunks, setChunks] = useState<StreamedChunk[]>([]);
 
   // TODO(#29): retain the global three-draw-call scenery layout while updating only changed
@@ -66,6 +77,11 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
     return { trees, shrubs, rocks };
   }, [chunks]);
 
+  const collisionChunks = useMemo(
+    () => chunks.filter((chunk) => chunk.collision).map((chunk) => chunk.snapshot),
+    [chunks],
+  );
+
   const publishActive = useCallback(
     (next: ReadonlyMap<string, StreamedChunk>, integrationStartedAt: number) => {
       const nextChunks = activeChunkList(next);
@@ -75,7 +91,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         setChunks(nextChunks);
       }
 
-      onDiagnostics?.({
+      const nextDiagnostics: WorldDiagnostics = {
         playerChunk: center.current,
         activeChunks: nextChunks.length,
         desiredChunks: runtimeDiagnostics.current.desiredChunks,
@@ -89,7 +105,10 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         ),
         terrainColliders: nextChunks.filter((chunk) => chunk.collision).length,
         frameMs: 0,
-      });
+        physicsProbe: physicsDiagnostics.current,
+      };
+      latestDiagnostics.current = nextDiagnostics;
+      onDiagnostics?.(nextDiagnostics);
     },
     [onDiagnostics],
   );
@@ -142,8 +161,31 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
     [publishActive, seed],
   );
 
+  const handlePlayerPosition = useCallback(
+    (position: [number, number, number]) => {
+      playerPosition.current = position;
+      updateChunks(position);
+    },
+    [updateChunks],
+  );
+
+  const handlePhysicsDiagnostics = useCallback(
+    (diagnostics: PhysicsProbeDiagnostics) => {
+      physicsDiagnostics.current = diagnostics;
+      const current = latestDiagnostics.current;
+      if (!current) return;
+      const next = { ...current, physicsProbe: diagnostics };
+      latestDiagnostics.current = next;
+      onDiagnostics?.(next);
+    },
+    [onDiagnostics],
+  );
+
   useEffect(() => {
     let cancelled = false;
+    playerPosition.current = spawn;
+    latestDiagnostics.current = undefined;
+    physicsDiagnostics.current = null;
     cache.current.clear();
     activeChunks.current = new Map();
     runtimeDiagnostics.current = {
@@ -189,7 +231,14 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
         />
       ))}
       <Scenery trees={scenery.trees} shrubs={scenery.shrubs} rocks={scenery.rocks} />
-      <Player spawn={spawn} onPosition={updateChunks} benchmark={benchmark} />
+      {physicsProbe && (
+        <PhysicsProbeRunner
+          chunks={collisionChunks}
+          focus={playerPosition}
+          onDiagnostics={handlePhysicsDiagnostics}
+        />
+      )}
+      <Player spawn={spawn} onPosition={handlePlayerPosition} benchmark={benchmark} />
     </group>
   );
 }

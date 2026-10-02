@@ -9,7 +9,9 @@ This repository is a procedural-world generation tech demo, not a general game e
 - `worldgen-wasm` is an adapter only. Do not put generation rules there.
 - Applications under `apps/` are consumers of shared Rust behavior; reusable crates must not depend on application code.
 - `apps/web-three` consumes generated snapshots. Do not duplicate the Rust generation algorithm in TypeScript.
-- Rapier owns runtime physics in the current web application. Do not replace collisions with ad-hoc terrain-height snapping.
+- Rapier owns authoritative interactive runtime physics for the player and generated terrain in the current web application.
+- `worldgen-physics-probe` may run `physics-engine` as an explicitly non-authoritative diagnostic workload. Until the engine supports equivalent streamed terrain/cave collision shapes, probe state must not drive player movement, generation, or collision truth.
+- Do not replace collisions with ad-hoc terrain-height snapping.
 - Three.js/R3F owns rendering in `apps/web-three`. Generation code must not depend on Three.js types.
 
 ## Rendering

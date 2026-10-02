@@ -18,6 +18,7 @@ type WorldCanvasProps = {
   forceWebGl: boolean;
   onRendererReady: (backend: Exclude<RendererBackend, "initializing">) => void;
   benchmark: boolean;
+  physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
   onFrameMs?: (frameMs: number) => void;
   computeGroundCover: boolean;
@@ -73,6 +74,7 @@ export const WorldCanvas = memo(function WorldCanvas({
   forceWebGl,
   onRendererReady,
   benchmark,
+  physicsProbe,
   onDiagnostics,
   onFrameMs,
   computeGroundCover,
@@ -135,6 +137,7 @@ export const WorldCanvas = memo(function WorldCanvas({
             seed={seed}
             spawn={world.spawn}
             benchmark={benchmark}
+            physicsProbe={physicsProbe}
             onDiagnostics={onDiagnostics}
           />
           <GroundCover enabled={computeGroundCover} onStatus={onComputeStatus} />

@@ -5,24 +5,27 @@
 This repository is a procedural-world generation tech demo, not a general game engine.
 
 - `worldgen-core` owns deterministic world generation and must remain browser-agnostic.
+- `worldgen-runtime` owns deterministic chunk/LOD streaming policy and logical desired, in-flight, cache, revision, priority, and eviction state. Platform workers, renderers, GPU resources, and physics handles stay outside it.
 - `worldgen-wasm` is an adapter only. Do not put generation rules there.
-- The web app consumes generated snapshots. Do not duplicate the Rust generation algorithm in TypeScript.
-- Rapier owns authoritative interactive runtime physics for the player and generated terrain.
+- Applications under `apps/` are consumers of shared Rust behavior; reusable crates must not depend on application code.
+- `apps/web-three` consumes generated snapshots. Do not duplicate the Rust generation algorithm in TypeScript.
+- Rapier owns authoritative interactive runtime physics for the player and generated terrain in the current web application.
 - `worldgen-physics-probe` may run `physics-engine` as an explicitly non-authoritative diagnostic workload. Until the engine supports equivalent streamed terrain/cave collision shapes, probe state must not drive player movement, generation, or collision truth.
 - Do not replace collisions with ad-hoc terrain-height snapping.
-- Three.js/R3F owns rendering. Generation code must not depend on Three.js types.
+- Three.js/R3F owns rendering in `apps/web-three`. Generation code must not depend on Three.js types.
 
 ## Rendering
 
-- Prefer Three.js `WebGPURenderer`.
+- Prefer Three.js `WebGPURenderer` in `apps/web-three`.
 - Preserve the WebGL 2 fallback.
 - Do not add WebGPU-only rendering/compute features without either a compatible fallback or an explicit capability boundary.
 - Prefer instancing for repeated scenery.
+- Do not introduce a generic renderer abstraction merely because multiple applications may exist.
 
 ## Frontend
 
 - Use Bun for JavaScript/TypeScript scripts and dependencies.
-- Use TypeScript, React, React Three Fiber, and Tailwind CSS.
+- Use TypeScript, React, React Three Fiber, and Tailwind CSS in `apps/web-three`.
 - Use `oxfmt` for JS/TS formatting.
 - Keep simulation/frame state out of React state where possible.
 
@@ -31,6 +34,7 @@ This repository is a procedural-world generation tech demo, not a general game e
 - Keep generation deterministic for a given seed and configuration.
 - Add tests for generation invariants and determinism.
 - Keep the core crate usable natively even though the initial consumer is WASM.
+- Put reusable Rust behavior under `crates/`; Rust applications belong under `apps/` and should be explicit workspace members when added.
 
 ## Pull requests
 

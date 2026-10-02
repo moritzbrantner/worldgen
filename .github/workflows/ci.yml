@@ -31,14 +31,17 @@ jobs:
       - name: Install wasm-pack
         run: cargo install wasm-pack --locked
       - name: Install frontend dependencies
-        working-directory: web
+        working-directory: apps/web-three
         run: bun install
+      - name: Unit tests
+        working-directory: apps/web-three
+        run: bun run test
       - name: Typecheck
-        working-directory: web
+        working-directory: apps/web-three
         run: bun run typecheck
       - name: Format check
-        working-directory: web
+        working-directory: apps/web-three
         run: bun run format:check
       - name: Build static app
-        working-directory: web
+        working-directory: apps/web-three
         run: bun run build

@@ -35,12 +35,7 @@ impl PhysicsProbe {
     }
 
     #[wasm_bindgen(js_name = recenter)]
-    pub fn recenter(
-        &mut self,
-        focus_x: f64,
-        focus_y: f64,
-        focus_z: f64,
-    ) -> Result<(), JsValue> {
+    pub fn recenter(&mut self, focus_x: f64, focus_y: f64, focus_z: f64) -> Result<(), JsValue> {
         self.inner
             .recenter([focus_x, focus_y, focus_z])
             .map_err(|error| JsValue::from_str(&error.to_string()))

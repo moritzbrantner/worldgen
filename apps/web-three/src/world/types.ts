@@ -34,6 +34,55 @@ export type ChunkSnapshot = {
   rocks: WorldInstance[];
 };
 
+export type RuntimeChunkKey = {
+  x: number;
+  z: number;
+  resolution: number;
+};
+
+export type RuntimePlannedChunk = {
+  key: RuntimeChunkKey;
+  coord: ChunkCoord;
+  config: ChunkConfig;
+  lod: number;
+  collision: boolean;
+  distance: number;
+  priority: number;
+};
+
+export type RuntimePriorityUpdate = {
+  key: RuntimeChunkKey;
+  priority: number;
+};
+
+export type RuntimeDiagnostics = {
+  desiredChunks: number;
+  cachedChunks: number;
+  inFlightChunks: number;
+};
+
+export type RuntimePlan = {
+  changed: boolean;
+  revision: number;
+  center: ChunkCoord;
+  desired: RuntimePlannedChunk[];
+  requests: RuntimePlannedChunk[];
+  reprioritize: RuntimePriorityUpdate[];
+  cancel: RuntimeChunkKey[];
+  diagnostics: RuntimeDiagnostics;
+};
+
+export type RuntimeReset = {
+  revision: number;
+  evict: RuntimeChunkKey[];
+};
+
+export type RuntimeCompletion = {
+  accepted: boolean;
+  evict: RuntimeChunkKey[];
+  diagnostics: RuntimeDiagnostics;
+};
+
 export type RendererBackend = "initializing" | "webgpu" | "webgl2";
 
 export type PhysicsProbeDiagnostics = {
@@ -54,6 +103,7 @@ export type PhysicsProbeDiagnostics = {
 export type WorldDiagnostics = {
   playerChunk: ChunkCoord;
   activeChunks: number;
+  desiredChunks: number;
   cachedChunks: number;
   queueDepth: number;
   workerGenerationMs: number;

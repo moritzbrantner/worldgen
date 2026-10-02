@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/worldgen-core", "crates/worldgen-physics-probe", "crates/worldgen-physics-probe-wasm", "crates/worldgen-wasm"]
+members = ["crates/worldgen-core", "crates/worldgen-physics-probe", "crates/worldgen-physics-probe-wasm", "crates/worldgen-runtime", "crates/worldgen-wasm"]
 resolver = "2"
 
 [workspace.package]

@@ -36,11 +36,7 @@ function failureDiagnostics(reason: unknown): PhysicsProbeDiagnostics {
   };
 }
 
-export function PhysicsProbeRunner({
-  chunks,
-  focus,
-  onDiagnostics,
-}: PhysicsProbeRunnerProps) {
+export function PhysicsProbeRunner({ chunks, focus, onDiagnostics }: PhysicsProbeRunnerProps) {
   const probe = useRef<PhysicsProbeHandle | undefined>(undefined);
   const syncedChunks = useRef(new Map<string, ChunkSnapshot>());
   const failed = useRef(false);

@@ -14,14 +14,34 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 - Deterministic instanced trees and rocks.
 - Static GitHub Pages deployment.
 
+## Repository layout
+
+`worldgen` is a monorepo whose applications consume reusable Rust crates rather than defining the shared architecture themselves.
+
+```text
+worldgen/
+├── apps/
+│   └── web-three/         # React / R3F / Three.js browser application
+├── crates/
+│   ├── worldgen-core/     # deterministic, browser-agnostic world generation
+│   ├── worldgen-runtime/  # renderer-independent streaming/LOD lifecycle policy
+│   └── worldgen-wasm/     # thin wasm-bindgen adapter for browser consumers
+├── docs/
+└── Cargo.toml
+```
+
+Additional applications may be added under `apps/` while reusable Rust behavior remains under `crates/`. The current browser application is one consumer of the generated world, not the architectural center of the repository.
+
 ## Architecture
 
 ```text
 worldgen-core (pure Rust, deterministic)
         |
+worldgen-runtime (desired/in-flight/cache/LOD policy)
+        |
 worldgen-wasm (thin wasm-bindgen adapter)
         |
-React / R3F viewer
+apps/web-three (React / R3F viewer)
         |
         +-- Three WebGPURenderer -> WebGPU or WebGL 2 fallback
         +-- Rapier authoritative player/terrain physics
@@ -33,14 +53,14 @@ React / R3F viewer
                               +-- physics-engine diagnostic workload
 ```
 
-The generation boundary is intentional: the frontend visualizes generated snapshots; it does not contain a second terrain-generation implementation. `worldgen-physics-probe` consumes those snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.
+The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. `worldgen-runtime` decides which chunk/LOD keys are desired, retained, requested, reprioritized, cancelled, cached, or evicted while application adapters execute that work. Application-specific rendering, input, platform execution, worker handles, physics handles, and GPU-resource ownership remain outside the reusable Rust crates. `worldgen-physics-probe` consumes generated snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.
 
 ## Local development
 
 Requirements: stable Rust, `wasm-pack`, and Bun.
 
 ```bash
-cd web
+cd apps/web-three
 bun install
 bun run dev
 ```
@@ -52,7 +72,8 @@ Useful checks:
 ```bash
 cargo test --workspace
 cargo fmt --all -- --check
-cd web
+cd apps/web-three
+bun run test
 bun run typecheck
 bun run format:check
 bun run build
@@ -77,9 +98,9 @@ Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so th
 
 ## Diagnostics and traversal benchmark
 
-Use `?diagnostics=1` to show the active renderer, frame time, player chunk, active/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
+Use `?diagnostics=1` to show the active renderer, frame time, player chunk, visible/desired/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
 
-Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
+Chunks become visible independently as their generation completes; overlapping active chunks keep their existing renderer resources while new edge chunks are still pending. Use `?benchmark=1&diagnostics=1` to run the repeatable square traversal route for the current seed. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise.
 
 Add `?physics=probe` to run the same streamed near-field chunks through `physics-engine` as a non-authoritative stress workload. Each of the 9 near-field chunks is reduced to at most an 8×8 grid of fixed box columns because `physics-engine` does not yet expose equivalent heightfield/trimesh terrain shapes. The probe also runs 48 mixed box, sphere, capsule, and wedge bodies and reports fixed/dynamic/sleeping body counts, pair tests, narrow-phase tests, contact points, swept contacts, and advisory step time. Use `?benchmark=1&physics=probe` for the repeatable traversal comparison. These results measure scaling behavior, not collision-shape parity with Rapier.
 

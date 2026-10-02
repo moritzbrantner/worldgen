@@ -4,15 +4,22 @@ import type { ChunkConfig, ChunkCoord, WorldInstance } from "./types";
 type GenerateRequest = {
   type: "generate";
   id: number;
-  generation: number;
+  key: string;
+  revision: number;
   priority: number;
   seed: string;
   coordinate: ChunkCoord;
   config: ChunkConfig;
 };
 
-type CancelRequest = { type: "cancel"; generation: number };
-type Request = GenerateRequest | CancelRequest;
+type ResetRequest = { type: "reset"; revision: number };
+type CancelRequest = { type: "cancel"; revision: number; keys: string[] };
+type ReprioritizeRequest = {
+  type: "reprioritize";
+  revision: number;
+  updates: Array<{ key: string; priority: number }>;
+};
+type Request = GenerateRequest | ResetRequest | CancelRequest | ReprioritizeRequest;
 
 type RawChunkSnapshot = {
   coord: ChunkCoord;
@@ -36,7 +43,7 @@ type RawChunkSnapshot = {
 };
 
 const requests: GenerateRequest[] = [];
-let minimumGeneration = 0;
+let minimumRevision = 0;
 let processing = false;
 const wasmReady = init();
 
@@ -49,15 +56,18 @@ function send(message: unknown, transfer: Transferable[] = []) {
 function processNext() {
   if (processing) return;
   const next = requests
-    .filter((request) => request.generation >= minimumGeneration)
-    .sort((left, right) => left.priority - right.priority)[0];
+    .filter((request) => request.revision >= minimumRevision)
+    .sort(
+      (left, right) =>
+        left.priority - right.priority || left.key.localeCompare(right.key) || left.id - right.id,
+    )[0];
   if (!next) return;
 
   requests.splice(requests.indexOf(next), 1);
   processing = true;
   void wasmReady
     .then(() => {
-      if (next.generation < minimumGeneration) return;
+      if (next.revision < minimumRevision) return;
       const startedAt = performance.now();
       const chunk = generate_chunk(next.seed, next.coordinate, next.config) as RawChunkSnapshot;
       const positions = new Float32Array(chunk.positions);
@@ -77,7 +87,7 @@ function processNext() {
         {
           type: "chunk",
           id: next.id,
-          generation: next.generation,
+          revision: next.revision,
           generationMs: performance.now() - startedAt,
           chunk: {
             ...chunk,
@@ -117,7 +127,7 @@ function processNext() {
       send({
         type: "error",
         id: next.id,
-        generation: next.generation,
+        revision: next.revision,
         message: String(reason),
       });
     })
@@ -128,14 +138,48 @@ function processNext() {
 }
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
-  if (data.type === "cancel") {
-    minimumGeneration = Math.max(minimumGeneration, data.generation);
+  if (data.type === "reset") {
+    minimumRevision = Math.max(minimumRevision, data.revision);
     for (let index = requests.length - 1; index >= 0; index -= 1) {
       const request = requests[index];
-      if (request && request.generation < minimumGeneration) requests.splice(index, 1);
+      if (request && request.revision < minimumRevision) {
+        requests.splice(index, 1);
+      }
     }
     return;
   }
+
+  if (data.type === "cancel") {
+    const keys = new Set(data.keys);
+    for (let index = requests.length - 1; index >= 0; index -= 1) {
+      const request = requests[index];
+      if (request && request.revision === data.revision && keys.has(request.key)) {
+        requests.splice(index, 1);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "reprioritize") {
+    const priorities = new Map(data.updates.map((update) => [update.key, update.priority]));
+    for (const request of requests) {
+      if (request.revision !== data.revision) continue;
+      const priority = priorities.get(request.key);
+      if (priority !== undefined) request.priority = priority;
+    }
+    return;
+  }
+
+  if (data.revision < minimumRevision) {
+    send({
+      type: "error",
+      id: data.id,
+      revision: data.revision,
+      message: "Chunk request belongs to an older world revision",
+    });
+    return;
+  }
+
   requests.push(data);
   processNext();
 };

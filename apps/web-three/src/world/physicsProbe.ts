@@ -6,12 +6,13 @@ let modulePromise: Promise<PhysicsProbeModule> | undefined;
 export type PhysicsProbeHandle = InstanceType<PhysicsProbeModule["PhysicsProbe"]>;
 
 async function loadPhysicsProbeModule(): Promise<PhysicsProbeModule> {
-  modulePromise ??= import(
-    "../generated/worldgen_physics_probe_wasm/worldgen_physics_probe_wasm.js"
-  ).then(async (module) => {
-    await module.default();
-    return module;
-  });
+  modulePromise ??=
+    import("../generated/worldgen_physics_probe_wasm/worldgen_physics_probe_wasm.js").then(
+      async (module) => {
+        await module.default();
+        return module;
+      },
+    );
   return modulePromise;
 }
 

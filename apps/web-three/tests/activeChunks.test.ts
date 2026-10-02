@@ -89,11 +89,7 @@ describe("incremental streamed chunk integration", () => {
     ]);
     const cache = new Map([[runtimeChunkKey(retainedRequest.key), retained]]);
 
-    const next = reconcileActiveChunks(
-      current,
-      [retainedRequest, enteringRequest],
-      cache,
-    );
+    const next = reconcileActiveChunks(current, [retainedRequest, enteringRequest], cache);
 
     expect(next.size).toBe(1);
     expect(next.get(runtimeChunkKey(retainedRequest.key))).toBe(retainedStream);

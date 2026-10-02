@@ -19,12 +19,7 @@ import {
   resetChunkRequests,
   type WorldStreamingPlanner,
 } from "./loadWorld";
-import type {
-  ChunkSnapshot,
-  RuntimeDiagnostics,
-  WorldDiagnostics,
-  WorldInstance,
-} from "./types";
+import type { ChunkSnapshot, RuntimeDiagnostics, WorldDiagnostics, WorldInstance } from "./types";
 
 type WorldProps = {
   seed: string;
@@ -33,11 +28,7 @@ type WorldProps = {
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
 };
 
-const StreamedChunkView = memo(function StreamedChunkView({
-  chunk,
-}: {
-  chunk: StreamedChunk;
-}) {
+const StreamedChunkView = memo(function StreamedChunkView({ chunk }: { chunk: StreamedChunk }) {
   const { snapshot, lod, collision } = chunk;
   return (
     <group userData={{ lod, coord: snapshot.coord }}>
@@ -119,11 +110,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
       reprioritizeChunkRequests(plan.reprioritize, plan.revision);
 
       const integrationStartedAt = performance.now();
-      const reconciled = reconcileActiveChunks(
-        activeChunks.current,
-        plan.desired,
-        cache.current,
-      );
+      const reconciled = reconcileActiveChunks(activeChunks.current, plan.desired, cache.current);
       publishActive(reconciled, integrationStartedAt);
 
       for (const request of plan.requests) {
@@ -139,17 +126,10 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
             for (const evicted of completion.evict) {
               cache.current.delete(runtimeChunkKey(evicted));
             }
-            workerGenerationMs.current = Math.max(
-              workerGenerationMs.current,
-              result.generationMs,
-            );
+            workerGenerationMs.current = Math.max(workerGenerationMs.current, result.generationMs);
 
             const chunkIntegrationStartedAt = performance.now();
-            const next = integrateCompletedChunk(
-              activeChunks.current,
-              request,
-              result.chunk,
-            );
+            const next = integrateCompletedChunk(activeChunks.current, request, result.chunk);
             publishActive(next, chunkIntegrationStartedAt);
           })
           .catch(() => {

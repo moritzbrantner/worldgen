@@ -18,7 +18,7 @@ function sameStreamedChunk(
   chunk: StreamedChunk | undefined,
   snapshot: ChunkSnapshot,
   request: RuntimePlannedChunk,
-) {
+): chunk is StreamedChunk {
   return (
     chunk?.snapshot === snapshot &&
     chunk.lod === request.lod &&

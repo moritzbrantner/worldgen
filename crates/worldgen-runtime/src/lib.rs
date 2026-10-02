@@ -260,7 +260,11 @@ impl WorldRuntime {
     }
 
     fn touch_cached(&mut self, key: ChunkKey) {
-        if let Some(index) = self.cache_order.iter().position(|candidate| *candidate == key) {
+        if let Some(index) = self
+            .cache_order
+            .iter()
+            .position(|candidate| *candidate == key)
+        {
             self.cache_order.remove(index);
         }
         self.cache_order.push_back(key);
@@ -300,10 +304,7 @@ fn chunk_coord_for_position(x: f32, z: f32) -> ChunkCoord {
     )
 }
 
-fn desired_chunks(
-    center: ChunkCoord,
-    direction: [f32; 2],
-) -> BTreeMap<ChunkKey, PlannedChunk> {
+fn desired_chunks(center: ChunkCoord, direction: [f32; 2]) -> BTreeMap<ChunkKey, PlannedChunk> {
     let mut desired = BTreeMap::new();
     let min_x = center.x.saturating_sub(ACTIVE_RADIUS);
     let max_x = center.x.saturating_add(ACTIVE_RADIUS);
@@ -375,13 +376,23 @@ mod tests {
         let mut runtime = WorldRuntime::new();
         runtime.reset_world();
         let first = runtime.plan_view(0.0, 0.0).unwrap();
-        assert!(first.requests.iter().any(|request| request.key == origin_key()));
+        assert!(
+            first
+                .requests
+                .iter()
+                .any(|request| request.key == origin_key())
+        );
 
         let second = runtime.plan_view(64.0, 0.0).unwrap();
 
         assert!(second.changed);
         assert!(!second.cancel.contains(&origin_key()));
-        assert!(!second.requests.iter().any(|request| request.key == origin_key()));
+        assert!(
+            !second
+                .requests
+                .iter()
+                .any(|request| request.key == origin_key())
+        );
         assert!(
             second
                 .reprioritize

@@ -70,18 +70,15 @@ impl WorldStreamingRuntime {
         resolution: u32,
         revision: u32,
     ) -> Result<JsValue, JsValue> {
-        let completion = self.inner.complete_chunk(
-            worldgen_runtime::ChunkKey::new(x, z, resolution),
-            revision,
-        );
+        let completion = self
+            .inner
+            .complete_chunk(worldgen_runtime::ChunkKey::new(x, z, resolution), revision);
         serde_wasm_bindgen::to_value(&completion)
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
     pub fn fail_chunk(&mut self, x: i32, z: i32, resolution: u32, revision: u32) -> bool {
-        self.inner.fail_chunk(
-            worldgen_runtime::ChunkKey::new(x, z, resolution),
-            revision,
-        )
+        self.inner
+            .fail_chunk(worldgen_runtime::ChunkKey::new(x, z, resolution), revision)
     }
 }

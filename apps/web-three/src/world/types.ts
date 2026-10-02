@@ -88,6 +88,7 @@ export type RendererBackend = "initializing" | "webgpu" | "webgl2";
 export type WorldDiagnostics = {
   playerChunk: ChunkCoord;
   activeChunks: number;
+  desiredChunks: number;
   cachedChunks: number;
   queueDepth: number;
   workerGenerationMs: number;

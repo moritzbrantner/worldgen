@@ -8,8 +8,9 @@
     "dev": "bun run build:wasm && vite",
     "build": "bun run build:wasm && tsc --noEmit && vite build",
     "typecheck": "bun run build:wasm && tsc --noEmit",
-    "format": "oxfmt src/App.tsx src/main.tsx src/player src/render src/world vite.config.ts",
-    "format:check": "oxfmt --check src/App.tsx src/main.tsx src/player src/render src/world vite.config.ts"
+    "format": "oxfmt src/App.tsx src/main.tsx src/player src/render src/world tests vite.config.ts",
+    "format:check": "oxfmt --check src/App.tsx src/main.tsx src/player src/render src/world tests vite.config.ts",
+    "test": "bun test tests"
   },
   "dependencies": {
     "@react-three/drei": "10.7.8",

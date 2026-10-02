@@ -64,7 +64,10 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
 
   const publishIfComplete = useCallback(() => {
     const requested = desired.current;
-    if (requested.length === 0 || requested.some((request) => !cache.current.has(keyString(request)))) {
+    if (
+      requested.length === 0 ||
+      requested.some((request) => !cache.current.has(keyString(request)))
+    ) {
       return;
     }
 
@@ -83,7 +86,8 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
       workerGenerationMs: workerGenerationMs.current,
       integrationMs: performance.now() - integrationStartedAt,
       triangles: requested.reduce(
-        (total, request) => total + (cache.current.get(keyString(request))?.indices.length ?? 0) / 3,
+        (total, request) =>
+          total + (cache.current.get(keyString(request))?.indices.length ?? 0) / 3,
         0,
       ),
       terrainColliders: requested.filter((request) => request.collision).length,
@@ -120,10 +124,7 @@ export function World({ seed, spawn, benchmark, onDiagnostics }: WorldProps) {
             for (const evicted of completion.evict) {
               cache.current.delete(`${evicted.x}:${evicted.z}:${evicted.resolution}`);
             }
-            workerGenerationMs.current = Math.max(
-              workerGenerationMs.current,
-              result.generationMs,
-            );
+            workerGenerationMs.current = Math.max(workerGenerationMs.current, result.generationMs);
             publishIfComplete();
           })
           .catch(() => {

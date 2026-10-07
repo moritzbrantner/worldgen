@@ -18,7 +18,7 @@
     "@react-three/rapier": "2.2.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "three": "0.185.1"
+    "three": "0.186.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

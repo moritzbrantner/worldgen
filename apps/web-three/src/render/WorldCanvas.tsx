@@ -27,17 +27,14 @@ type WorldCanvasProps = {
 
 type RendererWithBackend = THREE.WebGPURenderer & {
   backend?: {
-    constructor?: {
-      name?: string;
-    };
+    isWebGPUBackend?: boolean;
   };
 };
 
 type RendererProps = Pick<THREE.WebGPURendererParameters, "alpha" | "canvas" | "depth" | "stencil">;
 
 function detectBackend(renderer: THREE.WebGPURenderer): Exclude<RendererBackend, "initializing"> {
-  const name = (renderer as RendererWithBackend).backend?.constructor?.name ?? "";
-  return name.includes("WebGPU") ? "webgpu" : "webgl2";
+  return (renderer as RendererWithBackend).backend?.isWebGPUBackend === true ? "webgpu" : "webgl2";
 }
 
 function createRenderer({ canvas, alpha, depth, stencil }: RendererProps, forceWebGL: boolean) {

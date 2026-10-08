@@ -1,5 +1,5 @@
 import { memo, Suspense, useMemo, useRef } from "react";
-import { Canvas, extend, type ThreeToJSXElements, useFrame } from "@react-three/fiber";
+import { Canvas, extend, useFrame } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { World } from "../world/World";
@@ -7,10 +7,6 @@ import { GroundCover } from "./GroundCover";
 import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "../world/types";
 
 extend(THREE as never);
-
-declare module "@react-three/fiber" {
-  interface ThreeElements extends ThreeToJSXElements<typeof THREE> {}
-}
 
 type WorldCanvasProps = {
   world: WorldSnapshot;

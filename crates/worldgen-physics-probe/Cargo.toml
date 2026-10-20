@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev = "20436c71d3eb8923ec62aae9d8a49cb27d1bab4c" }
+physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev = "2a9af2d3f84ae9f15cc817797d27d61fd8f52384" }
 serde.workspace = true
 
 [dev-dependencies]

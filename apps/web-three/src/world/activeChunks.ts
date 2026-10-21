@@ -55,29 +55,27 @@ export function reconcileActiveChunks(
   desired: readonly RuntimePlannedChunk[],
   cache: ReadonlyMap<string, ChunkSnapshot>,
 ): ReadonlyMap<string, StreamedChunk> {
-  const desiredByCoordinate = new Map(
-    desired.map((request) => [coordKey(request.coord), request] as const),
-  );
   const next = new Map<string, StreamedChunk>();
 
-  for (const [key, chunk] of current) {
-    if (desiredByCoordinate.has(coordKey(chunk.snapshot.coord))) {
-      next.set(key, chunk);
-    }
-  }
-
+  // The runtime names which cached LOD stands in for a pending one; the
+  // fallback takes the requested chunk's collision role until promotion.
   for (const request of desired) {
-    const key = runtimeChunkKey(request.key);
-    const snapshot = cache.get(key);
-    if (!snapshot) continue;
+    const requestedKey = runtimeChunkKey(request.key);
+    const shownKey = cache.has(requestedKey)
+      ? requestedKey
+      : request.fallback
+        ? runtimeChunkKey(request.fallback)
+        : undefined;
+    const snapshot = shownKey === undefined ? undefined : cache.get(shownKey);
+    if (shownKey === undefined || !snapshot) continue;
 
-    const existing = current.get(key);
-    const chunk = sameStreamedChunk(existing, snapshot, request)
-      ? existing
-      : { snapshot, lod: request.lod, collision: request.collision };
-
-    removeCoordinate(next, request.coord, key);
-    next.set(key, chunk);
+    const existing = current.get(shownKey);
+    next.set(
+      shownKey,
+      sameStreamedChunk(existing, snapshot, request)
+        ? existing
+        : { snapshot, lod: request.lod, collision: request.collision },
+    );
   }
 
   return sameActiveChunks(current, next) ? current : next;

@@ -13,6 +13,8 @@
 
 `generate_chunk` is a consumer: its vertices, normals, colours and water depths are `sample` and `gradient` at the lattice points `lattice_coordinate(config, i)`. Platform workers, GPU resources and physics handles stay outside the core.
 
+`FinalSurface` is the trait form of this contract. `TerrainSurface` implements it as `SurfaceSource::SeedDemo`, with unchanged values. The imported profile, `AmplifiedTerrain` (`docs/amplification.md`), implements it as `SurfaceSource::Imported`, with the same gradient and mesh interpolation.
+
 ## Deliberate corrections
 
 Before #86, normals and slope came from the natural height while vertices used the carved height, and instances, overhangs and the spawn point stood on the natural height. Now all of them use the final surface. Outside water nothing changes: positions, climate, biomes, water and topology are bit-identical everywhere, and chunks without water within reach are bit-identical in every channel (pinned by `unaffected_reference_samples_match_the_pre_sampler_output`). Inside lakes and river corridors and one unit around them:

@@ -170,5 +170,7 @@ prints the resolved seeds and the plan as JSON, for offline review.
 - The browser demo still takes one seed phrase. The settings menu (#77) has not
   landed yet. Its world-generation group should store this spec, not a second
   config.
-- Manual-edit precedence and landscape profiles (mmorpg #1392 Q2/Q3) are separate.
-  This contract only provides the seeds, locks and review they build on.
+- Manual-edit precedence (mmorpg #1392 Q2) is implemented for the imported
+  terrain profile (`docs/amplification.md`). Landscape profiles (Q3) start
+  there as per-area terrain-shaping overrides; this contract only provides the
+  seeds, locks and review they build on.

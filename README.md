@@ -106,6 +106,10 @@ Add `?physics=probe` to run the same streamed near-field chunks through `physics
 
 Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continentalness` to visualize the authoritative fields emitted from Rust for the active chunks.
 
+## Final terrain surface
+
+`worldgen-core`'s `TerrainSurface` is the one sampler of the final, carved ground: chunk vertices, normals, slope, water depth and ground-rooted scenery all read it, at any world-space point and independent of mesh resolution. See [docs/terrain-surface.md](docs/terrain-surface.md) for the contract and the corrections it made.
+
 ## Hydrology
 
 Hydrology is generated in `worldgen-core` from world-space coordinates. A deterministic 512-unit region chooses at most one lake center and level; a continuous meandering river corridor uses the same seed and world-space samples on either side of every chunk edge. The core carves banks below each water surface and emits water mesh indices as part of the chunk snapshot. The frontend only renders that mesh, so chunk order and streaming cannot change water topology.

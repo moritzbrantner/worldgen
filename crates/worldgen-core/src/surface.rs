@@ -1,0 +1,587 @@
+//! The canonical final-surface sampler (#86).
+//!
+//! [`TerrainSurface`] is the one source of the ground for the current
+//! seed-based profile. Chunk meshes, their normals, slope, colours, water
+//! depth and every ground-rooted object (trees, shrubs, rocks, overhangs, the
+//! spawn point) sample it, so they agree on the same final, carved surface
+//! instead of each re-deriving it. The sampler is independent of resolution,
+//! renderer and mesh construction: [`crate::generate_chunk`] is one consumer.
+//!
+//! # Layers
+//!
+//! - **Natural field** ([`TerrainSurface::natural_height`], [`SurfaceSample::climate`],
+//!   [`SurfaceSample::biome`]): the pre-carve noise terrain and its climate.
+//! - **Water** ([`WaterSample`]): the nearest water body's surface level and the
+//!   channel depth of a lake or river corridor (zero on dry ground).
+//! - **Final height** ([`TerrainSurface::height`]): the natural height, carved below
+//!   the water surface wherever the channel depth is positive.
+//! - **Derived channels** ([`TerrainSurface::gradient`], [`SurfaceSample::water_depth`]):
+//!   normal, slope and water depth, all of the final height.
+//!
+//! # Coordinates and units
+//!
+//! Samples are taken at world-space `(x, z)` in world units (metres for the
+//! demo): `+x` east, `+z` south, `y` up. Heights are world-space `y`. A sample
+//! depends only on the seed and on `(x, z)`, never on a chunk, resolution or
+//! call order, so bitwise-equal coordinates give bitwise-equal samples on one
+//! build target. Negative coordinates are ordinary inputs.
+//!
+//! Chunk meshes sample the global lattice `x = i * step - size / 2` (and the
+//! same for `z`) with `step = size / resolution` and a global integer index
+//! `i = chunk * resolution + vertex` ([`lattice_coordinate`]). Neighbouring
+//! chunks of the same resolution share their border lattice points exactly;
+//! resolutions that differ by a power of two share their coincident points
+//! exactly, so mixed-LOD borders sample identical heights and normals. Mesh
+//! crack handling between those LODs is the mesh consumer's concern.
+//!
+//! # Triangulation and interpolation
+//!
+//! A lattice cell with corners `a = (i, j)`, `b = (i + 1, j)`, `c = (i, j + 1)`
+//! and `d = (i + 1, j + 1)` is split along the `b`–`c` diagonal into the
+//! triangles `[a, c, b]` and `[b, c, d]`, the order of the chunk's `indices`.
+//! Between lattice points the mesh is linear within each triangle
+//! ([`interpolate_cell`], [`TerrainSurface::mesh_height`]). The field itself is
+//! the reference: the mesh equals it exactly at lattice points and approximates
+//! it in between, by an error that shrinks with the step.
+//!
+//! Normals and slope are central differences of the final height over
+//! [`GRADIENT_EPSILON`], not mesh face normals, so they do not depend on the
+//! mesh resolution. Slope is the gradient magnitude (rise over run).
+//!
+//! # Quantization boundary
+//!
+//! Sampling uses `f32` arithmetic, including `sin`, whose rounding may differ
+//! between targets (native and `wasm32`, or different math libraries). No
+//! cross-target bit identity is claimed. Offline gameplay artifacts therefore
+//! fix the surface once: they store lattice indices (integers) and heights
+//! quantized to whole millimetres ([`quantize_height`]), and consumers read
+//! that artifact instead of resampling. Quantization itself is exact for any
+//! given `f32`, so it adds no further rounding differences.
+
+use serde::Serialize;
+
+use crate::{
+    Biome, ChunkConfig, Climate, WorldConfig, biome_at, climate_at, fbm, hash_2d, terrain_height,
+    terrain_height_with_climate,
+};
+
+/// Half-distance of the central differences behind [`TerrainSurface::gradient`],
+/// in world units.
+pub const GRADIENT_EPSILON: f32 = 1.0;
+
+/// Size of one quantized height step, in world units: one millimetre.
+pub const HEIGHT_QUANTUM: f32 = 0.001;
+
+/// How far below the water surface the ground is carved, per unit of channel depth.
+const CARVE_PER_DEPTH: f32 = 0.7;
+
+/// The final terrain surface of one world, sampled at any world-space point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerrainSurface {
+    seed: u32,
+}
+
+/// Every channel of the surface at one point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceSample {
+    pub x: f32,
+    pub z: f32,
+    pub climate: Climate,
+    pub biome: Biome,
+    /// Pre-carve terrain height.
+    pub natural_height: f32,
+    pub water: WaterSample,
+    /// Final surface height: the natural height, carved under water.
+    pub height: f32,
+}
+
+/// The water body nearest to a point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaterSample {
+    /// Surface level of the nearest lake or river, defined on dry ground too.
+    pub surface: f32,
+    /// Depth of the lake bowl or river corridor at this point; zero outside it.
+    pub channel_depth: f32,
+}
+
+/// Normal and slope of the final surface at one point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceGradient {
+    /// Unit upward normal.
+    pub normal: [f32; 3],
+    /// Gradient magnitude (rise over run).
+    pub slope: f32,
+}
+
+impl WaterSample {
+    /// Whether the point lies inside a lake bowl or river corridor.
+    pub fn is_wet(self) -> bool {
+        self.channel_depth > 0.0
+    }
+}
+
+impl SurfaceSample {
+    /// World-space position of the final surface.
+    pub fn position(&self) -> [f32; 3] {
+        [self.x, self.height, self.z]
+    }
+
+    /// Depth of water above the final surface; zero on dry ground.
+    pub fn water_depth(&self) -> f32 {
+        if self.water.is_wet() {
+            (self.water.surface - self.height).max(0.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+impl TerrainSurface {
+    pub const fn new(world: WorldConfig) -> Self {
+        Self { seed: world.seed }
+    }
+
+    /// Pre-carve terrain height.
+    pub fn natural_height(&self, x: f32, z: f32) -> f32 {
+        terrain_height(x, z, self.seed)
+    }
+
+    /// The nearest water body.
+    pub fn water(&self, x: f32, z: f32) -> WaterSample {
+        let channel = WaterChannel::at(x, z, self.seed);
+        WaterSample {
+            surface: channel.surface(self.seed),
+            channel_depth: channel.depth,
+        }
+    }
+
+    /// Final surface height. Equal to [`Self::sample`]'s height, without
+    /// computing the channels it does not need.
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        let natural = self.natural_height(x, z);
+        let channel = WaterChannel::at(x, z, self.seed);
+        if channel.depth > 0.0 {
+            carve(natural, channel.surface(self.seed), channel.depth)
+        } else {
+            natural
+        }
+    }
+
+    /// Every channel at one point: the reference sampler.
+    pub fn sample(&self, x: f32, z: f32) -> SurfaceSample {
+        let climate = climate_at(x, z, self.seed);
+        let biome = biome_at(climate);
+        let natural_height = terrain_height_with_climate(x, z, self.seed, climate, biome);
+        let water = self.water(x, z);
+        let height = if water.is_wet() {
+            carve(natural_height, water.surface, water.channel_depth)
+        } else {
+            natural_height
+        };
+        SurfaceSample {
+            x,
+            z,
+            climate,
+            biome,
+            natural_height,
+            water,
+            height,
+        }
+    }
+
+    /// Normal and slope of the final surface.
+    pub fn gradient(&self, x: f32, z: f32) -> SurfaceGradient {
+        let epsilon = GRADIENT_EPSILON;
+        let gradient_x =
+            (self.height(x + epsilon, z) - self.height(x - epsilon, z)) / (2.0 * epsilon);
+        let gradient_z =
+            (self.height(x, z + epsilon) - self.height(x, z - epsilon)) / (2.0 * epsilon);
+        let length = (gradient_x * gradient_x + 1.0 + gradient_z * gradient_z).sqrt();
+        SurfaceGradient {
+            normal: [-gradient_x / length, 1.0 / length, -gradient_z / length],
+            slope: (gradient_x * gradient_x + gradient_z * gradient_z).sqrt(),
+        }
+    }
+
+    /// Height of the triangulated mesh of `config`'s lattice at `(x, z)`.
+    pub fn mesh_height(&self, config: ChunkConfig, x: f32, z: f32) -> f32 {
+        let step = config.size / config.resolution as f32;
+        let half = config.size * 0.5;
+        let column = ((x + half) / step).floor() as i64;
+        let row = ((z + half) / step).floor() as i64;
+        let x0 = lattice_coordinate(config, column);
+        let z0 = lattice_coordinate(config, row);
+        let x1 = lattice_coordinate(config, column + 1);
+        let z1 = lattice_coordinate(config, row + 1);
+        let corners = [
+            self.height(x0, z0),
+            self.height(x1, z0),
+            self.height(x0, z1),
+            self.height(x1, z1),
+        ];
+        interpolate_cell(corners, (x - x0) / (x1 - x0), (z - z0) / (z1 - z0))
+    }
+}
+
+/// World-space coordinate of global lattice index `index` for `config`.
+pub fn lattice_coordinate(config: ChunkConfig, index: i64) -> f32 {
+    let step = config.size / config.resolution as f32;
+    index as f32 * step - config.size * 0.5
+}
+
+/// Height inside one lattice cell at fractions `u` (along `+x`) and `v` (along
+/// `+z`), both in `0..=1`, from its corners `[a, b, c, d]` (see the module's
+/// triangulation contract).
+pub fn interpolate_cell([a, b, c, d]: [f32; 4], u: f32, v: f32) -> f32 {
+    if u + v <= 1.0 {
+        a + (b - a) * u + (c - a) * v
+    } else {
+        d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v)
+    }
+}
+
+/// A height in whole [`HEIGHT_QUANTUM`]s, rounded half away from zero and
+/// saturated to the `i32` range (about ±2,147 km).
+pub fn quantize_height(height: f32) -> i32 {
+    // Exact: an f32 times 1000 fits in an f64 mantissa.
+    (f64::from(height) * 1000.0).round() as i32
+}
+
+/// The height of a quantized value, in world units. Within ±8,192 world units
+/// (where `f32` still resolves a millimetre) it quantizes back to the same value.
+pub fn dequantize_height(quantized: i32) -> f32 {
+    (f64::from(quantized) / 1000.0) as f32
+}
+
+fn carve(natural: f32, surface: f32, channel_depth: f32) -> f32 {
+    natural.min(surface - channel_depth * CARVE_PER_DEPTH)
+}
+
+/// The lake or river corridor that owns a point, before its surface level is
+/// looked up (the level costs a terrain sample).
+struct WaterChannel {
+    centre: [f32; 2],
+    below_centre: f32,
+    depth: f32,
+}
+
+impl WaterChannel {
+    fn at(x: f32, z: f32, seed: u32) -> Self {
+        let region_x = (x / 512.0).floor() as i32;
+        let region_z = (z / 512.0).floor() as i32;
+        let lake_x =
+            region_x as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x41) * 332.0;
+        let lake_z =
+            region_z as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x42) * 332.0;
+        let lake_radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
+        let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
+        let lake_depth = ((lake_radius - lake_distance) / lake_radius).clamp(0.0, 1.0) * 3.2;
+        let river_x = (z * 0.012 + fbm(z * 0.003, 17.0, seed ^ 0x44, 3) * 4.0).sin() * 115.0;
+        let river_depth = ((7.5 - (x - river_x).abs()) / 7.5).clamp(0.0, 1.0) * 2.3;
+        if lake_depth > river_depth {
+            Self {
+                centre: [lake_x, lake_z],
+                below_centre: 0.4,
+                depth: lake_depth,
+            }
+        } else {
+            Self {
+                centre: [river_x, z],
+                below_centre: 0.3,
+                depth: river_depth,
+            }
+        }
+    }
+
+    /// Water level: the natural height at the lake centre or the river's
+    /// centre line, minus a fixed freeboard.
+    fn surface(&self, seed: u32) -> f32 {
+        terrain_height(self.centre[0], self.centre[1], seed) - self.below_centre
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ChunkCoord, ChunkSnapshot, generate_chunk};
+
+    fn surface() -> TerrainSurface {
+        TerrainSurface::new(WorldConfig::from_seed_text("same seed"))
+    }
+
+    /// The first chunk in a search around the river corridor (which stays
+    /// within |x| < 123) that has both wet and dry vertices.
+    fn wet_chunk(config: ChunkConfig) -> ChunkSnapshot {
+        for z in -6..=6 {
+            for x in -2..=1 {
+                let chunk = generate_chunk(
+                    WorldConfig::from_seed_text("same seed"),
+                    ChunkCoord::new(x, z),
+                    config,
+                )
+                .unwrap();
+                let wet = chunk
+                    .water_depths
+                    .iter()
+                    .filter(|depth| **depth > 0.0)
+                    .count();
+                if wet > 0 && wet < chunk.water_depths.len() {
+                    return chunk;
+                }
+            }
+        }
+        panic!("the reference seed must cross water near the origin");
+    }
+
+    fn vertex(chunk: &ChunkSnapshot, index: usize) -> [f32; 3] {
+        let i = index * 3;
+        [
+            chunk.positions[i],
+            chunk.positions[i + 1],
+            chunk.positions[i + 2],
+        ]
+    }
+
+    #[test]
+    fn height_is_the_reference_sample_height_on_land_and_water() {
+        let surface = surface();
+        let (mut wet, mut carved, mut dry) = (0, 0, 0);
+        for row in -160..=160 {
+            for column in -160..=160 {
+                let (x, z) = (column as f32 * 1.37, row as f32 * 3.11);
+                let sample = surface.sample(x, z);
+                assert_eq!(surface.height(x, z).to_bits(), sample.height.to_bits());
+                assert_eq!(surface.natural_height(x, z), sample.natural_height);
+                assert_eq!(surface.water(x, z), sample.water);
+                assert!(sample.height <= sample.natural_height);
+                if sample.water.is_wet() {
+                    wet += 1;
+                    carved += usize::from(sample.height < sample.natural_height);
+                    assert!(sample.water_depth() >= 0.0);
+                } else {
+                    dry += 1;
+                    assert_eq!(sample.height, sample.natural_height);
+                    assert_eq!(sample.water_depth(), 0.0);
+                }
+            }
+        }
+        assert!(wet > 0 && carved > 0 && dry > 0, "{wet} {carved} {dry}");
+    }
+
+    #[test]
+    fn chunk_vertices_normals_and_water_depths_are_final_surface_samples() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let chunk = wet_chunk(config);
+        let surface = surface();
+        for index in 0..chunk.water_depths.len() {
+            let [x, y, z] = vertex(&chunk, index);
+            let sample = surface.sample(x, z);
+            let gradient = surface.gradient(x, z);
+            assert_eq!(y, sample.height);
+            assert_eq!(&chunk.normals[index * 3..index * 3 + 3], &gradient.normal);
+            assert_eq!(chunk.water_depths[index], sample.water_depth());
+            assert_eq!(chunk.water_positions[index * 3 + 1], sample.water.surface);
+        }
+    }
+
+    /// At a one-unit lattice step the central differences behind a normal are
+    /// the mesh's own neighbouring vertices, so every land and carved
+    /// shore/channel normal must equal the normal of the mesh's final heights.
+    #[test]
+    fn land_and_carved_channel_normals_match_the_final_mesh_heights() {
+        let config = ChunkConfig::new(64.0, 64).unwrap();
+        let chunk = wet_chunk(config);
+        let surface = surface();
+        let side = (config.resolution + 1) as usize;
+        let (mut land, mut carved, mut corrected) = (0, 0, 0);
+        for row in 1..side - 1 {
+            for column in 1..side - 1 {
+                let index = row * side + column;
+                let [x, _, z] = vertex(&chunk, index);
+                let height = |i: usize| chunk.positions[i * 3 + 1];
+                let gradient_x = (height(index + 1) - height(index - 1)) / 2.0;
+                let gradient_z = (height(index + side) - height(index - side)) / 2.0;
+                let length = (gradient_x * gradient_x + 1.0 + gradient_z * gradient_z).sqrt();
+                let expected = [-gradient_x / length, 1.0 / length, -gradient_z / length];
+                assert_eq!(&chunk.normals[index * 3..index * 3 + 3], &expected);
+
+                let near_carve = [index - side, index - 1, index, index + 1, index + side]
+                    .into_iter()
+                    .any(|i| {
+                        let [x, y, z] = vertex(&chunk, i);
+                        y < surface.natural_height(x, z)
+                    });
+                if near_carve {
+                    carved += 1;
+                    let natural_x = (surface.natural_height(x + 1.0, z)
+                        - surface.natural_height(x - 1.0, z))
+                        / 2.0;
+                    corrected += usize::from(natural_x != gradient_x);
+                } else {
+                    land += 1;
+                }
+            }
+        }
+        assert!(
+            land > 0 && carved > 0 && corrected > 0,
+            "{land} {carved} {corrected}"
+        );
+    }
+
+    #[test]
+    fn rooted_instances_stand_on_the_final_surface() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let surface = surface();
+        let (mut rooted, mut on_carved_ground) = (0, 0);
+        for z in -8..=8 {
+            for x in -2..=1 {
+                let chunk = generate_chunk(
+                    WorldConfig::from_seed_text("same seed"),
+                    ChunkCoord::new(x, z),
+                    config,
+                )
+                .unwrap();
+                let lifted = chunk.rocks.iter().map(|rock| (rock, 0.18));
+                let grounded = chunk.trees.iter().chain(&chunk.shrubs).map(|i| (i, 0.0));
+                for (instance, lift) in grounded.chain(lifted) {
+                    let [x, y, z] = instance.position;
+                    let sample = surface.sample(x, z);
+                    assert_eq!(y, sample.height + lift);
+                    rooted += 1;
+                    on_carved_ground += usize::from(sample.height < sample.natural_height);
+                }
+            }
+        }
+        assert!(
+            rooted > 0 && on_carved_ground > 0,
+            "{rooted} {on_carved_ground}"
+        );
+    }
+
+    #[test]
+    fn same_resolution_north_south_borders_match_across_negative_coordinates() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let world = WorldConfig::from_seed_text("same seed");
+        let side = (config.resolution + 1) as usize;
+        for x in -2..=1 {
+            let north = generate_chunk(world, ChunkCoord::new(x, -1), config).unwrap();
+            let south = generate_chunk(world, ChunkCoord::new(x, 0), config).unwrap();
+            for column in 0..side {
+                let n = (side - 1) * side + column;
+                let s = column;
+                assert_eq!(vertex(&north, n), vertex(&south, s));
+                assert_eq!(
+                    north.normals[n * 3..n * 3 + 3],
+                    south.normals[s * 3..s * 3 + 3]
+                );
+                assert_eq!(
+                    north.colors[n * 3..n * 3 + 3],
+                    south.colors[s * 3..s * 3 + 3]
+                );
+                assert_eq!(north.water_depths[n], south.water_depths[s]);
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_lod_coincident_samples_are_identical() {
+        let coarse_config = ChunkConfig::new(64.0, 16).unwrap();
+        let fine_config = ChunkConfig::new(64.0, 64).unwrap();
+        let coarse = wet_chunk(coarse_config);
+        let world = WorldConfig::from_seed_text("same seed");
+        let fine = generate_chunk(world, coarse.coord, fine_config).unwrap();
+        let coarse_side = (coarse_config.resolution + 1) as usize;
+        let fine_side = (fine_config.resolution + 1) as usize;
+        for row in 0..coarse_side {
+            for column in 0..coarse_side {
+                let c = row * coarse_side + column;
+                let f = row * 4 * fine_side + column * 4;
+                assert_eq!(vertex(&coarse, c), vertex(&fine, f));
+                assert_eq!(
+                    coarse.normals[c * 3..c * 3 + 3],
+                    fine.normals[f * 3..f * 3 + 3]
+                );
+                assert_eq!(
+                    coarse.colors[c * 3..c * 3 + 3],
+                    fine.colors[f * 3..f * 3 + 3]
+                );
+                assert_eq!(coarse.water_depths[c], fine.water_depths[f]);
+            }
+        }
+    }
+
+    #[test]
+    fn sampling_does_not_depend_on_order() {
+        let surface = surface();
+        let points: Vec<(f32, f32)> = (-50..50)
+            .map(|i| (i as f32 * 7.3 - 11.0, i as f32 * -5.9 + 3.0))
+            .collect();
+        let forward: Vec<_> = points
+            .iter()
+            .map(|&(x, z)| (surface.sample(x, z), surface.gradient(x, z)))
+            .collect();
+        let mut backward: Vec<_> = points
+            .iter()
+            .rev()
+            .map(|&(x, z)| (surface.sample(x, z), surface.gradient(x, z)))
+            .collect();
+        backward.reverse();
+        assert_eq!(forward, backward);
+    }
+
+    #[test]
+    fn mesh_height_follows_the_chunk_triangulation() {
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let chunk = wet_chunk(config);
+        let surface = surface();
+        let side = config.resolution + 1;
+        for triangle in chunk.indices.as_chunks::<3>().0 {
+            let corners = triangle.map(|index| vertex(&chunk, index as usize));
+            let centroid = [0, 1, 2].map(|axis| corners.iter().map(|c| c[axis]).sum::<f32>() / 3.0);
+            let mesh = surface.mesh_height(config, centroid[0], centroid[2]);
+            assert!((mesh - centroid[1]).abs() < 1e-4, "{mesh} {centroid:?}");
+        }
+        for index in 0..side * side {
+            let [x, y, z] = vertex(&chunk, index as usize);
+            assert!((surface.mesh_height(config, x, z) - y).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn lattice_coordinates_match_chunk_vertices() {
+        let config = ChunkConfig::new(37.5, 7).unwrap();
+        let chunk = generate_chunk(
+            WorldConfig::from_seed_text("same seed"),
+            ChunkCoord::new(-3, 2),
+            config,
+        )
+        .unwrap();
+        let side = (config.resolution + 1) as usize;
+        for row in 0..side {
+            for column in 0..side {
+                let [x, _, z] = vertex(&chunk, row * side + column);
+                assert_eq!(x, lattice_coordinate(config, -3 * 7 + column as i64));
+                assert_eq!(z, lattice_coordinate(config, 2 * 7 + row as i64));
+            }
+        }
+    }
+
+    #[test]
+    fn height_quantization_is_millimetre_exact() {
+        for quantized in [-8_191_999, -12_345, -1, 0, 1, 999, 1_000, 8_191_999] {
+            assert_eq!(quantize_height(dequantize_height(quantized)), quantized);
+        }
+        let surface = surface();
+        for i in -200..200 {
+            let height = surface.height(i as f32 * 3.7, i as f32 * -2.3);
+            let quantized = quantize_height(height);
+            assert!((dequantize_height(quantized) - height).abs() <= HEIGHT_QUANTUM * 0.5 + 1e-6);
+            assert_eq!(quantize_height(-height), -quantized);
+        }
+        assert_eq!(quantize_height(0.0015), 2);
+        assert_eq!(quantize_height(-0.0015), -2);
+    }
+}

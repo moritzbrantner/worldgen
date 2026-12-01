@@ -2,6 +2,13 @@ use std::{error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 
+mod surface;
+
+pub use surface::{
+    GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, TerrainSurface, WaterSample,
+    dequantize_height, interpolate_cell, lattice_coordinate, quantize_height,
+};
+
 const DEFAULT_SIZE: f32 = 240.0;
 const DEFAULT_RESOLUTION: u32 = 128;
 const TREE_SPACING: f32 = 7.0;
@@ -135,12 +142,14 @@ pub enum Biome {
     Tundra = 4,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Climate {
-    temperature: f32,
-    moisture: f32,
-    continentalness: f32,
-    ruggedness: f32,
+/// Climate fields of the natural terrain at one point, each roughly in `-1..=1`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Climate {
+    pub temperature: f32,
+    pub moisture: f32,
+    pub continentalness: f32,
+    pub ruggedness: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -186,36 +195,26 @@ pub fn generate_chunk(
     let mut continentalness = Vec::with_capacity(vertex_count);
     let mut water_positions = Vec::with_capacity(vertex_count * 3);
     let mut water_depths = Vec::with_capacity(vertex_count);
+    let surface = TerrainSurface::new(world);
 
+    // The mesh is a consumer of the final surface: every vertex, normal,
+    // colour and water depth comes from the same sample.
     for row in 0..vertices_per_side {
         let z = vertex_world_coordinate(coord.z, row, config.resolution, step, config.size);
         for column in 0..vertices_per_side {
             let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
-            let climate = climate_at(x, z, world.seed);
-            let biome = biome_at(climate);
-            let natural_y = terrain_height_with_climate(x, z, world.seed, climate, biome);
-            let hydrology = hydrology_at(x, z, world.seed);
-            let has_water = hydrology.depth > 0.0;
-            let y = if has_water {
-                natural_y.min(hydrology.surface - hydrology.depth * 0.7)
-            } else {
-                natural_y
-            };
-            let (normal, slope) = terrain_normal_and_slope(x, z, world.seed);
+            let sample = surface.sample(x, z);
+            let gradient = surface.gradient(x, z);
 
-            positions.extend_from_slice(&[x, y, z]);
-            normals.extend_from_slice(&normal);
-            colors.extend_from_slice(&terrain_color(y, slope, biome));
-            biomes.push(biome as u8);
-            temperatures.push(climate.temperature);
-            moistures.push(climate.moisture);
-            continentalness.push(climate.continentalness);
-            water_positions.extend_from_slice(&[x, hydrology.surface, z]);
-            water_depths.push(if has_water {
-                (hydrology.surface - y).max(0.0)
-            } else {
-                0.0
-            });
+            positions.extend_from_slice(&sample.position());
+            normals.extend_from_slice(&gradient.normal);
+            colors.extend_from_slice(&terrain_color(sample.height, gradient.slope, sample.biome));
+            biomes.push(sample.biome as u8);
+            temperatures.push(sample.climate.temperature);
+            moistures.push(sample.climate.moisture);
+            continentalness.push(sample.climate.continentalness);
+            water_positions.extend_from_slice(&[x, sample.water.surface, z]);
+            water_depths.push(sample.water_depth());
         }
     }
 
@@ -285,7 +284,7 @@ fn generate_overhang_mesh(
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
     let x = origin_x + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0002) * 0.36);
     let z = origin_z + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0003) * 0.36);
-    let ground = terrain_height(x, z, seed);
+    let ground = TerrainSurface::new(WorldConfig::new(seed)).height(x, z);
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let opening = 7.0;
@@ -367,37 +366,6 @@ fn add_box(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Hydrology {
-    surface: f32,
-    depth: f32,
-}
-
-fn hydrology_at(x: f32, z: f32, seed: u32) -> Hydrology {
-    let region_x = (x / 512.0).floor() as i32;
-    let region_z = (z / 512.0).floor() as i32;
-    let lake_x = region_x as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x41) * 332.0;
-    let lake_z = region_z as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x42) * 332.0;
-    let lake_radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
-    let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
-    let lake_depth = ((lake_radius - lake_distance) / lake_radius).clamp(0.0, 1.0) * 3.2;
-    let river_x = (z * 0.012 + fbm(z * 0.003, 17.0, seed ^ 0x44, 3) * 4.0).sin() * 115.0;
-    let river_depth = ((7.5 - (x - river_x).abs()) / 7.5).clamp(0.0, 1.0) * 2.3;
-    let center_height = terrain_height(river_x, z, seed);
-    let lake_height = terrain_height(lake_x, lake_z, seed);
-    if lake_depth > river_depth {
-        Hydrology {
-            surface: lake_height - 0.4,
-            depth: lake_depth,
-        }
-    } else {
-        Hydrology {
-            surface: center_height - 0.3,
-            depth: river_depth,
-        }
-    }
-}
-
 /// Compatibility path for the original finite demo. It renders the origin
 /// chunk using the original dimensions and spawn point.
 pub fn generate_world(seed_text: &str) -> WorldSnapshot {
@@ -405,7 +373,7 @@ pub fn generate_world(seed_text: &str) -> WorldSnapshot {
     let config = ChunkConfig::DEMO;
     let chunk = generate_chunk(world, ChunkCoord::ORIGIN, config)
         .unwrap_or_else(|error| panic!("the built-in demo chunk config must be valid: {error}"));
-    let spawn_y = terrain_height(0.0, 0.0, world.seed) + 4.0;
+    let spawn_y = TerrainSurface::new(world).height(0.0, 0.0) + 4.0;
 
     WorldSnapshot {
         seed: world.seed,
@@ -447,6 +415,7 @@ fn generate_instances(
     let mut trees = Vec::new();
     let mut shrubs = Vec::new();
     let mut rocks = Vec::new();
+    let surface = TerrainSurface::new(WorldConfig::new(seed));
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
     let inset = 5.0_f32.min(config.size * 0.5);
     let cells = ((config.size - inset * 2.0).max(0.0) / TREE_SPACING).floor() as i32;
@@ -467,12 +436,14 @@ fn generate_instances(
                 * 0.72;
             let x = base_x + jitter_x;
             let z = base_z + jitter_z;
-            let y = terrain_height(x, z, seed);
-            let slope = terrain_slope(x, z, seed);
-            let biome = biome_at(climate_at(x, z, seed));
-            let water = hydrology_at(x, z, seed);
+            // Instances are rooted on the final, carved surface.
+            let sample = surface.sample(x, z);
+            let y = sample.height;
+            let slope = surface.gradient(x, z).slope;
+            let biome = sample.biome;
+            let water = sample.water;
             let choice = hash_2d(world_cell_x, world_cell_z, seed ^ 0x7f4a_7c15);
-            let near_water = water.depth > 0.05 || (water.surface - y).abs() < 1.2;
+            let near_water = water.channel_depth > 0.05 || (water.surface - y).abs() < 1.2;
             let tree_threshold = match biome {
                 Biome::Forest => 0.18,
                 Biome::Plains => 0.58,
@@ -559,23 +530,6 @@ fn biome_at(climate: Climate) -> Biome {
     } else {
         Biome::Plains
     }
-}
-
-fn terrain_normal_and_slope(x: f32, z: f32, seed: u32) -> ([f32; 3], f32) {
-    let epsilon = 1.0;
-    let gradient_x = (terrain_height(x + epsilon, z, seed) - terrain_height(x - epsilon, z, seed))
-        / (2.0 * epsilon);
-    let gradient_z = (terrain_height(x, z + epsilon, seed) - terrain_height(x, z - epsilon, seed))
-        / (2.0 * epsilon);
-    let length = (gradient_x * gradient_x + 1.0 + gradient_z * gradient_z).sqrt();
-    (
-        [-gradient_x / length, 1.0 / length, -gradient_z / length],
-        (gradient_x * gradient_x + gradient_z * gradient_z).sqrt(),
-    )
-}
-
-fn terrain_slope(x: f32, z: f32, seed: u32) -> f32 {
-    terrain_normal_and_slope(x, z, seed).1
 }
 
 fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
@@ -822,9 +776,10 @@ mod tests {
 
         for (vertex_index, position) in chunk.positions.chunks_exact(3).enumerate() {
             let [x, generated_y, z] = [position[0], position[1], position[2]];
-            if hydrology_at(x, z, world.seed).depth == 0.0 {
+            let surface = TerrainSurface::new(world);
+            if !surface.water(x, z).is_wet() {
                 dry_vertex_count += 1;
-                assert_eq!(generated_y, terrain_height(x, z, world.seed));
+                assert_eq!(generated_y, surface.natural_height(x, z));
                 assert_eq!(chunk.water_depths[vertex_index], 0.0);
             }
         }
@@ -929,5 +884,106 @@ mod tests {
             ChunkConfig::new(32.0, 0),
             Err(ChunkGenerationError::ZeroResolution)
         );
+    }
+
+    fn fnv1a(hash: &mut u64, bytes: &[u8]) {
+        for byte in bytes {
+            *hash ^= u64::from(*byte);
+            *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn hash_floats(hash: &mut u64, values: &[f32]) {
+        for value in values {
+            fnv1a(hash, &value.to_bits().to_le_bytes());
+        }
+    }
+
+    /// Positions, climate, biomes, water and topology: the channels the final
+    /// surface sampler (#86) must not change anywhere.
+    fn surface_hash(chunk: &ChunkSnapshot) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325;
+        hash_floats(&mut hash, &chunk.positions);
+        fnv1a(&mut hash, &chunk.biomes);
+        hash_floats(&mut hash, &chunk.temperatures);
+        hash_floats(&mut hash, &chunk.moistures);
+        hash_floats(&mut hash, &chunk.continentalness);
+        for index in chunk.indices.iter().chain(&chunk.water_indices) {
+            fnv1a(&mut hash, &index.to_le_bytes());
+        }
+        hash_floats(&mut hash, &chunk.water_positions);
+        hash_floats(&mut hash, &chunk.water_depths);
+        hash
+    }
+
+    /// Every channel, including the normals, colours, overhangs and instances
+    /// that #86 deliberately corrected where water carves the ground.
+    fn snapshot_hash(chunk: &ChunkSnapshot) -> u64 {
+        let mut hash = surface_hash(chunk);
+        hash_floats(&mut hash, &chunk.normals);
+        hash_floats(&mut hash, &chunk.colors);
+        for index in &chunk.cave_indices {
+            fnv1a(&mut hash, &index.to_le_bytes());
+        }
+        hash_floats(&mut hash, &chunk.cave_positions);
+        for instance in chunk.trees.iter().chain(&chunk.shrubs).chain(&chunk.rocks) {
+            hash_floats(&mut hash, &instance.position);
+            hash_floats(&mut hash, &[instance.rotation, instance.scale]);
+        }
+        hash
+    }
+
+    /// Hashes captured on `main` (3c5af66) before the final-surface sampler.
+    /// Positions, climate and water stay identical everywhere; chunks without
+    /// water within reach of their samples stay identical in every channel.
+    #[test]
+    fn unaffected_reference_samples_match_the_pre_sampler_output() {
+        for (seed, coord, size, resolution, surface, whole) in [
+            (
+                "same seed",
+                (3, -2),
+                64.0,
+                16,
+                0xd4df_ec59_2ba1_2fec,
+                Some(0xfdf1_55ca_555e_eec0),
+            ),
+            (
+                "same seed",
+                (-1, 4),
+                37.5,
+                7,
+                0x6baa_b2cb_3b72_9ea1,
+                Some(0x333e_1c68_5a82_56fd),
+            ),
+            (
+                "finite demo",
+                (0, 0),
+                240.0,
+                128,
+                0x52de_e3a2_2823_ae89,
+                None,
+            ),
+            (
+                "green hills",
+                (2, 5),
+                120.0,
+                48,
+                0x66c4_de04_16f5_6b7b,
+                Some(0x0e87_0c8e_00bc_6580),
+            ),
+            ("same seed", (6, 3), 64.0, 16, 0x6217_b2ad_a270_8608, None),
+            ("same seed", (-6, -3), 64.0, 16, 0xcb45_4a31_9c7e_9962, None),
+        ] {
+            let chunk = generate_chunk(
+                WorldConfig::from_seed_text(seed),
+                ChunkCoord::new(coord.0, coord.1),
+                ChunkConfig::new(size, resolution).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(surface_hash(&chunk), surface, "{seed} {coord:?}");
+            if let Some(whole) = whole {
+                assert_eq!(snapshot_hash(&chunk), whole, "{seed} {coord:?}");
+            }
+        }
     }
 }

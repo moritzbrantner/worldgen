@@ -1,0 +1,174 @@
+# Hierarchical seeds and scoped regeneration
+
+`worldgen-core`'s seed module (#87) lets an author set seeds for a world, its
+continents, regions and subregions, keep generation layers independent, and
+regenerate selected layers or areas offline without ever replacing output that
+was already accepted. Generation stays deterministic and offline; nothing here
+generates authoritative terrain at runtime.
+
+## Owner decision
+
+Issue #87 asked which parent-reroll and pinning semantics to adopt before any
+cascade was implemented. The alternatives were:
+
+- **A, full cascade**: every seed derives from its parent; changing an
+  ancestor re-seeds and regenerates every descendant.
+- **B, independent seeds**: every area carries its own seed, with no inheritance.
+- **C, inheritance with overrides and locks**: unpinned seeds derive from the
+  parent, explicit overrides win at any level, and accepted output is protected
+  by locks and review.
+
+The owner chose **C** (2026-12-01, moenarch-games/mmorpg#1392 Q1): unpinned
+descendant seeds derive deterministically from their parent; explicit seed
+overrides are allowed at world, continent, region and subregion level; terrain,
+erosion, ecology and cosmetic scatter are independent, domain-separated layers;
+accepted artifacts can be locked, and layers or areas regenerated selectively.
+Parent or upstream changes produce reviewable candidates with an impact and
+conflict report and never silently replace accepted output. A numeric seed pin
+is distinct from a lock on accepted output: shared upstream geography can still
+change what a pinned area generates, and the review flow below flags that.
+
+## The saved spec
+
+A `SeedSpec` is the saved, versioned form (`version: 1`). Settings and tools
+store this spec rather than a separate config store of their own.
+
+```json
+{
+  "version": 1,
+  "world": {
+    "id": "world",
+    "scale": "world",
+    "seed": 1592590337,
+    "children": [
+      {
+        "id": "greyhaven",
+        "scale": "region",
+        "seed": "0x00a1b2c3",
+        "layers": { "scatter": 7 },
+        "bounds": { "min": [0, 0], "max": [4096, 4096] }
+      }
+    ]
+  }
+}
+```
+
+- `id`: stable and unique in the tree; lowercase letters, digits, `-`, `_`, `.`,
+  starting with a letter or digit, at most 64 bytes.
+- `scale`: `world`, `continent`, `region` or `subregion`. A child is strictly
+  finer than its parent. Levels can be skipped.
+- `seed`: optional explicit override. Required on the world. Seeds are 32-bit
+  integers, written as JSON numbers. A `"0x…"` hex or decimal string is also
+  accepted, which is the form the MMORPG generation fixture uses for its
+  per-scale seeds (moenarch-games/mmorpg `docs/GENERATION_FIXTURE.md`).
+- `layers`: optional per-layer pins (`terrain`, `erosion`, `ecology`, `scatter`).
+- `bounds`: the node's world-space area in whole world units, half-open
+  (`min <= (x, z) < max`). Required below the world and forbidden on it.
+  Children lie inside their parent. Siblings may touch but must not overlap.
+
+Unknown fields and versions are rejected. `SeedSpec::from_world_config` turns a
+single-seed `WorldConfig` into a spec that pins every layer to that seed, and it
+generates exactly the single-seed world.
+
+## Derivation
+
+`derive_seed(parent, domain, label)` is a hash of the tag `worldgen.seed.v1`
+and its length-prefixed inputs: FNV-1a 64, then a 64-bit avalanche mix, keeping
+the high 32 bits. No PRNG is advanced, so a seed depends only on its own inputs.
+Build, enumeration order and sibling count cannot change it. Golden values in
+`tests/seeds.rs` hold the derivation fixed.
+
+For each node:
+
+- **Node seed**: the pin, or `derive(parent.seed, "node", id)`.
+- **Layer seed**: the layer pin. Otherwise, with a node seed pin (or on the
+  world), `derive(node.seed, "layer", layer)`. Otherwise
+  `derive(parent.layer, "node", id)`. So a layer pin upstream reaches only that
+  layer, and a node seed pin re-roots every unpinned layer below it.
+
+`SeedTree::resolve` validates the spec and resolves every seed, recording its
+origin (`pinned` or `derived`), in canonical order: depth first, siblings by id.
+
+## Layers, shared context and borders
+
+| Layer | Shared world context (world node only) | Local (owning area) |
+| --- | --- | --- |
+| terrain | climate, domain warp, continental swell, overhang placement | relief: broad hills, detail, ridges, biome texture |
+| erosion | the river network | lakes (owned by the area holding their 512-unit cell's centre) |
+| ecology | — | which tree, shrub or rock grows in each cell (area owning the cell centre) |
+| scatter | — | rotation and scale of those instances |
+
+Shared context always reads the world's layer seeds. An area override cannot
+break the climate, the river network or the domain warp at its border. Local
+relief is evaluated per containing node and blended from each child into its
+parent across `SEED_BLEND_BAND` (48 units) inside the child's border, with a
+smoothstep weight that is zero on the border. On the border itself both
+neighbours use their parent's relief, so areas with unrelated seeds meet without
+a crack. Water levels are the natural height at a lake centre or at the river's
+centre line, so a river crossing a border keeps one surface on both sides.
+
+## Artifacts, fingerprints and candidates
+
+An artifact is one layer of one node's area (`ArtifactKey`, written
+`node/layer`). Its fingerprint hashes `ARTIFACT_REVISION`, the artifact's id,
+layer and area, and every seed and area its output can read:
+
+- **terrain**: terrain seeds of the nodes overlapping the area (its ancestors,
+  itself and its descendants).
+- **erosion**: as terrain, plus the erosion and terrain seeds over the area's
+  512-unit lake cells, and the terrain seeds of the river's centre-line strip
+  (`|x| < 123`) over the area's rows.
+- **ecology**: the erosion reads of the area grown by 4 units (instance jitter and
+  the gradient), plus ecology seeds there.
+- **scatter**: the ecology reads, plus scatter seeds.
+
+A change to an upstream layer therefore invalidates the layers that read it
+(terrain → erosion → ecology → scatter). A change in a sibling that the area does
+not read changes nothing. `SeededWorld::artifact_digest` hashes an artifact's
+quantized output, and the tests check that it changes and stays in step with the
+fingerprint.
+
+A `Candidate` is an artifact key plus the fingerprint it would be generated
+from. The same inputs always name the same candidate.
+
+`preview_impact(before, after)` lists every artifact whose fingerprint an edit
+changes, adds or removes, before anything is generated.
+
+## Review: accepted output stays until reviewed
+
+A `ReviewLedger` (`version: 1`) records each accepted artifact's fingerprint and
+whether it is locked. `plan_regeneration(tree, ledger, scope)` only reads it.
+Each artifact is reported with one status:
+
+- `new`: nothing accepted yet.
+- `current`: accepted from the current inputs.
+- `stale`: the inputs changed. The accepted artifact stays in use.
+- `lockedConflict`: the inputs changed under a locked artifact. It is kept and
+  flagged for reconciliation.
+
+Candidates are offered only inside the scope: the named nodes with their
+descendants, and the named layers (empty means all). Stale or conflicting
+artifacts outside the scope are still listed in the report
+(`impacted_outside_scope`). Artifacts of deleted nodes are listed as `orphaned`.
+
+Nothing is replaced until the author calls `ReviewLedger::accept` for a
+reviewed candidate. That changes exactly that artifact. It refuses a locked
+artifact until the author unlocks it explicitly. Changing a seed, a pin or an
+ancestor therefore only ever produces candidates and a report. The previously
+accepted result stays the accepted result until someone reviews and accepts its
+replacement. A numeric pin keeps an area's seeds fixed, but its fingerprint still
+covers the shared context it reads, so an upstream change still shows up as
+`stale` or `lockedConflict` rather than passing unseen.
+
+`cargo run -p worldgen-core --example seed_plan -- spec.json [ledger.json] [node…]`
+prints the resolved seeds and the plan as JSON, for offline review.
+
+## Limits
+
+- Outputs are bit-identical for equal inputs on one build target. Across targets
+  the surface's quantization boundary applies (`docs/terrain-surface.md`).
+- The browser demo still takes one seed phrase. The settings menu (#77) has not
+  landed yet. Its world-generation group should store this spec, not a second
+  config.
+- Manual-edit precedence and landscape profiles (mmorpg #1392 Q2/Q3) are separate.
+  This contract only provides the seeds, locks and review they build on.

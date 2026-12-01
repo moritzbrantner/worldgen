@@ -2,12 +2,26 @@ use std::{error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 
+mod review;
+mod seeds;
 mod surface;
 
+pub use review::{
+    AcceptedArtifact, ArtifactStatus, Candidate, ImpactChange, ImpactEntry, PlanEntry,
+    REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
+    plan_regeneration, preview_impact,
+};
+pub use seeds::{
+    ARTIFACT_REVISION, ArtifactKey, Bounds, Fingerprint, Layer, ResolvedNode, ResolvedSeed,
+    SEED_BLEND_BAND, SEED_SPEC_VERSION, Scale, SeedNode, SeedOrigin, SeedSpec, SeedSpecError,
+    SeedTree, SeedValue, SeededWorld, derive_seed,
+};
 pub use surface::{
     GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, TerrainSurface, WaterSample,
     dequantize_height, interpolate_cell, lattice_coordinate, quantize_height,
 };
+
+use seeds::SeedField;
 
 const DEFAULT_SIZE: f32 = 240.0;
 const DEFAULT_RESOLUTION: u32 = 128;
@@ -33,7 +47,9 @@ impl ChunkCoord {
     }
 }
 
-/// World-wide generation inputs shared by every chunk.
+/// World-wide generation inputs shared by every chunk: one seed for every
+/// layer and area. [`SeedSpec::from_world_config`] is the same world as a
+/// hierarchical seed spec, which can then pin seeds per area and layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldConfig {
@@ -181,6 +197,31 @@ pub fn generate_chunk(
     coord: ChunkCoord,
     config: ChunkConfig,
 ) -> Result<ChunkSnapshot, ChunkGenerationError> {
+    generate_surface_chunk(&TerrainSurface::new(world), coord, config)
+}
+
+impl SeededWorld {
+    /// The final surface of this world.
+    pub fn surface(&self) -> TerrainSurface {
+        TerrainSurface::seeded(self)
+    }
+
+    /// Generates one chunk exclusively from its world-space address and the
+    /// resolved seeds; like [`generate_chunk`], independent of call order.
+    pub fn generate_chunk(
+        &self,
+        coord: ChunkCoord,
+        config: ChunkConfig,
+    ) -> Result<ChunkSnapshot, ChunkGenerationError> {
+        generate_surface_chunk(&self.surface(), coord, config)
+    }
+}
+
+fn generate_surface_chunk(
+    surface: &TerrainSurface,
+    coord: ChunkCoord,
+    config: ChunkConfig,
+) -> Result<ChunkSnapshot, ChunkGenerationError> {
     config.validate()?;
 
     let vertices_per_side = config.resolution + 1;
@@ -195,8 +236,6 @@ pub fn generate_chunk(
     let mut continentalness = Vec::with_capacity(vertex_count);
     let mut water_positions = Vec::with_capacity(vertex_count * 3);
     let mut water_depths = Vec::with_capacity(vertex_count);
-    let surface = TerrainSurface::new(world);
-
     // The mesh is a consumer of the final surface: every vertex, normal,
     // colour and water depth comes from the same sample.
     for row in 0..vertices_per_side {
@@ -248,8 +287,8 @@ pub fn generate_chunk(
         }
     }
 
-    let (trees, shrubs, rocks) = generate_instances(coord, config, world.seed);
-    let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, world.seed);
+    let (trees, shrubs, rocks) = generate_instances(coord, config, surface);
+    let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, surface);
 
     Ok(ChunkSnapshot {
         coord,
@@ -276,15 +315,17 @@ pub fn generate_chunk(
 fn generate_overhang_mesh(
     coord: ChunkCoord,
     config: ChunkConfig,
-    seed: u32,
+    surface: &TerrainSurface,
 ) -> (Vec<f32>, Vec<u32>) {
+    // Placement is shared world context; the ground under it is local terrain.
+    let seed = surface.field.shared(Layer::Terrain);
     if hash_2d(coord.x, coord.z, seed ^ 0xca7e_0001) < 0.78 {
         return (Vec::new(), Vec::new());
     }
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
     let x = origin_x + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0002) * 0.36);
     let z = origin_z + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0003) * 0.36);
-    let ground = TerrainSurface::new(WorldConfig::new(seed)).height(x, z);
+    let ground = surface.height(x, z);
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let opening = 7.0;
@@ -410,12 +451,11 @@ fn vertex_world_coordinate(
 fn generate_instances(
     coord: ChunkCoord,
     config: ChunkConfig,
-    seed: u32,
+    surface: &TerrainSurface,
 ) -> (Vec<WorldInstance>, Vec<WorldInstance>, Vec<WorldInstance>) {
     let mut trees = Vec::new();
     let mut shrubs = Vec::new();
     let mut rocks = Vec::new();
-    let surface = TerrainSurface::new(WorldConfig::new(seed));
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
     let inset = 5.0_f32.min(config.size * 0.5);
     let cells = ((config.size - inset * 2.0).max(0.0) / TREE_SPACING).floor() as i32;
@@ -428,6 +468,9 @@ fn generate_instances(
             let world_cell_z = base_cell_z + row;
             let base_x = origin_x + inset + (column as f32 + 0.5) * TREE_SPACING;
             let base_z = origin_z + inset + (row as f32 + 0.5) * TREE_SPACING;
+            // The area owning the cell centre chooses the instance (ecology)
+            // and its cosmetic rotation and scale (scatter).
+            let [_, _, seed, scatter] = surface.field.local(base_x, base_z);
             let jitter_x = (hash_2d(world_cell_x, world_cell_z, seed ^ 0x51ed_270b) - 0.5)
                 * TREE_SPACING
                 * 0.72;
@@ -455,25 +498,25 @@ fn generate_instances(
             if !near_water && slope < 0.95 && choice > tree_threshold {
                 trees.push(WorldInstance {
                     position: [x, y, z],
-                    rotation: hash_2d(world_cell_x, world_cell_z, seed ^ 0x243f_6a88)
+                    rotation: hash_2d(world_cell_x, world_cell_z, scatter ^ 0x243f_6a88)
                         * std::f32::consts::TAU,
                     scale: 0.58
-                        + hash_2d(world_cell_x, world_cell_z, seed ^ 0xb7e1_5163)
+                        + hash_2d(world_cell_x, world_cell_z, scatter ^ 0xb7e1_5163)
                             * if biome == Biome::Forest { 1.2 } else { 0.72 },
                 });
             } else if !near_water && slope < 1.25 && choice > 0.34 {
                 shrubs.push(WorldInstance {
                     position: [x, y, z],
-                    rotation: hash_2d(world_cell_x, world_cell_z, seed ^ 0x223f_6a88)
+                    rotation: hash_2d(world_cell_x, world_cell_z, scatter ^ 0x223f_6a88)
                         * std::f32::consts::TAU,
-                    scale: 0.24 + hash_2d(world_cell_x, world_cell_z, seed ^ 0x917e_5163) * 0.48,
+                    scale: 0.24 + hash_2d(world_cell_x, world_cell_z, scatter ^ 0x917e_5163) * 0.48,
                 });
             } else if slope < 1.8 && choice < 0.24 {
                 rocks.push(WorldInstance {
                     position: [x, y + 0.18, z],
-                    rotation: hash_2d(world_cell_x, world_cell_z, seed ^ 0x1319_8a2e)
+                    rotation: hash_2d(world_cell_x, world_cell_z, scatter ^ 0x1319_8a2e)
                         * std::f32::consts::TAU,
-                    scale: 0.42 + hash_2d(world_cell_x, world_cell_z, seed ^ 0x0370_7344) * 1.2,
+                    scale: 0.42 + hash_2d(world_cell_x, world_cell_z, scatter ^ 0x0370_7344) * 1.2,
                 });
             }
         }
@@ -482,30 +525,50 @@ fn generate_instances(
     (trees, shrubs, rocks)
 }
 
-fn terrain_height(x: f32, z: f32, seed: u32) -> f32 {
-    let climate = climate_at(x, z, seed);
-    terrain_height_with_climate(x, z, seed, climate, biome_at(climate))
+fn terrain_height(x: f32, z: f32, field: &SeedField) -> f32 {
+    let climate = climate_at(x, z, field.shared(Layer::Terrain));
+    terrain_height_with_climate(x, z, field, climate, biome_at(climate))
 }
 
-fn terrain_height_with_climate(x: f32, z: f32, seed: u32, climate: Climate, biome: Biome) -> f32 {
-    let warp_x = fbm(x * 0.006, z * 0.006, seed ^ 0x85eb_ca6b, 3) * 22.0;
-    let warp_z = fbm(x * 0.006 + 73.0, z * 0.006 - 41.0, seed ^ 0xc2b2_ae35, 3) * 22.0;
+/// Climate, domain warp and continental swell are shared world context; the
+/// relief (broad hills, detail, ridges, biome texture) is local terrain,
+/// blended across area borders (`docs/seeds.md`).
+fn terrain_height_with_climate(
+    x: f32,
+    z: f32,
+    field: &SeedField,
+    climate: Climate,
+    biome: Biome,
+) -> f32 {
+    let shared = field.shared(Layer::Terrain);
+    let warp_x = fbm(x * 0.006, z * 0.006, shared ^ 0x85eb_ca6b, 3) * 22.0;
+    let warp_z = fbm(x * 0.006 + 73.0, z * 0.006 - 41.0, shared ^ 0xc2b2_ae35, 3) * 22.0;
     let wx = x + warp_x;
     let wz = z + warp_z;
 
-    let broad = fbm(wx * 0.008, wz * 0.008, seed, 5) * 8.5;
-    let detail = fbm(wx * 0.026, wz * 0.026, seed ^ 0x27d4_eb2f, 4) * 2.6;
-    let ridge_noise = fbm(wx * 0.013 - 80.0, wz * 0.013 + 110.0, seed ^ 0x1656_67b1, 4);
-    let ridges = (1.0 - ridge_noise.abs()).powi(3) * 7.0 - 2.2;
-    let continental = value_noise(x * 0.0035, z * 0.0035, seed ^ 0xd3a2_646c) * 4.5;
+    let [broad, detail, ridges, texture] = field.terrain_relief(x, z, |seed| {
+        let broad = fbm(wx * 0.008, wz * 0.008, seed, 5) * 8.5;
+        let detail = fbm(wx * 0.026, wz * 0.026, seed ^ 0x27d4_eb2f, 4) * 2.6;
+        let ridge_noise = fbm(wx * 0.013 - 80.0, wz * 0.013 + 110.0, seed ^ 0x1656_67b1, 4);
+        let ridges = (1.0 - ridge_noise.abs()).powi(3) * 7.0 - 2.2;
+        let texture = match biome {
+            Biome::Plains => fbm(x * 0.035, z * 0.035, seed ^ 0xa1, 2) * 0.8,
+            Biome::Forest => fbm(x * 0.022, z * 0.022, seed ^ 0xb2, 3) * 1.5,
+            Biome::Drylands => fbm(x * 0.075, z * 0.018, seed ^ 0xc3, 2) * 2.0,
+            Biome::Alpine => 0.0,
+            Biome::Tundra => fbm(x * 0.012, z * 0.012, seed ^ 0xd4, 2) * 1.2,
+        };
+        [broad, detail, ridges, texture]
+    });
+    let continental = value_noise(x * 0.0035, z * 0.0035, shared ^ 0xd3a2_646c) * 4.5;
 
     let base = broad + detail + ridges + continental;
     match biome {
-        Biome::Plains => base * 0.62 + fbm(x * 0.035, z * 0.035, seed ^ 0xa1, 2) * 0.8,
-        Biome::Forest => base * 0.82 + fbm(x * 0.022, z * 0.022, seed ^ 0xb2, 3) * 1.5,
-        Biome::Drylands => base * 0.48 + fbm(x * 0.075, z * 0.018, seed ^ 0xc3, 2) * 2.0,
+        Biome::Plains => base * 0.62 + texture,
+        Biome::Forest => base * 0.82 + texture,
+        Biome::Drylands => base * 0.48 + texture,
         Biome::Alpine => base * (1.35 + climate.ruggedness * 0.45) + ridges.abs() * 5.0,
-        Biome::Tundra => base * 0.9 + fbm(x * 0.012, z * 0.012, seed ^ 0xd4, 2) * 1.2,
+        Biome::Tundra => base * 0.9 + texture,
     }
 }
 

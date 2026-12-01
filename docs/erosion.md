@@ -1,0 +1,283 @@
+# Constraint-preserving erosion and drainage
+
+`worldgen-core` can refine an amplified terrain (`docs/amplification.md`, #88)
+with an offline erosion bake that keeps imported drainage and authored
+geography (#91, campaign moenarch-games/mmorpg#1392). The result is a
+reviewable candidate. It never writes over accepted content, nothing erodes at
+runtime, and nothing adopts a candidate automatically. The seed-only demo
+profile is unchanged.
+
+## Pipeline
+
+`ErosionWorkbench::new(&terrain, &grid, settings)` takes the amplified terrain
+and its whole-window grid. Erosion and drainage are nonlocal, so a partial
+window is refused. The window is the bounded catchment: water leaving it
+through the boundary ring is gone.
+
+| Stage | Scope | What it does |
+| --- | --- | --- |
+| Shared context | whole window, once | permission, water mask, boundary ring, geology fields, erosion seed |
+| Catchment stage | whole window (nonlocal) | stream-power incision and deposition, coarse lattice first, then the target lattice; persists heights, drainage area and talus (`CatchmentStage`) |
+| Local stage | tile + halo | thermal relaxation (`ErosionWorkbench::relax`) |
+| Finish | whole window (nonlocal) | caps, permission, millimetre quantization, drainage correction, checks; fails closed |
+
+`bake(surface)` runs all of them. `surface` is `Amplified` (the candidate) or
+`Unamplified` (the authored bilinear ground, the baseline).
+
+### Drainage
+
+Routing uses priority-flood with an epsilon across flats (Barnes et al. 2014).
+Outlets are the boundary ring and authored water:
+
+- river corridors within `halfWidth` of the profile;
+- lake ellipses.
+
+Drainage area uses multiple flow directions, weighted by the squared gradient
+(after Freeman 1991). Planar slopes therefore spread flow instead of drawing
+grid-aligned lines. Incision follows the steepest receiver, and the persisted
+flow direction is D8.
+
+This is reference drainage over the imported surface. It is not a second
+hydrology authority: the MMORPG's rivers, lakes and water levels stay as
+authored and only act as outlets.
+
+### Catchment stage
+
+The catchment stage is stream-power incision `E = k · √A · S` (n = 1, m = ½).
+It is solved implicitly downstream first (after Braun & Willett 2013), so a
+sample never drops below its receiver.
+
+Sediment is routed upstream first along the same flow shares. Sediment is
+deposited at `deposition · Qs / A` (after Yuan et al. 2019). Deposition is
+always at least 1 mm below the sample's lowest donor, so it never builds a dam
+or an uphill link.
+
+Drainage is rerouted every iteration. The pass runs twice:
+
+1. `coarse_iterations` on the source lattice (`coarse_stride`, by default the
+   amplification's subdivision). Its change is upsampled bilinearly. This
+   carves catchment-scale valleys.
+2. `fine_iterations` on the target lattice.
+
+Rock hardness depends on:
+
+- the area's `ErosionProfile` (`hardness`, `erodibility`, `talus`, overridable
+  per area, box-blurred so areas meet without a step);
+- seeded strata noise (`strata`, `strataWavelength`, seed
+  `derive_seed(base, "layer", "erosion")`);
+- the input's slope (`slopeHardening`): steep ground is bedrock.
+
+Erodibility is divided by hardness, and talus is multiplied by it. Biome labels
+never enter.
+
+### Local stage
+
+Thermal relaxation moves `thermalRate / 8` of the excess slope beyond talus to
+each lower neighbour. It never deposits on a persisted channel, where water
+carries the debris away.
+
+It is a radius-one Jacobi stencil over the persisted catchment stage. **Halo
+requirement:** a tile grown by `thermalIterations` samples reproduces the
+whole-window stage bit for bit. The workbench checks this on 256-sample tiles
+in reverse order. The tests also show that a shorter halo differs.
+
+On Delving Heights the stage is nearly inert: steep ground is either protected
+or slope-hardened (about 300 samples differ without it). It does reshape the
+synthetic steep slope.
+
+### Finish
+
+Each erodible sample's total change is:
+
+1. clamped to `[-maxIncision, +maxDeposition]`;
+2. multiplied by its permission;
+3. rounded to whole millimetres.
+
+Then a fill-only integer priority-flood correction raises erodible samples so
+that none sits deeper below its spill level than in the input. Depressions (8-connected sink
+samples) no deeper than `sinkFill` are filled completely, so they drain.
+Deeper ones (authored hollows, protected pits) are kept as they are and listed
+in `checks.keptDepressions`.
+
+## Protection (owner decision Q2)
+
+Erosion is its own layer. A sample's permission is 0 when any of these holds:
+
+- its height constraint is preserved or overridden (height locks win);
+- its erosion class is `exact`;
+- it is authored water;
+- it is on the window's boundary ring.
+
+Otherwise the permission is `blendWeight` (0.35) for erosion-`blend` samples
+and 1 for `free` ones.
+
+The class comes from the nearest source sample. Permission is box-blurred over
+`protectionRamp` samples, capped at the sample's own class, and ramped in with
+a smoothstep away from protected samples. So blend and free ground meet
+without source-sized steps.
+
+A height-free, erosion-exact block keeps its amplified detail and is not
+eroded. A height-exact, erosion-free sample is not eroded either.
+
+## Invariants
+
+`ErosionChecks::holds` must be true, or `finish` returns
+`ErosionError::Invariants` with the full checks and produces nothing:
+
+- `protectedChanged`, `boundaryChanged` and `waterChanged` are 0. The boundary
+  ring is shared context, so neighbouring bakes join without a seam.
+- `introducedSinks` is 0: no sample drains worse than in the input.
+- `introducedUphillLinks` is 0: an output channel climbs only inside a
+  depression that existed in the input.
+
+The checks also report:
+
+- road and river profile points whose interpolated ground changed;
+- sinks and depressions, before and after;
+- channel samples and channel overlap in both directions (within one sample);
+- the share of flow directions that changed;
+- change statistics and volumes;
+- the samples the correction raised.
+
+Source inconsistencies (`findings`) are carried through, never repaired.
+
+## Determinism
+
+The pipeline is integer millimetres in and out. In between it uses `f64` with
+only:
+
+- `+ − × /`, `sqrt`, `floor` and `round`;
+- `total_cmp` heap orders with index tie-breaks;
+- fixed neighbour orders.
+
+No transcendental function is used. Equal inputs give an equal digest, which
+the tests and the workbench check with a repeat bake. The fingerprint covers:
+
+- the amplified terrain's fingerprint and grid digest;
+- the surface;
+- every setting;
+- `EROSION_REVISION`.
+
+## Candidate
+
+| Part | Content |
+| --- | --- |
+| `ErodedTerrain::body_bytes` | heights `i32` LE mm, then class `u8`, flow direction `u8` (D8 index, 255 outlet), drainage area `u32` LE m², each row-major |
+| class bits | 0–1 free / weighted / protected, 2 water, 3 boundary, 4 channel, 5 changed, 6 raised by the correction |
+| `ErodedHeader` (JSON) | `worldgen.eroded-terrain` version 1, revision, surface, source fingerprints (fixture, amplified terrain and grid), fingerprint, settings, erosion seed, lattice, input digest, catchment digest, checks, findings, output digest |
+
+`ErodedTerrain::tile(rect)` cuts export tiles from the bake. Tiles are never
+re-eroded, so tiles overlapping by one sample share it exactly. The workbench
+checks every shared edge.
+
+## Workbench
+
+```sh
+cargo run --release -p worldgen-core --example erode_fixture -- \
+    path/to/delving-heights/fixture.json --out DIR \
+    [--settings erosion.json] [--seed N] [--erodibility K] [--deposition G] \
+    [--coarse-iterations N] [--fine-iterations N] [--thermal-iterations N] \
+    [--stride N] [--max-incision M] [--max-deposition M] [--no-sweep] [--no-images]
+cargo run --release -p worldgen-core --example erode_fixture -- --synthetic --out DIR
+WORLDGEN_GEOGRAPHY_FIXTURE=path/to/fixture.json cargo test --release -p worldgen-core --test erosion
+```
+
+`--settings` reads an `ErosionSettings` JSON (camelCase, partial allowed).
+
+The workbench writes only into `--out`:
+
+- `eroded.{json,bin}`, the candidate;
+- `baseline-eroded.{json,bin}`, the eroded unamplified ground;
+- `report.json`;
+- matched full-window maps at one pixel per sample.
+
+The maps are:
+
+- hillshades of the unamplified, amplified, eroded and eroded-baseline
+  surfaces;
+- height deltas: eroded vs amplified, eroded vs unamplified, baseline vs
+  unamplified;
+- slope;
+- flow (log drainage area) before and after;
+- sediment flux;
+- the changed-area mask (changed, corrected, protected);
+- protection;
+- an overlay of area borders, channels, water and the delta.
+
+Game-scale crops are 120 m at four pixels per metre, with four panels:
+unamplified | amplified | eroded | delta. They cover:
+
+- the most incised point;
+- the most deposited point;
+- each river's middle and lower end;
+- an area border.
+
+The report covers:
+
+- resolutions;
+- timings per stage and peak heap;
+- bytes;
+- every hash;
+- both bakes' checks;
+- surface comparisons for moenarch-games/mmorpg#1394;
+- the local-stage halo and export-tile checks;
+- a sensitivity sweep:
+  - erodibility ×½ and ×2;
+  - no or double deposition;
+  - no or double thermal;
+  - single scale;
+  - soft rock;
+  - another seed;
+- refused inputs: a partial window, an unstable thermal rate, zero hardness.
+
+## Delving Heights, 2026-12-01
+
+The fixture comes from moenarch-games/mmorpg#1411: 425 × 356 samples at 4 m.
+Amplified to 1 m with default settings (1697 × 1421 samples), then baked with
+default erosion settings on the development machine. Timings are a
+diagnostic, not a budget.
+
+- Hard invariants:
+  - all hold: 0 of 52,096 protected samples, 0 of 6,232 boundary samples and
+    0 of 4,904 water samples changed;
+  - 0 of 515 road and river profile points changed;
+  - 0 introduced sinks;
+  - 0 introduced uphill links.
+- The repeat bake is identical, and so are 42 local-stage tiles and 8,556
+  shared export-tile edge samples.
+- Change against the amplified terrain:
+  - RMS 60 mm, at most 0.79 m incised and 0.20 m deposited;
+  - 93,300 m³ eroded, along channels that follow the drainage.
+  - Without the coarse pass (single scale) the change is only RMS 7 mm.
+  - Sensitivity is monotone: erodibility ×½ / ×1 / ×2 gives RMS 30 / 60 /
+    120 mm, with channel overlap 0.91 / 0.77 / 0.61.
+- Drainage:
+  - sink samples fall from 56,499 to 50,378;
+  - 1,364 of 1,377 input depressions drain;
+  - 13 depressions are kept. They are authored closed hollows, the largest
+    24,805 samples and 5.6 m deep at (169000, −97000) cm, plus protected pits
+    along Delving Run's lower reach;
+  - 77 % of the input channel samples have an output channel within one
+    sample;
+  - 1.6 % of flow directions change.
+- Cost per bake:
+  - catchment stage 5.5 s, local stage 0.5 s, finish 1.7 s;
+  - peak heap 652 MB;
+  - body 24.1 MB.
+- Source finding, reported and preserved: Delving Run's last 27 profile
+  samples near the Fenwater have their authored bed up to 6.9 m above the
+  river's water level (`riverBedAboveSurface`). Those samples are protected
+  water and are not edited.
+
+The unamplified baseline bake has the same invariants. It changes the ground
+by RMS 60 mm, with sinks falling from 53,280 to 50,400.
+
+## Not in this slice
+
+- An interactive control panel in the web viewer. The bake is offline and
+  whole-window; the workbench is the CLI and its diagnostics folder. Where an
+  interactive before/after belongs (the web-three viewer, World Studio or
+  asset-tooling #881's terrain workbench) is asked on #91.
+- GPU acceleration. The CPU bake takes seconds offline, so no benchmark
+  justifies it.
+- Runtime erosion and automatic adoption.

@@ -55,7 +55,8 @@ window give identical values at every shared address.
 
 This is not erosion. Pointwise detail is safe to tile, but a global process
 such as erosion or drainage must run over a whole region. That is the erosion
-workbench (#91), which reads this output and its constraint metadata.
+workbench (#91, `docs/erosion.md`), which reads this output and its
+constraint metadata.
 
 ## Height
 

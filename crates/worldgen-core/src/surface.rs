@@ -205,36 +205,83 @@ impl TerrainSurface {
 
     /// Normal and slope of the final surface.
     pub fn gradient(&self, x: f32, z: f32) -> SurfaceGradient {
-        let epsilon = GRADIENT_EPSILON;
-        let gradient_x =
-            (self.height(x + epsilon, z) - self.height(x - epsilon, z)) / (2.0 * epsilon);
-        let gradient_z =
-            (self.height(x, z + epsilon) - self.height(x, z - epsilon)) / (2.0 * epsilon);
-        let length = (gradient_x * gradient_x + 1.0 + gradient_z * gradient_z).sqrt();
-        SurfaceGradient {
-            normal: [-gradient_x / length, 1.0 / length, -gradient_z / length],
-            slope: (gradient_x * gradient_x + gradient_z * gradient_z).sqrt(),
-        }
+        gradient_of(|x, z| self.height(x, z), x, z)
     }
 
     /// Height of the triangulated mesh of `config`'s lattice at `(x, z)`.
     pub fn mesh_height(&self, config: ChunkConfig, x: f32, z: f32) -> f32 {
-        let step = config.size / config.resolution as f32;
-        let half = config.size * 0.5;
-        let column = ((x + half) / step).floor() as i64;
-        let row = ((z + half) / step).floor() as i64;
-        let x0 = lattice_coordinate(config, column);
-        let z0 = lattice_coordinate(config, row);
-        let x1 = lattice_coordinate(config, column + 1);
-        let z1 = lattice_coordinate(config, row + 1);
-        let corners = [
-            self.height(x0, z0),
-            self.height(x1, z0),
-            self.height(x0, z1),
-            self.height(x1, z1),
-        ];
-        interpolate_cell(corners, (x - x0) / (x1 - x0), (z - z0) / (z1 - z0))
+        mesh_height_of(|x, z| self.height(x, z), config, x, z)
     }
+}
+
+/// Which generation profile a final surface samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SurfaceSource {
+    /// The seed-only demo profile: [`TerrainSurface`].
+    SeedDemo,
+    /// An imported, versioned coarse geography refined offline
+    /// ([`crate::AmplifiedTerrain`], `docs/amplification.md`).
+    Imported { format: &'static str, version: u32 },
+}
+
+/// The final-surface contract every terrain profile meets: one height per
+/// world-space point, with normals, slope and mesh interpolation derived from
+/// it exactly as for [`TerrainSurface`].
+pub trait FinalSurface {
+    fn source(&self) -> SurfaceSource;
+
+    /// Final surface height at world-space `(x, z)`, in world units.
+    fn height(&self, x: f32, z: f32) -> f32;
+
+    /// Normal and slope: central differences over [`GRADIENT_EPSILON`].
+    fn gradient(&self, x: f32, z: f32) -> SurfaceGradient {
+        gradient_of(|x, z| self.height(x, z), x, z)
+    }
+
+    /// Height of the triangulated mesh of `config`'s lattice at `(x, z)`.
+    fn mesh_height(&self, config: ChunkConfig, x: f32, z: f32) -> f32 {
+        mesh_height_of(|x, z| self.height(x, z), config, x, z)
+    }
+}
+
+impl FinalSurface for TerrainSurface {
+    fn source(&self) -> SurfaceSource {
+        SurfaceSource::SeedDemo
+    }
+
+    fn height(&self, x: f32, z: f32) -> f32 {
+        TerrainSurface::height(self, x, z)
+    }
+}
+
+fn gradient_of(height: impl Fn(f32, f32) -> f32, x: f32, z: f32) -> SurfaceGradient {
+    let epsilon = GRADIENT_EPSILON;
+    let gradient_x = (height(x + epsilon, z) - height(x - epsilon, z)) / (2.0 * epsilon);
+    let gradient_z = (height(x, z + epsilon) - height(x, z - epsilon)) / (2.0 * epsilon);
+    let length = (gradient_x * gradient_x + 1.0 + gradient_z * gradient_z).sqrt();
+    SurfaceGradient {
+        normal: [-gradient_x / length, 1.0 / length, -gradient_z / length],
+        slope: (gradient_x * gradient_x + gradient_z * gradient_z).sqrt(),
+    }
+}
+
+fn mesh_height_of(height: impl Fn(f32, f32) -> f32, config: ChunkConfig, x: f32, z: f32) -> f32 {
+    let step = config.size / config.resolution as f32;
+    let half = config.size * 0.5;
+    let column = ((x + half) / step).floor() as i64;
+    let row = ((z + half) / step).floor() as i64;
+    let x0 = lattice_coordinate(config, column);
+    let z0 = lattice_coordinate(config, row);
+    let x1 = lattice_coordinate(config, column + 1);
+    let z1 = lattice_coordinate(config, row + 1);
+    let corners = [
+        height(x0, z0),
+        height(x1, z0),
+        height(x0, z1),
+        height(x1, z1),
+    ];
+    interpolate_cell(corners, (x - x0) / (x1 - x0), (z - z0) / (z1 - z0))
 }
 
 /// World-space coordinate of global lattice index `index` for `config`.

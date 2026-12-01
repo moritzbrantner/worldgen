@@ -164,6 +164,13 @@ pub struct ErosionSettings {
     pub thermal_iterations: u32,
     /// Share of the excess slope moved per thermal iteration, at most 0.5.
     pub thermal_rate: f64,
+    /// Hillslope creep: per thermal iteration, a sample's change since the
+    /// input moves this share of the way to the mean change of its
+    /// neighbours, at most 0.5. It widens carved channels into valleys and
+    /// leaves relief the input already had as sharp as it was. Channels
+    /// themselves keep their height, so their long profile and the drainage
+    /// stay as carved. 0 (the default) leaves the stage as it was.
+    pub hillslope_creep: f64,
     pub profile: ErosionProfile,
     pub area_profiles: BTreeMap<u16, ErosionProfileOverride>,
     /// Permission of erosion-`blend` samples.
@@ -191,6 +198,7 @@ impl Default for ErosionSettings {
             strata_wavelength: 24.0,
             thermal_iterations: 6,
             thermal_rate: 0.25,
+            hillslope_creep: 0.0,
             profile: ErosionProfile::default(),
             area_profiles: BTreeMap::new(),
             blend_weight: 0.35,
@@ -926,6 +934,13 @@ impl<'a> ErosionWorkbench<'a> {
             .collect();
         let talus: Vec<f64> = (0..local.len()).map(|k| stage.talus[global(k)]).collect();
         let rate = self.settings.thermal_rate / 8.0;
+        // Orthogonal neighbours weigh 1 and diagonal ones ½: 6 in all.
+        let creep = self.settings.hillslope_creep / 6.0;
+        // Creep spreads the stage's change, not the heights: relief the input
+        // already had stays as sharp as it was.
+        let before: Vec<f64> = (0..local.len())
+            .map(|k| f64::from(stage.input[global(k)]) / 1000.0)
+            .collect();
         for _ in 0..self.settings.thermal_iterations {
             let next: Vec<f64> = (0..local.len())
                 .map(|i| {
@@ -934,6 +949,12 @@ impl<'a> ErosionWorkbench<'a> {
                     }
                     let mut change = 0.0;
                     for (j, distance, _) in local.neighbours(i) {
+                        if creep > 0.0 && !channel[i] {
+                            let weight = if distance > local.step { 0.5 } else { 1.0 };
+                            change += creep
+                                * weight
+                                * ((heights[j] - before[j]) - (heights[i] - before[i]));
+                        }
                         if !erodible[j] {
                             continue;
                         }
@@ -1249,6 +1270,11 @@ impl<'a> ErosionWorkbench<'a> {
         ] {
             float(&mut hash, value);
         }
+        // Hashed only when set, so bakes without creep keep their fingerprint.
+        if s.hillslope_creep != 0.0 {
+            hash.bytes(b"hillslopeCreep");
+            float(&mut hash, s.hillslope_creep);
+        }
         hash.u32(s.area_profiles.len() as u32);
         for (area, local) in &s.area_profiles {
             hash.bytes(&area.to_le_bytes());
@@ -1277,6 +1303,7 @@ fn validate(settings: &ErosionSettings) -> Result<(), ErosionError> {
         ("slopeHardening", settings.slope_hardening),
         ("strata", settings.strata),
         ("thermalRate", settings.thermal_rate),
+        ("hillslopeCreep", settings.hillslope_creep),
         ("blendWeight", settings.blend_weight),
     ];
     for (name, value) in non_negative {
@@ -1291,6 +1318,12 @@ fn validate(settings: &ErosionSettings) -> Result<(), ErosionError> {
         return fail(format!(
             "thermal rate {} exceeds 0.5",
             settings.thermal_rate
+        ));
+    }
+    if settings.hillslope_creep > 0.5 {
+        return fail(format!(
+            "hillslope creep {} exceeds 0.5",
+            settings.hillslope_creep
         ));
     }
     if settings.blend_weight > 1.0 {

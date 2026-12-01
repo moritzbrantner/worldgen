@@ -1,0 +1,28 @@
+# Final terrain surface
+
+`worldgen_core::TerrainSurface` (#86) is the one sampler of the ground for the current seed-based profile. Chunk meshes, normals, slope, colours, water depth and every ground-rooted object read it. The contract (layers, coordinates, triangulation, quantization) is documented on the `surface` module in `crates/worldgen-core/src/surface.rs`.
+
+| Entry point | Returns |
+| --- | --- |
+| `natural_height(x, z)` | pre-carve noise terrain |
+| `water(x, z)` | nearest lake/river surface level and channel depth |
+| `height(x, z)` | final height: natural, carved under water |
+| `sample(x, z)` | every channel at once (the reference sampler) |
+| `gradient(x, z)` | normal and slope of the final height (central differences over 1 unit) |
+| `mesh_height(config, x, z)` | the triangulated lattice of `config` at a point |
+
+`generate_chunk` is a consumer: its vertices, normals, colours and water depths are `sample` and `gradient` at the lattice points `lattice_coordinate(config, i)`. Platform workers, GPU resources and physics handles stay outside the core.
+
+## Deliberate corrections
+
+Before #86, normals and slope came from the natural height while vertices used the carved height, and instances, overhangs and the spawn point stood on the natural height. Now all of them use the final surface. Outside water nothing changes: positions, climate, biomes, water and topology are bit-identical everywhere, and chunks without water within reach are bit-identical in every channel (pinned by `unaffected_reference_samples_match_the_pre_sampler_output`). Inside lakes and river corridors and one unit around them:
+
+- normals and slope follow the carved banks and beds (1,047 of 16,641 vertices in the `finite demo` origin chunk); colours that depend on slope follow;
+- trees, shrubs and rocks stand on the carved ground instead of floating at the natural height, and their near-water test uses it;
+- overhangs and the spawn point rest on the final surface.
+
+## Precision
+
+Samples are bit-reproducible for one build target. Cross-target (native vs `wasm32`) bit identity is not claimed; offline gameplay artifacts store lattice indices and millimetre heights (`quantize_height`, exact round trip within ±8,192 units) instead of resampling.
+
+`cargo run --release -p worldgen-core --example surface_bench` prints per-call costs, the demo chunk time and the largest mesh-vs-field difference. On the 2026-12-01 development machine: `height` about 0.55 µs, `sample` 1.0 µs, `gradient` 2.2 µs, demo chunk 56 ms (main before #86: 56 ms). Between lattice points the mesh departs from the field by up to 0.62 units at the demo step (240/128) and 0.34 at half that step on smooth ground; at carved banks and biome borders the field itself has steps, so the difference stays near 1.4 units at any step.

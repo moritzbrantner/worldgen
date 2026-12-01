@@ -118,6 +118,10 @@ A saved `SeedSpec` sets explicit seeds per world, continent, region and subregio
 
 `AmplifiedTerrain` refines an imported, authored coarse geography (the MMORPG's geography fixture) to a finer lattice offline. It keeps every source sample, every exact-protected sample and every road and river profile unchanged, and adds slope-driven, multi-scale residual detail with seeds per area that blend without steps. Conflicting hard constraints fail closed with a conflict report. Tiles, areas and the whole region give identical output, and the quantized artifact carries input and output hashes. See [docs/amplification.md](docs/amplification.md).
 
+## Erosion and drainage workbench
+
+`ErosionWorkbench` bakes an amplified terrain offline over its whole window: priority-flood drainage, coarse-then-fine stream-power incision with capped deposition, hardness from per-area geology, strata and slope, and a thermal stage that tiles with a documented halo. Protected, boundary and water samples never change, no sample drains worse than before, and a bake that would break that fails closed. The `erode_fixture` example writes the reviewable candidate, an eroded unamplified baseline, matched maps, game-scale crops and a report. See [docs/erosion.md](docs/erosion.md).
+
 ## Hydrology
 
 Hydrology is generated in `worldgen-core` from world-space coordinates. A deterministic 512-unit region chooses at most one lake center and level; a continuous meandering river corridor uses the same seed and world-space samples on either side of every chunk edge. The core carves banks below each water surface and emits water mesh indices as part of the chunk snapshot. The frontend only renders that mesh, so chunk order and streaming cannot change water topology.

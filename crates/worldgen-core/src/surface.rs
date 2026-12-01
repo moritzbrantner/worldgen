@@ -61,8 +61,9 @@
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, Climate, WorldConfig, biome_at, climate_at, fbm, hash_2d, terrain_height,
-    terrain_height_with_climate,
+    Biome, ChunkConfig, Climate, WorldConfig, biome_at, climate_at, fbm, hash_2d,
+    seeds::{LAKE_CELL, Layer, SeedField, SeededWorld},
+    terrain_height, terrain_height_with_climate,
 };
 
 /// Half-distance of the central differences behind [`TerrainSurface::gradient`],
@@ -76,9 +77,9 @@ pub const HEIGHT_QUANTUM: f32 = 0.001;
 const CARVE_PER_DEPTH: f32 = 0.7;
 
 /// The final terrain surface of one world, sampled at any world-space point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerrainSurface {
-    seed: u32,
+    pub(crate) field: SeedField,
 }
 
 /// Every channel of the surface at one point.
@@ -140,20 +141,30 @@ impl SurfaceSample {
 }
 
 impl TerrainSurface {
+    /// The surface of a single-seed world: every layer reads `world.seed`.
     pub const fn new(world: WorldConfig) -> Self {
-        Self { seed: world.seed }
+        Self {
+            field: SeedField::Uniform(world.seed),
+        }
+    }
+
+    /// The surface of a world with hierarchical seeds (`docs/seeds.md`).
+    pub fn seeded(world: &SeededWorld) -> Self {
+        Self {
+            field: world.field(),
+        }
     }
 
     /// Pre-carve terrain height.
     pub fn natural_height(&self, x: f32, z: f32) -> f32 {
-        terrain_height(x, z, self.seed)
+        terrain_height(x, z, &self.field)
     }
 
     /// The nearest water body.
     pub fn water(&self, x: f32, z: f32) -> WaterSample {
-        let channel = WaterChannel::at(x, z, self.seed);
+        let channel = WaterChannel::at(x, z, &self.field);
         WaterSample {
-            surface: channel.surface(self.seed),
+            surface: channel.surface(&self.field),
             channel_depth: channel.depth,
         }
     }
@@ -162,9 +173,9 @@ impl TerrainSurface {
     /// computing the channels it does not need.
     pub fn height(&self, x: f32, z: f32) -> f32 {
         let natural = self.natural_height(x, z);
-        let channel = WaterChannel::at(x, z, self.seed);
+        let channel = WaterChannel::at(x, z, &self.field);
         if channel.depth > 0.0 {
-            carve(natural, channel.surface(self.seed), channel.depth)
+            carve(natural, channel.surface(&self.field), channel.depth)
         } else {
             natural
         }
@@ -172,9 +183,9 @@ impl TerrainSurface {
 
     /// Every channel at one point: the reference sampler.
     pub fn sample(&self, x: f32, z: f32) -> SurfaceSample {
-        let climate = climate_at(x, z, self.seed);
+        let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
         let biome = biome_at(climate);
-        let natural_height = terrain_height_with_climate(x, z, self.seed, climate, biome);
+        let natural_height = terrain_height_with_climate(x, z, &self.field, climate, biome);
         let water = self.water(x, z);
         let height = if water.is_wet() {
             carve(natural_height, water.surface, water.channel_depth)
@@ -269,9 +280,17 @@ struct WaterChannel {
 }
 
 impl WaterChannel {
-    fn at(x: f32, z: f32, seed: u32) -> Self {
-        let region_x = (x / 512.0).floor() as i32;
-        let region_z = (z / 512.0).floor() as i32;
+    fn at(x: f32, z: f32, field: &SeedField) -> Self {
+        let region_x = (x / LAKE_CELL).floor() as i32;
+        let region_z = (z / LAKE_CELL).floor() as i32;
+        // A lake belongs to the area owning its cell's centre; the river
+        // network is shared world context, so no area border can break it.
+        let seed = field.local_layer(
+            region_x as f32 * LAKE_CELL + LAKE_CELL * 0.5,
+            region_z as f32 * LAKE_CELL + LAKE_CELL * 0.5,
+            Layer::Erosion,
+        );
+        let river_seed = field.shared(Layer::Erosion);
         let lake_x =
             region_x as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x41) * 332.0;
         let lake_z =
@@ -279,7 +298,7 @@ impl WaterChannel {
         let lake_radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
         let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
         let lake_depth = ((lake_radius - lake_distance) / lake_radius).clamp(0.0, 1.0) * 3.2;
-        let river_x = (z * 0.012 + fbm(z * 0.003, 17.0, seed ^ 0x44, 3) * 4.0).sin() * 115.0;
+        let river_x = (z * 0.012 + fbm(z * 0.003, 17.0, river_seed ^ 0x44, 3) * 4.0).sin() * 115.0;
         let river_depth = ((7.5 - (x - river_x).abs()) / 7.5).clamp(0.0, 1.0) * 2.3;
         if lake_depth > river_depth {
             Self {
@@ -298,8 +317,8 @@ impl WaterChannel {
 
     /// Water level: the natural height at the lake centre or the river's
     /// centre line, minus a fixed freeboard.
-    fn surface(&self, seed: u32) -> f32 {
-        terrain_height(self.centre[0], self.centre[1], seed) - self.below_centre
+    fn surface(&self, field: &SeedField) -> f32 {
+        terrain_height(self.centre[0], self.centre[1], field) - self.below_centre
     }
 }
 

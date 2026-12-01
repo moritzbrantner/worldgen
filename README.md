@@ -122,6 +122,10 @@ A saved `SeedSpec` sets explicit seeds per world, continent, region and subregio
 
 `ErosionWorkbench` bakes an amplified terrain offline over its whole window: priority-flood drainage, coarse-then-fine stream-power incision with capped deposition, hardness from per-area geology, strata and slope, and a thermal stage that tiles with a documented halo. Protected, boundary and water samples never change, no sample drains worse than before, and a bake that would break that fails closed. The `erode_fixture` example writes the reviewable candidate, an eroded unamplified baseline, matched maps, game-scale crops and a report. See [docs/erosion.md](docs/erosion.md).
 
+## Ecological scatter workbench
+
+`ScatterWorkbench` scatters trees, boulders, shrubs, debris and a runtime grass coverage mask offline over the eroded candidate's final surface (slope, elevation, moisture from drainage, water distance) and the imported fixture's authored guides. Candidates sit on a globally addressed cell grid with independent seed streams per area and layer, so any tiling, chunk order or LOD gives the same `<layer>:<cx>:<cz>` identities and positions. Spacing reads one spacing of neighbouring context; exact protection, corridors, hand placements, sites, crossings and accepted placements only remove. Solids name the collision the consumer must supply. The `scatter_fixture` example writes the candidate, MMORPG dressing-shaped exports, a comparison with the current scatter and diagnostic maps. See [docs/scatter.md](docs/scatter.md).
+
 ## Hydrology
 
 Hydrology is generated in `worldgen-core` from world-space coordinates. A deterministic 512-unit region chooses at most one lake center and level; a continuous meandering river corridor uses the same seed and world-space samples on either side of every chunk edge. The core carves banks below each water surface and emits water mesh indices as part of the chunk snapshot. The frontend only renders that mesh, so chunk order and streaming cannot change water topology.

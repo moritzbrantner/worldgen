@@ -2,10 +2,26 @@ use std::{error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 
+mod amplify;
+mod imported;
 mod review;
 mod seeds;
 mod surface;
 
+pub use amplify::{
+    AMPLIFIED_FORMAT, AMPLIFIED_VERSION, AMPLIFY_REVISION, AmplifiedGrid, AmplifiedHeader,
+    AmplifiedSample, AmplifiedTerrain, AmplifyError, AmplifySettings, AreaSeed,
+    AuthoredConstraints, CONSTRAINT_FREE, CONSTRAINT_OVERRIDDEN, CONSTRAINT_PRESERVED,
+    CONSTRAINT_WEIGHTED, Claim, ConflictKind, ConflictReport, ConstraintConflict, ContinuityReport,
+    ContinuityStats, FindingKind, HeightOverride, ProfileOverride, SampleLattice, SampleRect,
+    SourceFinding, SourceInfo, TerrainProfile, WaterLevels,
+};
+pub use imported::{
+    FixtureEdge, FixtureHydrology, FixtureLake, FixtureLayers, FixtureProtection, FixtureRiver,
+    FixtureRoad, FixtureSeed, FixtureSeeds, FixtureSubject, FixtureWindow,
+    GEOGRAPHY_FIXTURE_FORMAT, GEOGRAPHY_FIXTURE_VERSION, GeographyFixture, ImportError,
+    ImportedGeography, Protection,
+};
 pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, ImpactChange, ImpactEntry, PlanEntry,
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
@@ -17,8 +33,9 @@ pub use seeds::{
     SeedTree, SeedValue, SeededWorld, derive_seed,
 };
 pub use surface::{
-    GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, TerrainSurface, WaterSample,
-    dequantize_height, interpolate_cell, lattice_coordinate, quantize_height,
+    FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, SurfaceSource,
+    TerrainSurface, WaterSample, dequantize_height, interpolate_cell, lattice_coordinate,
+    quantize_height,
 };
 
 use seeds::SeedField;

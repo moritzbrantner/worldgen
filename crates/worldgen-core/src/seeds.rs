@@ -754,27 +754,27 @@ pub fn derive_seed(parent: u32, domain: &str, label: &str) -> u32 {
 }
 
 /// FNV-1a over length-prefixed fields, finished with a 64-bit avalanche mix.
-struct StableHash(u64);
+pub(crate) struct StableHash(u64);
 
 impl StableHash {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let mut hash = Self(0xcbf2_9ce4_8422_2325);
         hash.str(tag);
         hash
     }
 
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub(crate) fn bytes(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.0 ^= u64::from(*byte);
             self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
 
-    fn u32(&mut self, value: u32) {
+    pub(crate) fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn str(&mut self, value: &str) {
+    pub(crate) fn str(&mut self, value: &str) {
         self.u32(value.len() as u32);
         self.bytes(value.as_bytes());
     }
@@ -791,7 +791,7 @@ impl StableHash {
         }
     }
 
-    fn finish(self) -> u64 {
+    pub(crate) fn finish(self) -> u64 {
         let mut value = self.0;
         value ^= value >> 33;
         value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);

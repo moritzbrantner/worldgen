@@ -76,6 +76,15 @@ Thermal relaxation moves `thermalRate / 8` of the excess slope beyond talus to
 each lower neighbour. It never deposits on a persisted channel, where water
 carries the debris away.
 
+`hillslopeCreep` (0 by default, at most 0.5) adds hillslope creep to the same
+iterations: a sample's change since the input moves that share of the way to
+the mean change of its neighbours. Stream power alone cuts a channel one sample
+wide; creep spreads the cut into valley sides, and relief the input already had
+stays as sharp as it was. Persisted channels keep their height, so the long
+profiles and the drainage stay as carved. It was added for the Delving Heights
+review candidate (moenarch-games/mmorpg#1394), which bakes on the game's own
+4 m lattice (`--subdivision 1`), where a one-sample slot is 4 m wide.
+
 It is a radius-one Jacobi stencil over the persisted catchment stage. **Halo
 requirement:** a tile grown by `thermalIterations` samples reproduces the
 whole-window stage bit for bit. The workbench checks this on 256-sample tiles

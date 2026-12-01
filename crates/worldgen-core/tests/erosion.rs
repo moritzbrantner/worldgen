@@ -289,9 +289,71 @@ fn the_local_stage_tiles_with_its_halo_and_export_tiles_share_edges() {
 }
 
 #[test]
+fn hillslope_creep_widens_valleys_and_keeps_every_invariant() {
+    let (terrain, grid) = terrain(Synthetic::Valley);
+    let carve = ErosionSettings {
+        erodibility: 4e-3,
+        thermal_iterations: 12,
+        ..settings()
+    };
+    let bake = |hillslope_creep: f64| {
+        let settings = ErosionSettings {
+            hillslope_creep,
+            ..carve.clone()
+        };
+        let workbench = ErosionWorkbench::new(&terrain, &grid, settings).unwrap();
+        let eroded = workbench.bake(InputSurface::Amplified).unwrap();
+        assert_constrained(&workbench, &eroded);
+        (workbench, eroded)
+    };
+    let (plain_bench, plain) = bake(0.0);
+    let (creep_bench, creep) = bake(0.3);
+    assert_ne!(
+        plain_bench.fingerprint(InputSurface::Amplified),
+        creep_bench.fingerprint(InputSurface::Amplified)
+    );
+    // The carving spreads: more ground moves, and the deepest cut is no deeper.
+    assert!(
+        creep.checks.changed_over_10mm > plain.checks.changed_over_10mm,
+        "{:#?}",
+        creep.checks
+    );
+    assert!(creep.checks.max_incision_mm <= plain.checks.max_incision_mm);
+
+    // The local stage still tiles with a halo of its iterations.
+    let stage = creep_bench.catchment(InputSurface::Amplified);
+    let lattice = creep_bench.lattice();
+    let whole = creep_bench.relax(
+        &stage,
+        SampleRect {
+            column: 0,
+            row: 0,
+            columns: lattice.columns,
+            rows: lattice.rows,
+        },
+        0,
+    );
+    let rect = SampleRect {
+        column: 40,
+        row: 40,
+        columns: 40,
+        rows: 40,
+    };
+    let tile = creep_bench.relax(&stage, rect, 12);
+    for (k, value) in tile.iter().enumerate() {
+        let index = (40 + k / 40) * lattice.columns as usize + 40 + k % 40;
+        assert_eq!(value.to_bits(), whole[index].to_bits());
+    }
+}
+
+#[test]
 fn settings_and_partial_windows_are_refused() {
     let (terrain, grid) = terrain(Synthetic::Valley);
     let bad = [
+        ErosionSettings {
+            hillslope_creep: 0.6,
+            ..settings()
+        },
         ErosionSettings {
             thermal_rate: 0.6,
             ..settings()

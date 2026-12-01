@@ -128,6 +128,12 @@ profiles blend continuously. Pinning one area's seed changes nothing outside
 its area plus that band. It never changes a source sample or a preserved
 sample.
 
+Documented tolerance for mixed seeds: heights are continuous by construction
+(memberships, weights and parameters are bilinear between source samples).
+Across area and biome borders, the largest detail step between neighbouring
+target samples is at most the largest step inside areas
+(`AmplifiedTerrain::continuity`, checked by the tests and the example).
+
 ## Artifact
 
 | Part | Content |

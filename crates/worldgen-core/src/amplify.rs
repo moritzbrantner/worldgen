@@ -1348,7 +1348,12 @@ fn validate_settings(
 }
 
 /// Chebyshev (8-neighbour) distance to the nearest `true` sample, capped at `cap`.
-fn chebyshev_distance(sources: &[bool], columns: usize, rows: usize, cap: u32) -> Vec<u32> {
+pub(crate) fn chebyshev_distance(
+    sources: &[bool],
+    columns: usize,
+    rows: usize,
+    cap: u32,
+) -> Vec<u32> {
     let mut distance: Vec<u32> = sources
         .iter()
         .map(|&source| if source { 0 } else { cap })
@@ -1448,11 +1453,11 @@ fn catmull_rom([p0, p1, p2, p3]: [f64; 4], t: f64) -> f64 {
             + t * ((2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) + t * (3.0 * (p1 - p2) + p3 - p0))))
 }
 
-fn smoothstep(t: f64) -> f64 {
+pub(crate) fn smoothstep(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn value_noise(x: f64, z: f64, seed: u32) -> f64 {
+pub(crate) fn value_noise(x: f64, z: f64, seed: u32) -> f64 {
     let (xf, zf) = (x.floor(), z.floor());
     let (xi, zi) = (xf as i64, zf as i64);
     let (tx, tz) = (smoothstep(x - xf), smoothstep(z - zf));

@@ -6,6 +6,7 @@ mod amplify;
 mod erosion;
 mod imported;
 mod review;
+mod scatter;
 mod seeds;
 mod surface;
 
@@ -34,6 +35,16 @@ pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, ImpactChange, ImpactEntry, PlanEntry,
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
     plan_regeneration, preview_impact,
+};
+pub use scatter::{
+    Band, Collision, ConflictKind as ScatterConflictKind, Corridor, GrassCoverage, GrassSettings,
+    GroundSource, GuideBridge, GuideEdit, GuideHydrology, GuideLayer, GuidePoint, GuideProtection,
+    GuideRule, GuideRuleLayer, GuideSite, LayerDiff, LayerSeeds, LayerSettings, Placement,
+    PlacementKind, PlacementOrigin, PointKind, SCATTER_FORMAT, SCATTER_REVISION,
+    SCATTER_SETTINGS_VERSION, SCATTER_VERSION, ScatterCandidate, ScatterChecks, ScatterConflict,
+    ScatterError, ScatterGround, ScatterGuideSource, ScatterGuides, ScatterHeader, ScatterRect,
+    ScatterSettings, ScatterSource, ScatterWorkbench, SpeciesSettings, placement_diff,
+    sort_placements,
 };
 pub use seeds::{
     ARTIFACT_REVISION, ArtifactKey, Bounds, Fingerprint, Layer, ResolvedNode, ResolvedSeed,

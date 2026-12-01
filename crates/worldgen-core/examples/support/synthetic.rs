@@ -102,6 +102,67 @@ fn protection(kind: Synthetic, c: i64, r: i64) -> (u8, u8) {
     }
 }
 
+/// The valley's scatter rules, as the producer's policy names them:
+/// `(bit, name, scatter class, cosmetic class)`.
+pub const RULES: [(u32, &str, &str, &str); 9] = [
+    (0, "water", "exact", "free"),
+    (1, "road", "exact", "free"),
+    (2, "road-bank", "blend", "free"),
+    (3, "pad", "exact", "free"),
+    (4, "forest", "blend", "free"),
+    (5, "rockfield", "blend", "free"),
+    (6, "terrain-patch", "exact", "exact"),
+    (7, "site", "exact", "free"),
+    (8, "placement", "exact", "free"),
+];
+pub const FOREST: [i64; 4] = [8, 2, 30, 22];
+pub const ROCKFIELD: [i64; 4] = [40, 36, 52, 48];
+pub const PATCH: [i64; 4] = [10, 50, 14, 54];
+pub const PLACEMENT: (i64, i64) = (24, 36);
+pub const SITE: (i64, i64) = (60, 40);
+
+/// Rule bits of a valley sample.
+fn rules(kind: Synthetic, c: i64, r: i64) -> u64 {
+    if kind != Synthetic::Valley {
+        return 0;
+    }
+    let (lc, lr) = LAKE;
+    let mut bits = 0u64;
+    let mut set = |bit: u32, on: bool| bits |= u64::from(on) << bit;
+    set(
+        0,
+        c == RIVER_COLUMN || ((c - lc).abs() <= 1 && (r - lr).abs() <= 1),
+    );
+    set(1, r == ROAD_ROW);
+    set(2, (r - ROAD_ROW).abs() == 1);
+    set(3, inside(PAD, c, r));
+    set(4, inside(FOREST, c, r));
+    set(5, inside(ROCKFIELD, c, r));
+    set(6, inside(PATCH, c, r));
+    set(7, (c, r) == SITE);
+    set(8, (c, r) == PLACEMENT);
+    bits
+}
+
+/// The strictest class of a sample's rules on one layer (2 scatter, 3
+/// cosmetic in [`RULES`]); the locked valley is exact everywhere.
+fn scatter_class(kind: Synthetic, c: i64, r: i64, layer: usize) -> u8 {
+    if kind == Synthetic::Locked {
+        return 2;
+    }
+    let bits = rules(kind, c, r);
+    RULES
+        .iter()
+        .filter(|rule| bits >> rule.0 & 1 == 1)
+        .map(|rule| match if layer == 2 { rule.2 } else { rule.3 } {
+            "exact" => 2,
+            "blend" => 1,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 fn grid<T: Into<Value>>(value: impl Fn(i64, i64) -> T) -> Vec<Value> {
     (0..ROWS)
         .flat_map(|r| (0..COLUMNS).map(move |c| (c, r)))
@@ -127,10 +188,13 @@ pub fn fixture(kind: Synthetic) -> Value {
             "height": grid(|c, r| height(kind, c, r)),
             "area": grid(area),
             "biome": grid(|_, r| (r / 8 % 2) as u8),
+            "rules": grid(|c, r| rules(kind, c, r)),
         },
         "protection": {
             "height": grid(|c, r| protection(kind, c, r).0),
             "erosion": grid(|c, r| protection(kind, c, r).1),
+            "scatter": grid(|c, r| scatter_class(kind, c, r, 2)),
+            "cosmetic": grid(|c, r| scatter_class(kind, c, r, 3)),
         },
         "subject": {"area": 3, "name": "Synthetic"},
         "seeds": {"region": {"value": "0x45524f44"}},
@@ -159,6 +223,14 @@ pub fn fixture(kind: Synthetic) -> Value {
         .collect();
     river.reverse();
     let (lake_x, lake_z) = at(LAKE.0, LAKE.1);
+    fixture["rules"] = json!(RULES
+        .iter()
+        .map(|(bit, name, scatter, cosmetic)| json!({"bit": bit, "name": name, "scatter": scatter, "cosmetic": cosmetic}))
+        .collect::<Vec<_>>());
+    let (px, pz) = at(PLACEMENT.0, PLACEMENT.1);
+    fixture["edits"] = json!([{"id": "synthetic-crate", "at": [px, pz], "rule": "placement", "source": "synthetic"}]);
+    let (sx, sz) = at(SITE.0, SITE.1);
+    fixture["sites"] = json!([{"id": "1", "kind": "landmark", "name": "synthetic cairn", "at": [sx, sz, geography.ground_at(sx, sz)]}]);
     fixture["roads"] = json!([{"name": "Valley Road", "points": [], "profile": road}]);
     fixture["hydrology"] = json!({
         "riverDepth": 70,

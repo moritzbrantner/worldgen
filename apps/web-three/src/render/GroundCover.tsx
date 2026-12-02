@@ -80,9 +80,10 @@ function ComputeGroundCover({ onStatus }: Pick<GroundCoverProps, "onStatus">) {
 
 export function GroundCover({ enabled, onStatus }: GroundCoverProps) {
   const renderer = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer & {
-    backend?: { constructor?: { name?: string } };
+    backend?: { isWebGPUBackend?: boolean };
   };
-  const webGpu = renderer.backend?.constructor?.name?.includes("WebGPU") ?? false;
+  // A flag, not the class name: minified production builds rename classes.
+  const webGpu = renderer.backend?.isWebGPUBackend === true;
   const [useCompute, setUseCompute] = useState(false);
   useEffect(() => {
     const active = enabled && webGpu;

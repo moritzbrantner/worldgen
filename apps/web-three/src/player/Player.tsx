@@ -27,7 +27,12 @@ const INITIAL_KEYS: KeyState = {
 };
 
 function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    // Keys pressed inside the settings menu operate its controls, not the player.
+    (target instanceof Element && target.closest("[data-settings-menu]") !== null)
+  );
 }
 
 export function Player({ spawn, onPosition, benchmark }: PlayerProps) {
@@ -171,7 +176,7 @@ export function Player({ spawn, onPosition, benchmark }: PlayerProps) {
       >
         <CapsuleCollider args={[0.55, 0.35]} friction={0} restitution={0} />
       </RigidBody>
-      <PointerLockControls makeDefault />
+      <PointerLockControls makeDefault selector="[data-world-canvas] canvas" />
     </>
   );
 }

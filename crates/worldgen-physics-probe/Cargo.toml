@@ -6,8 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev = "20436c71d3eb8923ec62aae9d8a49cb27d1bab4c" }
+physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", branch = "main" }
 serde.workspace = true
 
 [dev-dependencies]
+rapier3d = "0.36"
+serde_json.workspace = true
 worldgen-core = { path = "../worldgen-core" }

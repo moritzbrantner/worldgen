@@ -88,14 +88,24 @@ export type RendererBackend = "initializing" | "webgpu" | "webgl2";
 export type PhysicsProbeDiagnostics = {
   stepIndex: number;
   activeChunks: number;
+  /** Ground heightfields plus overhang meshes of the near-field chunks. */
   fixedBodies: number;
+  groundHeightfields: number;
+  overhangMeshes: number;
+  terrainTriangles: number;
   dynamicBodies: number;
   sleepingBodies: number;
+  characters: number;
+  groundedCharacters: number;
   pairTests: number;
   narrowTests: number;
   contactPoints: number;
   integratedBodies: number;
   sweptContacts: number;
+  preparations: number;
+  preparedReuses: number;
+  compactions: number;
+  retiredHeightfields: number;
   stepMs: number;
   error: string | null;
 };

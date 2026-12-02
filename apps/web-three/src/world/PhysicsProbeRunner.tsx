@@ -24,13 +24,22 @@ function failureDiagnostics(reason: unknown): PhysicsProbeDiagnostics {
     stepIndex: 0,
     activeChunks: 0,
     fixedBodies: 0,
+    groundHeightfields: 0,
+    overhangMeshes: 0,
+    terrainTriangles: 0,
     dynamicBodies: 0,
     sleepingBodies: 0,
+    characters: 0,
+    groundedCharacters: 0,
     pairTests: 0,
     narrowTests: 0,
     contactPoints: 0,
     integratedBodies: 0,
     sweptContacts: 0,
+    preparations: 0,
+    preparedReuses: 0,
+    compactions: 0,
+    retiredHeightfields: 0,
     stepMs: 0,
     error: reason instanceof Error ? reason.message : String(reason),
   };
@@ -107,6 +116,8 @@ export function PhysicsProbeRunner({ chunks, focus, onDiagnostics }: PhysicsProb
             chunk.coord.z,
             chunk.config.resolution,
             chunk.positions,
+            chunk.cavePositions,
+            chunk.caveIndices,
           );
         }
       }

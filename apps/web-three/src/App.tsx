@@ -53,7 +53,7 @@ function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: b
   if (probe.error) {
     return `\nphysics-engine probe: error ${probe.error}`;
   }
-  return `\nphysics-engine probe: ${probe.stepMs.toFixed(2)} ms/step\nprobe chunks/fixed/dynamic/sleeping: ${probe.activeChunks}/${probe.fixedBodies}/${probe.dynamicBodies}/${probe.sleepingBodies}\nprobe pairs/narrow/contacts: ${probe.pairTests}/${probe.narrowTests}/${probe.contactPoints}\nprobe integrated/swept: ${probe.integratedBodies}/${probe.sweptContacts}`;
+  return `\nphysics-engine probe: ${probe.stepMs.toFixed(2)} ms/step\nprobe chunks/heightfields/overhangs/triangles: ${probe.activeChunks}/${probe.groundHeightfields}/${probe.overhangMeshes}/${probe.terrainTriangles}\nprobe dynamic/sleeping/characters grounded: ${probe.dynamicBodies}/${probe.sleepingBodies}/${probe.groundedCharacters} of ${probe.characters}\nprobe pairs/narrow/contacts: ${probe.pairTests}/${probe.narrowTests}/${probe.contactPoints}\nprobe integrated/swept: ${probe.integratedBodies}/${probe.sweptContacts}\nprobe prepared/reused/compactions: ${probe.preparations}/${probe.preparedReuses}/${probe.compactions}`;
 }
 
 export function App() {

@@ -121,7 +121,7 @@ Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continen
 
 ## Hierarchical seeds
 
-A saved `SeedSpec` sets explicit seeds per world, continent, region and subregion, with derived seeds for the rest and independent terrain, erosion, ecology and scatter layers. Area borders and the river network stay continuous across different seeds. Seed edits produce fingerprinted candidates and an impact report; accepted (and locked) output is never replaced until it is reviewed. See [docs/seeds.md](docs/seeds.md).
+A saved `SeedSpec` sets explicit seeds per world, continent, region and subregion, with derived seeds for the rest and independent terrain, erosion, ecology and scatter layers. Area borders and the river network stay continuous across different seeds. Seed edits produce fingerprinted candidates and an impact report; accepted (and locked) output is never replaced until it is reviewed. In the browser, the seed workbench (Seeds, or Settings → World) edits saved specs, previews an edit's impact and regenerates only the chunks it changes. See [docs/seeds.md](docs/seeds.md).
 
 ## Imported terrain amplification
 

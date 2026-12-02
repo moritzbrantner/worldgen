@@ -163,13 +163,76 @@ covers the shared context it reads, so an upstream change still shows up as
 `cargo run -p worldgen-core --example seed_plan -- spec.json [ledger.json] [node…]`
 prints the resolved seeds and the plan as JSON, for offline review.
 
+## Edits: review, apply and changed regions
+
+`review_edit(applied, draft, ledger)` gathers what an author checks before an
+edit from the applied spec to a draft takes effect: the impact (as
+`preview_impact`), the plan of the draft scoped to exactly the impacted
+artifacts, the changed regions, and every locked artifact the edit would
+change or remove (`locked`). `apply_edit` accepts the impacted candidates into
+the ledger, or refuses the whole edit, changing nothing, while `locked` is not
+empty: the author unlocks explicitly or changes the edit. Artifacts of removed
+areas stay in the ledger as orphans; a locked one blocks the removal.
+`ReviewLedger::accepting(tree)` starts a ledger from a world already seen.
+
+`changed_regions(before, after)` lists, per layer, the world-space areas whose
+generated output can differ. Outside all of them every chunk generates
+bit-identically from either tree (`tests/seeds.rs` checks this chunk by chunk),
+so a consumer regenerates only chunks touching them:
+
+- A changed world layer seed is shared context: that layer and the layers
+  reading it change everywhere (no area).
+- A changed terrain seed of an area changes heights in the area, the lake
+  levels of the 512-unit cells it overlaps and, when it crosses the river's
+  centre-line strip, the river level of its rows across the whole world.
+- A changed erosion seed changes the lakes of the cells whose centre the area
+  holds, which may be none.
+- Ecology and scatter change in the area grown by their 4-unit reach.
+- An area added, removed, moved or re-parented changes every layer over its
+  old and new bounds.
+
+Surface regions are grown by the gradient's 1-unit reach, instance regions by
+the ecology reach. Fingerprints stay conservative over what an artifact reads,
+so the impact can list artifacts whose regions are empty (an erosion pin on an
+area holding no lake centre changes no chunk).
+
+## Browser workbench
+
+`apps/web-three` reaches these rules through `worldgen-wasm`
+(`seed_spec_from_text`, `inspect_seed_spec`, `review_seed_edit`,
+`apply_seed_edit`, `set_seed_artifact_lock`, `seed_ledger_accepting`,
+`SeededChunkGenerator`), passing the JSON documents above unchanged.
+
+- Saved specs live in one store, `localStorage["worldgen.seed_specs"]`
+  (`{ "version": 1, "specs": [{ "id", "name", "spec", "ledger" }] }`), each
+  spec and ledger in exactly the formats above. The settings session holds only
+  the reference: `world.seed_spec`, a device-scoped text setting with the
+  active entry's id, empty for the text seed.
+- With no active spec the world generates from the text seed, as before. A spec
+  created from the current seed (`SeedSpec::from_world_config`) generates
+  exactly that world. Typing or rolling a new text seed returns to it.
+- The seed workbench (Seeds, or Settings → World) shows the area tree, each
+  area's effective seed per layer as pinned or inherited, and each layer's
+  accepted output with its lock. Pins, clears, added and removed areas form a
+  draft; nothing changes until Preview impact lists the affected outputs, the
+  regions to regenerate and any locked output, and Apply accepts it. Apply is
+  disabled while the edit would replace locked output.
+- Applying invalidates only the cached chunks touching the changed regions
+  (`WorldRuntime::invalidate`, a new revision so older work is dropped); the
+  rest of the world is kept. Replaced chunks keep showing until their
+  regenerated snapshots arrive, and a regenerated chunk under the player sets
+  the player on its new surface.
+- Import JSON adds a spec (validated by `worldgen-core`) and accepts its world as
+  generated; Export JSON shows the applied spec.
+
 ## Limits
 
 - Outputs are bit-identical for equal inputs on one build target. Across targets
   the surface's quantization boundary applies (`docs/terrain-surface.md`).
-- The browser demo still takes one seed phrase. The settings menu (#77) has not
-  landed yet. Its world-generation group should store this spec, not a second
-  config.
+- The browser keeps locked output by refusing edits that would replace it; it
+  cannot show a locked area from older seeds beside a regenerated neighbour.
+  Regeneration works at chunk granularity: a chunk touching a changed region is
+  rebuilt whole, its unchanged layers identically.
 - Manual-edit precedence (mmorpg #1392 Q2) is implemented for the imported
   terrain profile (`docs/amplification.md`). Landscape profiles (Q3) start
   there as per-area terrain-shaping overrides; this contract only provides the

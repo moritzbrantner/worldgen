@@ -77,8 +77,156 @@ impl WorldStreamingRuntime {
             .map_err(|error| JsValue::from_str(&error.to_string()))
     }
 
+    /// Scoped regeneration: drops the cached chunks touching `areas`
+    /// (`[{ min: [x, z], max: [x, z] }]`) and starts a new revision.
+    pub fn invalidate(&mut self, areas: JsValue) -> Result<JsValue, JsValue> {
+        let areas: Vec<worldgen_core::Bounds> =
+            serde_wasm_bindgen::from_value(areas).map_err(js_error)?;
+        serde_wasm_bindgen::to_value(&self.inner.invalidate(&areas)).map_err(js_error)
+    }
+
     pub fn fail_chunk(&mut self, x: i32, z: i32, resolution: u32, revision: u32) -> bool {
         self.inner
             .fail_chunk(worldgen_runtime::ChunkKey::new(x, z, resolution), revision)
+    }
+}
+
+// Hierarchical seeds (#87). Specs, ledgers and reports cross the boundary as
+// the JSON documents `docs/seeds.md` defines, so the browser stores exactly
+// the saved format; every rule stays in `worldgen-core`.
+
+fn js_error(error: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&error.to_string())
+}
+
+fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, JsValue> {
+    serde_json::from_str(json).map_err(|error| JsValue::from_str(&format!("{what}: {error}")))
+}
+
+fn to_json(value: &impl serde::Serialize) -> Result<String, JsValue> {
+    serde_json::to_string(value).map_err(js_error)
+}
+
+fn seed_tree(spec_json: &str) -> Result<worldgen_core::SeedTree, JsValue> {
+    let spec: worldgen_core::SeedSpec = parse(spec_json, "seed spec")?;
+    worldgen_core::SeedTree::resolve(&spec).map_err(js_error)
+}
+
+fn review_ledger(ledger_json: &str) -> Result<worldgen_core::ReviewLedger, JsValue> {
+    let ledger: worldgen_core::ReviewLedger = parse(ledger_json, "review ledger")?;
+    ledger.validate().map_err(js_error)?;
+    Ok(ledger)
+}
+
+/// The saved spec of a text-seeded world: it generates exactly that world.
+#[wasm_bindgen]
+pub fn seed_spec_from_text(seed: &str) -> Result<String, JsValue> {
+    to_json(&worldgen_core::SeedSpec::from_world_config(
+        worldgen_core::WorldConfig::from_seed_text(seed),
+    ))
+}
+
+/// A ledger accepting every artifact of the spec as generated from it.
+#[wasm_bindgen]
+pub fn seed_ledger_accepting(spec_json: &str) -> Result<String, JsValue> {
+    to_json(&worldgen_core::ReviewLedger::accepting(&seed_tree(
+        spec_json,
+    )?))
+}
+
+/// The resolved tree (every node's effective seeds and their origin) and the
+/// regeneration plan of the whole tree against the ledger.
+#[wasm_bindgen]
+pub fn inspect_seed_spec(spec_json: &str, ledger_json: &str) -> Result<String, JsValue> {
+    let tree = seed_tree(spec_json)?;
+    let plan = worldgen_core::plan_regeneration(
+        &tree,
+        &review_ledger(ledger_json)?,
+        &worldgen_core::RegenerationScope::default(),
+    )
+    .map_err(js_error)?;
+    to_json(&serde_json::json!({ "tree": tree, "plan": plan }))
+}
+
+/// The impact, plan, changed regions and blocking locks of an edit, before
+/// anything is generated.
+#[wasm_bindgen]
+pub fn review_seed_edit(
+    applied_json: &str,
+    draft_json: &str,
+    ledger_json: &str,
+) -> Result<String, JsValue> {
+    let review = worldgen_core::review_edit(
+        &seed_tree(applied_json)?,
+        &seed_tree(draft_json)?,
+        &review_ledger(ledger_json)?,
+    )
+    .map_err(js_error)?;
+    to_json(&review)
+}
+
+/// Applies a reviewed edit: returns the updated ledger and the review whose
+/// regions the browser regenerates. Fails, changing nothing, on a locked artifact.
+#[wasm_bindgen]
+pub fn apply_seed_edit(
+    applied_json: &str,
+    draft_json: &str,
+    ledger_json: &str,
+) -> Result<String, JsValue> {
+    let mut ledger = review_ledger(ledger_json)?;
+    let review = worldgen_core::apply_edit(
+        &seed_tree(applied_json)?,
+        &seed_tree(draft_json)?,
+        &mut ledger,
+    )
+    .map_err(js_error)?;
+    to_json(&serde_json::json!({ "ledger": ledger, "review": review }))
+}
+
+/// Locks or unlocks one accepted artifact (`node`, `layer`).
+#[wasm_bindgen]
+pub fn set_seed_artifact_lock(
+    ledger_json: &str,
+    node: &str,
+    layer: &str,
+    locked: bool,
+) -> Result<String, JsValue> {
+    let mut ledger = review_ledger(ledger_json)?;
+    let layer: worldgen_core::Layer = parse(&to_json(&layer)?, "layer")?;
+    let key = worldgen_core::ArtifactKey::new(node, layer);
+    if locked {
+        ledger.lock(&key)
+    } else {
+        ledger.unlock(&key)
+    }
+    .map_err(js_error)?;
+    to_json(&ledger)
+}
+
+/// Generates chunks of one hierarchical-seed world.
+#[wasm_bindgen]
+pub struct SeededChunkGenerator {
+    world: worldgen_core::SeededWorld,
+}
+
+#[wasm_bindgen]
+impl SeededChunkGenerator {
+    #[wasm_bindgen(constructor)]
+    pub fn new(spec_json: &str) -> Result<SeededChunkGenerator, JsValue> {
+        console_error_panic_hook::set_once();
+        let spec: worldgen_core::SeedSpec = parse(spec_json, "seed spec")?;
+        Ok(Self {
+            world: worldgen_core::SeededWorld::new(&spec).map_err(js_error)?,
+        })
+    }
+
+    pub fn generate_chunk(&self, coordinate: JsValue, config: JsValue) -> Result<JsValue, JsValue> {
+        let coordinate = serde_wasm_bindgen::from_value(coordinate).map_err(js_error)?;
+        let config = serde_wasm_bindgen::from_value(config).map_err(js_error)?;
+        let chunk = self
+            .world
+            .generate_chunk(coordinate, config)
+            .map_err(js_error)?;
+        serde_wasm_bindgen::to_value(&chunk).map_err(js_error)
     }
 }

@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde::Serialize;
-use worldgen_core::{ChunkConfig, ChunkCoord};
+use worldgen_core::{Bounds, ChunkConfig, ChunkCoord};
 
 pub const CHUNK_SIZE: f32 = 64.0;
 pub const ACTIVE_RADIUS: i32 = 3;
@@ -120,6 +120,31 @@ impl WorldRuntime {
         self.in_flight.clear();
         self.cached.clear();
         self.cache_order.clear();
+        WorldReset {
+            revision: self.revision,
+            evict,
+        }
+    }
+
+    /// Scoped regeneration: drops every cached chunk touching one of `areas`
+    /// (half-open world-space bounds, edges included) and starts a new
+    /// revision, so work generated before the change is never accepted. Every
+    /// other cached chunk is kept; the next [`Self::plan_view`] requests the
+    /// dropped and the interrupted chunks again.
+    pub fn invalidate(&mut self, areas: &[Bounds]) -> WorldReset {
+        self.revision = self.revision.wrapping_add(1).max(1);
+        let evict: Vec<ChunkKey> = self
+            .cached
+            .iter()
+            .copied()
+            .filter(|key| areas.iter().any(|area| chunk_touches(*key, *area)))
+            .collect();
+        for key in &evict {
+            self.cached.remove(key);
+        }
+        self.cache_order.retain(|key| self.cached.contains(key));
+        self.in_flight.clear();
+        self.center = None;
         WorldReset {
             revision: self.revision,
             evict,
@@ -297,6 +322,16 @@ impl WorldRuntime {
     }
 }
 
+/// Whether the chunk's closed square (vertices on its edges included) meets `area`.
+fn chunk_touches(key: ChunkKey, area: Bounds) -> bool {
+    let half = f64::from(CHUNK_SIZE) / 2.0;
+    let [x, z] = [key.x, key.z].map(|coord| f64::from(coord) * f64::from(CHUNK_SIZE));
+    f64::from(area.min[0]) <= x + half
+        && x - half <= f64::from(area.max[0])
+        && f64::from(area.min[1]) <= z + half
+        && z - half <= f64::from(area.max[1])
+}
+
 fn chunk_coord_for_position(x: f32, z: f32) -> ChunkCoord {
     ChunkCoord::new(
         ((x + CHUNK_SIZE / 2.0) / CHUNK_SIZE).floor() as i32,
@@ -453,6 +488,32 @@ mod tests {
         assert!(!completion.accepted);
         assert_eq!(completion.diagnostics.cached_chunks, 0);
         assert_eq!(completion.diagnostics.in_flight_chunks, 0);
+    }
+
+    #[test]
+    fn invalidation_drops_only_chunks_touching_the_areas() {
+        let mut runtime = WorldRuntime::new();
+        let revision = runtime.reset_world().revision;
+        let first = runtime.plan_view(0.0, 0.0).unwrap();
+        for request in &first.requests {
+            assert!(runtime.complete_chunk(request.key, revision).accepted);
+        }
+        // Chunk 2 spans x 96..160; an area ending exactly at its edge touches it.
+        let reset = runtime.invalidate(&[Bounds::new([150, -1000], [160, 1000])]);
+        assert!(reset.revision > revision);
+        assert_eq!(reset.evict.len(), 14);
+        assert!(reset.evict.iter().all(|key| key.x == 2 || key.x == 3));
+
+        let replanned = runtime.plan_view(0.0, 0.0).unwrap();
+        assert!(replanned.changed);
+        let mut requested: Vec<_> = replanned.requests.iter().map(|plan| plan.key).collect();
+        requested.sort();
+        let mut evicted = reset.evict.clone();
+        evicted.sort();
+        assert_eq!(requested, evicted);
+        // Work of the previous revision is never accepted.
+        assert!(!runtime.complete_chunk(evicted[0], revision).accepted);
+        assert!(runtime.complete_chunk(evicted[0], reset.revision).accepted);
     }
 
     #[test]

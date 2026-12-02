@@ -113,3 +113,17 @@ export type WorldDiagnostics = {
   frameMs: number;
   physicsProbe: PhysicsProbeDiagnostics | null;
 };
+
+/** A world-space area in whole units: `min <= (x, z) < max`. */
+export type WorldBounds = { min: [number, number]; max: [number, number] };
+
+/**
+ * What the world generates from: one text seed (the original single-seed
+ * world) or a saved hierarchical seed spec, as its `docs/seeds.md` JSON.
+ */
+export type WorldSource =
+  | { kind: "text"; seed: string }
+  | { kind: "spec"; id: string; spec: string };
+
+/** One scoped regeneration: chunks touching `areas` are generated again. */
+export type WorldRegeneration = { serial: number; areas: WorldBounds[] };

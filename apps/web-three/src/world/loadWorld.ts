@@ -5,7 +5,9 @@ import type {
   RuntimePlannedChunk,
   RuntimePriorityUpdate,
   RuntimeReset,
+  WorldBounds,
   WorldSnapshot,
+  WorldSource,
 } from "./types";
 import { ChunkGenerator } from "./chunkGenerator";
 
@@ -16,7 +18,7 @@ let modulePromise: Promise<WasmModule> | undefined;
 let plannerPromise: Promise<WorldStreamingPlanner> | undefined;
 const chunks = new ChunkGenerator();
 
-async function loadWasm(): Promise<WasmModule> {
+export async function loadWasm(): Promise<WasmModule> {
   modulePromise ??= import("../generated/worldgen_wasm/worldgen_wasm.js").then(async (module) => {
     await module.default();
     return module;
@@ -40,6 +42,11 @@ export class WorldStreamingPlanner {
     return this.runtime.complete_chunk(key.x, key.z, key.resolution, revision) as RuntimeCompletion;
   }
 
+  /** Scoped regeneration: drops cached chunks touching `areas`, under a new revision. */
+  invalidate(areas: WorldBounds[]): RuntimeReset {
+    return this.runtime.invalidate(areas) as RuntimeReset;
+  }
+
   failChunk(key: RuntimeChunkKey, revision: number): boolean {
     return this.runtime.fail_chunk(key.x, key.z, key.resolution, revision);
   }
@@ -57,11 +64,11 @@ export async function loadWorld(seed: string): Promise<WorldSnapshot> {
 }
 
 export async function loadChunk(
-  seed: string,
+  source: WorldSource,
   request: RuntimePlannedChunk,
   revision: number,
 ): Promise<import("./chunkGenerator").ChunkGenerationResult> {
-  return chunks.generate(seed, request, revision);
+  return chunks.generate(source, request, revision);
 }
 
 export function getChunkQueueDepth() {

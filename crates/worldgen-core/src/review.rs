@@ -11,7 +11,9 @@ use std::{collections::BTreeMap, error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 
-use crate::seeds::{ArtifactKey, Fingerprint, Layer, SeedSpecError, SeedTree};
+use crate::seeds::{
+    ArtifactKey, ChangedRegion, Fingerprint, Layer, SeedSpecError, SeedTree, changed_regions,
+};
 
 /// Format version of [`ReviewLedger`].
 pub const REVIEW_LEDGER_VERSION: u32 = 1;
@@ -55,6 +57,25 @@ impl Default for ReviewLedger {
 impl ReviewLedger {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A ledger accepting every artifact of `tree` as generated from it: the
+    /// starting point of a spec whose world the author has already seen.
+    pub fn accepting(tree: &SeedTree) -> Self {
+        let artifacts = tree
+            .fingerprints()
+            .into_iter()
+            .map(|(key, fingerprint)| AcceptedArtifact {
+                node: key.node,
+                layer: key.layer,
+                fingerprint,
+                locked: false,
+            })
+            .collect();
+        Self {
+            version: REVIEW_LEDGER_VERSION,
+            artifacts,
+        }
     }
 
     /// Rejects an unknown version or a key recorded twice.
@@ -337,4 +358,100 @@ pub fn preview_impact(before: &SeedTree, after: &SeedTree) -> Vec<ImpactEntry> {
     }
     impact.sort_by(|a, b| a.key.cmp(&b.key));
     impact
+}
+
+/// Everything an author reviews before applying one seed spec edit: which
+/// artifacts it changes, how each stands against the ledger, where the world
+/// regenerates, and which locked artifacts stop it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditReview {
+    /// Every artifact whose fingerprint the edit changes, adds or removes.
+    pub impact: Vec<ImpactEntry>,
+    /// The regeneration plan of the edited tree, scoped to the impact: only
+    /// impacted artifacts are in scope and offered as candidates.
+    pub plan: RegenerationPlan,
+    /// Where generated output can differ; everything else is kept as is.
+    pub regions: Vec<ChangedRegion>,
+    /// Locked artifacts the edit would change or remove. While any is listed
+    /// the edit cannot be applied: the author unlocks it explicitly or
+    /// reverts the edit.
+    pub locked: Vec<ArtifactKey>,
+}
+
+impl EditReview {
+    pub fn is_blocked(&self) -> bool {
+        !self.locked.is_empty()
+    }
+}
+
+/// Reviews the edit from `applied` to `draft` against `ledger`. Reads only.
+pub fn review_edit(
+    applied: &SeedTree,
+    draft: &SeedTree,
+    ledger: &ReviewLedger,
+) -> Result<EditReview, ReviewError> {
+    ledger.validate()?;
+    let impact = preview_impact(applied, draft);
+    let impacted: BTreeMap<&ArtifactKey, ImpactChange> = impact
+        .iter()
+        .map(|entry| (&entry.key, entry.change))
+        .collect();
+
+    // The scope is exactly the impact, not whole subtrees: an artifact the
+    // edit does not reach is neither offered nor touched.
+    let mut plan = plan_regeneration(draft, ledger, &RegenerationScope::default())?;
+    for entry in &mut plan.entries {
+        entry.in_scope = impacted.contains_key(&entry.key);
+        if !entry.in_scope {
+            entry.candidate = None;
+        }
+    }
+
+    let mut locked: Vec<ArtifactKey> = plan
+        .entries
+        .iter()
+        .filter(|entry| entry.in_scope && entry.locked)
+        .map(|entry| entry.key.clone())
+        .collect();
+    // Removing an area must not silently drop its locked output either.
+    locked.extend(
+        impact
+            .iter()
+            .filter(|entry| entry.change == ImpactChange::Removed)
+            .filter(|entry| {
+                ledger
+                    .get(&entry.key)
+                    .is_some_and(|artifact| artifact.locked)
+            })
+            .map(|entry| entry.key.clone()),
+    );
+    locked.sort();
+    locked.dedup();
+
+    Ok(EditReview {
+        impact,
+        plan,
+        regions: changed_regions(applied, draft),
+        locked,
+    })
+}
+
+/// Applies the edit from `applied` to `draft`: accepts every impacted
+/// artifact's candidate, as generated from the draft. Refuses the whole edit,
+/// changing nothing, while it would change or remove a locked artifact.
+/// Artifacts of removed areas stay in the ledger as orphans.
+pub fn apply_edit(
+    applied: &SeedTree,
+    draft: &SeedTree,
+    ledger: &mut ReviewLedger,
+) -> Result<EditReview, ReviewError> {
+    let review = review_edit(applied, draft, ledger)?;
+    if let Some(key) = review.locked.first() {
+        return Err(ReviewError::Locked(key.clone()));
+    }
+    for candidate in review.plan.candidates() {
+        ledger.accept(candidate)?;
+    }
+    Ok(review)
 }

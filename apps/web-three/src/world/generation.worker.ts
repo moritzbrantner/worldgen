@@ -1,5 +1,8 @@
-import init, { generate_chunk } from "../generated/worldgen_wasm/worldgen_wasm.js";
-import type { ChunkConfig, ChunkCoord, WorldInstance } from "./types";
+import init, {
+  generate_chunk,
+  SeededChunkGenerator,
+} from "../generated/worldgen_wasm/worldgen_wasm.js";
+import type { ChunkConfig, ChunkCoord, WorldInstance, WorldSource } from "./types";
 
 type GenerateRequest = {
   type: "generate";
@@ -7,7 +10,7 @@ type GenerateRequest = {
   key: string;
   revision: number;
   priority: number;
-  seed: string;
+  source: WorldSource;
   coordinate: ChunkCoord;
   config: ChunkConfig;
 };
@@ -47,6 +50,18 @@ let minimumRevision = 0;
 let processing = false;
 const wasmReady = init();
 
+// One resolved seed tree, kept while consecutive requests share its spec.
+let seeded: { spec: string; generator: SeededChunkGenerator } | undefined;
+
+function generate(source: WorldSource, coordinate: ChunkCoord, config: ChunkConfig): unknown {
+  if (source.kind === "text") return generate_chunk(source.seed, coordinate, config);
+  if (seeded?.spec !== source.spec) {
+    seeded?.generator.free();
+    seeded = { spec: source.spec, generator: new SeededChunkGenerator(source.spec) };
+  }
+  return seeded.generator.generate_chunk(coordinate, config);
+}
+
 function send(message: unknown, transfer: Transferable[] = []) {
   (
     globalThis as unknown as { postMessage: (value: unknown, items: Transferable[]) => void }
@@ -69,7 +84,7 @@ function processNext() {
     .then(() => {
       if (next.revision < minimumRevision) return;
       const startedAt = performance.now();
-      const chunk = generate_chunk(next.seed, next.coordinate, next.config) as RawChunkSnapshot;
+      const chunk = generate(next.source, next.coordinate, next.config) as RawChunkSnapshot;
       const positions = new Float32Array(chunk.positions);
       const normals = new Float32Array(chunk.normals);
       const colors = new Float32Array(chunk.colors);

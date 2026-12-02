@@ -1,9 +1,28 @@
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { WorldCanvas } from "./render/WorldCanvas";
+import { SeedWorkbench } from "./seeds/SeedWorkbench";
+import { SeedSpecStore } from "./seeds/seedSpecs";
+import { SETTING_IDS, textValue } from "./settings/definitions";
 import { SettingsMenu } from "./settings/SettingsMenu";
 import { useWorldgenSettings } from "./settings/useWorldgenSettings";
+import { browserStorage, isBenchmark } from "./settings/worldgenSettings";
 import { loadWorld } from "./world/loadWorld";
-import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "./world/types";
+import type {
+  RendererBackend,
+  WorldBounds,
+  WorldDiagnostics,
+  WorldRegeneration,
+  WorldSnapshot,
+  WorldSource,
+} from "./world/types";
 
 const DEFAULT_SEED = "green hills";
 
@@ -65,6 +84,48 @@ export function App() {
   const forceWebGl = rendererBackend === "webgl2";
   const settings = settingsState.settings;
 
+  // Saved seed specs; the settings session holds only which one is active.
+  // Benchmark runs never read or write them, like other saved preferences.
+  const seedStore = useMemo(
+    () => new SeedSpecStore(isBenchmark(window.location.search) ? null : browserStorage()),
+    [],
+  );
+  const seedSpecs = useSyncExternalStore(seedStore.subscribe, seedStore.getSnapshot);
+  const [seedsOpen, setSeedsOpen] = useState(false);
+  const [regeneration, setRegeneration] = useState<WorldRegeneration>();
+  const activeSpec = seedSpecs.specs.find((spec) => spec.id === settingsState.effective.seedSpec);
+  const activeSpecJson = useMemo(
+    () => (activeSpec ? JSON.stringify(activeSpec.spec) : undefined),
+    [activeSpec?.spec],
+  );
+  const source: WorldSource = useMemo(
+    () =>
+      activeSpec && activeSpecJson
+        ? { kind: "spec", id: activeSpec.id, spec: activeSpecJson }
+        : { kind: "text", seed: activeSeed },
+    [activeSpec?.id, activeSpecJson, activeSeed],
+  );
+  // A new key starts a new world; applying an edit to the same spec does not.
+  const sourceKey = source.kind === "spec" ? `spec:${source.id}` : `seed:${source.seed}`;
+  const worldLabel = activeSpec ? activeSpec.name : activeSeed;
+
+  const setActiveSpec = useCallback(
+    (id: string) => {
+      settings?.set(SETTING_IDS.seedSpec, textValue(id));
+      setRegeneration(undefined);
+    },
+    [settings],
+  );
+  const handleApplied = useCallback((areas: WorldBounds[]) => {
+    setRegeneration((current) => ({ serial: (current?.serial ?? 0) + 1, areas }));
+  }, []);
+  const openSeeds = useCallback(() => {
+    if (document.pointerLockElement) document.exitPointerLock();
+    setSettingsOpen(false);
+    setSeedsOpen(true);
+  }, []);
+  const closeSeeds = useCallback(() => setSeedsOpen(false), []);
+
   useEffect(() => {
     if (backend === "initializing") return;
     settings?.setRendererCapabilities({ webgpuCompute: backend === "webgpu" });
@@ -93,7 +154,7 @@ export function App() {
     setLoading(true);
     setError(undefined);
 
-    void loadWorld(activeSeed)
+    void loadWorld(sourceKey)
       .then((nextWorld) => {
         if (cancelled) {
           return;
@@ -115,7 +176,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeSeed]);
+  }, [sourceKey]);
 
   const handleRendererReady = useCallback(
     (nextBackend: Exclude<RendererBackend, "initializing">) => {
@@ -144,7 +205,8 @@ export function App() {
         <WorldCanvas
           key={`${world.seed}:${rendererBackend}`}
           world={world}
-          seed={activeSeed}
+          source={source}
+          regeneration={regeneration}
           forceWebGl={forceWebGl}
           onRendererReady={handleRendererReady}
           benchmark={benchmark}
@@ -174,6 +236,8 @@ export function App() {
               const trimmed = seedInput.trim();
               if (trimmed) {
                 setActiveSeed(trimmed);
+                // A typed seed generates the single-seed world again.
+                setActiveSpec("");
               }
             }}
           >
@@ -201,10 +265,20 @@ export function App() {
                 const seed = createRandomSeed();
                 setSeedInput(seed);
                 setActiveSeed(seed);
+                setActiveSpec("");
               }}
               className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
             >
               Random
+            </button>
+            <button
+              type="button"
+              onClick={openSeeds}
+              aria-haspopup="dialog"
+              aria-expanded={seedsOpen}
+              className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+            >
+              Seeds
             </button>
             <button
               ref={settingsButton}
@@ -224,7 +298,13 @@ export function App() {
         </div>
 
         <div className="rounded-xl border border-white/15 bg-slate-950/70 px-3 py-2 text-right text-xs text-slate-300 backdrop-blur-md">
-          <div>{world ? `seed ${world.seed}` : "preparing world"}</div>
+          <div>
+            {world
+              ? activeSpec
+                ? `seed spec ${worldLabel}`
+                : `seed ${activeSeed}`
+              : "preparing world"}
+          </div>
           <div>{world ? "streaming Rust → WASM chunks" : "Rust → WASM"}</div>
         </div>
       </section>
@@ -244,7 +324,7 @@ export function App() {
       {loading && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">
           <div className="rounded-full border border-white/15 bg-slate-950/80 px-4 py-2 text-sm text-slate-200 backdrop-blur">
-            Generating {activeSeed}…
+            Generating {worldLabel}…
           </div>
         </div>
       )}
@@ -263,7 +343,22 @@ export function App() {
           settings={settings}
           snapshot={settingsState.snapshot}
           activeBackend={backend}
+          seedSpecs={seedSpecs.specs}
+          textSeed={activeSeed}
+          onOpenSeeds={openSeeds}
           onClose={closeSettings}
+        />
+      )}
+
+      {seedsOpen && (
+        <SeedWorkbench
+          store={seedStore}
+          snapshot={seedSpecs}
+          activeId={activeSpec?.id ?? ""}
+          textSeed={activeSeed}
+          onActivate={setActiveSpec}
+          onApplied={handleApplied}
+          onClose={closeSeeds}
         />
       )}
 

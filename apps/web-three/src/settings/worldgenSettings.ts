@@ -29,6 +29,8 @@ export type EffectiveSettings = {
   rendererBackend: RendererPreference;
   diagnostics: boolean;
   computeGroundCover: boolean;
+  /** Id of the saved seed spec generating the world; empty for the text seed. */
+  seedSpec: string;
 };
 
 export type SettingsSnapshot = {
@@ -130,6 +132,7 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
   const renderer = values[SETTING_IDS.rendererBackend];
   const diagnostics = values[SETTING_IDS.diagnostics];
   const compute = values[SETTING_IDS.computeGroundCover];
+  const seedSpec = values[SETTING_IDS.seedSpec];
   return {
     rendererBackend:
       renderer?.type === "choice" &&
@@ -138,6 +141,7 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
         : "auto",
     diagnostics: diagnostics?.type === "bool" ? diagnostics.value : false,
     computeGroundCover: compute?.type === "bool" ? compute.value : true,
+    seedSpec: seedSpec?.type === "text" ? seedSpec.value : "",
   };
 }
 

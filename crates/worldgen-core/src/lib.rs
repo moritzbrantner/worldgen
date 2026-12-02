@@ -32,9 +32,9 @@ pub use imported::{
     ImportedGeography, Protection,
 };
 pub use review::{
-    AcceptedArtifact, ArtifactStatus, Candidate, ImpactChange, ImpactEntry, PlanEntry,
+    AcceptedArtifact, ArtifactStatus, Candidate, EditReview, ImpactChange, ImpactEntry, PlanEntry,
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
-    plan_regeneration, preview_impact,
+    apply_edit, plan_regeneration, preview_impact, review_edit,
 };
 pub use scatter::{
     Band, Collision, ConflictKind as ScatterConflictKind, Corridor, GrassCoverage, GrassSettings,
@@ -47,9 +47,9 @@ pub use scatter::{
     sort_placements,
 };
 pub use seeds::{
-    ARTIFACT_REVISION, ArtifactKey, Bounds, Fingerprint, Layer, ResolvedNode, ResolvedSeed,
-    SEED_BLEND_BAND, SEED_SPEC_VERSION, Scale, SeedNode, SeedOrigin, SeedSpec, SeedSpecError,
-    SeedTree, SeedValue, SeededWorld, derive_seed,
+    ARTIFACT_REVISION, ArtifactKey, Bounds, ChangedRegion, Fingerprint, Layer, ResolvedNode,
+    ResolvedSeed, SEED_BLEND_BAND, SEED_SPEC_VERSION, Scale, SeedNode, SeedOrigin, SeedSpec,
+    SeedSpecError, SeedTree, SeedValue, SeededWorld, changed_regions, derive_seed,
 };
 pub use surface::{
     FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, SurfaceSource,

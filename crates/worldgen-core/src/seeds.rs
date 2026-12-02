@@ -39,6 +39,10 @@ pub(crate) const RIVER_STRIP: f32 = 123.0;
 /// jitter (0.36 of the 7-unit spacing) plus the gradient's sampling distance.
 const ECOLOGY_REACH: i32 = 4;
 
+/// How far a surface sample reads around its point: the gradient's central
+/// differences ([`crate::GRADIENT_EPSILON`]), which set normals and slopes.
+const SURFACE_REACH: i32 = 1;
+
 const DERIVATION_TAG: &str = "worldgen.seed.v1";
 const FINGERPRINT_TAG: &str = "worldgen.artifact.v1";
 
@@ -140,7 +144,7 @@ impl<'de> Deserialize<'de> for SeedValue {
 }
 
 /// A world-space area in whole world units: `min <= (x, z) < max`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bounds {
     pub min: [i32; 2],
@@ -212,6 +216,33 @@ impl Bounds {
                 (self.max[0] - 1).div_euclid(cell).saturating_add(1) * cell,
                 (self.max[1] - 1).div_euclid(cell).saturating_add(1) * cell,
             ],
+        }
+    }
+
+    /// The hydrology cells whose centre lies in the area, whose lakes the
+    /// area's erosion seeds choose; `None` when it holds no cell centre.
+    fn owned_lake_cells(self) -> Option<Self> {
+        let cell = LAKE_CELL as i32;
+        let half = cell / 2;
+        // Cells k with min <= k * cell + half < max.
+        let first = |min: i32| {
+            (min - half).div_euclid(cell) + i32::from((min - half).rem_euclid(cell) != 0)
+        };
+        let end = |max: i32| first(max);
+        let (x0, x1) = (first(self.min[0]), end(self.max[0]));
+        let (z0, z1) = (first(self.min[1]), end(self.max[1]));
+        (x0 < x1 && z0 < z1).then(|| Self {
+            min: [x0 * cell, z0 * cell],
+            max: [x1 * cell, z1 * cell],
+        })
+    }
+
+    /// The area's rows across the whole world: every point of a row reads the
+    /// river's level on that row.
+    fn full_rows(self) -> Self {
+        Self {
+            min: [i32::MIN, self.min[1]],
+            max: [i32::MAX, self.max[1]],
         }
     }
 
@@ -740,6 +771,123 @@ fn is_valid_id(id: &str) -> bool {
         && bytes.iter().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
         })
+}
+
+/// A world-space area where one layer's generated output can differ between
+/// two seed trees. `None` is the whole world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedRegion {
+    pub layer: Layer,
+    pub area: Option<Bounds>,
+}
+
+/// Where generated output can differ between `before` and `after`: the areas
+/// whose seeds changed, grown by what reads them (see `docs/seeds.md`).
+/// Outside every returned area, chunks generate bit-identically from either
+/// tree, so a consumer regenerates only what overlaps them. Sorted and free of
+/// duplicates; a layer changed everywhere is listed once, with no area.
+pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion> {
+    // (layer whose seed changed, where that seed is read locally).
+    let mut sources: Vec<(Layer, Option<Bounds>)> = Vec::new();
+    let all_layers = |sources: &mut Vec<_>, area: Option<Bounds>| {
+        sources.extend(Layer::ALL.map(|layer| (layer, area)));
+    };
+    // The world's seeds are shared context, read everywhere.
+    for layer in Layer::ALL {
+        if before.nodes[0].layer(layer) != after.nodes[0].layer(layer) {
+            sources.push((layer, None));
+        }
+    }
+    for node in &after.nodes[1..] {
+        match before.node(&node.id) {
+            Some(old) if old.bounds == node.bounds && old.parent == node.parent => {
+                for layer in Layer::ALL {
+                    if old.layer(layer).value != node.layer(layer).value {
+                        sources.push((layer, node.bounds));
+                    }
+                }
+            }
+            // Moved or re-parented: the owner of both areas may change.
+            Some(old) => {
+                all_layers(&mut sources, old.bounds);
+                all_layers(&mut sources, node.bounds);
+            }
+            None => all_layers(&mut sources, node.bounds),
+        }
+    }
+    for old in &before.nodes[1..] {
+        if after.node(&old.id).is_none() {
+            all_layers(&mut sources, old.bounds);
+        }
+    }
+
+    let grow = |area: Option<Bounds>, by: i32| area.map(|area| area.expanded(by));
+    let mut regions = Vec::new();
+    for (layer, area) in sources {
+        // Where the final surface (heights and water) changes.
+        let mut surface: Vec<Option<Bounds>> = Vec::new();
+        match layer {
+            Layer::Terrain => {
+                regions.push(ChangedRegion {
+                    layer: Layer::Terrain,
+                    area: grow(area, SURFACE_REACH),
+                });
+                surface.push(area);
+                // Lake levels are the natural height at the lake's centre,
+                // inside its cell; the river's level on a row is the natural
+                // height on its centre line, and every point of the row reads it.
+                surface.push(area.map(Bounds::lake_cells));
+                if let Some(area) = area
+                    && area.overlaps(area.river_rows())
+                {
+                    surface.push(Some(area.full_rows()));
+                }
+            }
+            // A lake belongs to the area holding its cell's centre.
+            Layer::Erosion => match area {
+                None => surface.push(None),
+                Some(area) => surface.extend(area.owned_lake_cells().map(Some)),
+            },
+            Layer::Ecology | Layer::Scatter => {}
+        }
+        for area in &surface {
+            regions.push(ChangedRegion {
+                layer: Layer::Erosion,
+                area: grow(*area, SURFACE_REACH),
+            });
+        }
+        // Instances stand on the final surface, and the area owning an
+        // instance's cell chooses it; they read up to `ECOLOGY_REACH` round
+        // themselves.
+        let instances = match layer {
+            Layer::Terrain | Layer::Erosion => surface,
+            Layer::Ecology | Layer::Scatter => vec![area],
+        };
+        for area in instances {
+            let reach = grow(area, ECOLOGY_REACH);
+            if layer != Layer::Scatter {
+                regions.push(ChangedRegion {
+                    layer: Layer::Ecology,
+                    area: reach,
+                });
+            }
+            regions.push(ChangedRegion {
+                layer: Layer::Scatter,
+                area: reach,
+            });
+        }
+    }
+
+    let everywhere: Vec<Layer> = regions
+        .iter()
+        .filter(|region| region.area.is_none())
+        .map(|region| region.layer)
+        .collect();
+    regions.retain(|region| region.area.is_none() || !everywhere.contains(&region.layer));
+    regions.sort();
+    regions.dedup();
+    regions
 }
 
 /// The seed of `label` in `domain` below `parent`: a versioned, domain

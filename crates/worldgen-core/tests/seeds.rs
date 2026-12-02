@@ -1,10 +1,10 @@
 //! Acceptance tests of hierarchical seeds and scoped regeneration (#87).
 
 use worldgen_core::{
-    ArtifactKey, ArtifactStatus, Bounds, ChunkConfig, ChunkCoord, ImpactChange, Layer,
-    RegenerationScope, ReviewError, ReviewLedger, Scale, SeedNode, SeedOrigin, SeedSpec,
-    SeedSpecError, SeedTree, SeedValue, SeededWorld, WorldConfig, derive_seed, generate_chunk,
-    plan_regeneration, preview_impact,
+    ArtifactKey, ArtifactStatus, Bounds, ChangedRegion, ChunkConfig, ChunkCoord, ImpactChange,
+    Layer, RegenerationScope, ReviewError, ReviewLedger, Scale, SeedNode, SeedOrigin, SeedSpec,
+    SeedSpecError, SeedTree, SeedValue, SeededWorld, WorldConfig, apply_edit, changed_regions,
+    derive_seed, generate_chunk, plan_regeneration, preview_impact, review_edit,
 };
 
 const STEP: u32 = 16;
@@ -595,4 +595,177 @@ fn serialization_is_versioned_and_round_trips() {
         plan_regeneration(&tree(&spec), &future, &RegenerationScope::default()),
         Err(ReviewError::UnsupportedVersion(2))
     );
+}
+
+/// Every chunk outside the edit's changed regions generates bit-identically
+/// from either tree, and the regions are not vacuous: some chunk inside differs.
+fn assert_regions_bound_the_change(before: &SeedSpec, after: &SeedSpec, probe: &[(i32, i32)]) {
+    let regions = changed_regions(&tree(before), &tree(after));
+    assert!(!regions.is_empty());
+    let (old, new) = (world(before), world(after));
+    let config = ChunkConfig::new(64.0, 4).unwrap();
+    let mut differing = 0;
+    for &(x, z) in probe {
+        let coord = ChunkCoord::new(x, z);
+        let rect = Bounds::new([x * 64 - 32, z * 64 - 32], [x * 64 + 32, z * 64 + 32]);
+        // Closed: a vertex on the chunk's edge is part of it.
+        let touched = regions.iter().any(|region| {
+            region.area.is_none_or(|area| {
+                area.min[0] <= rect.max[0]
+                    && rect.min[0] <= area.max[0]
+                    && area.min[1] <= rect.max[1]
+                    && rect.min[1] <= area.max[1]
+            })
+        });
+        let same = old.generate_chunk(coord, config).unwrap()
+            == new.generate_chunk(coord, config).unwrap();
+        if !touched {
+            assert!(same, "chunk {x},{z} changed outside {regions:?}");
+        } else if !same {
+            differing += 1;
+        }
+    }
+    assert!(differing > 0, "no probed chunk changed inside {regions:?}");
+}
+
+/// Chunks round region `a` (chunks 16..20), the river strip (chunk 0) and
+/// region `b` (chunks 32..36), over the rows of both.
+fn probe() -> Vec<(i32, i32)> {
+    let mut chunks = Vec::new();
+    for z in [-3, 0, 2, 4, 6, 9, 12] {
+        for x in [-1, 0, 1, 15, 16, 18, 20, 21, 24, 32, 36, 37] {
+            chunks.push((x, z));
+        }
+    }
+    chunks
+}
+
+#[test]
+fn changed_regions_bound_where_chunks_differ() {
+    let base = spec();
+    for after in [
+        edit(spec(), "a-north", |node| node.seed = Some(SeedValue(7))),
+        edit(spec(), "a", |node| {
+            node.layers.insert(Layer::Ecology, SeedValue(99));
+        }),
+        edit(spec(), "b", |node| {
+            node.layers.insert(Layer::Scatter, SeedValue(3));
+        }),
+        edit(spec(), "west", |node| {
+            node.layers.insert(Layer::Erosion, SeedValue(11));
+        }),
+        edit(spec(), "a", |node| node.children.clear()),
+    ] {
+        assert_regions_bound_the_change(&base, &after, &probe());
+    }
+}
+
+#[test]
+fn an_area_on_the_river_changes_its_rows_across_the_world() {
+    let before = SeedSpec::world("world", 0x5eed_0001);
+    let after = before.clone().with_child(SeedNode::area(
+        "ford",
+        Scale::Region,
+        Bounds::new([-64, 128], [64, 256]),
+    ));
+    let regions = changed_regions(&tree(&before), &tree(&after));
+    assert!(regions.contains(&ChangedRegion {
+        layer: Layer::Erosion,
+        area: Some(Bounds::new([i32::MIN, 127], [i32::MAX, 257])),
+    }));
+    assert_regions_bound_the_change(&before, &after, &probe());
+}
+
+#[test]
+fn a_shared_seed_change_regenerates_everything_and_no_change_nothing() {
+    let base = tree(&spec());
+    let shared = tree(&edit(spec(), "world", |node| {
+        node.layers.insert(Layer::Erosion, SeedValue(6));
+    }));
+    let regions = changed_regions(&base, &shared);
+    assert_eq!(
+        regions,
+        [Layer::Erosion, Layer::Ecology, Layer::Scatter]
+            .map(|layer| ChangedRegion { layer, area: None })
+    );
+    assert!(changed_regions(&base, &base).is_empty());
+    let review = review_edit(&base, &base, &ReviewLedger::accepting(&base)).unwrap();
+    assert!(review.impact.is_empty() && review.regions.is_empty());
+    assert_eq!(review.plan.candidates().count(), 0);
+}
+
+#[test]
+fn applying_an_edit_accepts_its_impact_and_never_a_locked_artifact() {
+    let before = tree(&spec());
+    let after = tree(&edit(spec(), "a", |node| {
+        node.layers.insert(Layer::Terrain, SeedValue(42));
+    }));
+    let mut ledger = ReviewLedger::accepting(&before);
+    let locked = ArtifactKey::new("a-north", Layer::Terrain);
+    ledger.lock(&locked).unwrap();
+    // The subregion inherits a's terrain, so the edit reaches its locked output.
+    let review = review_edit(&before, &after, &ledger).unwrap();
+    assert_eq!(review.locked, std::slice::from_ref(&locked));
+    assert!(review.is_blocked());
+    let untouched = ledger.clone();
+    assert_eq!(
+        apply_edit(&before, &after, &mut ledger),
+        Err(ReviewError::Locked(locked.clone()))
+    );
+    assert_eq!(ledger, untouched);
+
+    ledger.unlock(&locked).unwrap();
+    let applied = apply_edit(&before, &after, &mut ledger).unwrap();
+    assert!(!applied.is_blocked());
+    // Exactly the impacted artifacts were replaced; everything is current now.
+    for artifact in &ledger.artifacts {
+        let key = artifact.key();
+        let previous = untouched.get(&key).unwrap().fingerprint;
+        let impacted = applied.impact.iter().any(|entry| entry.key == key);
+        assert_eq!(artifact.fingerprint != previous, impacted, "{key}");
+    }
+    let plan = plan_regeneration(&after, &ledger, &RegenerationScope::default()).unwrap();
+    assert!(
+        plan.entries
+            .iter()
+            .all(|entry| entry.status == ArtifactStatus::Current)
+    );
+    // The sibling reads nothing of a, so none of its artifacts is touched.
+    assert!(applied.impact.iter().all(|entry| entry.key.node != "b"));
+
+    // A layer the edit does not reach stays locked and does not block.
+    let mut ledger = ReviewLedger::accepting(&before);
+    ledger.lock(&ArtifactKey::new("b", Layer::Terrain)).unwrap();
+    assert!(apply_edit(&before, &after, &mut ledger).is_ok());
+    assert!(
+        ledger
+            .get(&ArtifactKey::new("b", Layer::Terrain))
+            .unwrap()
+            .locked
+    );
+}
+
+#[test]
+fn removing_an_area_with_locked_output_is_refused() {
+    let before = tree(&spec());
+    let after = tree(&edit(spec(), "a", |node| node.children.clear()));
+    let mut ledger = ReviewLedger::accepting(&before);
+    let locked = ArtifactKey::new("a-north", Layer::Scatter);
+    ledger.lock(&locked).unwrap();
+    let review = review_edit(&before, &after, &ledger).unwrap();
+    assert_eq!(review.locked, std::slice::from_ref(&locked));
+    assert_eq!(
+        apply_edit(&before, &after, &mut ledger),
+        Err(ReviewError::Locked(locked))
+    );
+}
+
+#[test]
+fn an_erosion_pin_reaches_only_the_lakes_its_area_owns() {
+    let base = tree(&spec());
+    // Region a holds no lake cell's centre, so its lakes belong to west.
+    let a = tree(&edit(spec(), "a", |node| {
+        node.layers.insert(Layer::Erosion, SeedValue(11));
+    }));
+    assert!(changed_regions(&base, &a).is_empty());
 }

@@ -96,6 +96,15 @@ Use `?renderer=webgl` to force the fallback path for testing.
 
 Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so the same material graph transpiles to WebGPU or the WebGL 2 backend. `?time=0.0…1.0` selects the static time-of-day sun direction and atmosphere palette. The fallback preserves world topology, climate colors, water, and lighting; its shader compilation and visual quality may differ from native WebGPU.
 
+## Settings
+
+The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.
+
+- **Graphics → Renderer backend**: Automatic (WebGPU with the WebGL 2 fallback) or WebGL 2. A device preference saved in `localStorage`; applying it restarts the renderer. The menu shows the requested and the active backend.
+- **Developer / Experiments**: the diagnostics overlay and the compute ground-cover experiment (disabled while the active renderer has no WebGPU compute). They last for the session and are never saved.
+
+The URL switches below still apply. They are command-line overlays, so they win over saved and session values for that page load and the menu marks those controls "Set by URL". Section and global resets remove saved and session values but keep URL switches. `?benchmark=1` neither loads nor saves preferences. Without usable storage, or with an unreadable saved snapshot, the menu says so and uses defaults.
+
 ## Diagnostics and traversal benchmark
 
 Use `?diagnostics=1` to show the active renderer, frame time, player chunk, visible/desired/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.

@@ -1,5 +1,7 @@
-import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorldCanvas } from "./render/WorldCanvas";
+import { SettingsMenu } from "./settings/SettingsMenu";
+import { useWorldgenSettings } from "./settings/useWorldgenSettings";
 import { loadWorld } from "./world/loadWorld";
 import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "./world/types";
 
@@ -45,12 +47,46 @@ export function App() {
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
   const [computeStatus, setComputeStatus] = useState("Ground cover initializing");
 
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const latestDiagnostics = useRef<WorldDiagnostics>(undefined);
+
   const query = useMemo(() => new URLSearchParams(window.location.search), []);
-  const forceWebGl = query.get("renderer") === "webgl";
   const physicsProbe = query.get("physics") === "probe";
-  const diagnosticsEnabled = query.get("diagnostics") === "1" || physicsProbe;
   const benchmark = query.get("benchmark") === "1";
-  const computeGroundCover = query.get("compute") !== "0";
+  // URL switches (?renderer=webgl, ?compute=0, ?diagnostics=1) are command-line
+  // overlays inside the settings session, above saved and session values.
+  const settingsState = useWorldgenSettings();
+  const {
+    rendererBackend,
+    diagnostics: diagnosticsEnabled,
+    computeGroundCover,
+  } = settingsState.effective;
+  const forceWebGl = rendererBackend === "webgl2";
+  const settings = settingsState.settings;
+
+  useEffect(() => {
+    if (backend === "initializing") return;
+    settings?.setRendererCapabilities({ webgpuCompute: backend === "webgpu" });
+  }, [backend, settings]);
+
+  useEffect(() => {
+    // A renderer preference change restarts the canvas; report the new backend when ready.
+    setBackend("initializing");
+  }, [rendererBackend]);
+
+  useEffect(() => {
+    if (diagnosticsEnabled) setDiagnostics(latestDiagnostics.current);
+  }, [diagnosticsEnabled]);
+
+  const openSettings = useCallback(() => {
+    if (document.pointerLockElement) document.exitPointerLock();
+    setSettingsOpen(true);
+  }, []);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    settingsButton.current?.focus();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,7 +123,12 @@ export function App() {
     },
     [],
   );
+  const diagnosticsVisible = useRef(diagnosticsEnabled);
+  diagnosticsVisible.current = diagnosticsEnabled;
   const handleDiagnostics = useCallback((next: WorldDiagnostics) => {
+    // Kept while hidden so the overlay shows current numbers the moment it is enabled.
+    latestDiagnostics.current = { ...next, frameMs: latestDiagnostics.current?.frameMs ?? 0 };
+    if (!diagnosticsVisible.current) return;
     setDiagnostics((current) => ({
       ...next,
       frameMs: current?.frameMs ?? next.frameMs,
@@ -99,16 +140,16 @@ export function App() {
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950 text-white">
-      {world ? (
+      {world && settingsState.ready ? (
         <WorldCanvas
-          key={world.seed}
+          key={`${world.seed}:${rendererBackend}`}
           world={world}
           seed={activeSeed}
           forceWebGl={forceWebGl}
           onRendererReady={handleRendererReady}
           benchmark={benchmark}
           physicsProbe={physicsProbe}
-          onDiagnostics={diagnosticsEnabled ? handleDiagnostics : undefined}
+          onDiagnostics={handleDiagnostics}
           onFrameMs={diagnosticsEnabled ? handleFrameMs : undefined}
           computeGroundCover={computeGroundCover}
           onComputeStatus={setComputeStatus}
@@ -165,6 +206,16 @@ export function App() {
             >
               Random
             </button>
+            <button
+              ref={settingsButton}
+              type="button"
+              onClick={openSettings}
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+            >
+              Settings
+            </button>
           </form>
 
           <p className="mt-2 text-xs text-slate-400">
@@ -204,6 +255,29 @@ export function App() {
             <h1 className="font-semibold text-red-100">World generation failed</h1>
             <p className="mt-2 break-words text-sm text-red-200/80">{error}</p>
           </div>
+        </div>
+      )}
+
+      {settingsOpen && settings && settingsState.snapshot && (
+        <SettingsMenu
+          settings={settings}
+          snapshot={settingsState.snapshot}
+          activeBackend={backend}
+          onClose={closeSettings}
+        />
+      )}
+
+      {settingsOpen && !settings && (
+        <div
+          role="alert"
+          className="absolute right-4 top-4 z-40 max-w-sm rounded-xl border border-amber-300/30 bg-slate-950/90 p-3 text-sm text-amber-100"
+        >
+          {settingsState.error
+            ? `Settings could not load (${settingsState.error}); URL switches still apply.`
+            : "Settings are loading…"}
+          <button type="button" onClick={closeSettings} className="ml-3 underline">
+            Close
+          </button>
         </div>
       )}
     </main>

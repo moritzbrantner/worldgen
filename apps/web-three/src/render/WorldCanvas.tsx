@@ -82,6 +82,7 @@ export const WorldCanvas = memo(function WorldCanvas({
   return (
     <Canvas
       className="absolute inset-0"
+      data-world-canvas
       camera={{ fov: 72, near: 0.1, far: 700, position: world.spawn }}
       dpr={[1, 1.75]}
       gl={async (props) => {

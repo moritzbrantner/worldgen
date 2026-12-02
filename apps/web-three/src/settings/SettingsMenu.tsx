@@ -7,26 +7,36 @@ import type {
 import {
   CATEGORY_DEVELOPER,
   CATEGORY_GRAPHICS,
+  CATEGORY_WORLD,
   DEVELOPER_SETTING_IDS,
   GRAPHICS_SETTING_IDS,
   localize,
   SETTING_DEFINITIONS,
   SETTING_IDS,
   SETTING_PRESENTATION,
+  textValue,
+  WORLD_SETTING_IDS,
   type SettingId,
 } from "./definitions";
 import type { SettingsSnapshot, WorldgenSettings } from "./worldgenSettings";
 import type { RendererBackend } from "../world/types";
+import type { SavedSeedSpec } from "../seeds/seedSpecs";
 
 type SettingsMenuProps = {
   settings: WorldgenSettings;
   snapshot: SettingsSnapshot;
   activeBackend: RendererBackend;
+  /** Saved seed specs the World section can activate. */
+  seedSpecs: readonly SavedSeedSpec[];
+  /** The text seed generating the world when no spec is active. */
+  textSeed: string;
+  onOpenSeeds: () => void;
   onClose: () => void;
 };
 
 const SECTIONS: { category: string; ids: readonly SettingId[]; reset: string }[] = [
   { category: CATEGORY_GRAPHICS, ids: GRAPHICS_SETTING_IDS, reset: "Reset graphics" },
+  { category: CATEGORY_WORLD, ids: WORLD_SETTING_IDS, reset: "Reset world" },
   { category: CATEGORY_DEVELOPER, ids: DEVELOPER_SETTING_IDS, reset: "Reset developer settings" },
 ];
 
@@ -34,6 +44,7 @@ const URL_SWITCH: Record<SettingId, string> = {
   [SETTING_IDS.rendererBackend]: "?renderer=",
   [SETTING_IDS.diagnostics]: "?diagnostics= / ?physics=probe",
   [SETTING_IDS.computeGroundCover]: "?compute=",
+  [SETTING_IDS.seedSpec]: "",
 };
 
 function activeBackendLabel(backend: RendererBackend): string {
@@ -208,7 +219,74 @@ function ChoiceControl({
   );
 }
 
-export function SettingsMenu({ settings, snapshot, activeBackend, onClose }: SettingsMenuProps) {
+function SeedSpecControl({
+  id,
+  state,
+  specs,
+  textSeed,
+  disabled,
+  onChange,
+  onOpenSeeds,
+}: {
+  id: string;
+  state: SettingState;
+  specs: readonly SavedSeedSpec[];
+  textSeed: string;
+  disabled: boolean;
+  onChange: (value: SettingValue) => void;
+  onOpenSeeds: () => void;
+}) {
+  const selected = state.value.type === "text" ? state.value.value : "";
+  const missing = selected !== "" && !specs.some((spec) => spec.id === selected);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-description`}
+        value={selected}
+        disabled={disabled}
+        onChange={(event) => onChange(textValue(event.currentTarget.value))}
+        className="h-8 max-w-full rounded-md border border-white/15 bg-white/10 px-2 text-sm text-white outline-none focus:border-white/40"
+      >
+        <option value="" className="bg-slate-900">
+          Text seed “{textSeed}”
+        </option>
+        {specs.map((spec) => (
+          <option key={spec.id} value={spec.id} className="bg-slate-900">
+            {spec.name}
+          </option>
+        ))}
+        {missing && (
+          <option value={selected} className="bg-slate-900">
+            Missing spec {selected}
+          </option>
+        )}
+      </select>
+      <button
+        type="button"
+        onClick={onOpenSeeds}
+        className="rounded-md border border-white/15 px-2 py-1 text-xs transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+      >
+        Open seed workbench
+      </button>
+      {missing && (
+        <p className="w-full text-xs text-amber-200">
+          The saved spec {selected} no longer exists; the text seed generates the world.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function SettingsMenu({
+  settings,
+  snapshot,
+  activeBackend,
+  seedSpecs,
+  textSeed,
+  onOpenSeeds,
+  onClose,
+}: SettingsMenuProps) {
   const baseId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
   const { states, staged, notices, persistence } = snapshot;
@@ -327,7 +405,17 @@ export function SettingsMenu({ settings, snapshot, activeBackend, onClose }: Set
                         </>
                       }
                     >
-                      {definition.kind.type === "bool" ? (
+                      {settingId === SETTING_IDS.seedSpec ? (
+                        <SeedSpecControl
+                          id={rowId}
+                          state={state}
+                          specs={seedSpecs}
+                          textSeed={textSeed}
+                          disabled={disabled}
+                          onChange={onChange}
+                          onOpenSeeds={onOpenSeeds}
+                        />
+                      ) : definition.kind.type === "bool" ? (
                         <BoolControl
                           id={rowId}
                           state={state}
@@ -380,7 +468,7 @@ export function SettingsMenu({ settings, snapshot, activeBackend, onClose }: Set
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-3">
           <span className="text-xs text-slate-400" data-persistence={persistence}>
             {persistence === "local"
-              ? "Graphics choices are saved on this device. Developer settings last this session."
+              ? "Graphics and world choices are saved on this device. Developer settings last this session."
               : persistence === "benchmark"
                 ? "Benchmark mode: nothing is loaded or saved."
                 : "Not saved: browser storage is unavailable."}

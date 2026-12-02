@@ -3,6 +3,7 @@ import type {
   RuntimeChunkKey,
   RuntimePlannedChunk,
   RuntimePriorityUpdate,
+  WorldSource,
 } from "./types";
 
 type PendingRequest = {
@@ -81,7 +82,7 @@ export class ChunkGenerator {
     });
   }
 
-  generate(seed: string, request: RuntimePlannedChunk, revision: number) {
+  generate(source: WorldSource, request: RuntimePlannedChunk, revision: number) {
     const id = this.nextId++;
     const key = keyString(request.key);
     return new Promise<ChunkGenerationResult>((resolve, reject) => {
@@ -92,7 +93,7 @@ export class ChunkGenerator {
         key,
         revision,
         priority: request.priority,
-        seed,
+        source,
         coordinate: request.coord,
         config: request.config,
       });

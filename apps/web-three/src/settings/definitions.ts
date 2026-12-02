@@ -13,6 +13,7 @@ export const SETTING_IDS = {
   rendererBackend: "graphics.renderer_backend",
   diagnostics: "developer.diagnostics_overlay",
   computeGroundCover: "developer.compute_ground_cover",
+  seedSpec: "world.seed_spec",
 } as const;
 
 export type SettingId = (typeof SETTING_IDS)[keyof typeof SETTING_IDS];
@@ -28,6 +29,10 @@ export const DEVELOPER_SETTING_IDS: readonly SettingId[] = [
   SETTING_IDS.computeGroundCover,
 ];
 export const GRAPHICS_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.rendererBackend];
+export const WORLD_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.seedSpec];
+
+/** Length limit of a saved seed spec id (`src/seeds/seedSpecs.ts`). */
+export const SEED_SPEC_ID_MAX_CHARS = 64;
 
 export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   {
@@ -58,10 +63,20 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
       when_unavailable: "disable",
     },
   },
+  {
+    // Which saved seed spec generates the world; empty generates from the text
+    // seed. Only a reference: the specs themselves live in the seed spec store.
+    id: SETTING_IDS.seedSpec,
+    kind: { type: "text", min_chars: 0, max_chars: SEED_SPEC_ID_MAX_CHARS },
+    default: { type: "text", value: "" },
+    scope: "device",
+    apply_mode: "immediate",
+  },
 ];
 
 export const CATEGORY_GRAPHICS = "settings.category.graphics";
 export const CATEGORY_DEVELOPER = "settings.category.developer";
+export const CATEGORY_WORLD = "settings.category.world";
 
 export const SETTING_PRESENTATION: readonly PresentationEntry[] = [
   {
@@ -97,11 +112,27 @@ export const SETTING_PRESENTATION: readonly PresentationEntry[] = [
       discoverability: "advanced",
     },
   },
+  {
+    id: SETTING_IDS.seedSpec,
+    metadata: {
+      label_key: "settings.seed_spec.label",
+      description_key: "settings.seed_spec.description",
+      category_key: CATEGORY_WORLD,
+      group_key: "settings.group.world_generation",
+      order: 0,
+      discoverability: "primary",
+    },
+  },
 ];
 
 const STRINGS: Record<string, string> = {
   [CATEGORY_GRAPHICS]: "Graphics",
   [CATEGORY_DEVELOPER]: "Developer / Experiments",
+  [CATEGORY_WORLD]: "World",
+  "settings.group.world_generation": "World generation",
+  "settings.seed_spec.label": "Seed spec",
+  "settings.seed_spec.description":
+    "The saved hierarchical seed spec that generates the world, or the text seed. Specs are edited in the seed workbench.",
   "settings.group.renderer": "Renderer",
   "settings.group.diagnostics": "Diagnostics",
   "settings.group.experimental_rendering": "Experimental rendering",
@@ -128,4 +159,8 @@ export function boolValue(value: boolean): SettingValue {
 
 export function choiceValue(value: string): SettingValue {
   return { type: "choice", value };
+}
+
+export function textValue(value: string): SettingValue {
+  return { type: "text", value };
 }

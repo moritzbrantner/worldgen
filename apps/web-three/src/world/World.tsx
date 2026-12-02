@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Player } from "../player/Player";
+import { Player, type PlayerRelocation } from "../player/Player";
 import {
   activeChunkList,
+  groundHeightAt,
   integrateCompletedChunk,
   reconcileActiveChunks,
   runtimeChunkKey,
@@ -26,15 +27,34 @@ import type {
   RuntimeDiagnostics,
   WorldDiagnostics,
   WorldInstance,
+  WorldRegeneration,
+  WorldSource,
 } from "./types";
 
 type WorldProps = {
-  seed: string;
+  source: WorldSource;
+  /** Changes only when a different world is chosen; a new key restarts streaming. */
+  sourceKey: string;
+  /** Scoped regenerations of the same world: only chunks in their areas are rebuilt. */
+  regeneration?: WorldRegeneration;
   spawn: [number, number, number];
   benchmark: boolean;
   physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
 };
+
+const snapshotIds = new WeakMap<ChunkSnapshot, number>();
+let nextSnapshotId = 0;
+
+/** A stable identity per generated snapshot. */
+function snapshotId(snapshot: ChunkSnapshot): number {
+  let id = snapshotIds.get(snapshot);
+  if (id === undefined) {
+    id = nextSnapshotId++;
+    snapshotIds.set(snapshot, id);
+  }
+  return id;
+}
 
 const StreamedChunkView = memo(function StreamedChunkView({ chunk }: { chunk: StreamedChunk }) {
   const { snapshot, lod, collision } = chunk;
@@ -47,7 +67,18 @@ const StreamedChunkView = memo(function StreamedChunkView({ chunk }: { chunk: St
   );
 });
 
-export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: WorldProps) {
+export function World({
+  source,
+  sourceKey,
+  regeneration,
+  spawn,
+  benchmark,
+  physicsProbe,
+  onDiagnostics,
+}: WorldProps) {
+  // Read when a request is sent, so a scoped regeneration uses the applied spec.
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const cache = useRef(new Map<string, ChunkSnapshot>());
   const activeChunks = useRef<ReadonlyMap<string, StreamedChunk>>(new Map());
   const planner = useRef<WorldStreamingPlanner | undefined>(undefined);
@@ -62,6 +93,9 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
   const latestDiagnostics = useRef<WorldDiagnostics | undefined>(undefined);
   const physicsDiagnostics = useRef<PhysicsProbeDiagnostics | null>(null);
   const [chunks, setChunks] = useState<StreamedChunk[]>([]);
+  // Set while a scoped regeneration rebuilds the ground under the player.
+  const regrounding = useRef(false);
+  const [relocation, setRelocation] = useState<PlayerRelocation>();
 
   // TODO(#29): retain the global three-draw-call scenery layout while updating only changed
   // chunk instance slots instead of re-flattening every visible chunk on each publication.
@@ -133,7 +167,7 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
       publishActive(reconciled, integrationStartedAt);
 
       for (const request of plan.requests) {
-        void loadChunk(seed, request, plan.revision)
+        void loadChunk(sourceRef.current, request, plan.revision)
           .then((result) => {
             if (planner.current !== currentPlanner) return;
 
@@ -150,6 +184,19 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
             const chunkIntegrationStartedAt = performance.now();
             const next = integrateCompletedChunk(activeChunks.current, request, result.chunk);
             publishActive(next, chunkIntegrationStartedAt);
+
+            if (regrounding.current && request.collision) {
+              const [x, y, z] = playerPosition.current;
+              const ground = groundHeightAt(result.chunk, x, z);
+              if (ground !== undefined) {
+                // The body may rest asleep on the old ground; stand it on the new one.
+                regrounding.current = false;
+                setRelocation((current) => ({
+                  serial: (current?.serial ?? 0) + 1,
+                  position: [x, Math.max(y, ground + 1.2), z],
+                }));
+              }
+            }
           })
           .catch(() => {
             if (planner.current === currentPlanner) {
@@ -158,7 +205,7 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
           });
       }
     },
-    [publishActive, seed],
+    [publishActive],
   );
 
   const handlePlayerPosition = useCallback(
@@ -184,6 +231,7 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
   useEffect(() => {
     let cancelled = false;
     playerPosition.current = spawn;
+    regrounding.current = false;
     latestDiagnostics.current = undefined;
     physicsDiagnostics.current = null;
     cache.current.clear();
@@ -217,16 +265,38 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
       }
       planner.current = undefined;
     };
-  }, [seed, spawn, updateChunks]);
+  }, [sourceKey, spawn, updateChunks]);
+
+  const regenerated = useRef(regeneration?.serial ?? 0);
+  useEffect(() => {
+    if (!regeneration || regeneration.serial === regenerated.current) return;
+    regenerated.current = regeneration.serial;
+    const currentPlanner = planner.current;
+    if (!currentPlanner) return;
+    // Chunks outside the changed areas generate identically, so they stay;
+    // the rest keep showing until their replacements arrive.
+    const [x, , z] = playerPosition.current;
+    regrounding.current = regeneration.areas.some(
+      ({ min, max }) => min[0] <= x && x <= max[0] && min[1] <= z && z <= max[1],
+    );
+    const reset = currentPlanner.invalidate(regeneration.areas);
+    resetChunkRequests(reset.revision);
+    for (const evicted of reset.evict) {
+      cache.current.delete(runtimeChunkKey(evicted));
+    }
+    updateChunks(playerPosition.current);
+  }, [regeneration, updateChunks]);
 
   return (
     <group>
       {chunks.map((chunk) => (
         <StreamedChunkView
-          key={runtimeChunkKey({
+          // A regenerated chunk is a new snapshot under the same key; remounting
+          // it rebuilds its collider, which the physics adapter builds only on mount.
+          key={`${runtimeChunkKey({
             ...chunk.snapshot.coord,
             resolution: chunk.snapshot.config.resolution,
-          })}
+          })}#${snapshotId(chunk.snapshot)}`}
           chunk={chunk}
         />
       ))}
@@ -238,7 +308,12 @@ export function World({ seed, spawn, benchmark, physicsProbe, onDiagnostics }: W
           onDiagnostics={handlePhysicsDiagnostics}
         />
       )}
-      <Player spawn={spawn} onPosition={handlePlayerPosition} benchmark={benchmark} />
+      <Player
+        spawn={spawn}
+        onPosition={handlePlayerPosition}
+        benchmark={benchmark}
+        relocate={relocation}
+      />
     </group>
   );
 }

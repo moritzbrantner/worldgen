@@ -8,7 +8,11 @@ type PlayerProps = {
   spawn: [number, number, number];
   onPosition: (position: [number, number, number]) => void;
   benchmark: boolean;
+  /** Moves the player once per serial: a scoped regeneration rebuilt the ground under it. */
+  relocate?: PlayerRelocation;
 };
+
+export type PlayerRelocation = { serial: number; position: [number, number, number] };
 
 type KeyState = {
   forward: boolean;
@@ -31,12 +35,22 @@ function isEditableTarget(target: EventTarget | null): boolean {
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     // Keys pressed inside the settings menu operate its controls, not the player.
-    (target instanceof Element && target.closest("[data-settings-menu]") !== null)
+    (target instanceof Element &&
+      target.closest("[data-settings-menu], [data-seed-workbench]") !== null)
   );
 }
 
-export function Player({ spawn, onPosition, benchmark }: PlayerProps) {
+export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) {
   const rigidBody = useRef<RapierRigidBody>(null);
+
+  useEffect(() => {
+    const body = rigidBody.current;
+    if (!body || !relocate) return;
+    const [x, y, z] = relocate.position;
+    body.setTranslation({ x, y, z }, true);
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    body.wakeUp();
+  }, [relocate]);
   const grounded = useRef(false);
   const jumpQueued = useRef(false);
   const keys = useRef<KeyState>({ ...INITIAL_KEYS });

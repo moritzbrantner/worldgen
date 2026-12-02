@@ -106,3 +106,26 @@ export function activeChunkList(chunks: ReadonlyMap<string, StreamedChunk>) {
     .toSorted(([left], [right]) => left.localeCompare(right))
     .map(([, chunk]) => chunk);
 }
+
+/**
+ * The highest terrain vertex among the chunk's vertices nearest `(x, z)`, or
+ * `undefined` when the point lies outside the chunk. Used to stand the player
+ * on a surface that was regenerated under it.
+ */
+export function groundHeightAt(snapshot: ChunkSnapshot, x: number, z: number): number | undefined {
+  const { size } = snapshot.config;
+  const centerX = snapshot.coord.x * size;
+  const centerZ = snapshot.coord.z * size;
+  if (Math.abs(x - centerX) > size / 2 || Math.abs(z - centerZ) > size / 2) return undefined;
+  const reach = (size / snapshot.config.resolution) * 1.5;
+  let ground: number | undefined;
+  const positions = snapshot.positions;
+  for (let index = 0; index + 2 < positions.length; index += 3) {
+    const dx = (positions[index] ?? 0) - x;
+    const dz = (positions[index + 2] ?? 0) - z;
+    if (Math.abs(dx) <= reach && Math.abs(dz) <= reach) {
+      ground = Math.max(ground ?? -Infinity, positions[index + 1] ?? -Infinity);
+    }
+  }
+  return ground;
+}

@@ -4,13 +4,20 @@ import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { World } from "../world/World";
 import { GroundCover } from "./GroundCover";
-import type { RendererBackend, WorldDiagnostics, WorldSnapshot } from "../world/types";
+import type {
+  RendererBackend,
+  WorldDiagnostics,
+  WorldRegeneration,
+  WorldSnapshot,
+  WorldSource,
+} from "../world/types";
 
 extend(THREE as never);
 
 type WorldCanvasProps = {
   world: WorldSnapshot;
-  seed: string;
+  source: WorldSource;
+  regeneration?: WorldRegeneration;
   forceWebGl: boolean;
   onRendererReady: (backend: Exclude<RendererBackend, "initializing">) => void;
   benchmark: boolean;
@@ -63,7 +70,8 @@ function FrameMetrics({ onFrameMs }: { onFrameMs: (frameMs: number) => void }) {
 
 export const WorldCanvas = memo(function WorldCanvas({
   world,
-  seed,
+  source,
+  regeneration,
   forceWebGl,
   onRendererReady,
   benchmark,
@@ -128,7 +136,9 @@ export const WorldCanvas = memo(function WorldCanvas({
       <Suspense fallback={null}>
         <Physics gravity={[0, -24, 0]} timeStep={1 / 60} colliders={false}>
           <World
-            seed={seed}
+            source={source}
+            sourceKey={world.seed}
+            regeneration={regeneration}
             spawn={world.spawn}
             benchmark={benchmark}
             physicsProbe={physicsProbe}

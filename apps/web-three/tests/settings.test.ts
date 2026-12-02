@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SETTING_IDS, boolValue, choiceValue } from "../src/settings/definitions";
+import { SETTING_IDS, boolValue, choiceValue, textValue } from "../src/settings/definitions";
 import {
   DEVICE_STORAGE_KEY,
   fallbackEffective,
@@ -43,6 +43,7 @@ describe("worldgen settings", () => {
       rendererBackend: "auto",
       diagnostics: false,
       computeGroundCover: true,
+      seedSpec: "",
     });
     expect(settings.getSnapshot().persistence).toBe("local");
   });
@@ -57,6 +58,7 @@ describe("worldgen settings", () => {
     expect(settings.getSnapshot().effective).toMatchObject({
       diagnostics: true,
       computeGroundCover: false,
+      seedSpec: "",
     });
     expect(notified).toBe(3);
   });
@@ -91,6 +93,7 @@ describe("worldgen settings", () => {
       rendererBackend: "auto",
       diagnostics: true,
       computeGroundCover: false,
+      seedSpec: "",
     });
     const renderer = snapshot.states.get(SETTING_IDS.rendererBackend);
     expect(renderer?.provenance.type).toBe("command_line_override");
@@ -114,6 +117,7 @@ describe("worldgen settings", () => {
       rendererBackend: "webgl2",
       diagnostics: true,
       computeGroundCover: false,
+      seedSpec: "",
     });
   });
 
@@ -131,6 +135,7 @@ describe("worldgen settings", () => {
       rendererBackend: "webgl2",
       diagnostics: false,
       computeGroundCover: true,
+      seedSpec: "",
     });
   });
 
@@ -146,6 +151,7 @@ describe("worldgen settings", () => {
       diagnostics: false,
       // URL switches survive resets.
       computeGroundCover: false,
+      seedSpec: "",
     });
 
     settings.resetAll();
@@ -209,5 +215,22 @@ describe("worldgen settings", () => {
     expect(state()?.availability.reasons[0]?.type).toBe("capability_mismatch");
     settings.setRendererCapabilities({ webgpuCompute: true });
     expect(state()?.availability.status).toBe("available");
+  });
+});
+
+describe("seed spec reference", () => {
+  test("the setting holds only the active spec id and persists on the device", async () => {
+    const storage = new MemoryStorage();
+    const settings = await open("", storage);
+    expect(settings.set(SETTING_IDS.seedSpec, textValue("green-hills"))).toBeUndefined();
+    expect(settings.getSnapshot().effective.seedSpec).toBe("green-hills");
+    const saved = JSON.parse(storage.getItem(DEVICE_STORAGE_KEY) ?? "{}");
+    expect(saved.overrides[SETTING_IDS.seedSpec]).toEqual({ type: "text", value: "green-hills" });
+
+    const reloaded = await open("", storage);
+    expect(reloaded.getSnapshot().effective.seedSpec).toBe("green-hills");
+    reloaded.set(SETTING_IDS.seedSpec, textValue(""));
+    expect(reloaded.getSnapshot().effective.seedSpec).toBe("");
+    expect(settings.set(SETTING_IDS.seedSpec, textValue("x".repeat(65)))).toBeString();
   });
 });

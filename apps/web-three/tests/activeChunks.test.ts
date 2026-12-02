@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   activeChunkList,
+  groundHeightAt,
   integrateCompletedChunk,
   reconcileActiveChunks,
   runtimeChunkKey,
@@ -117,5 +118,23 @@ describe("incremental streamed chunk integration", () => {
     expect(promoted.size).toBe(1);
     expect(promoted.has(runtimeChunkKey(fallbackRequest.key))).toBe(false);
     expect(promoted.get(runtimeChunkKey(desiredRequest.key))?.snapshot).toBe(desiredSnapshot);
+  });
+});
+
+describe("regenerated ground", () => {
+  test("the ground under a point is the highest nearby vertex of its chunk", () => {
+    // Chunk (1, 0): x 32..96, z -32..32, a 2×2 grid of 32-unit cells.
+    const chunk = snapshot(1, 0, 2);
+    const heights = [1, 2, 3, 4, 9, 6, 7, 8, 5];
+    chunk.positions = new Float32Array(
+      heights.flatMap((height, index) => [
+        32 + (index % 3) * 32,
+        height,
+        -32 + Math.floor(index / 3) * 32,
+      ]),
+    );
+    expect(groundHeightAt(chunk, 64, 0)).toBe(9);
+    expect(groundHeightAt(chunk, 33, -31)).toBe(9);
+    expect(groundHeightAt(chunk, 0, 0)).toBeUndefined();
   });
 });

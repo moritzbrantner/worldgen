@@ -27,8 +27,12 @@ jobs:
         with:
           bun-version: latest
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
-      - name: Install wasm-pack
-        run: cargo install wasm-pack --locked
+      # Pinned official publisher release, digest-verified at download; no source build or floating latest.
+      - name: Install verified wasm-pack
+        uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@f17cd13868ab7d956b9e8a9afae926a84b368d0d
+        with:
+          tool: wasm-pack
+          version: "0.15.1"
       - name: Install frontend dependencies
         working-directory: apps/web-three
         run: bun install

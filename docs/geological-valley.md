@@ -1,8 +1,8 @@
 # Geological valley surface source
 
 First slice of #76: a CPU-only geological valley in `worldgen-core` with
-adjustable source density. The viewer fly-through, screenshots and GPU/upload
-metrics are later slices of #76 and are not part of this one.
+adjustable source density. The native-viewer fly-through, screenshots and
+GPU/upload metrics are the second slice: [valley route](valley-route.md).
 
 ## A surface source, not a second generator
 
@@ -114,6 +114,6 @@ valley layer.
 
 ## Not in this slice
 
-The native viewer fly-through route, screenshots, upload latency and GPU frame
-metrics (real hardware), runtime LOD integration, and any render-engine
-cluster output.
+The native viewer fly-through, its LOD integration and GPU metrics came in the
+second slice ([valley route](valley-route.md)). Any render-engine cluster output
+of the detail meshes is still open.

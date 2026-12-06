@@ -11,6 +11,70 @@ pub const CHUNK_SIZE: f32 = 64.0;
 pub const ACTIVE_RADIUS: i32 = 3;
 pub const CACHE_LIMIT: usize = 96;
 
+/// One distance band of a [`StreamingProfile`]: chunks at most `max_distance`
+/// chunks (Chebyshev) from the centre are planned at `resolution`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LodBand {
+    pub max_distance: u32,
+    pub resolution: u32,
+    pub collision: bool,
+}
+
+/// The ring, LOD bands and cache budget the runtime plans with. The default
+/// is the world's streaming budget ([`CHUNK_SIZE`], [`ACTIVE_RADIUS`],
+/// [`CACHE_LIMIT`]); other consumers (the geological valley's detail
+/// meshes, #76) choose their own chunk size and resolutions but keep this
+/// runtime as their one LOD authority. Bands are ordered by distance; a chunk
+/// beyond the last band's `max_distance` takes the last band.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamingProfile {
+    pub chunk_size: f32,
+    pub active_radius: i32,
+    pub cache_limit: usize,
+    pub bands: [LodBand; 3],
+}
+
+impl StreamingProfile {
+    pub const WORLD: Self = Self {
+        chunk_size: CHUNK_SIZE,
+        active_radius: ACTIVE_RADIUS,
+        cache_limit: CACHE_LIMIT,
+        bands: [
+            LodBand {
+                max_distance: 1,
+                resolution: 32,
+                collision: true,
+            },
+            LodBand {
+                max_distance: 2,
+                resolution: 16,
+                collision: false,
+            },
+            LodBand {
+                max_distance: u32::MAX,
+                resolution: 8,
+                collision: false,
+            },
+        ],
+    };
+
+    fn band(&self, distance: u32) -> (u8, LodBand) {
+        self.bands
+            .iter()
+            .enumerate()
+            .find(|(_, band)| distance <= band.max_distance)
+            .map_or((2, self.bands[2]), |(lod, band)| (lod as u8, *band))
+    }
+}
+
+impl Default for StreamingProfile {
+    fn default() -> Self {
+        Self::WORLD
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChunkKey {
@@ -114,11 +178,24 @@ pub struct WorldRuntime {
     in_flight: BTreeMap<ChunkKey, f32>,
     cached: BTreeSet<ChunkKey>,
     cache_order: VecDeque<ChunkKey>,
+    profile: StreamingProfile,
 }
 
 impl WorldRuntime {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A runtime planning with `profile` instead of the world's default budget.
+    pub fn with_profile(profile: StreamingProfile) -> Self {
+        Self {
+            profile,
+            ..Self::default()
+        }
+    }
+
+    pub fn profile(&self) -> StreamingProfile {
+        self.profile
     }
 
     pub fn reset_world(&mut self) -> WorldReset {
@@ -147,7 +224,11 @@ impl WorldRuntime {
             .cached
             .iter()
             .copied()
-            .filter(|key| areas.iter().any(|area| chunk_touches(*key, *area)))
+            .filter(|key| {
+                areas
+                    .iter()
+                    .any(|area| chunk_touches(*key, *area, self.profile.chunk_size))
+            })
             .collect();
         for key in &evict {
             self.cached.remove(key);
@@ -176,7 +257,7 @@ impl WorldRuntime {
             [0.0, 0.0]
         };
 
-        let center = chunk_coord_for_position(x, z);
+        let center = chunk_coord_for_position(x, z, self.profile.chunk_size);
         if self.center == Some(center) {
             return Ok(StreamingPlan {
                 changed: false,
@@ -190,7 +271,7 @@ impl WorldRuntime {
             });
         }
 
-        let mut next_desired = desired_chunks(center, direction);
+        let mut next_desired = desired_chunks(center, direction, &self.profile);
         for planned in next_desired.values_mut() {
             planned.fallback = self.fallback_for(planned.key);
         }
@@ -235,7 +316,7 @@ impl WorldRuntime {
                 .total_cmp(&right.priority)
                 .then_with(|| left.key.cmp(&right.key))
         });
-        reprioritize.sort_by(|left, right| left.key.cmp(&right.key));
+        reprioritize.sort_by_key(|update| update.key);
         cancel.sort();
 
         self.center = Some(center);
@@ -347,7 +428,7 @@ impl WorldRuntime {
 
     fn evict_over_budget(&mut self) -> Vec<ChunkKey> {
         let mut evicted = Vec::new();
-        while self.cached.len() > CACHE_LIMIT {
+        while self.cached.len() > self.profile.cache_limit {
             let attempts = self.cache_order.len();
             let mut removed = false;
             for _ in 0..attempts {
@@ -371,36 +452,39 @@ impl WorldRuntime {
         evicted
     }
 }
-
 /// Whether the chunk's closed square (vertices on its edges included) meets `area`.
-fn chunk_touches(key: ChunkKey, area: Bounds) -> bool {
-    let half = f64::from(CHUNK_SIZE) / 2.0;
-    let [x, z] = [key.x, key.z].map(|coord| f64::from(coord) * f64::from(CHUNK_SIZE));
+fn chunk_touches(key: ChunkKey, area: Bounds, chunk_size: f32) -> bool {
+    let half = f64::from(chunk_size) / 2.0;
+    let [x, z] = [key.x, key.z].map(|coord| f64::from(coord) * f64::from(chunk_size));
     f64::from(area.min[0]) <= x + half
         && x - half <= f64::from(area.max[0])
         && f64::from(area.min[1]) <= z + half
         && z - half <= f64::from(area.max[1])
 }
 
-fn chunk_coord_for_position(x: f32, z: f32) -> ChunkCoord {
+fn chunk_coord_for_position(x: f32, z: f32, chunk_size: f32) -> ChunkCoord {
     ChunkCoord::new(
-        ((x + CHUNK_SIZE / 2.0) / CHUNK_SIZE).floor() as i32,
-        ((z + CHUNK_SIZE / 2.0) / CHUNK_SIZE).floor() as i32,
+        ((x + chunk_size / 2.0) / chunk_size).floor() as i32,
+        ((z + chunk_size / 2.0) / chunk_size).floor() as i32,
     )
 }
 
-fn desired_chunks(center: ChunkCoord, direction: [f32; 2]) -> BTreeMap<ChunkKey, PlannedChunk> {
+fn desired_chunks(
+    center: ChunkCoord,
+    direction: [f32; 2],
+    profile: &StreamingProfile,
+) -> BTreeMap<ChunkKey, PlannedChunk> {
     let mut desired = BTreeMap::new();
-    let min_x = center.x.saturating_sub(ACTIVE_RADIUS);
-    let max_x = center.x.saturating_add(ACTIVE_RADIUS);
-    let min_z = center.z.saturating_sub(ACTIVE_RADIUS);
-    let max_z = center.z.saturating_add(ACTIVE_RADIUS);
+    let min_x = center.x.saturating_sub(profile.active_radius);
+    let max_x = center.x.saturating_add(profile.active_radius);
+    let min_z = center.z.saturating_sub(profile.active_radius);
+    let max_z = center.z.saturating_add(profile.active_radius);
 
     for z in min_z..=max_z {
         for x in min_x..=max_x {
             let distance = x.abs_diff(center.x).max(z.abs_diff(center.z));
-            let (lod, resolution, collision) = lod_for_distance(distance);
-            let key = ChunkKey::new(x, z, resolution);
+            let (lod, band) = profile.band(distance);
+            let key = ChunkKey::new(x, z, band.resolution);
             let projection =
                 (x - center.x) as f32 * direction[0] + (z - center.z) as f32 * direction[1];
             desired.insert(
@@ -409,11 +493,11 @@ fn desired_chunks(center: ChunkCoord, direction: [f32; 2]) -> BTreeMap<ChunkKey,
                     key,
                     coord: ChunkCoord::new(x, z),
                     config: ChunkConfig {
-                        size: CHUNK_SIZE,
-                        resolution,
+                        size: profile.chunk_size,
+                        resolution: band.resolution,
                     },
                     lod,
-                    collision,
+                    collision: band.collision,
                     distance,
                     priority: distance as f32 - projection * 0.25,
                     fallback: None,
@@ -423,14 +507,6 @@ fn desired_chunks(center: ChunkCoord, direction: [f32; 2]) -> BTreeMap<ChunkKey,
     }
 
     desired
-}
-
-fn lod_for_distance(distance: u32) -> (u8, u32, bool) {
-    match distance {
-        0 | 1 => (0, 32, true),
-        2 => (1, 16, false),
-        _ => (2, 8, false),
-    }
 }
 
 #[cfg(test)]
@@ -683,5 +759,46 @@ mod tests {
 
         assert!(saw_eviction);
         assert!(runtime.cached.len() <= CACHE_LIMIT);
+    }
+
+    #[test]
+    fn a_custom_profile_plans_its_own_ring_chunk_size_and_bands() {
+        let profile = StreamingProfile {
+            chunk_size: 240.0,
+            active_radius: 2,
+            cache_limit: 64,
+            bands: [
+                LodBand {
+                    max_distance: 0,
+                    resolution: 88,
+                    collision: true,
+                },
+                LodBand {
+                    max_distance: 1,
+                    resolution: 44,
+                    collision: false,
+                },
+                LodBand {
+                    max_distance: u32::MAX,
+                    resolution: 22,
+                    collision: false,
+                },
+            ],
+        };
+        let mut runtime = WorldRuntime::with_profile(profile);
+        runtime.reset_world();
+        // 130 m is inside chunk 1 at 240 m chunks (centred on 240 m).
+        let plan = runtime.plan_view(130.0, -100.0).unwrap();
+
+        assert_eq!(plan.center, ChunkCoord::new(1, 0));
+        assert_eq!(plan.desired.len(), 25);
+        let center = planned(&plan, 1, 0);
+        assert_eq!((center.lod, center.key.resolution), (0, 88));
+        assert!(center.collision);
+        assert_eq!(center.config.size, 240.0);
+        assert_eq!(planned(&plan, 2, 1).key.resolution, 44);
+        assert_eq!(planned(&plan, 3, -2).key.resolution, 22);
+        assert_eq!(planned(&plan, 3, -2).lod, 2);
+        assert_eq!(StreamingProfile::default(), WorldRuntime::new().profile());
     }
 }

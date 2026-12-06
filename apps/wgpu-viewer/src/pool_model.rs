@@ -28,7 +28,8 @@ use crate::{
 };
 
 /// Generation cost per evaluated detail vertex, the padded grid included:
-/// single-thread `valley_bench` median, rounded (see `docs/worker-pool.md`).
+/// single-thread `valley_bench` median before #29 made generation about 2.2×
+/// cheaper, kept so the documented tables reproduce (`docs/worker-pool.md`).
 pub const MODEL_US_PER_VERTEX: f64 = 2.6;
 const FRAME_MS: f64 = 1000.0 / 60.0;
 /// Initial load gives up after this many frames (it never needs them).

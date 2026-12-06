@@ -372,7 +372,10 @@ fn generate_surface_chunk(
     })
 }
 
-fn generate_overhang_mesh(
+/// The overhang (cave) stage of [`generate_chunk`]: its `cave_positions` and
+/// `cave_indices`. Public so consumers and benchmarks can measure or stage
+/// it (#38); `generate_chunk` composes the same functions.
+pub fn generate_overhang_mesh(
     coord: ChunkCoord,
     config: ChunkConfig,
     surface: &TerrainSurface,
@@ -494,7 +497,10 @@ fn vertex_world_coordinate(
     world_vertex_index as f32 * step - size * 0.5
 }
 
-fn generate_instances(
+/// The scenery stage of [`generate_chunk`]: its `trees`, `shrubs` and `rocks`.
+/// Placement does not depend on `config.resolution`. Public so consumers and
+/// benchmarks can measure or stage it (#38).
+pub fn generate_instances(
     coord: ChunkCoord,
     config: ChunkConfig,
     surface: &TerrainSurface,

@@ -271,6 +271,20 @@ pub fn generate_valley_detail(
     coord: ChunkCoord,
     detail: ChunkConfig,
 ) -> Result<ValleyDetailMesh, ChunkGenerationError> {
+    generate_valley_detail_unless(world, coord, detail, || false)
+        .map(|mesh| mesh.expect("generation without cancellation completes"))
+}
+
+/// [`generate_valley_detail`] that gives up when `cancelled` returns true,
+/// checked once per grid row, and then returns `Ok(None)`. A streaming
+/// adapter uses it to stop work its scheduler no longer wants (#37). A
+/// completed mesh is identical to [`generate_valley_detail`]'s.
+pub fn generate_valley_detail_unless(
+    world: WorldConfig,
+    coord: ChunkCoord,
+    detail: ChunkConfig,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<ValleyDetailMesh>, ChunkGenerationError> {
     detail.validate()?;
     if detail.resolution > MAX_DETAIL_RESOLUTION {
         return Err(ChunkGenerationError::DetailResolutionTooLarge);
@@ -286,6 +300,9 @@ pub fn generate_valley_detail(
     let mut colors = Vec::with_capacity(side * side * 3);
     let mut materials = Vec::with_capacity(side * side);
     for row in 0..padded {
+        if cancelled() {
+            return Ok(None);
+        }
         let z = padded_world_coordinate(coord.z, row, resolution, step, detail.size);
         let inner_row = (1..=side).contains(&row);
         for column in 0..padded {
@@ -330,7 +347,7 @@ pub fn generate_valley_detail(
         }
     }
 
-    Ok(ValleyDetailMesh {
+    Ok(Some(ValleyDetailMesh {
         coord,
         size: detail.size,
         resolution,
@@ -339,7 +356,7 @@ pub fn generate_valley_detail(
         colors,
         materials,
         indices,
-    })
+    }))
 }
 
 /// World coordinate of padded grid index `padded_index` (index 0 is one step
@@ -495,6 +512,32 @@ mod tests {
             .map(|&coord| valley_surface().generate_chunk(coord, detail(8)).unwrap())
             .collect();
         assert!(profile_forward.iter().eq(profile_reverse.iter().rev()));
+    }
+
+    #[test]
+    fn cancelled_detail_generation_stops_and_completed_output_is_unchanged() {
+        let coord = ChunkCoord::new(-1, 0);
+        let checks = std::cell::Cell::new(0);
+        let completed = generate_valley_detail_unless(world(), coord, detail(12), || {
+            checks.set(checks.get() + 1);
+            false
+        })
+        .unwrap();
+        // One check per padded grid row.
+        assert_eq!(checks.get(), 12 + 3);
+        assert_eq!(
+            completed,
+            Some(generate_valley_detail(world(), coord, detail(12)).unwrap())
+        );
+
+        let checks = std::cell::Cell::new(0);
+        let cancelled = generate_valley_detail_unless(world(), coord, detail(12), || {
+            checks.set(checks.get() + 1);
+            checks.get() > 4
+        })
+        .unwrap();
+        assert_eq!(cancelled, None);
+        assert_eq!(checks.get(), 5);
     }
 
     #[test]

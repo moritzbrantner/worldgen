@@ -59,7 +59,8 @@ pub use surface::{
 };
 pub use valley::{
     VALLEY_SCENE_CHUNKS_X, VALLEY_SCENE_CHUNKS_Z, ValleyDensityTier, ValleyDetailMesh,
-    ValleyMaterial, generate_valley_detail, valley_scene_coords, valley_source_triangles,
+    ValleyMaterial, generate_valley_detail, generate_valley_detail_unless, valley_scene_coords,
+    valley_source_triangles,
 };
 
 use seeds::SeedField;

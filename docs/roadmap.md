@@ -21,8 +21,8 @@ In progress:
   surface source, its visual detail meshes and density tiers are in place
   (see [geological valley](geological-valley.md)); the native-viewer fly-through in
   conventional LOD and full-source modes with GPU metrics is reported in
-  [valley route](valley-route.md); the virtual geometry cut on the detail
-  meshes is not wired yet.
+  [valley route](valley-route.md). render-engine builds and measures the
+  virtual geometry cut on these detail chunks; the viewer does not draw it yet.
 
 The intended architecture remains: deterministic browser-agnostic Rust generation;
 a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive

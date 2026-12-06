@@ -188,39 +188,62 @@ Device memory sampled with `nvidia-smi` is left out of this table. The GPU
 was shared with other agents' runs, and the samples were not repeatable
 (990 to 2 047 MiB above idle for the same 100M reference).
 
-## Virtual geometry cut: gap
+## Virtual geometry cut: what remains
 
-The cut is still not on this route. Linking it is not a small adapter:
+The cut is not drawn by worldgen's viewer yet. Two of the earlier gaps are
+closed in render-engine:
 
-1. **A second renderer.** render-engine draws a cluster mesh only through its
-   own `World` and `Viewport`: `World::add_cluster_mesh`,
-   `Viewport::set_virtual_geometry(VirtualGeometry::Cut { pixels })`, and
-   for GPU selection `set_cut_selection(CutSelection::Gpu)`, which needs
-   `MULTI_DRAW_INDIRECT_COUNT`. The viewer draws with its own wgpu pipeline.
-   Running the cut means drawing the valley through render-engine's renderer,
-   with its frame and camera setup, not passing it a buffer. The wgpu major
-   matches (30); glam does not (viewer 0.33, render-engine 0.34).
-2. **No builder for these meshes.** The engine checks and draws a hierarchy
-   but does not build one (its D7). The only builder,
-   `examples/virtual_geometry/heightfield.rs::build_grid`, is example code,
-   not library API. It takes heights `y = f(x, z)` on an
-   `n = tile · 2^levels` grid. The valley's detail mesh is not a heightfield:
-   its ledges and cliff blocks lean up to 4.4 m sideways, so
-   `generate_valley_detail` outputs full 3D positions. Its resolutions (88,
-   280, 884 = 11·2³, 35·2³, 221·2²) also give only 2 to 3 hierarchy levels on
-   that grid.
-3. **It holds more, not less.** render-engine's terrain LOD report measured
-   the cut keeping every level of its hierarchy resident: 114 MB for 2.1 M
-   source triangles, about 54 bytes per triangle, with no streaming yet. At
-   the 100M tier that is about 5.4 GB on an 8 GB GPU. The compact residency
-   above holds 8.2 bytes per triangle. On this route, where the bottleneck
-   is producing and holding the source, the cut would make residency worse
-   until it streams compressed clusters.
+- **A builder for these meshes.** render-engine #248 added
+  `ClusterMeshData::from_grid(mesh, cells, GridClusters { cluster_cells,
+  diagonal })`, library API rather than example code. It builds a crack-free
+  quadtree hierarchy over any regular `(cells + 1)²` vertex grid, including
+  grids whose vertices lean off it, so the valley's ledges and overhangs need
+  no heightfield. Any cell count works: 88, 280 and 884 need no padding.
+  `Diagonal::Anti` matches `generate_valley_detail`'s index order, so with
+  the cut off the mesh draws exactly worldgen's triangulation. The hierarchy
+  adds indices only, never vertices.
+- **A measurement on this workload.** render-engine #251
+  (`examples/valley_route.rs`, `docs/virtual-geometry-mode.md`) draws this
+  route's 64 real detail chunks, with ledges and overhangs, against
+  worldgen's own LOD bands, settled rather than streamed.
+  - At 10M, at equal error, the GPU-selected cut costs about 15 % less GPU
+    time: 1.08 against 1.27 ms at 2.35 % of pixels off, and 0.77 against
+    0.92 ms at about 12 %. The saving is in the shadow cascades. It costs
+    about 0.1 ms more CPU. CPU selection costs 3.5 ms of `prepare` at this
+    scale.
+  - At 1M the cut does not pay: 2.7 m between vertices leaves the GPU
+    nothing to save.
+  - `from_grid` adds 46 ms to a 0.66 s full-density 10M chunk (7 %).
+    Generation stays the load cost.
 
-So the cut needs a general cluster builder for displaced grids, as
-render-engine library API or worldgen consumer code, and a valley mode in the
-viewer that renders through render-engine. Both are out of this slice: no
-renderer rewrite.
+What remains:
+
+1. **The viewer does not render through render-engine.** The cut runs only
+   through render-engine's `World` and `Viewport`
+   (`World::add_cluster_mesh`, `VirtualGeometry::Cut { pixels }`,
+   `CutSelection::Gpu`, which needs `MULTI_DRAW_INDIRECT_COUNT`). The viewer
+   draws with its own wgpu pipeline. A valley mode on the cut still means
+   drawing the valley through render-engine's renderer with its frame and
+   camera setup. The wgpu major matches (30); glam does not (viewer 0.33,
+   render-engine 0.34). Browsers' WebGPU has no counted multi-draw, so there
+   the cut would be selected on the CPU.
+2. **Residency per triangle.** The cut keeps every level of every chunk
+   resident: 539 MB at 10M, about 54 bytes per source triangle (f32
+   vertices plus 79 % more indices for the hierarchy). The compact residency
+   above holds the same 10M source in 82.7 MB, 8.2 bytes per triangle, and
+   worldgen's LOD bands less. At 100M the cut would need about 5.4 GB on an
+   8 GB GPU, so render-engine did not run that tier. On this route, where the
+   bottleneck is producing and holding the source, the cut makes residency
+   worse until it pages, and it holds more than the compact form even then
+   unless its vertices are compressed too.
+3. **Paging is in progress.** render-engine #165 continues with paging the
+   hierarchy so residency follows the cut. Its estimate at 10M and 1 px is
+   about 300 MB of the 539 MB, near `lod-fine`'s 263 MB and not below it. The
+   100M tier waits on that paging.
+
+So the cut wins GPU time at 10M, which here is not the limit. It becomes
+worth a viewer valley mode once render-engine pages the hierarchy, ideally
+with compact vertices, or once GPU time limits a denser route.
 
 ## Evidence
 
@@ -241,8 +264,8 @@ a chunk from 1 318 to 26–173.
 
 ## Not in this slice
 
-The virtual geometry cut on the detail meshes (above: a general cluster
-builder and a render-engine valley mode first). Streaming compressed
+The virtual geometry cut on the detail meshes (above: a viewer mode through
+render-engine, once its hierarchy pages). Streaming compressed
 residency from disk or a cache instead of regenerating it. Adaptive source density
 on silhouettes. Error-driven LOD selection. Bounding LOD residency to in-scene
 chunks. Repeat runs on an idle machine for tighter CPU timings.

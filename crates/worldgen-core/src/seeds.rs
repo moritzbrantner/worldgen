@@ -69,10 +69,20 @@ pub enum Layer {
     Ecology,
     /// Cosmetic rotation and scale of the instances ecology placed.
     Scatter,
+    /// The opt-in geological valley surface source (`docs/geological-valley.md`):
+    /// its axis, strata, gullies, scree and visual detail. World-scale
+    /// geography, so only the world's seed of this layer is read.
+    Valley,
 }
 
 impl Layer {
-    pub const ALL: [Self; 4] = [Self::Terrain, Self::Erosion, Self::Ecology, Self::Scatter];
+    pub const ALL: [Self; 5] = [
+        Self::Terrain,
+        Self::Erosion,
+        Self::Ecology,
+        Self::Scatter,
+        Self::Valley,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -80,6 +90,7 @@ impl Layer {
             Self::Erosion => "erosion",
             Self::Ecology => "ecology",
             Self::Scatter => "scatter",
+            Self::Valley => "valley",
         }
     }
 
@@ -95,6 +106,7 @@ impl Layer {
             Self::Erosion => &[Self::Terrain],
             Self::Ecology => &[Self::Terrain, Self::Erosion],
             Self::Scatter => &[Self::Terrain, Self::Erosion, Self::Ecology],
+            Self::Valley => &[Self::Terrain],
         }
     }
 }
@@ -252,6 +264,16 @@ impl Bounds {
         Self {
             min: [-strip, self.min[1]],
             max: [strip, self.max[1]],
+        }
+    }
+
+    /// The valley axis's strip over the area's rows: the valley floor on a
+    /// row is the natural height at the axis on that row.
+    fn valley_rows(self) -> Self {
+        let [west, east] = crate::valley::AXIS_RANGE;
+        Self {
+            min: [west.floor() as i32, self.min[1]],
+            max: [east.ceil() as i32, self.max[1]],
         }
     }
 }
@@ -437,7 +459,7 @@ pub struct ResolvedNode {
     pub parent: Option<String>,
     pub seed: ResolvedSeed,
     /// Indexed like [`Layer::ALL`].
-    pub layers: [ResolvedSeed; 4],
+    pub layers: [ResolvedSeed; 5],
     #[serde(skip)]
     parent_index: Option<usize>,
     #[serde(skip)]
@@ -683,11 +705,14 @@ impl SeedTree {
         // (region read, layers read in it) for this artifact.
         let mut reads: Vec<(Option<Bounds>, Layer)> = Vec::new();
         let reach = match layer {
-            Layer::Terrain | Layer::Erosion => area,
+            Layer::Terrain | Layer::Erosion | Layer::Valley => area,
             Layer::Ecology | Layer::Scatter => area.map(|area| area.expanded(ECOLOGY_REACH)),
         };
         reads.push((reach, Layer::Terrain));
-        if layer >= Layer::Erosion {
+        if layer == Layer::Valley {
+            // The valley floor on a row is the natural height at its axis.
+            reads.push((reach.map(Bounds::valley_rows), Layer::Terrain));
+        } else if layer >= Layer::Erosion {
             // Lakes belong to their cell; levels are read at lake centres and
             // on the river's centre line.
             let cells = reach.map(Bounds::lake_cells);
@@ -695,7 +720,7 @@ impl SeedTree {
             reads.push((cells, Layer::Terrain));
             reads.push((reach.map(Bounds::river_rows), Layer::Terrain));
         }
-        if layer >= Layer::Ecology {
+        if matches!(layer, Layer::Ecology | Layer::Scatter) {
             reads.push((reach, Layer::Ecology));
         }
         if layer == Layer::Scatter {
@@ -703,6 +728,15 @@ impl SeedTree {
         }
 
         let mut dependencies = BTreeMap::new();
+        if layer == Layer::Valley {
+            // The valley is world-scale geography: only the world's seed of
+            // its layer is read.
+            let world = &self.nodes[0];
+            dependencies.insert(
+                (world.id.as_str(), Layer::Valley),
+                (world.bounds, world.layer(Layer::Valley).value),
+            );
+        }
         for (region, read) in reads {
             for candidate in &self.nodes {
                 let intersects = match (region, candidate.bounds) {
@@ -843,6 +877,31 @@ pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion
                 {
                     surface.push(Some(area.full_rows()));
                 }
+                // The valley surface reads the natural height too; its floor
+                // on a row is the natural height at its axis.
+                regions.push(ChangedRegion {
+                    layer: Layer::Valley,
+                    area: grow(area, SURFACE_REACH),
+                });
+                if let Some(area) = area
+                    && area.overlaps(area.valley_rows())
+                {
+                    regions.push(ChangedRegion {
+                        layer: Layer::Valley,
+                        area: grow(Some(area.full_rows()), SURFACE_REACH),
+                    });
+                }
+            }
+            // Only the world's valley seed is read, everywhere; a child
+            // area's valley seed changes nothing.
+            Layer::Valley => {
+                if area.is_none() {
+                    regions.push(ChangedRegion {
+                        layer: Layer::Valley,
+                        area: None,
+                    });
+                }
+                continue;
             }
             // A lake belongs to the area holding its cell's centre.
             Layer::Erosion => match area {
@@ -861,7 +920,7 @@ pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion
         // instance's cell chooses it; they read up to `ECOLOGY_REACH` round
         // themselves.
         let instances = match layer {
-            Layer::Terrain | Layer::Erosion => surface,
+            Layer::Terrain | Layer::Erosion | Layer::Valley => surface,
             Layer::Ecology | Layer::Scatter => vec![area],
         };
         for area in instances {
@@ -1018,9 +1077,9 @@ impl SeedField {
     }
 
     /// The seeds of the node owning `(x, z)`, indexed like [`Layer::ALL`].
-    pub(crate) fn local(&self, x: f32, z: f32) -> [u32; 4] {
+    pub(crate) fn local(&self, x: f32, z: f32) -> [u32; 5] {
         match self {
-            Self::Uniform(seed) => [*seed; 4],
+            Self::Uniform(seed) => [*seed; 5],
             Self::Tree(tree) => tree.nodes[tree.owner_index(x, z)]
                 .layers
                 .map(|seed| seed.value),
@@ -1068,8 +1127,8 @@ impl SeededWorld {
 
     /// A digest of one artifact's generated output over its node's area:
     /// quantized natural heights (terrain) or final heights, water levels and
-    /// depths (erosion) on a lattice of `step` world units, or the instances
-    /// standing in the area on the demo chunk grid, by kind and position
+    /// depths (erosion, and of the geological valley surface for valley) on a
+    /// lattice of `step` world units, or the instances standing in the area on the demo chunk grid, by kind and position
     /// (ecology) or rotation and scale (scatter). Equal inputs give an equal
     /// digest on one build target (see the surface's quantization boundary).
     pub fn artifact_digest(&self, key: &ArtifactKey, step: u32) -> Result<u64, SeedSpecError> {
@@ -1078,11 +1137,15 @@ impl SeededWorld {
             .bounds
             .ok_or_else(|| SeedSpecError::MissingBounds(node.id.clone()))?;
         let step = step.max(1) as usize;
-        let surface = crate::TerrainSurface::seeded(self);
+        let surface = if key.layer == Layer::Valley {
+            crate::TerrainSurface::seeded(self).geological_valley()
+        } else {
+            crate::TerrainSurface::seeded(self)
+        };
         let mut hash = StableHash::new("worldgen.output.v1");
         hash.str(&key.to_string());
         match key.layer {
-            Layer::Terrain | Layer::Erosion => {
+            Layer::Terrain | Layer::Erosion | Layer::Valley => {
                 for z in (bounds.min[1]..bounds.max[1]).step_by(step) {
                     for x in (bounds.min[0]..bounds.max[0]).step_by(step) {
                         let (x, z) = (x as f32, z as f32);

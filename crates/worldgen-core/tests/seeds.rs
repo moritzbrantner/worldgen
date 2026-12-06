@@ -769,3 +769,40 @@ fn an_erosion_pin_reaches_only_the_lakes_its_area_owns() {
     }));
     assert!(changed_regions(&base, &a).is_empty());
 }
+
+#[test]
+fn the_valley_layer_is_read_only_at_world_scale() {
+    let base = spec();
+    // The world's valley seed moves every valley artifact and nothing else.
+    let shared = edit(spec(), "world", |node| {
+        node.layers.insert(Layer::Valley, SeedValue(6));
+    });
+    assert_eq!(
+        changed_regions(&tree(&base), &tree(&shared)),
+        [ChangedRegion {
+            layer: Layer::Valley,
+            area: None
+        }]
+    );
+    let (old, new) = (world(&base), world(&shared));
+    for layer in Layer::ALL {
+        let moved = layer == Layer::Valley;
+        assert_eq!(
+            fingerprint(old.tree(), "b", layer) != fingerprint(new.tree(), "b", layer),
+            moved,
+            "{layer}"
+        );
+        assert_eq!(
+            digest(&old, "b", layer) != digest(&new, "b", layer),
+            moved,
+            "{layer}"
+        );
+    }
+
+    // An area's valley pin changes no output, so it moves no fingerprint.
+    let local = edit(spec(), "a", |node| {
+        node.layers.insert(Layer::Valley, SeedValue(6));
+    });
+    assert!(changed_regions(&tree(&base), &tree(&local)).is_empty());
+    assert_eq!(tree(&base).fingerprints(), tree(&local).fingerprints());
+}

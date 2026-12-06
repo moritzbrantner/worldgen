@@ -9,6 +9,7 @@ mod review;
 mod scatter;
 mod seeds;
 mod surface;
+mod valley;
 
 pub use amplify::{
     AMPLIFIED_FORMAT, AMPLIFIED_VERSION, AMPLIFY_REVISION, AmplifiedGrid, AmplifiedHeader,
@@ -55,6 +56,10 @@ pub use surface::{
     FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, SurfaceSource,
     TerrainSurface, WaterSample, dequantize_height, interpolate_cell, lattice_coordinate,
     quantize_height,
+};
+pub use valley::{
+    VALLEY_SCENE_CHUNKS_X, VALLEY_SCENE_CHUNKS_Z, ValleyDensityTier, ValleyDetailMesh,
+    ValleyMaterial, generate_valley_detail, valley_scene_coords, valley_source_triangles,
 };
 
 use seeds::SeedField;
@@ -143,6 +148,8 @@ impl Default for ChunkConfig {
 pub enum ChunkGenerationError {
     InvalidSize,
     ZeroResolution,
+    /// A detail mesh resolution would overflow its `u32` index range.
+    DetailResolutionTooLarge,
 }
 
 impl fmt::Display for ChunkGenerationError {
@@ -153,6 +160,9 @@ impl fmt::Display for ChunkGenerationError {
             }
             Self::ZeroResolution => {
                 formatter.write_str("chunk resolution must be greater than zero")
+            }
+            Self::DetailResolutionTooLarge => {
+                formatter.write_str("detail mesh resolution exceeds the supported maximum")
             }
         }
     }
@@ -234,6 +244,19 @@ pub fn generate_chunk(
     config: ChunkConfig,
 ) -> Result<ChunkSnapshot, ChunkGenerationError> {
     generate_surface_chunk(&TerrainSurface::new(world), coord, config)
+}
+
+impl TerrainSurface {
+    /// Generates one chunk of this surface exclusively from its world-space
+    /// address; like [`generate_chunk`], independent of call order. The
+    /// heightfield is the near-field collision surface.
+    pub fn generate_chunk(
+        &self,
+        coord: ChunkCoord,
+        config: ChunkConfig,
+    ) -> Result<ChunkSnapshot, ChunkGenerationError> {
+        generate_surface_chunk(self, coord, config)
+    }
 }
 
 impl SeededWorld {
@@ -353,6 +376,10 @@ fn generate_overhang_mesh(
     config: ChunkConfig,
     surface: &TerrainSurface,
 ) -> (Vec<f32>, Vec<u32>) {
+    // The valley's overhangs live in its separate visual detail mesh.
+    if surface.source() == SurfaceSource::GeologicalValley {
+        return (Vec::new(), Vec::new());
+    }
     // Placement is shared world context; the ground under it is local terrain.
     let seed = surface.field.shared(Layer::Terrain);
     if hash_2d(coord.x, coord.z, seed ^ 0xca7e_0001) < 0.78 {
@@ -368,48 +395,30 @@ fn generate_overhang_mesh(
     let support = 2.2;
     let height = 5.5;
     let depth = 10.0;
-    add_box(
-        &mut positions,
-        &mut indices,
-        x - opening * 0.5 - support * 0.5,
-        ground + height * 0.5,
-        z,
-        support,
-        height,
-        depth,
-    );
-    add_box(
-        &mut positions,
-        &mut indices,
-        x + opening * 0.5 + support * 0.5,
-        ground + height * 0.5,
-        z,
-        support,
-        height,
-        depth,
-    );
-    add_box(
-        &mut positions,
-        &mut indices,
-        x,
-        ground + height + support * 0.5,
-        z,
-        opening + support * 2.0,
-        support,
-        depth,
-    );
+    for (centre, size) in [
+        (
+            [x - opening * 0.5 - support * 0.5, ground + height * 0.5, z],
+            [support, height, depth],
+        ),
+        (
+            [x + opening * 0.5 + support * 0.5, ground + height * 0.5, z],
+            [support, height, depth],
+        ),
+        (
+            [x, ground + height + support * 0.5, z],
+            [opening + support * 2.0, support, depth],
+        ),
+    ] {
+        add_box(&mut positions, &mut indices, centre, size);
+    }
     (positions, indices)
 }
 
 fn add_box(
     positions: &mut Vec<f32>,
     indices: &mut Vec<u32>,
-    x: f32,
-    y: f32,
-    z: f32,
-    sx: f32,
-    sy: f32,
-    sz: f32,
+    [x, y, z]: [f32; 3],
+    [sx, sy, sz]: [f32; 3],
 ) {
     let base = (positions.len() / 3) as u32;
     for (dx, dy, dz) in [
@@ -506,7 +515,7 @@ fn generate_instances(
             let base_z = origin_z + inset + (row as f32 + 0.5) * TREE_SPACING;
             // The area owning the cell centre chooses the instance (ecology)
             // and its cosmetic rotation and scale (scatter).
-            let [_, _, seed, scatter] = surface.field.local(base_x, base_z);
+            let [_, _, seed, scatter, _] = surface.field.local(base_x, base_z);
             let jitter_x = (hash_2d(world_cell_x, world_cell_z, seed ^ 0x51ed_270b) - 0.5)
                 * TREE_SPACING
                 * 0.72;
@@ -873,8 +882,8 @@ mod tests {
         let chunk = generate_chunk(world, ChunkCoord::ORIGIN, config).unwrap();
         let mut dry_vertex_count = 0;
 
-        for (vertex_index, position) in chunk.positions.chunks_exact(3).enumerate() {
-            let [x, generated_y, z] = [position[0], position[1], position[2]];
+        for (vertex_index, position) in chunk.positions.as_chunks::<3>().0.iter().enumerate() {
+            let &[x, generated_y, z] = position;
             let surface = TerrainSurface::new(world);
             if !surface.water(x, z).is_wet() {
                 dry_vertex_count += 1;
@@ -947,7 +956,7 @@ mod tests {
         );
         assert_eq!(chunk.colors.len(), chunk.positions.len());
         assert_eq!(chunk.normals.len(), chunk.positions.len());
-        for normal in chunk.normals.chunks_exact(3) {
+        for normal in chunk.normals.as_chunks::<3>().0 {
             let length_squared =
                 normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
             assert!((length_squared - 1.0).abs() < 0.000_01);
@@ -1084,5 +1093,102 @@ mod tests {
                 assert_eq!(snapshot_hash(&chunk), whole, "{seed} {coord:?}");
             }
         }
+    }
+
+    /// The chunks both golden tests hash: (seed, coord, size, resolution).
+    const GOLDEN_CHUNKS: [(&str, (i32, i32), f32, u32); 6] = [
+        ("same seed", (3, -2), 64.0, 16),
+        ("same seed", (-1, 4), 37.5, 7),
+        ("finite demo", (0, 0), 240.0, 128),
+        ("green hills", (2, 5), 120.0, 48),
+        ("same seed", (6, 3), 64.0, 16),
+        ("same seed", (-6, -3), 64.0, 16),
+    ];
+
+    fn golden_hashes(
+        generate: impl Fn(WorldConfig, ChunkCoord, ChunkConfig) -> ChunkSnapshot,
+    ) -> Vec<u64> {
+        GOLDEN_CHUNKS
+            .iter()
+            .map(|&(seed, coord, size, resolution)| {
+                snapshot_hash(&generate(
+                    WorldConfig::from_seed_text(seed),
+                    ChunkCoord::new(coord.0, coord.1),
+                    ChunkConfig::new(size, resolution).unwrap(),
+                ))
+            })
+            .collect()
+    }
+
+    /// Every channel of the default output, captured on `main` (790b1cb)
+    /// before the geological valley surface source existed. The default
+    /// output must stay byte-identical; only the opt-in valley adds output.
+    #[test]
+    fn default_output_matches_the_main_golden_hash() {
+        let hashes =
+            golden_hashes(|world, coord, config| generate_chunk(world, coord, config).unwrap());
+        assert_eq!(
+            hashes,
+            [
+                0xfdf1_55ca_555e_eec0,
+                0x333e_1c68_5a82_56fd,
+                0xdde5_fffa_1d1a_7f04,
+                0x0e87_0c8e_00bc_6580,
+                0x0a10_e6fd_ede5_7217,
+                0x7b90_7b35_3289_ab58,
+            ],
+            "default chunk output drifted from main"
+        );
+        let demo = generate_world("finite demo");
+        let mut hash = 0xcbf2_9ce4_8422_2325;
+        hash_floats(&mut hash, &demo.positions);
+        hash_floats(&mut hash, &demo.colors);
+        hash_floats(&mut hash, &demo.spawn);
+        assert_eq!(
+            hash, 0x7a16_d62f_844c_b84f,
+            "default demo world drifted from main"
+        );
+    }
+
+    /// Pins the opt-in geological valley's output: its chunks (every channel)
+    /// and its visual detail meshes.
+    #[test]
+    fn valley_output_matches_its_golden_hash() {
+        let chunks = golden_hashes(|world, coord, config| {
+            TerrainSurface::new(world)
+                .geological_valley()
+                .generate_chunk(coord, config)
+                .unwrap()
+        });
+        assert_eq!(
+            chunks,
+            [
+                0xf96f_10b4_9477_ac8f,
+                0xc820_d351_76e3_e1a6,
+                0x9450_7707_b928_d56e,
+                0x7195_1004_9e79_91ee,
+                0x4fc0_46f2_7b8a_1beb,
+                0x8df4_f33a_4be9_0d71
+            ],
+            "valley chunk output changed"
+        );
+
+        let mut hash = 0xcbf2_9ce4_8422_2325;
+        for (seed, coord) in [("same seed", (-1, 0)), ("green hills", (0, -3))] {
+            let mesh = generate_valley_detail(
+                WorldConfig::from_seed_text(seed),
+                ChunkCoord::new(coord.0, coord.1),
+                ChunkConfig::new(ChunkConfig::DEMO.size, 24).unwrap(),
+            )
+            .unwrap();
+            hash_floats(&mut hash, &mesh.positions);
+            hash_floats(&mut hash, &mesh.normals);
+            hash_floats(&mut hash, &mesh.colors);
+            fnv1a(&mut hash, &mesh.materials);
+            for index in &mesh.indices {
+                fnv1a(&mut hash, &index.to_le_bytes());
+            }
+        }
+        assert_eq!(hash, 0x6b37_f2ba_f9d9_6ff1, "valley detail output changed");
     }
 }

@@ -189,13 +189,15 @@ impl Renderer {
     pub fn upload(&mut self, key: ChunkKey, chunk: &ChunkSnapshot) {
         let vertices: Vec<Vertex> = chunk
             .positions
-            .chunks_exact(3)
-            .zip(chunk.normals.chunks_exact(3))
-            .zip(chunk.colors.chunks_exact(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(chunk.normals.as_chunks::<3>().0)
+            .zip(chunk.colors.as_chunks::<3>().0)
             .map(|((position, normal), color)| Vertex {
-                position: [position[0], position[1], position[2]],
-                normal: [normal[0], normal[1], normal[2]],
-                color: [color[0], color[1], color[2]],
+                position: *position,
+                normal: *normal,
+                color: *color,
             })
             .collect();
         let vertices = self

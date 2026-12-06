@@ -81,6 +81,8 @@ impl ChunkStreamer {
                 desired_chunks: 0,
                 cached_chunks: 0,
                 in_flight_chunks: 0,
+                fallback_chunks: 0,
+                missing_chunks: 0,
             },
             shared,
             results,

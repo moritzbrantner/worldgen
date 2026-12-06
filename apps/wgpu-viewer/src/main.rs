@@ -270,7 +270,9 @@ fn spawn_height(seed: &str) -> f32 {
     .map(|chunk| {
         chunk
             .positions
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| p[1])
             .fold(f32::MIN, f32::max)
     })

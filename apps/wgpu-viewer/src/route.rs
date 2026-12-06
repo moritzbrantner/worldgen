@@ -423,7 +423,18 @@ pub fn run(options: &RouteOptions) -> Value {
     // Initial load: everything the first pose needs.
     let load_started = Instant::now();
     streamer.update_view(route[0].position.x, route[0].position.z);
-    settle(&mut gpu, &mut streamer, &mut stats);
+    // Coverage (#38): until every desired in-scene chunk shows some LOD.
+    let mut coverage_ms = None;
+    loop {
+        stats.apply(&mut gpu, &mut streamer);
+        if coverage_ms.is_none() && missing_in_scene(&gpu, &streamer) == 0 {
+            coverage_ms = Some(load_started.elapsed().as_secs_f64() * 1000.0);
+        }
+        if streamer.diagnostics().in_flight_chunks == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
     let initial_load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
     let initial = (
         stats.generate_ms.len(),
@@ -609,6 +620,7 @@ pub fn run(options: &RouteOptions) -> Value {
         "sourceTriangles": options.tier.source_triangles(),
         "initialLoad": {
             "wallMs": round(initial_load_ms),
+            "coverageMs": coverage_ms.map(round),
             "chunks": initial.0,
             "residentTriangles": initial.1.0,
             "residentBytes": initial.1.1,
@@ -678,6 +690,15 @@ fn pool_report(streamer: &ChunkStreamer, records: &[FrameRecord], policy: PoolPo
             0.0
         },
     })
+}
+
+/// Desired in-scene chunks with no resident LOD at all.
+fn missing_in_scene(gpu: &Gpu, streamer: &ChunkStreamer) -> usize {
+    streamer
+        .desired()
+        .iter()
+        .filter(|planned| in_valley_scene(planned.coord) && gpu.resident_for(planned.key).is_none())
+        .count()
 }
 
 /// Polls and uploads until no requested chunk is in flight.

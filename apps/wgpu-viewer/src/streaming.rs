@@ -117,6 +117,7 @@ pub fn valley_lod_profile(tier: ValleyDensityTier, active_radius: i32) -> Stream
                 collision: false,
             },
         ],
+        previews: true,
     }
 }
 
@@ -270,6 +271,7 @@ impl ChunkStreamer {
                 in_flight_chunks: 0,
                 fallback_chunks: 0,
                 missing_chunks: 0,
+                preview_chunks: 0,
             },
             shared,
             results,
@@ -357,6 +359,7 @@ impl ChunkStreamer {
                 in_flight_chunks: outstanding,
                 fallback_chunks: 0,
                 missing_chunks: outstanding,
+                preview_chunks: 0,
             };
         }
     }

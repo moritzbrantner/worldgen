@@ -40,7 +40,7 @@ const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference] [--capture]
-                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--size WxH]
+                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
 struct Camera {
@@ -381,6 +381,7 @@ fn main() {
             "--route" => route_out = Some(PathBuf::from(value("--route"))),
             "--capture" => capture = true,
             "--pool-before" => policy = scheduler::PoolPolicy::BEFORE,
+            "--no-previews" => policy.previews = false,
             "--pool-model" => pool_model_out = Some(PathBuf::from(value("--pool-model"))),
             "--compare" => compare = Some(PathBuf::from(value("--compare"))),
             "--seed" => seed = Some(value("--seed")),

@@ -31,30 +31,43 @@ pub struct PoolPolicy {
     /// The runtime puts chunks with nothing to show (or that need collision)
     /// before visual promotions.
     pub urgent_first: bool,
+    /// Profiles that ask for coarse previews (#38) get them; off disables
+    /// them for comparisons.
+    pub previews: bool,
 }
 
 impl PoolPolicy {
     pub const CURRENT: Self = Self {
         stop_obsolete: true,
         urgent_first: true,
+        previews: true,
     };
     /// The pool before #37, for comparisons.
     pub const BEFORE: Self = Self {
         stop_obsolete: false,
         urgent_first: false,
+        previews: false,
     };
 
-    pub fn name(self) -> &'static str {
-        match (self.stop_obsolete, self.urgent_first) {
-            (false, false) => "before",
-            (true, false) => "stop obsolete",
-            (false, true) => "urgent first",
-            (true, true) => "stop obsolete + urgent first",
+    pub fn name(self) -> String {
+        let parts: Vec<_> = [
+            (self.stop_obsolete, "stop obsolete"),
+            (self.urgent_first, "urgent first"),
+            (self.previews, "previews"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        if parts.is_empty() {
+            "before".to_owned()
+        } else {
+            parts.join(" + ")
         }
     }
 
     /// The runtime that plans for this policy.
-    pub fn runtime(self, profile: StreamingProfile) -> WorldRuntime {
+    pub fn runtime(self, mut profile: StreamingProfile) -> WorldRuntime {
+        profile.previews &= self.previews;
         let runtime = WorldRuntime::with_profile(profile);
         if self.urgent_first {
             runtime
@@ -283,6 +296,7 @@ mod tests {
                 in_flight_chunks: 0,
                 fallback_chunks: 0,
                 missing_chunks: 0,
+                preview_chunks: 0,
             },
         }
     }

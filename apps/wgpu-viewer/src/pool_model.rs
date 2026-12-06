@@ -80,6 +80,9 @@ pub struct ModelReport {
     pub policy: PoolPolicy,
     /// Frames (1/60 s) until the first pose had every chunk.
     pub initial_load_frames: u32,
+    /// Frames until every desired in-scene chunk of the first pose showed
+    /// some LOD (#38).
+    pub initial_coverage_frames: u32,
     /// Route frames where a desired in-scene chunk had no resident LOD, or
     /// showed a fallback LOD.
     pub frames_with_missing_chunks: usize,
@@ -247,9 +250,13 @@ pub fn run_model(
     let start = route[0].position;
     model.view(start.x, start.z, 0);
     let mut initial_load_frames = 0;
+    let mut initial_coverage_frames = None;
     while model.in_flight > 0 && initial_load_frames < MAX_LOAD_FRAMES {
         model.advance(0);
         initial_load_frames += 1;
+        if initial_coverage_frames.is_none() && model.readiness().0 == 0 {
+            initial_coverage_frames = Some(initial_load_frames);
+        }
     }
     // Readiness counts from the route on.
     model.latency_frames.clear();
@@ -281,6 +288,7 @@ pub fn run_model(
         workers: model.workers.len(),
         policy,
         initial_load_frames,
+        initial_coverage_frames: initial_coverage_frames.unwrap_or(initial_load_frames),
         frames_with_missing_chunks: missing_frames,
         frames_with_fallback_chunks: fallback_frames,
         max_missing_chunks: max_missing,
@@ -307,10 +315,11 @@ fn round(value: f64) -> f64 {
 pub fn table_row(report: &ModelReport) -> String {
     let c = &report.counters;
     format!(
-        "| {} | {} | {} | {:.1} | {} | {} | {:.0} / {:.0} / {:.0} | {:.0} / {:.0} | {} / {} / {} | {:.0} / {:.0} | {:.0} % | {:.0} % |",
+        "| {} | {} | {} | {:.1} / {:.1} | {} | {} | {:.0} / {:.0} / {:.0} | {:.0} / {:.0} | {} / {} / {} | {:.0} / {:.0} | {:.0} % | {:.0} % |",
         report.tier,
         report.workers,
         report.policy.name(),
+        f64::from(report.initial_coverage_frames) / 60.0,
         f64::from(report.initial_load_frames) / 60.0,
         report.frames_with_missing_chunks,
         report.frames_with_fallback_chunks,
@@ -329,23 +338,34 @@ pub fn table_row(report: &ModelReport) -> String {
     )
 }
 
-pub const TABLE_HEADER: &str = "| Tier | Workers | Policy | Load s | Frames missing a chunk | Frames on a fallback | Pending jobs (median / p95 / max) | In flight (median / max) | Stale / aborted / dropped jobs | Request to resident frames (median / p95) | Workers busy | Worker time wasted |\n| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |";
+pub const TABLE_HEADER: &str = "| Tier | Workers | Policy | Coverage / load s | Frames missing a chunk | Frames on a fallback | Pending jobs (median / p95 / max) | In flight (median / max) | Stale / aborted / dropped jobs | Request to resident frames (median / p95) | Workers busy | Worker time wasted |\n| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |";
 
 /// Worker counts the comparison models.
 pub const MODEL_WORKERS: [usize; 5] = [1, 2, 4, 6, 8];
-/// Policies the comparison models: before #37, each change alone, both.
-pub const MODEL_POLICIES: [PoolPolicy; 4] = [
+/// Policies the comparison models: before #37, each of its changes alone,
+/// both, and both with #38's previews.
+pub const MODEL_POLICIES: [PoolPolicy; 5] = [
     PoolPolicy::BEFORE,
     PoolPolicy {
         stop_obsolete: true,
         urgent_first: false,
+        previews: false,
     },
     PoolPolicy {
         stop_obsolete: false,
         urgent_first: true,
+        previews: false,
     },
+    AFTER_37,
     PoolPolicy::CURRENT,
 ];
+
+/// The pool as #37 left it: both its changes, no previews (#38).
+pub const AFTER_37: PoolPolicy = PoolPolicy {
+    stop_obsolete: true,
+    urgent_first: true,
+    previews: false,
+};
 
 /// Models every worker count with and without stopping obsolete jobs for
 /// each tier, writes `pool-model.json` and `pool-model.md` into `out` and
@@ -406,6 +426,20 @@ mod tests {
         }
         assert_eq!(run_on.counters.aborted, 0);
         assert!(stop.counters.stale_ms + stop.counters.aborted_ms <= run_on.counters.stale_ms);
+    }
+
+    #[test]
+    fn previews_cover_the_first_pose_sooner_for_little_extra_work() {
+        let world = WorldConfig::from_seed_text(route::DEFAULT_SEED);
+        let without = run_model(world, ValleyDensityTier::TenMillion, 2, AFTER_37);
+        let with = run_model(world, ValleyDensityTier::TenMillion, 2, PoolPolicy::CURRENT);
+        assert!(
+            with.initial_coverage_frames * 2 < without.initial_coverage_frames,
+            "{} vs {}",
+            with.initial_coverage_frames,
+            without.initial_coverage_frames
+        );
+        assert!(with.counters.requested < without.counters.requested * 11 / 10);
     }
 
     #[test]

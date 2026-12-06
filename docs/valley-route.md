@@ -190,7 +190,9 @@ was shared with other agents' runs, and the samples were not repeatable
 
 ## Virtual geometry cut: gap
 
-The cut is still not on this route. Linking it is not a small adapter:
+The cut is still not on this route. Since render-engine #248 the cluster
+hierarchy exists for these meshes. What remains is drawing them through
+render-engine and what they then hold:
 
 1. **A second renderer.** render-engine draws a cluster mesh only through its
    own `World` and `Viewport`: `World::add_cluster_mesh`,
@@ -200,27 +202,30 @@ The cut is still not on this route. Linking it is not a small adapter:
    Running the cut means drawing the valley through render-engine's renderer,
    with its frame and camera setup, not passing it a buffer. The wgpu major
    matches (30); glam does not (viewer 0.33, render-engine 0.34).
-2. **No builder for these meshes.** The engine checks and draws a hierarchy
-   but does not build one (its D7). The only builder,
-   `examples/virtual_geometry/heightfield.rs::build_grid`, is example code,
-   not library API. It takes heights `y = f(x, z)` on an
-   `n = tile · 2^levels` grid. The valley's detail mesh is not a heightfield:
-   its ledges and cliff blocks lean up to 4.4 m sideways, so
-   `generate_valley_detail` outputs full 3D positions. Its resolutions (88,
-   280, 884 = 11·2³, 35·2³, 221·2²) also give only 2 to 3 hierarchy levels on
-   that grid.
-3. **It holds more, not less.** render-engine's terrain LOD report measured
-   the cut keeping every level of its hierarchy resident: 114 MB for 2.1 M
-   source triangles, about 54 bytes per triangle, with no streaming yet. At
-   the 100M tier that is about 5.4 GB on an 8 GB GPU. The compact residency
-   above holds 8.2 bytes per triangle. On this route, where the bottleneck
-   is producing and holding the source, the cut would make residency worse
-   until it streams compressed clusters.
+2. **The builder (resolved by render-engine #248).**
+   `ClusterMeshData::from_grid(mesh, cells, GridClusters { cluster_cells,
+   diagonal })` is library API. It builds a crack-free quadtree hierarchy over
+   any regular `(cells + 1)²` vertex grid, including vertices that lean off
+   the grid like the valley's ledges and overhangs. The grid size needs no
+   relation to the cluster size, so 88, 280 and 884 cells all work.
+   `Diagonal::Anti` matches the detail mesh's triangulation
+   (`[a, c, b, b, c, d]`). Before it, the only builder was example code for
+   heightfields (`examples/virtual_geometry/heightfield.rs`).
+3. **Resident bytes per triangle (not measured on this route).** The cut
+   keeps every level of its hierarchy resident and has no streaming yet.
+   render-engine's terrain LOD report measured about 54 bytes per triangle
+   (114 MB for 2.1 M source triangles) with the example builder.
+   `from_grid` adds indices only, never vertices, so a valley chunk holds its
+   source vertices once in render-engine's vertex format, plus the indices of
+   every level. That is likely less than 54 bytes per triangle, but still
+   above the compact residency above (8.2 bytes per triangle: 16-byte
+   vertices and grid indices shared across chunks). The first cut run on
+   this route should report it next to the table above.
 
-So the cut needs a general cluster builder for displaced grids, as
-render-engine library API or worldgen consumer code, and a valley mode in the
-viewer that renders through render-engine. Both are out of this slice: no
-renderer rewrite.
+So the cut on this route needs a valley mode in the viewer that renders the
+`from_grid` hierarchies through render-engine, measured for residency and
+image quality against the reference and LOD captures above. render-engine is
+building the matching valley harness on its side (#165).
 
 ## Evidence
 
@@ -241,8 +246,8 @@ a chunk from 1 318 to 26–173.
 
 ## Not in this slice
 
-The virtual geometry cut on the detail meshes (above: a general cluster
-builder and a render-engine valley mode first). Streaming compressed
+The virtual geometry cut on the detail meshes (above: a viewer mode that
+renders `from_grid` hierarchies through render-engine). Streaming compressed
 residency from disk or a cache instead of regenerating it. Adaptive source density
 on silhouettes. Error-driven LOD selection. Bounding LOD residency to in-scene
 chunks. Repeat runs on an idle machine for tighter CPU timings.

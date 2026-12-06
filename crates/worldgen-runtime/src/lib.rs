@@ -34,6 +34,10 @@ pub struct StreamingProfile {
     pub active_radius: i32,
     pub cache_limit: usize,
     pub bands: [LodBand; 3],
+    /// Visual-continuity stage (#38): a desired chunk with nothing cached to
+    /// show first gets a preview at the last band's (coarsest) resolution,
+    /// ahead of every full request, which then serves as its fallback.
+    pub previews: bool,
 }
 
 impl StreamingProfile {
@@ -58,6 +62,7 @@ impl StreamingProfile {
                 collision: false,
             },
         ],
+        previews: false,
     };
 
     fn band(&self, distance: u32) -> (u8, LodBand) {
@@ -124,6 +129,8 @@ pub struct RuntimeDiagnostics {
     pub fallback_chunks: usize,
     /// Desired chunks with no cached LOD at all.
     pub missing_chunks: usize,
+    /// Preview requests (#38) the runtime still waits for.
+    pub preview_chunks: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -175,6 +182,8 @@ pub struct WorldRuntime {
     last_position: Option<[f32; 2]>,
     center: Option<ChunkCoord>,
     desired: BTreeMap<ChunkKey, PlannedChunk>,
+    /// Coarse previews (#38) of desired chunks that have nothing to show.
+    previews: BTreeMap<ChunkKey, PlannedChunk>,
     in_flight: BTreeMap<ChunkKey, f32>,
     cached: BTreeSet<ChunkKey>,
     cache_order: VecDeque<ChunkKey>,
@@ -214,6 +223,7 @@ impl WorldRuntime {
         self.last_position = None;
         self.center = None;
         self.desired.clear();
+        self.previews.clear();
         self.in_flight.clear();
         self.cached.clear();
         self.cache_order.clear();
@@ -245,6 +255,7 @@ impl WorldRuntime {
         }
         self.cache_order.retain(|key| self.cached.contains(key));
         self.in_flight.clear();
+        self.previews.clear();
         self.center = None;
         WorldReset {
             revision: self.revision,
@@ -294,12 +305,13 @@ impl WorldRuntime {
                 planned.priority -= urgent_offset;
             }
         }
+        let next_previews = self.previews_for(&mut next_desired, urgent_offset);
         let mut cancel = Vec::new();
         let mut reprioritize = Vec::new();
 
         let in_flight_keys: Vec<_> = self.in_flight.keys().copied().collect();
         for key in in_flight_keys {
-            match next_desired.get(&key) {
+            match next_desired.get(&key).or_else(|| next_previews.get(&key)) {
                 Some(next) => {
                     let previous_priority = self.in_flight[&key];
                     if previous_priority.to_bits() != next.priority.to_bits() {
@@ -324,7 +336,7 @@ impl WorldRuntime {
         }
 
         let mut requests = Vec::new();
-        for desired in next_desired.values() {
+        for desired in next_desired.values().chain(next_previews.values()) {
             if !self.cached.contains(&desired.key) && !self.in_flight.contains_key(&desired.key) {
                 self.in_flight.insert(desired.key, desired.priority);
                 requests.push(desired.clone());
@@ -340,6 +352,7 @@ impl WorldRuntime {
 
         self.center = Some(center);
         self.desired = next_desired;
+        self.previews = next_previews;
 
         Ok(StreamingPlan {
             changed: true,
@@ -363,7 +376,7 @@ impl WorldRuntime {
         }
 
         self.in_flight.remove(&key);
-        if !self.desired.contains_key(&key) {
+        if !self.desired.contains_key(&key) && !self.previews.contains_key(&key) {
             return ChunkCompletion {
                 accepted: false,
                 evict: Vec::new(),
@@ -408,7 +421,57 @@ impl WorldRuntime {
             in_flight_chunks: self.in_flight.len(),
             fallback_chunks,
             missing_chunks,
+            preview_chunks: self
+                .previews
+                .keys()
+                .filter(|key| self.in_flight.contains_key(key))
+                .count(),
         }
+    }
+
+    /// Coarse previews (#38) for the desired chunks that have nothing to show:
+    /// the last band's resolution, ahead of every full request. None when the
+    /// profile has no previews or the chunk already is at that resolution. A
+    /// chunk with a preview gives up its own urgency (unless it carries
+    /// collision): the preview will be on screen first.
+    fn previews_for(
+        &self,
+        desired: &mut BTreeMap<ChunkKey, PlannedChunk>,
+        urgent_offset: f32,
+    ) -> BTreeMap<ChunkKey, PlannedChunk> {
+        let mut previews = BTreeMap::new();
+        if !self.profile.previews {
+            return previews;
+        }
+        let coarsest = self.profile.bands.len() - 1;
+        let resolution = self.profile.bands[coarsest].resolution;
+        for planned in desired.values_mut() {
+            if planned.fallback.is_some()
+                || planned.key.resolution == resolution
+                || self.cached.contains(&planned.key)
+            {
+                continue;
+            }
+            let key = ChunkKey::new(planned.key.x, planned.key.z, resolution);
+            previews.insert(
+                key,
+                PlannedChunk {
+                    key,
+                    config: ChunkConfig {
+                        size: self.profile.chunk_size,
+                        resolution,
+                    },
+                    lod: coarsest as u8,
+                    collision: false,
+                    priority: planned.priority - urgent_offset,
+                    ..planned.clone()
+                },
+            );
+            if !planned.collision && !self.distance_only {
+                planned.priority += urgent_offset;
+            }
+        }
+        previews
     }
 
     /// The highest-resolution cached LOD of `key`'s chunk, if `key` itself is
@@ -840,6 +903,7 @@ mod tests {
                     collision: false,
                 },
             ],
+            previews: false,
         };
         let mut runtime = WorldRuntime::with_profile(profile);
         runtime.reset_world();
@@ -856,5 +920,67 @@ mod tests {
         assert_eq!(planned(&plan, 3, -2).key.resolution, 22);
         assert_eq!(planned(&plan, 3, -2).lod, 2);
         assert_eq!(StreamingProfile::default(), WorldRuntime::new().profile());
+    }
+
+    fn previewing() -> WorldRuntime {
+        let mut runtime = WorldRuntime::with_profile(StreamingProfile {
+            previews: true,
+            ..StreamingProfile::WORLD
+        });
+        runtime.reset_world();
+        runtime
+    }
+
+    #[test]
+    fn previews_come_first_and_become_the_fallback() {
+        let mut runtime = previewing();
+        let plan = runtime.plan_view(0.0, 0.0).unwrap();
+        // Every chunk finer than the last band has nothing to show: 9 at 32
+        // and 16 at 16 get a preview at 8, all ahead of the full requests.
+        let previews: Vec<_> = plan
+            .requests
+            .iter()
+            .take_while(|request| request.key.resolution == 8 && request.distance <= 2)
+            .collect();
+        assert_eq!(previews.len(), 25);
+        assert_eq!(plan.requests.len(), 49 + 25);
+        assert_eq!(plan.diagnostics.preview_chunks, 25);
+        assert!(previews.iter().all(|preview| !preview.collision));
+
+        let origin_preview = ChunkKey::new(0, 0, 8);
+        assert!(
+            runtime
+                .complete_chunk(origin_preview, plan.revision)
+                .accepted
+        );
+        assert_eq!(runtime.fallback_for(origin_key()), Some(origin_preview));
+        assert_eq!(runtime.diagnostics().missing_chunks, 48);
+        // The full LOD replaces it; the preview is then an ordinary cache entry.
+        assert!(runtime.complete_chunk(origin_key(), plan.revision).accepted);
+        assert_eq!(runtime.fallback_for(origin_key()), None);
+    }
+
+    #[test]
+    fn previews_are_cancelled_with_their_chunk_and_stay_bounded() {
+        let mut runtime = previewing();
+        let first = runtime.plan_view(0.0, 0.0).unwrap();
+        // Far away nothing overlaps: every old request, previews included, is
+        // cancelled, and only the new ring's previews are pending.
+        let far = runtime.plan_view(20.0 * CHUNK_SIZE, 0.0).unwrap();
+        assert_eq!(far.cancel.len(), first.requests.len());
+        assert_eq!(far.diagnostics.preview_chunks, 25);
+        assert!(far.diagnostics.in_flight_chunks <= 49 + 25);
+        assert!(
+            !runtime
+                .complete_chunk(ChunkKey::new(0, 0, 8), first.revision)
+                .accepted
+        );
+
+        // Profiles without previews never request one.
+        let mut plain = WorldRuntime::new();
+        plain.reset_world();
+        let plan = plain.plan_view(0.0, 0.0).unwrap();
+        assert_eq!(plan.requests.len(), 49);
+        assert_eq!(plan.diagnostics.preview_chunks, 0);
     }
 }

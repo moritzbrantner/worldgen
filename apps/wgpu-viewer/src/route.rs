@@ -639,6 +639,9 @@ pub fn run(options: &RouteOptions) -> Value {
         },
         "pool": pool_report(&streamer, &records, options.policy),
         "memory": {
+            "vertexBytes": size_of::<crate::mesh::CompactVertex>(),
+            "positionQuantumM": crate::mesh::POSITION_QUANTUM,
+            "indices": "one shared buffer per grid topology (#76)",
             "peakResidentGpuBufferBytes": peak_resident_bytes,
             "rssEndKiB": rss_end,
             "rssPeakSampledKiB": peak_rss_kib,

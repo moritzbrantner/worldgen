@@ -19,7 +19,7 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 use worldgen_runtime::ChunkKey;
 
-use crate::mesh::{MeshData, Vertex};
+use crate::mesh::{ChunkIndices, CompactMesh, CompactVertex, GridTopology};
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const SKY: [f32; 3] = [0.42, 0.62, 0.86];
@@ -37,13 +37,27 @@ struct FrameUniform {
 
 struct ChunkMesh {
     vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
+    /// The decoding origin and quantum, one instance.
+    origin: wgpu::Buffer,
+    indices: IndexSource,
     index_count: u32,
     triangles: u64,
     skirt_triangles: u64,
     bytes: u64,
     min: Vec3,
     max: Vec3,
+}
+
+/// A chunk's indices: its own buffer or its grid topology's shared one.
+enum IndexSource {
+    Own(wgpu::Buffer),
+    Grid(GridTopology),
+}
+
+/// One grid topology's index buffer and the chunks using it.
+struct SharedIndices {
+    buffer: wgpu::Buffer,
+    users: usize,
 }
 
 pub struct FrameView {
@@ -90,6 +104,7 @@ pub struct Gpu {
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     chunks: HashMap<ChunkKey, ChunkMesh>,
+    grid_indices: HashMap<GridTopology, SharedIndices>,
     timer: Option<GpuTimer>,
     frame_index: u64,
     pending_slot: Option<usize>,
@@ -152,11 +167,18 @@ impl Gpu {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
-                })],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<CompactVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Uint16x4, 1 => Snorm16x2, 2 => Unorm8x4],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 16,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![3 => Float32x4],
+                    }),
+                ],
             },
             primitive: wgpu::PrimitiveState {
                 cull_mode: None,
@@ -188,6 +210,7 @@ impl Gpu {
             frame_buffer,
             frame_bind_group,
             chunks: HashMap::new(),
+            grid_indices: HashMap::new(),
             timer,
             frame_index: 0,
             pending_slot: None,
@@ -198,10 +221,10 @@ impl Gpu {
         self.timer.is_some()
     }
 
-    pub fn upload(&mut self, key: ChunkKey, mesh: &MeshData) -> UploadStats {
+    pub fn upload(&mut self, key: ChunkKey, mesh: &CompactMesh) -> UploadStats {
         let started = Instant::now();
+        self.release(key);
         if mesh.is_empty() {
-            self.chunks.remove(&key);
             return UploadStats { ms: 0.0, bytes: 0 };
         }
         let vertices = self
@@ -211,23 +234,56 @@ impl Gpu {
                 contents: bytemuck::cast_slice(&mesh.vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-        let indices = self
+        let origin = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk indices"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
+                label: Some("chunk origin"),
+                contents: bytemuck::cast_slice(&[
+                    mesh.origin.x,
+                    mesh.origin.y,
+                    mesh.origin.z,
+                    mesh.quantum,
+                ]),
+                usage: wgpu::BufferUsages::VERTEX,
             });
-        let bytes = vertices.size() + indices.size();
+        let mut bytes = vertices.size() + origin.size();
+        let indices = match &mesh.indices {
+            ChunkIndices::Own(indices) => {
+                let buffer = self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("chunk indices"),
+                        contents: bytemuck::cast_slice(indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    });
+                bytes += buffer.size();
+                IndexSource::Own(buffer)
+            }
+            ChunkIndices::Grid(grid) => {
+                let device = &self.device;
+                let shared = self.grid_indices.entry(*grid).or_insert_with(|| {
+                    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("grid indices"),
+                        contents: bytemuck::cast_slice(&grid.indices()),
+                        usage: wgpu::BufferUsages::INDEX,
+                    });
+                    bytes += buffer.size();
+                    SharedIndices { buffer, users: 0 }
+                });
+                shared.users += 1;
+                IndexSource::Grid(*grid)
+            }
+        };
         self.chunks.insert(
             key,
             ChunkMesh {
                 vertices,
+                origin,
                 indices,
-                index_count: mesh.indices.len() as u32,
+                index_count: mesh.index_count,
                 triangles: mesh.triangles(),
                 skirt_triangles: u64::from(mesh.skirt_triangles),
-                bytes,
+                bytes: mesh.own_bytes(),
                 min: mesh.min,
                 max: mesh.max,
             },
@@ -239,7 +295,17 @@ impl Gpu {
     }
 
     pub fn release(&mut self, key: ChunkKey) {
-        self.chunks.remove(&key);
+        let Some(mesh) = self.chunks.remove(&key) else {
+            return;
+        };
+        if let IndexSource::Grid(grid) = mesh.indices
+            && let Some(shared) = self.grid_indices.get_mut(&grid)
+        {
+            shared.users -= 1;
+            if shared.users == 0 {
+                self.grid_indices.remove(&grid);
+            }
+        }
     }
 
     /// Returns the resident mesh for a chunk coordinate, preferring `key` and
@@ -260,11 +326,17 @@ impl Gpu {
         self.chunks.len()
     }
 
-    /// Triangles held in GPU buffers (skirts included) and their bytes.
+    /// Triangles held in GPU buffers (skirts included) and their bytes, the
+    /// shared grid indices counted once.
     pub fn resident_triangles_and_bytes(&self) -> (u64, u64) {
+        let shared: u64 = self
+            .grid_indices
+            .values()
+            .map(|shared| shared.buffer.size())
+            .sum();
         self.chunks
             .values()
-            .fold((0, 0), |(triangles, bytes), mesh| {
+            .fold((0, shared), |(triangles, bytes), mesh| {
                 (triangles + mesh.triangles, bytes + mesh.bytes)
             })
     }
@@ -341,8 +413,13 @@ impl Gpu {
                     stats.culled_chunks += 1;
                     continue;
                 }
+                let indices = match &mesh.indices {
+                    IndexSource::Own(buffer) => buffer,
+                    IndexSource::Grid(grid) => &self.grid_indices[grid].buffer,
+                };
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(1, mesh.origin.slice(..));
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
                 stats.triangles += mesh.triangles;
                 stats.skirt_triangles += mesh.skirt_triangles;

@@ -27,7 +27,7 @@ use worldgen_runtime::{
 };
 
 use crate::{
-    mesh::MeshData,
+    mesh::{CompactMesh, GridTopology, MeshData},
     scheduler::{JobQueue, PoolCounters, PoolPolicy},
 };
 
@@ -46,7 +46,7 @@ pub enum ChunkSource {
 
 /// How a chunk job ended.
 enum Generated {
-    Mesh(MeshData),
+    Mesh(CompactMesh),
     /// Stopped early because the runtime cancelled it.
     Aborted,
     Failed,
@@ -56,12 +56,12 @@ impl ChunkSource {
     fn generate(self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
             Self::World(world) => match generate_chunk(world, planned.coord, planned.config) {
-                Ok(chunk) => Generated::Mesh(MeshData::from_chunk(&chunk)),
+                Ok(chunk) => Generated::Mesh(MeshData::from_chunk(&chunk).compact(None)),
                 Err(_) => Generated::Failed,
             },
             Self::Valley { world, skirts } => {
                 if !in_valley_scene(planned.coord) {
-                    return Generated::Mesh(MeshData::default());
+                    return Generated::Mesh(MeshData::default().compact(None));
                 }
                 let detail = match generate_valley_detail_unless(
                     world,
@@ -77,7 +77,10 @@ impl ChunkSource {
                 if skirts {
                     mesh.add_skirts(planned.config.resolution, VALLEY_SKIRT_DEPTH);
                 }
-                Generated::Mesh(mesh)
+                Generated::Mesh(mesh.compact(Some(GridTopology {
+                    resolution: planned.config.resolution,
+                    skirts,
+                })))
             }
         }
     }
@@ -146,7 +149,7 @@ pub fn valley_reference_plan(tier: ValleyDensityTier) -> Vec<PlannedChunk> {
 pub enum StreamEvent {
     Loaded {
         key: ChunkKey,
-        mesh: Box<MeshData>,
+        mesh: Box<CompactMesh>,
         /// Worker CPU time of generation and vertex assembly.
         generate_ms: f64,
         /// When the job was requested.
@@ -158,7 +161,7 @@ pub enum StreamEvent {
 struct JobResult {
     key: ChunkKey,
     revision: u32,
-    mesh: Option<MeshData>,
+    mesh: Option<CompactMesh>,
     generate_ms: f64,
     requested: Instant,
 }

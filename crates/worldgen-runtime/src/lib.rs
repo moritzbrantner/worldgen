@@ -179,6 +179,8 @@ pub struct WorldRuntime {
     cached: BTreeSet<ChunkKey>,
     cache_order: VecDeque<ChunkKey>,
     profile: StreamingProfile,
+    /// Orders requests by distance alone, as before #37.
+    distance_only: bool,
 }
 
 impl WorldRuntime {
@@ -192,6 +194,14 @@ impl WorldRuntime {
             profile,
             ..Self::default()
         }
+    }
+
+    /// Orders requests by distance and heading alone, without putting chunks
+    /// that have nothing to show first: the ordering before #37, kept for
+    /// comparisons.
+    pub fn with_distance_only_priority(mut self) -> Self {
+        self.distance_only = true;
+        self
     }
 
     pub fn profile(&self) -> StreamingProfile {
@@ -272,8 +282,17 @@ impl WorldRuntime {
         }
 
         let mut next_desired = desired_chunks(center, direction, &self.profile);
+        // Urgent first (#37): a chunk with no cached LOD to show, or one whose
+        // LOD carries collision, outranks every visual promotion that already
+        // has a fallback on screen; distance and heading order each group.
+        let urgent_offset = 2.0 * (self.profile.active_radius as f32 + 1.0);
         for planned in next_desired.values_mut() {
             planned.fallback = self.fallback_for(planned.key);
+            let urgent = !self.cached.contains(&planned.key)
+                && (planned.fallback.is_none() || planned.collision);
+            if urgent && !self.distance_only {
+                planned.priority -= urgent_offset;
+            }
         }
         let mut cancel = Vec::new();
         let mut reprioritize = Vec::new();
@@ -650,6 +669,43 @@ mod tests {
         let completion = runtime.complete_chunk(chunk.key, approach.revision);
         assert!(completion.accepted);
         assert_eq!(runtime.fallback_for(chunk.key), None);
+    }
+
+    #[test]
+    fn chunks_with_nothing_to_show_and_collision_go_before_visual_promotions() {
+        for distance_only in [false, true] {
+            let mut runtime = WorldRuntime::new();
+            if distance_only {
+                runtime = runtime.with_distance_only_priority();
+            }
+            runtime.reset_world();
+            let first = runtime.plan_view(0.0, 0.0).unwrap();
+            complete_all(&mut runtime, &first);
+
+            let approach = runtime.plan_view(CHUNK_SIZE, 0.0).unwrap();
+            let priority = |x: i32| planned(&approach, x, 0).priority;
+            // (4, 0) enters the ring with nothing cached; (3, 0) is promoted
+            // with its coarse LOD on screen; (2, 0) is promoted to collision.
+            assert_eq!(planned(&approach, 4, 0).fallback, None);
+            assert!(planned(&approach, 3, 0).fallback.is_some());
+            assert!(planned(&approach, 2, 0).collision);
+            if distance_only {
+                assert!(priority(2) < priority(3) && priority(3) < priority(4));
+            } else {
+                assert!(priority(2) < priority(3) && priority(4) < priority(3));
+            }
+            let first_promotion = approach
+                .requests
+                .iter()
+                .position(|request| request.fallback.is_some() && !request.collision)
+                .unwrap();
+            let last_urgent = approach
+                .requests
+                .iter()
+                .rposition(|request| request.fallback.is_none() || request.collision)
+                .unwrap();
+            assert_eq!(last_urgent < first_promotion, !distance_only);
+        }
     }
 
     #[test]

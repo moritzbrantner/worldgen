@@ -2,20 +2,26 @@
 //!
 //! Generation comes from `worldgen-core`, chunk/LOD lifecycle from
 //! `worldgen-runtime`; this application owns only windowing, input, camera,
-//! and GPU resources.
+//! and GPU resources. `--valley TIER` shows the geological valley's detail
+//! meshes (#76) and `--route OUT` renders its fixed benchmark route headless.
 
+mod mesh;
+mod quality;
 mod renderer;
+mod route;
 mod streaming;
 
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use glam::{Mat4, Vec3};
 use renderer::{FrameView, Renderer};
-use streaming::{ChunkStreamer, StreamEvent};
+use route::{Mode, RouteOptions};
+use streaming::{ChunkSource, ChunkStreamer, StreamEvent};
 use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
@@ -23,12 +29,16 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
-use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk};
-use worldgen_runtime::{ACTIVE_RADIUS, CHUNK_SIZE};
+use worldgen_core::{ChunkConfig, ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk};
+use worldgen_runtime::{ACTIVE_RADIUS, CHUNK_SIZE, StreamingProfile};
 
 const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
+const USAGE: &str = "usage:
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]]
+  worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference] [--capture]
+                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--size WxH]";
 
 struct Camera {
     position: Vec3,
@@ -57,10 +67,13 @@ struct Diagnostics {
 }
 
 struct App {
-    seed: String,
+    title: String,
     instance: Option<wgpu::Instance>,
     renderer: Option<Renderer>,
     streamer: ChunkStreamer,
+    /// Restricts drawing to the valley scene (valley modes).
+    valley: bool,
+    far: f32,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -69,19 +82,66 @@ struct App {
 }
 
 impl App {
-    fn new(seed: String) -> Self {
-        let streamer = ChunkStreamer::new(&seed);
-        let spawn_height = spawn_height(&seed);
+    fn new(seed: String, valley: Option<(ValleyDensityTier, Mode)>) -> Self {
+        let (streamer, camera, far, title) = match valley {
+            None => {
+                let world = WorldConfig::from_seed_text(&seed);
+                let streamer = ChunkStreamer::new(
+                    ChunkSource::World(world),
+                    StreamingProfile::WORLD,
+                    streaming::default_worker_count(),
+                );
+                let camera = Camera {
+                    position: Vec3::new(0.0, spawn_height(&seed) + 24.0, 0.0),
+                    yaw: std::f32::consts::FRAC_PI_4,
+                    pitch: -0.25,
+                };
+                let far = (ACTIVE_RADIUS as f32 + 1.5) * CHUNK_SIZE;
+                (streamer, camera, far, seed)
+            }
+            Some((tier, mode)) => {
+                let world = WorldConfig::from_seed_text(&seed);
+                let start = route::valley_route(world)[0];
+                let streamer = match mode {
+                    Mode::Lod => ChunkStreamer::new(
+                        ChunkSource::Valley {
+                            world,
+                            skirts: true,
+                        },
+                        streaming::valley_lod_profile(tier, route::VALLEY_RING),
+                        streaming::default_worker_count(),
+                    ),
+                    Mode::Reference => ChunkStreamer::fixed(
+                        ChunkSource::Valley {
+                            world,
+                            skirts: false,
+                        },
+                        streaming::valley_reference_plan(tier),
+                        streaming::default_worker_count(),
+                    ),
+                };
+                let camera = Camera {
+                    position: start.position,
+                    yaw: start.yaw,
+                    pitch: start.pitch,
+                };
+                let mode = if mode == Mode::Lod {
+                    "lod"
+                } else {
+                    "reference"
+                };
+                let title = format!("{seed} | valley {} {mode}", tier.name());
+                (streamer, camera, route::VALLEY_FAR, title)
+            }
+        };
         Self {
-            seed,
+            title,
             instance: None,
             renderer: None,
             streamer,
-            camera: Camera {
-                position: Vec3::new(0.0, spawn_height + 24.0, 0.0),
-                yaw: std::f32::consts::FRAC_PI_4,
-                pitch: -0.25,
-            },
+            valley: valley.is_some(),
+            far,
+            camera,
             pressed: HashSet::new(),
             looking: false,
             last_frame: Instant::now(),
@@ -138,51 +198,54 @@ impl App {
         };
         for event in self.streamer.poll() {
             match event {
-                StreamEvent::Loaded(key, chunk) => renderer.upload(key, &chunk),
-                StreamEvent::Evicted(key) => renderer.release(key),
+                StreamEvent::Loaded { key, mesh, .. } => {
+                    renderer.gpu.upload(key, &mesh);
+                }
+                StreamEvent::Evicted(key) => renderer.gpu.release(key),
             }
         }
 
+        let valley = self.valley;
         let visible: Vec<_> = self
             .streamer
             .desired()
             .iter()
-            .filter_map(|planned| renderer.resident_for(planned.key))
+            .filter(|planned| !valley || streaming::in_valley_scene(planned.coord))
+            .filter_map(|planned| renderer.gpu.resident_for(planned.key))
             .collect();
 
-        let far = (ACTIVE_RADIUS as f32 + 1.5) * CHUNK_SIZE;
         let projection = glam::camera::rh::proj::directx::perspective(
             60f32.to_radians(),
             renderer.aspect(),
             0.5,
-            far,
+            self.far,
         );
-        let triangles = renderer.render(
+        let stats = renderer.render(
             &FrameView {
                 view_proj: projection * self.camera.view(),
                 camera: self.camera.position,
-                far,
+                far: self.far,
             },
             &visible,
         );
 
         self.diagnostics.frames += 1;
-        self.diagnostics.triangles = triangles;
+        self.diagnostics.triangles = stats.triangles;
         let elapsed = self.diagnostics.since.elapsed();
         if elapsed >= Duration::from_millis(500) {
             let fps = self.diagnostics.frames as f32 / elapsed.as_secs_f32();
             let runtime = self.streamer.diagnostics();
             let center: ChunkCoord = self.streamer.center();
             renderer.window().set_title(&format!(
-                "worldgen | {seed} | {fps:.0} fps {ms:.1} ms | chunk ({cx}, {cz}) | desired {desired} cached {cached} in-flight {in_flight} gpu {gpu} | {tris} tris",
-                seed = self.seed,
+                "worldgen | {title} | {fps:.0} fps {ms:.1} ms | chunk ({cx}, {cz}) | desired {desired} cached {cached} in-flight {in_flight} gpu {gpu} | {tris} tris",
+                title = self.title,
                 ms = 1000.0 / fps.max(f32::EPSILON),
                 cx = center.x,
                 cz = center.z,
                 desired = runtime.desired_chunks,
                 cached = runtime.cached_chunks,
                 in_flight = runtime.in_flight_chunks,
-                gpu = renderer.resident_chunks(),
+                gpu = renderer.gpu.resident_chunks(),
                 tris = self.diagnostics.triangles,
             ));
             self.diagnostics.since = Instant::now();
@@ -279,11 +342,89 @@ fn spawn_height(seed: &str) -> f32 {
     .unwrap_or(0.0)
 }
 
+fn usage(error: &str) -> ! {
+    eprintln!("{error}\n{USAGE}");
+    std::process::exit(2);
+}
+
 fn main() {
-    let seed = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| DEFAULT_SEED.to_owned());
+    let mut seed = None;
+    let mut tier = None;
+    let mut mode = Mode::Lod;
+    let mut route_out = None;
+    let mut capture = false;
+    let mut compare = None;
+    let mut workers = streaming::default_worker_count();
+    let mut size = (1280, 720);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| {
+            args.next()
+                .unwrap_or_else(|| usage(&format!("{name} needs a value")))
+        };
+        match arg.as_str() {
+            "--valley" => {
+                let name = value("--valley");
+                tier = Some(
+                    ValleyDensityTier::from_name(&name)
+                        .unwrap_or_else(|| usage(&format!("unknown tier {name}"))),
+                );
+            }
+            "--reference" => mode = Mode::Reference,
+            "--route" => route_out = Some(PathBuf::from(value("--route"))),
+            "--capture" => capture = true,
+            "--compare" => compare = Some(PathBuf::from(value("--compare"))),
+            "--seed" => seed = Some(value("--seed")),
+            "--workers" => {
+                workers = value("--workers")
+                    .parse()
+                    .ok()
+                    .filter(|&count| count > 0)
+                    .unwrap_or_else(|| usage("--workers needs a positive integer"));
+            }
+            "--size" => {
+                let text = value("--size");
+                size = text
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .filter(|&(w, h): &(u32, u32)| w > 0 && h > 0)
+                    .unwrap_or_else(|| usage("--size needs WxH"));
+            }
+            "--help" | "-h" => usage(""),
+            text if !text.starts_with("--") && seed.is_none() => seed = Some(text.to_owned()),
+            other => usage(&format!("unknown argument {other}")),
+        }
+    }
+
+    if let Some(out) = route_out {
+        let tier = tier.unwrap_or_else(|| usage("--route needs --valley TIER"));
+        let report = route::run(&RouteOptions {
+            tier,
+            mode,
+            seed: seed.unwrap_or_else(|| route::DEFAULT_SEED.to_owned()),
+            out,
+            width: size.0,
+            height: size.1,
+            workers,
+            capture,
+            compare,
+        });
+        println!(
+            "{}",
+            serde_json::to_string(&report).expect("serialize report")
+        );
+        return;
+    }
+
+    let seed = seed.unwrap_or_else(|| {
+        if tier.is_some() {
+            route::DEFAULT_SEED
+        } else {
+            DEFAULT_SEED
+        }
+        .to_owned()
+    });
     let event_loop = EventLoop::new().expect("create event loop");
-    let mut app = App::new(seed);
+    let mut app = App::new(seed, tier.map(|tier| (tier, mode)));
     event_loop.run_app(&mut app).expect("run event loop");
 }

@@ -1,26 +1,30 @@
 //! wgpu representation of streamed terrain. Chunk vertex/index buffers are
 //! created once when a chunk is accepted by the runtime and dropped when the
-//! runtime evicts it.
+//! runtime evicts it. [`Gpu`] owns the device and chunk resources and draws
+//! into any colour target: the window's surface ([`Renderer`]) or the
+//! headless route harness's offscreen texture.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
-use worldgen_core::ChunkSnapshot;
 use worldgen_runtime::ChunkKey;
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-pub const SKY: [f32; 3] = [0.42, 0.62, 0.86];
+use crate::mesh::{MeshData, Vertex};
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Vertex {
-    position: [f32; 3],
-    normal: [f32; 3],
-    color: [f32; 3],
-}
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const SKY: [f32; 3] = [0.42, 0.62, 0.86];
+/// Readback slots for GPU timestamps; a frame without a free slot is untimed.
+const TIMER_SLOTS: usize = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -35,6 +39,11 @@ struct ChunkMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    triangles: u64,
+    skirt_triangles: u64,
+    bytes: u64,
+    min: Vec3,
+    max: Vec3,
 }
 
 pub struct FrameView {
@@ -43,47 +52,65 @@ pub struct FrameView {
     pub far: f32,
 }
 
-pub struct Renderer {
-    window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    depth: wgpu::TextureView,
+/// What one frame submitted.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FrameStats {
+    pub triangles: u64,
+    pub skirt_triangles: u64,
+    pub drawn_chunks: u32,
+    pub culled_chunks: u32,
+}
+
+/// One chunk's buffer creation.
+#[derive(Debug, Clone, Copy)]
+pub struct UploadStats {
+    pub ms: f64,
+    pub bytes: u64,
+}
+
+struct TimerSlot {
+    buffer: wgpu::Buffer,
+    frame: Option<u64>,
+    mapped: Arc<AtomicBool>,
+    submitted: bool,
+}
+
+/// Render-pass GPU time through timestamp queries, read back asynchronously.
+struct GpuTimer {
+    queries: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    slots: Vec<TimerSlot>,
+    period_ns: f64,
+}
+
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     chunks: HashMap<ChunkKey, ChunkMesh>,
+    timer: Option<GpuTimer>,
+    frame_index: u64,
+    pending_slot: Option<usize>,
 }
 
-impl Renderer {
-    pub fn new(instance: &wgpu::Instance, window: Arc<Window>) -> Self {
-        let surface = instance
-            .create_surface(Arc::clone(&window))
-            .expect("create wgpu surface");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .expect("no compatible wgpu adapter");
+impl Gpu {
+    /// Requests a device on `adapter` (with timestamp queries when offered)
+    /// and builds the terrain pipeline for `color_format`.
+    pub fn new(adapter: &wgpu::Adapter, color_format: wgpu::TextureFormat) -> Self {
+        let timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("worldgen-viewer"),
+            required_features: if timestamps {
+                wgpu::Features::TIMESTAMP_QUERY
+            } else {
+                wgpu::Features::empty()
+            },
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }))
         .expect("request wgpu device");
-
-        let size = window.inner_size();
-        let mut config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-            .expect("surface unsupported by adapter");
-        let capabilities = surface.get_capabilities(&adapter);
-        if let Some(format) = capabilities.formats.iter().find(|format| format.is_srgb()) {
-            config.format = *format;
-        }
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        surface.configure(&device, &config);
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("terrain.wgsl"));
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -147,81 +174,68 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
-                targets: &[Some(config.format.into())],
+                targets: &[Some(color_format.into())],
             }),
             multiview_mask: None,
             cache: None,
         });
-        let depth = create_depth(&device, &config);
+        let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
 
         Self {
-            window,
-            surface,
             device,
             queue,
-            config,
-            depth,
             pipeline,
             frame_buffer,
             frame_bind_group,
             chunks: HashMap::new(),
+            timer,
+            frame_index: 0,
+            pending_slot: None,
         }
     }
 
-    pub fn window(&self) -> &Window {
-        &self.window
+    pub fn has_timestamps(&self) -> bool {
+        self.timer.is_some()
     }
 
-    pub fn aspect(&self) -> f32 {
-        self.config.width as f32 / self.config.height as f32
-    }
-
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 {
-            return;
+    pub fn upload(&mut self, key: ChunkKey, mesh: &MeshData) -> UploadStats {
+        let started = Instant::now();
+        if mesh.is_empty() {
+            self.chunks.remove(&key);
+            return UploadStats { ms: 0.0, bytes: 0 };
         }
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
-        self.depth = create_depth(&self.device, &self.config);
-    }
-
-    pub fn upload(&mut self, key: ChunkKey, chunk: &ChunkSnapshot) {
-        let vertices: Vec<Vertex> = chunk
-            .positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(chunk.normals.as_chunks::<3>().0)
-            .zip(chunk.colors.as_chunks::<3>().0)
-            .map(|((position, normal), color)| Vertex {
-                position: *position,
-                normal: *normal,
-                color: *color,
-            })
-            .collect();
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("chunk vertices"),
-                contents: bytemuck::cast_slice(&vertices),
+                contents: bytemuck::cast_slice(&mesh.vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
         let indices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("chunk indices"),
-                contents: bytemuck::cast_slice(&chunk.indices),
+                contents: bytemuck::cast_slice(&mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let bytes = vertices.size() + indices.size();
         self.chunks.insert(
             key,
             ChunkMesh {
                 vertices,
                 indices,
-                index_count: chunk.indices.len() as u32,
+                index_count: mesh.indices.len() as u32,
+                triangles: mesh.triangles(),
+                skirt_triangles: u64::from(mesh.skirt_triangles),
+                bytes,
+                min: mesh.min,
+                max: mesh.max,
             },
         );
+        UploadStats {
+            ms: started.elapsed().as_secs_f64() * 1000.0,
+            bytes,
+        }
     }
 
     pub fn release(&mut self, key: ChunkKey) {
@@ -246,20 +260,25 @@ impl Renderer {
         self.chunks.len()
     }
 
-    /// Draws the given chunks and returns the number of submitted triangles.
-    pub fn render(&mut self, view: &FrameView, visible: &[ChunkKey]) -> u64 {
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return 0;
-            }
-            _ => return 0,
-        };
-        let target = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+    /// Triangles held in GPU buffers (skirts included) and their bytes.
+    pub fn resident_triangles_and_bytes(&self) -> (u64, u64) {
+        self.chunks
+            .values()
+            .fold((0, 0), |(triangles, bytes), mesh| {
+                (triangles + mesh.triangles, bytes + mesh.bytes)
+            })
+    }
+
+    /// Records the terrain pass for `visible` chunks into `encoder`, culling
+    /// chunks outside the view frustum.
+    pub fn encode(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        view: &FrameView,
+        visible: &[ChunkKey],
+    ) -> FrameStats {
         let uniform = FrameUniform {
             view_proj: view.view_proj.to_cols_array_2d(),
             camera: view.camera.extend(1.0).to_array(),
@@ -272,15 +291,22 @@ impl Renderer {
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let mut triangles = 0;
+        let frustum = Frustum::new(view.view_proj);
+        let slot = self.timer.as_ref().and_then(GpuTimer::free_slot);
+        let timestamp_writes = match (&self.timer, slot) {
+            (Some(timer), Some(_)) => Some(wgpu::RenderPassTimestampWrites {
+                query_set: &timer.queries,
+                beginning_of_pass_write_index: Some(0),
+                end_of_pass_write_index: Some(1),
+            }),
+            _ => None,
+        };
+        let mut stats = FrameStats::default();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("terrain pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target,
+                    view: target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -294,14 +320,14 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
+                    view: depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -311,26 +337,158 @@ impl Renderer {
                 let Some(mesh) = self.chunks.get(key) else {
                     continue;
                 };
+                if !frustum.intersects(mesh.min, mesh.max) {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
-                triangles += u64::from(mesh.index_count / 3);
+                stats.triangles += mesh.triangles;
+                stats.skirt_triangles += mesh.skirt_triangles;
+                stats.drawn_chunks += 1;
             }
         }
-        self.queue.submit([encoder.finish()]);
-        self.window.pre_present_notify();
-        self.queue.present(frame);
-        triangles
+        if let (Some(timer), Some(slot)) = (&mut self.timer, slot) {
+            timer.record(encoder, slot, self.frame_index);
+            self.pending_slot = Some(slot);
+        }
+        self.frame_index += 1;
+        stats
+    }
+
+    /// Call after submitting the encoder passed to [`Self::encode`].
+    pub fn after_submit(&mut self) {
+        if let (Some(timer), Some(slot)) = (&mut self.timer, self.pending_slot.take()) {
+            timer.map(slot);
+        }
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    /// GPU times (frame index, milliseconds) of frames whose timestamps have
+    /// been read back since the last call. `wait` blocks for every frame in
+    /// flight.
+    pub fn take_gpu_times(&mut self, wait: bool) -> Vec<(u64, f64)> {
+        if wait {
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        self.timer
+            .as_mut()
+            .map(GpuTimer::collect)
+            .unwrap_or_default()
     }
 }
 
-fn create_depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
+impl GpuTimer {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("pass timestamps"),
+            ty: wgpu::QueryType::Timestamp,
+            count: 2,
+        });
+        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("timestamp resolve"),
+            size: 16,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let slots = (0..TIMER_SLOTS)
+            .map(|_| TimerSlot {
+                buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("timestamp readback"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                frame: None,
+                mapped: Arc::new(AtomicBool::new(false)),
+                submitted: false,
+            })
+            .collect();
+        Self {
+            queries,
+            resolve,
+            slots,
+            period_ns: f64::from(queue.get_timestamp_period()),
+        }
+    }
+
+    fn free_slot(&self) -> Option<usize> {
+        self.slots.iter().position(|slot| slot.frame.is_none())
+    }
+
+    fn record(&mut self, encoder: &mut wgpu::CommandEncoder, slot: usize, frame: u64) {
+        encoder.resolve_query_set(&self.queries, 0..2, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.slots[slot].buffer, 0, 16);
+        self.slots[slot].frame = Some(frame);
+    }
+
+    fn map(&mut self, slot: usize) {
+        let slot = &mut self.slots[slot];
+        let mapped = Arc::clone(&slot.mapped);
+        slot.submitted = true;
+        slot.buffer
+            .map_async(wgpu::MapMode::Read, .., move |result| {
+                if result.is_ok() {
+                    mapped.store(true, Ordering::Release);
+                }
+            });
+    }
+
+    fn collect(&mut self) -> Vec<(u64, f64)> {
+        let mut times = Vec::new();
+        for slot in &mut self.slots {
+            if !slot.submitted || !slot.mapped.load(Ordering::Acquire) {
+                continue;
+            }
+            let stamps: [u64; 2] = {
+                let view = slot.buffer.get_mapped_range(..).expect("mapped timestamps");
+                bytemuck::pod_read_unaligned(&view[..16])
+            };
+            slot.buffer.unmap();
+            slot.mapped.store(false, Ordering::Release);
+            slot.submitted = false;
+            if let Some(frame) = slot.frame.take()
+                && stamps[1] > stamps[0]
+            {
+                times.push((
+                    frame,
+                    (stamps[1] - stamps[0]) as f64 * self.period_ns / 1.0e6,
+                ));
+            }
+        }
+        times
+    }
+}
+
+/// Clip-space frustum planes (wgpu depth range 0..1) as `n.xyz . p + w >= 0`.
+struct Frustum([Vec4; 6]);
+
+impl Frustum {
+    fn new(view_proj: Mat4) -> Self {
+        let [r0, r1, r2, r3] = [0, 1, 2, 3].map(|row| view_proj.row(row));
+        Self([r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2])
+    }
+
+    fn intersects(&self, min: Vec3, max: Vec3) -> bool {
+        self.0.iter().all(|plane| {
+            let corner = Vec3::new(
+                if plane.x >= 0.0 { max.x } else { min.x },
+                if plane.y >= 0.0 { max.y } else { min.y },
+                if plane.z >= 0.0 { max.z } else { min.z },
+            );
+            plane.truncate().dot(corner) + plane.w >= 0.0
+        })
+    }
+}
+
+pub fn create_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("depth"),
             size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -341,4 +499,117 @@ fn create_depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> w
             view_formats: &[],
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The interactive window's surface around a [`Gpu`].
+pub struct Renderer {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    depth: wgpu::TextureView,
+    pub gpu: Gpu,
+}
+
+impl Renderer {
+    pub fn new(instance: &wgpu::Instance, window: Arc<Window>) -> Self {
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .expect("create wgpu surface");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .expect("no compatible wgpu adapter");
+
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .expect("surface unsupported by adapter");
+        let capabilities = surface.get_capabilities(&adapter);
+        if let Some(format) = capabilities.formats.iter().find(|format| format.is_srgb()) {
+            config.format = *format;
+        }
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        let gpu = Gpu::new(&adapter, config.format);
+        surface.configure(&gpu.device, &config);
+        let depth = create_depth(&gpu.device, config.width, config.height);
+
+        Self {
+            window,
+            surface,
+            config,
+            depth,
+            gpu,
+        }
+    }
+
+    pub fn window(&self) -> &Window {
+        &self.window
+    }
+
+    pub fn aspect(&self) -> f32 {
+        self.config.width as f32 / self.config.height as f32
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.gpu.device, &self.config);
+        self.depth = create_depth(&self.gpu.device, width, height);
+    }
+
+    /// Draws the given chunks and returns what was submitted.
+    pub fn render(&mut self, view: &FrameView, visible: &[ChunkKey]) -> FrameStats {
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.gpu.device, &self.config);
+                return FrameStats::default();
+            }
+            _ => return FrameStats::default(),
+        };
+        let target = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let stats = self
+            .gpu
+            .encode(&mut encoder, &target, &self.depth, view, visible);
+        self.gpu.queue.submit([encoder.finish()]);
+        self.gpu.after_submit();
+        // The window shows no GPU times; drain them so slots stay free.
+        self.gpu.take_gpu_times(false);
+        self.window.pre_present_notify();
+        self.gpu.queue.present(frame);
+        stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frustum_keeps_boxes_in_front_and_culls_boxes_behind() {
+        let projection = glam::camera::rh::proj::directx::perspective(1.0, 1.5, 0.5, 1000.0);
+        let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
+        let frustum = Frustum::new(projection * view);
+
+        let ahead = Vec3::new(0.0, 0.0, 50.0);
+        assert!(frustum.intersects(ahead - 5.0, ahead + 5.0));
+        let behind = Vec3::new(0.0, 0.0, -50.0);
+        assert!(!frustum.intersects(behind - 5.0, behind + 5.0));
+        let beyond_far = Vec3::new(0.0, 0.0, 1200.0);
+        assert!(!frustum.intersects(beyond_far - 5.0, beyond_far + 5.0));
+        // A box straddling the camera is kept.
+        assert!(frustum.intersects(Vec3::splat(-5.0), Vec3::splat(5.0)));
+    }
 }

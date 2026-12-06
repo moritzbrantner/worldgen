@@ -8,7 +8,9 @@ license.workspace = true
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.33", features = ["bytemuck"] }
+png = "0.18"
 pollster = "1"
+serde_json.workspace = true
 wgpu = "30"
 winit = "0.30"
 worldgen-core = { path = "../../crates/worldgen-core" }

@@ -28,6 +28,49 @@ pub fn generate_chunk(
     serde_wasm_bindgen::to_value(&chunk).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// Generates one chunk of the opt-in geological valley surface source. It
+/// goes through the same final-surface sampler as `generate_chunk`, which
+/// stays the default.
+#[wasm_bindgen]
+pub fn generate_valley_chunk(
+    seed: &str,
+    coordinate: JsValue,
+    config: JsValue,
+) -> Result<JsValue, JsValue> {
+    console_error_panic_hook::set_once();
+    let coordinate = serde_wasm_bindgen::from_value(coordinate)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let config = serde_wasm_bindgen::from_value(config)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let world = worldgen_core::WorldConfig::from_seed_text(seed);
+    let chunk = worldgen_core::TerrainSurface::new(world)
+        .geological_valley()
+        .generate_chunk(coordinate, config)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+
+    serde_wasm_bindgen::to_value(&chunk).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Generates the visual detail mesh of one geological-valley chunk. It is not
+/// collision geometry.
+#[wasm_bindgen]
+pub fn generate_valley_detail(
+    seed: &str,
+    coordinate: JsValue,
+    detail: JsValue,
+) -> Result<JsValue, JsValue> {
+    console_error_panic_hook::set_once();
+    let coordinate = serde_wasm_bindgen::from_value(coordinate)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let detail = serde_wasm_bindgen::from_value(detail)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let world = worldgen_core::WorldConfig::from_seed_text(seed);
+    let mesh = worldgen_core::generate_valley_detail(world, coordinate, detail)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+
+    serde_wasm_bindgen::to_value(&mesh).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// Stateful logical streaming policy. Platform execution, rendering, physics,
 /// and GPU resources remain owned by the application adapters.
 #[wasm_bindgen]

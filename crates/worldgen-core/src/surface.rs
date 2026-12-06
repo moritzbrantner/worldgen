@@ -7,6 +7,10 @@
 //! instead of each re-deriving it. The sampler is independent of resolution,
 //! renderer and mesh construction: [`crate::generate_chunk`] is one consumer.
 //!
+//! [`TerrainSurface::geological_valley`] swaps the natural relief and water for
+//! the opt-in geological valley (`docs/geological-valley.md`); every other
+//! channel is derived exactly as below.
+//!
 //! # Layers
 //!
 //! - **Natural field** ([`TerrainSurface::natural_height`], [`SurfaceSample::climate`],
@@ -63,7 +67,7 @@ use serde::Serialize;
 use crate::{
     Biome, ChunkConfig, Climate, WorldConfig, biome_at, climate_at, fbm, hash_2d,
     seeds::{LAKE_CELL, Layer, SeedField, SeededWorld},
-    terrain_height, terrain_height_with_climate,
+    terrain_height, terrain_height_with_climate, valley,
 };
 
 /// Half-distance of the central differences behind [`TerrainSurface::gradient`],
@@ -80,6 +84,18 @@ const CARVE_PER_DEPTH: f32 = 0.7;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerrainSurface {
     pub(crate) field: SeedField,
+    relief: Relief,
+}
+
+/// Which natural relief and water a [`TerrainSurface`] samples. Everything
+/// else (climate, carving, gradients, mesh lowering, instances) is shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Relief {
+    /// The seed demo's rolling biome terrain, lakes and river.
+    SeedDemo,
+    /// The geological valley ([`crate::valley`]), reshaped from the same
+    /// natural field and seeded by [`Layer::Valley`].
+    GeologicalValley,
 }
 
 /// Every channel of the surface at one point.
@@ -145,6 +161,7 @@ impl TerrainSurface {
     pub const fn new(world: WorldConfig) -> Self {
         Self {
             field: SeedField::Uniform(world.seed),
+            relief: Relief::SeedDemo,
         }
     }
 
@@ -152,16 +169,35 @@ impl TerrainSurface {
     pub fn seeded(world: &SeededWorld) -> Self {
         Self {
             field: world.field(),
+            relief: Relief::SeedDemo,
+        }
+    }
+
+    /// The same world's opt-in geological valley surface source
+    /// (`docs/geological-valley.md`): a carved valley with tilted strata,
+    /// terraced cliffs, erosion gullies, scree and a river on its floor,
+    /// shaped from the same natural field and seeded by [`Layer::Valley`].
+    /// Its high-density visual detail is [`crate::generate_valley_detail`].
+    pub fn geological_valley(self) -> Self {
+        Self {
+            relief: Relief::GeologicalValley,
+            ..self
         }
     }
 
     /// Pre-carve terrain height.
     pub fn natural_height(&self, x: f32, z: f32) -> f32 {
-        terrain_height(x, z, &self.field)
+        match self.relief {
+            Relief::SeedDemo => terrain_height(x, z, &self.field),
+            Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
+        }
     }
 
     /// The nearest water body.
     pub fn water(&self, x: f32, z: f32) -> WaterSample {
+        if self.relief == Relief::GeologicalValley {
+            return valley::water(x, z, &self.field);
+        }
         let channel = WaterChannel::at(x, z, &self.field);
         WaterSample {
             surface: channel.surface(&self.field),
@@ -172,6 +208,10 @@ impl TerrainSurface {
     /// Final surface height. Equal to [`Self::sample`]'s height, without
     /// computing the channels it does not need.
     pub fn height(&self, x: f32, z: f32) -> f32 {
+        if self.relief == Relief::GeologicalValley {
+            let water = valley::water(x, z, &self.field);
+            return carve_wet(self.natural_height(x, z), water);
+        }
         let natural = self.natural_height(x, z);
         let channel = WaterChannel::at(x, z, &self.field);
         if channel.depth > 0.0 {
@@ -185,13 +225,12 @@ impl TerrainSurface {
     pub fn sample(&self, x: f32, z: f32) -> SurfaceSample {
         let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
         let biome = biome_at(climate);
-        let natural_height = terrain_height_with_climate(x, z, &self.field, climate, biome);
-        let water = self.water(x, z);
-        let height = if water.is_wet() {
-            carve(natural_height, water.surface, water.channel_depth)
-        } else {
-            natural_height
+        let natural_height = match self.relief {
+            Relief::SeedDemo => terrain_height_with_climate(x, z, &self.field, climate, biome),
+            Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };
+        let water = self.water(x, z);
+        let height = carve_wet(natural_height, water);
         SurfaceSample {
             x,
             z,
@@ -223,6 +262,8 @@ pub enum SurfaceSource {
     /// An imported, versioned coarse geography refined offline
     /// ([`crate::AmplifiedTerrain`], `docs/amplification.md`).
     Imported { format: &'static str, version: u32 },
+    /// The opt-in geological valley: [`TerrainSurface::geological_valley`].
+    GeologicalValley,
 }
 
 /// The final-surface contract every terrain profile meets: one height per
@@ -247,7 +288,10 @@ pub trait FinalSurface {
 
 impl FinalSurface for TerrainSurface {
     fn source(&self) -> SurfaceSource {
-        SurfaceSource::SeedDemo
+        match self.relief {
+            Relief::SeedDemo => SurfaceSource::SeedDemo,
+            Relief::GeologicalValley => SurfaceSource::GeologicalValley,
+        }
     }
 
     fn height(&self, x: f32, z: f32) -> f32 {
@@ -316,6 +360,15 @@ pub fn dequantize_height(quantized: i32) -> f32 {
 
 fn carve(natural: f32, surface: f32, channel_depth: f32) -> f32 {
     natural.min(surface - channel_depth * CARVE_PER_DEPTH)
+}
+
+/// `natural`, carved below `water` where its channel is wet.
+pub(crate) fn carve_wet(natural: f32, water: WaterSample) -> f32 {
+    if water.is_wet() {
+        carve(natural, water.surface, water.channel_depth)
+    } else {
+        natural
+    }
 }
 
 /// The lake or river corridor that owns a point, before its surface level is

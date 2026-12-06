@@ -1,3 +1,4 @@
+| valley | the opt-in geological valley: axis, strata, gullies, scree, detail | — |
 # Hierarchical seeds and scoped regeneration
 
 `worldgen-core`'s seed module (#87) lets an author set seeds for a world, its
@@ -21,7 +22,8 @@ cascade was implemented. The alternatives were:
 The owner chose **C** (2026-12-01, moenarch-games/mmorpg#1392 Q1): unpinned
 descendant seeds derive deterministically from their parent; explicit seed
 overrides are allowed at world, continent, region and subregion level; terrain,
-erosion, ecology and cosmetic scatter are independent, domain-separated layers;
+erosion, ecology and cosmetic scatter are independent, domain-separated layers
+(plus `valley`, the opt-in geological valley source, `docs/geological-valley.md`);
 accepted artifacts can be locked, and layers or areas regenerated selectively.
 Parent or upstream changes produce reviewable candidates with an impact and
 conflict report and never silently replace accepted output. A numeric seed pin
@@ -61,7 +63,8 @@ store this spec rather than a separate config store of their own.
   integers, written as JSON numbers. A `"0x…"` hex or decimal string is also
   accepted, which is the form the MMORPG generation fixture uses for its
   per-scale seeds (moenarch-games/mmorpg `docs/GENERATION_FIXTURE.md`).
-- `layers`: optional per-layer pins (`terrain`, `erosion`, `ecology`, `scatter`).
+- `layers`: optional per-layer pins (`terrain`, `erosion`, `ecology`, `scatter`,
+  `valley`).
 - `bounds`: the node's world-space area in whole world units, half-open
   (`min <= (x, z) < max`). Required below the world and forbidden on it.
   Children lie inside their parent. Siblings may touch but must not overlap.
@@ -121,6 +124,9 @@ layer and area, and every seed and area its output can read:
 - **ecology**: the erosion reads of the area grown by 4 units (instance jitter and
   the gradient), plus ecology seeds there.
 - **scatter**: the ecology reads, plus scatter seeds.
+- **valley**: terrain seeds of the nodes overlapping the area and of the valley
+  axis strip (`-194 <= x < -46`) over the area's rows, plus the world's valley
+  seed. Its digest covers the valley surface's final heights and water.
 
 A change to an upstream layer therefore invalidates the layers that read it
 (terrain → erosion → ecology → scatter). A change in a sibling that the area does
@@ -188,6 +194,9 @@ so a consumer regenerates only chunks touching them:
 - A changed erosion seed changes the lakes of the cells whose centre the area
   holds, which may be none.
 - Ecology and scatter change in the area grown by their 4-unit reach.
+- A changed terrain seed also changes the valley surface in the area and, when
+  the area crosses the valley axis strip, along its rows across the world. Only
+  the world's valley seed is read, so an area's valley pin changes nothing.
 - An area added, removed, moved or re-parented changes every layer over its
   old and new bounds.
 

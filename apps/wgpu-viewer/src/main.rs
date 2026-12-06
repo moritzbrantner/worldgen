@@ -6,9 +6,11 @@
 //! meshes (#76) and `--route OUT` renders its fixed benchmark route headless.
 
 mod mesh;
+mod pool_model;
 mod quality;
 mod renderer;
 mod route;
+mod scheduler;
 mod streaming;
 
 use std::{
@@ -38,7 +40,8 @@ const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference] [--capture]
-                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--size WxH]";
+                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--size WxH]
+  worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
 struct Camera {
     position: Vec3,
@@ -90,6 +93,7 @@ impl App {
                     ChunkSource::World(world),
                     StreamingProfile::WORLD,
                     streaming::default_worker_count(),
+                    scheduler::PoolPolicy::CURRENT,
                 );
                 let camera = Camera {
                     position: Vec3::new(0.0, spawn_height(&seed) + 24.0, 0.0),
@@ -110,6 +114,7 @@ impl App {
                         },
                         streaming::valley_lod_profile(tier, route::VALLEY_RING),
                         streaming::default_worker_count(),
+                        scheduler::PoolPolicy::CURRENT,
                     ),
                     Mode::Reference => ChunkStreamer::fixed(
                         ChunkSource::Valley {
@@ -355,6 +360,8 @@ fn main() {
     let mut capture = false;
     let mut compare = None;
     let mut workers = streaming::default_worker_count();
+    let mut policy = scheduler::PoolPolicy::CURRENT;
+    let mut pool_model_out = None;
     let mut size = (1280, 720);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -373,6 +380,8 @@ fn main() {
             "--reference" => mode = Mode::Reference,
             "--route" => route_out = Some(PathBuf::from(value("--route"))),
             "--capture" => capture = true,
+            "--pool-before" => policy = scheduler::PoolPolicy::BEFORE,
+            "--pool-model" => pool_model_out = Some(PathBuf::from(value("--pool-model"))),
             "--compare" => compare = Some(PathBuf::from(value("--compare"))),
             "--seed" => seed = Some(value("--seed")),
             "--workers" => {
@@ -396,6 +405,13 @@ fn main() {
         }
     }
 
+    if let Some(out) = pool_model_out {
+        let tiers = tier.map_or_else(|| ValleyDensityTier::ALL.to_vec(), |tier| vec![tier]);
+        let seed = seed.unwrap_or_else(|| route::DEFAULT_SEED.to_owned());
+        pool_model::write_comparison(&out, WorldConfig::from_seed_text(&seed), &tiers);
+        return;
+    }
+
     if let Some(out) = route_out {
         let tier = tier.unwrap_or_else(|| usage("--route needs --valley TIER"));
         let report = route::run(&RouteOptions {
@@ -406,6 +422,7 @@ fn main() {
             width: size.0,
             height: size.1,
             workers,
+            policy,
             capture,
             compare,
         });

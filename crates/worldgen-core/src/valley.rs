@@ -87,16 +87,46 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
     smooth(((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0))
 }
 
+/// Everything in [`sample`] and [`water`] that depends on `z` alone: the axis,
+/// the floor under it, the floor's half width and the scree noise. A detail
+/// chunk evaluates it once per grid row instead of at every vertex (#29); the
+/// expressions are the same, so every value is bit-identical.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ValleyRow {
+    z: f32,
+    seed: u32,
+    axis: f32,
+    floor: f32,
+    half_width: f32,
+    scree_noise: f32,
+}
+
+impl ValleyRow {
+    pub(crate) fn at(z: f32, field: &SeedField) -> Self {
+        let seed = field.shared(Layer::Valley);
+        let axis = axis_x(z, seed);
+        Self {
+            z,
+            seed,
+            axis,
+            floor: floor_height(z, axis, field),
+            half_width: FLOOR_HALF_WIDTH + fbm(z * 0.006 + 11.0, 3.0, seed ^ 0x7a11_0003, 2) * 10.0,
+            scree_noise: value_noise(z * 0.05, 5.0, seed ^ 0x7a11_0007),
+        }
+    }
+}
+
 /// The valley's natural relief at one point, before the river is carved.
 pub(crate) fn sample(x: f32, z: f32, field: &SeedField) -> ValleySample {
-    let seed = field.shared(Layer::Valley);
-    let axis = axis_x(z, seed);
+    sample_in_row(x, &ValleyRow::at(z, field), field)
+}
+
+fn sample_in_row(x: f32, row: &ValleyRow, field: &SeedField) -> ValleySample {
+    let (z, seed, axis, floor, half_width) = (row.z, row.seed, row.axis, row.floor, row.half_width);
     let offset = x - axis;
     let side = if offset < 0.0 { -1.0 } else { 1.0 };
     let distance = offset.abs();
-    let floor = floor_height(z, axis, field);
     let base = terrain_height(x, z, field);
-    let half_width = FLOOR_HALF_WIDTH + fbm(z * 0.006 + 11.0, 3.0, seed ^ 0x7a11_0003, 2) * 10.0;
 
     // Valley cross-section: a gently bowled floor, walls rising to a rim, and
     // mountains climbing away from the rim.
@@ -134,7 +164,7 @@ pub(crate) fn sample(x: f32, z: f32, field: &SeedField) -> ValleySample {
     } else {
         0.0
     };
-    height += scree * SCREE_HEIGHT * (0.7 + 0.3 * value_noise(z * 0.05, 5.0, seed ^ 0x7a11_0007));
+    height += scree * SCREE_HEIGHT * (0.7 + 0.3 * row.scree_noise);
 
     ValleySample {
         height,
@@ -151,10 +181,13 @@ pub(crate) fn sample(x: f32, z: f32, field: &SeedField) -> ValleySample {
 
 /// The valley's river runs along its axis on the floor.
 pub(crate) fn water(x: f32, z: f32, field: &SeedField) -> WaterSample {
-    let axis = axis_x(z, field.shared(Layer::Valley));
+    water_in_row(x, &ValleyRow::at(z, field))
+}
+
+fn water_in_row(x: f32, row: &ValleyRow) -> WaterSample {
     WaterSample {
-        surface: floor_height(z, axis, field) - 0.3,
-        channel_depth: ((6.0 - (x - axis).abs()) / 6.0).clamp(0.0, 1.0) * 2.0,
+        surface: row.floor - 0.3,
+        channel_depth: ((6.0 - (x - row.axis).abs()) / 6.0).clamp(0.0, 1.0) * 2.0,
     }
 }
 
@@ -198,12 +231,16 @@ impl ValleyDetailMesh {
 
 /// One detail vertex: the collision sample plus horizontal and vertical
 /// geometric detail.
-fn detail_point(x: f32, z: f32, field: &SeedField) -> ([f32; 3], [f32; 3], ValleyMaterial) {
-    let seed = field.shared(Layer::Valley);
-    let surface = sample(x, z, field);
+fn detail_point(
+    x: f32,
+    row: &ValleyRow,
+    field: &SeedField,
+) -> ([f32; 3], [f32; 3], ValleyMaterial) {
+    let (z, seed) = (row.z, row.seed);
+    let surface = sample_in_row(x, row, field);
     // The final surface height: the relief carved by the river, exactly as
     // the sampler computes it.
-    let mut y = carve_wet(surface.height, water(x, z, field));
+    let mut y = carve_wet(surface.height, water_in_row(x, row));
 
     // Fractured cliffs: each stratum is broken into blocks along the axis.
     // The upper part of a block's cliff face leans out toward the valley,
@@ -225,11 +262,20 @@ fn detail_point(x: f32, z: f32, field: &SeedField) -> ([f32; 3], [f32; 3], Valle
     let outward = ((protrusion * (1.0 - joint) - joint * 0.7) + rough * 0.35) * surface.cliff;
 
     // Rubble on scree, rock texture on walls and plateau, rough gully beds.
-    let rubble = surface.scree
-        * (fbm(x * 1.1, z * 1.1, seed ^ 0x7a11_000b, 3).abs() * 1.4
-            + value_noise(x * 3.1, z * 3.1, seed ^ 0x7a11_000c) * 0.15);
+    // Their noise is evaluated only where its weight is not zero (#29).
+    let rubble = if surface.scree == 0.0 {
+        0.0
+    } else {
+        surface.scree
+            * (fbm(x * 1.1, z * 1.1, seed ^ 0x7a11_000b, 3).abs() * 1.4
+                + value_noise(x * 3.1, z * 3.1, seed ^ 0x7a11_000c) * 0.15)
+    };
     let rock = (surface.cliff + surface.plateau).min(1.0) * rough * 0.25;
-    let bed = surface.channel * fbm(x * 0.8, z * 0.8, seed ^ 0x7a11_000d, 2) * 0.3;
+    let bed = if surface.channel == 0.0 {
+        0.0
+    } else {
+        surface.channel * fbm(x * 0.8, z * 0.8, seed ^ 0x7a11_000d, 2) * 0.3
+    };
     y += rubble + rock - bed;
 
     let material = if surface.channel > 0.25 {
@@ -304,10 +350,11 @@ pub fn generate_valley_detail_unless(
             return Ok(None);
         }
         let z = padded_world_coordinate(coord.z, row, resolution, step, detail.size);
+        let valley_row = ValleyRow::at(z, &field);
         let inner_row = (1..=side).contains(&row);
         for column in 0..padded {
             let x = padded_world_coordinate(coord.x, column, resolution, step, detail.size);
-            let (position, color, material) = detail_point(x, z, &field);
+            let (position, color, material) = detail_point(x, &valley_row, &field);
             grid.push(position);
             if inner_row && (1..=side).contains(&column) {
                 colors.extend_from_slice(&color);

@@ -47,7 +47,10 @@ route by worker count and queue policy, and records what changed.
 1 800 poses through the same runtime profile and the same `JobQueue` with
 virtual workers. A job costs 2.6 µs per evaluated detail vertex, the padded
 grid included. That is the single-thread `valley_bench` median: 21.3 ms per
-chunk at 1M and 209 ms at 10M, and the 100M reference's 2.06 s. Time advances
+chunk at 1M and 209 ms at 10M, and the 100M reference's 2.06 s. The tables
+below keep that calibration. #29 has since made a detail chunk about 2.2×
+cheaper to generate (`docs/geological-valley.md`), so the model's times are
+now pessimistic; its comparisons between policies still hold. Time advances
 by 1/60 s per frame. The model does not measure the machine, so it gives the
 same numbers on every run. It ignores contention between workers and upload
 cost, and an aborted job stops at once.

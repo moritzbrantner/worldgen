@@ -105,6 +105,33 @@ detail and collision CPU time (total/median/p95/max) and a position checksum.
 The density is uniform per chunk; adaptive density concentrated on silhouettes
 is a later step.
 
+### Generation cost (#29)
+
+A detail chunk evaluates everything that depends on `z` alone once per grid
+row instead of at every vertex: the valley axis, the floor under it (a full
+`terrain_height`, which `sample` and `water` each evaluated again per vertex),
+the floor's half width and the scree noise. The rubble and gully-bed noise
+is evaluated only where its weight is not zero. The expressions are
+unchanged, so the output is bit-identical: the output hash test and the
+benchmark's scene checksum agree. Single-thread detail medians from
+`valley_bench`, interleaved with `main` on the shared machine, 2026-12-07,
+over two rounds (one at `100m`):
+
+| Tier | `main` ms per chunk | Now ms per chunk | Speed-up |
+| --- | ---: | ---: | ---: |
+| `1m` | 21.8–27.3 | 9.1–13.4 (row cache), 11.9 (with lazy noise) | 2.0–2.4× |
+| `10m` | 313–403 | 161–174 (row cache), 156 (with lazy noise) | 2.0–2.6× |
+| `100m` | 2 084 (p95 5 396) | 930 (p95 1 501) | 2.2× |
+
+A full-density `100m` chunk now takes about 0.9 s of one core instead of
+2.1 s (1.2 µs per evaluated vertex instead of 2.6), and the scene 64 s
+instead of 178 s. What remains
+is one `terrain_height` per vertex (the shared world relief, which the
+valley floor and plateau follow) and the detail noise. The valley's
+collision heightfield still samples five points per vertex for its
+normals, as every final surface does (`docs/terrain-surface.md`); no
+consumer streams it.
+
 ## WASM
 
 `worldgen-wasm` exports `generate_valley_chunk(seed, coordinate, config)` and

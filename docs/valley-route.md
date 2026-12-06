@@ -134,15 +134,93 @@ here is not what limits a 100M valley. Deepening it pays off only together
 with offline or cached cluster builds and streamed, compressed residency. The
 dense LOD numbers above give the baseline that work must beat.
 
+## Compact residency (third slice)
+
+The viewer now keeps chunks in a compact form. Vertices are packed on the
+generation threads, and the main thread only creates buffers.
+
+- **Vertices: 16 bytes instead of 36.** A position is three 16-bit counts of
+  a 1/128 m quantum from the chunk's origin. The origin lies on the quantum
+  grid, and the quantum is a power of two, so neighbouring chunks decode
+  their shared border vertices to identical bits (tested). Each position is
+  within 3.9 mm of the source. The normal is octahedral in two snorm16. The
+  colour is sRGB-encoded in four bytes and decoded in the shader. Each chunk
+  has one 16-byte instance holding its origin and quantum. Every chunk of the
+  valley scene fits the finest quantum. A chunk whose relief exceeds 512 m
+  would double it.
+- **Indices: one buffer per grid topology.** Every valley chunk of one
+  resolution, with or without skirts, has the same indices. The renderer
+  keeps one shared index buffer per topology and frees it when no chunk uses
+  it. Before, a chunk's own `u32` indices took 24 bytes per vertex, more than
+  the vertices. World chunks keep their own indices.
+
+Same route and machine, 6 workers, 2026-12-06. This time the CPU was held to
+a 7–9 core quota. The 100M chunks took 7–8 s each to generate, 4× slower than
+before, so the 100M load times and the LOD readiness are not comparable
+between the two slices. The bytes and image differences below do not depend
+on the CPU.
+
+| Tier | Mode | Resident GPU buffers, before → now | Bytes per resident triangle | RSS peak, before → now | GPU ms (median / p95), now | Off % vs the f32 reference (median / p95 / max) | Holes px |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1m | reference | 30 MB → 8.3 MB | 30 → 8.4 | 314 → 314 MiB | 0.91 / 1.37 | — | — |
+| 10m | reference | 302 MB → 82.7 MB | 30 → 8.2 | 712 → 472 MiB | 3.94 / 5.26 | 0.025 / 0.038 / 0.040 | 1 (1 frame) |
+| 10m | lod | 271 MB → 75.0 MB (8.96 M tris max both) | 30 → 8.4 | 351 → 333 MiB | 1.63 / 2.23 | 0.88 / 7.6 / 8.0 (was 0.85 / 7.5 / 7.9) | 1 (1 frame) |
+| 100m | reference | 3.00 GB → 821 MB | 30 → 8.2 | 6.30 → 2.09 GiB | 9.63 / 14.3 | 0.072 / 0.116 / 0.125 | 0 |
+
+- **Bytes per resident triangle** fall from 30 to 8.2–8.4, a factor of 3.6
+  at every tier. The 100M scene now holds 821 MB of GPU buffers instead of
+  3.0 GB, and its process peak is 2.35 GiB instead of 6.3. That is under this
+  machine's 6 GB per-run budget.
+- **Image cost.** Against the f32 reference capture of the second slice, the
+  compact reference differs on at most 0.13 % of pixels, and 1 hole pixel in
+  1 of 120 compared frames. That is below the LOD's own error. The LOD capture
+  keeps its error (median 0.88 % against 0.85 %).
+- **GPU time** barely moves: rasterisation dominates. The 100M timed
+  reference ran at 9.6 ms median against 9.9 ms before; 10M LOD at 1.6
+  against 2.1 ms. Upload is cheaper: the
+  median CPU buffer creation of a full-density 100M chunk took 5–6 ms instead
+  of 15 ms.
+- **Generation is unchanged.** Request to resident is still about 2 s of one
+  core per full-density 100M chunk. #37 reorders that work, and #29 owns
+  making it cheaper.
+
+Device memory sampled with `nvidia-smi` is left out of this table. The GPU
+was shared with other agents' runs, and the samples were not repeatable
+(990 to 2 047 MiB above idle for the same 100M reference).
+
 ## Virtual geometry cut: gap
 
-The viewer draws through its own wgpu pipeline and does not link
-render-engine, so the opt-in virtual geometry cut (render-engine #165, kept by
-its terrain LOD report as the opt-in for dense terrain like this valley) is not
-on this route. Running it here would mean feeding the detail meshes, not just
-the heightfield, to render-engine's cluster builder. That is outside this
-slice: no renderer rewrite. render-engine's own harness measured the cut on
-the valley's final heightfield only, which has no ledges or overhangs.
+The cut is still not on this route. Linking it is not a small adapter:
+
+1. **A second renderer.** render-engine draws a cluster mesh only through its
+   own `World` and `Viewport`: `World::add_cluster_mesh`,
+   `Viewport::set_virtual_geometry(VirtualGeometry::Cut { pixels })`, and
+   for GPU selection `set_cut_selection(CutSelection::Gpu)`, which needs
+   `MULTI_DRAW_INDIRECT_COUNT`. The viewer draws with its own wgpu pipeline.
+   Running the cut means drawing the valley through render-engine's renderer,
+   with its frame and camera setup, not passing it a buffer. The wgpu major
+   matches (30); glam does not (viewer 0.33, render-engine 0.34).
+2. **No builder for these meshes.** The engine checks and draws a hierarchy
+   but does not build one (its D7). The only builder,
+   `examples/virtual_geometry/heightfield.rs::build_grid`, is example code,
+   not library API. It takes heights `y = f(x, z)` on an
+   `n = tile · 2^levels` grid. The valley's detail mesh is not a heightfield:
+   its ledges and cliff blocks lean up to 4.4 m sideways, so
+   `generate_valley_detail` outputs full 3D positions. Its resolutions (88,
+   280, 884 = 11·2³, 35·2³, 221·2²) also give only 2 to 3 hierarchy levels on
+   that grid.
+3. **It holds more, not less.** render-engine's terrain LOD report measured
+   the cut keeping every level of its hierarchy resident: 114 MB for 2.1 M
+   source triangles, about 54 bytes per triangle, with no streaming yet. At
+   the 100M tier that is about 5.4 GB on an 8 GB GPU. The compact residency
+   above holds 8.2 bytes per triangle. On this route, where the bottleneck
+   is producing and holding the source, the cut would make residency worse
+   until it streams compressed clusters.
+
+So the cut needs a general cluster builder for displaced grids, as
+render-engine library API or worldgen consumer code, and a valley mode in the
+viewer that renders through render-engine. Both are out of this slice: no
+renderer rewrite.
 
 ## Evidence
 
@@ -154,12 +232,17 @@ Not in git. On the benchmark machine, under
   comparison frames and `route.mp4`;
 - `reference-vs-lod.mp4`, the two captures side by side.
 
+The compact residency runs (third slice) are under
+`/home/moenarch/moritzbrantner/artifacts-wg/76/route/<tier>/<mode>/{timed,capture}/`.
+
 The generation pool on this route is evaluated in [worker-pool.md](worker-pool.md) (#37):
 urgent-first ordering and stopping obsolete jobs cut the 100M frames missing
 a chunk from 1 318 to 26–173.
 
 ## Not in this slice
 
-The virtual geometry cut on the detail meshes (above). Adaptive source density
+The virtual geometry cut on the detail meshes (above: a general cluster
+builder and a render-engine valley mode first). Streaming compressed
+residency from disk or a cache instead of regenerating it. Adaptive source density
 on silhouettes. Error-driven LOD selection. Bounding LOD residency to in-scene
 chunks. Repeat runs on an idle machine for tighter CPU timings.

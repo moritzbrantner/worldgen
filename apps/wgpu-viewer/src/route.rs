@@ -32,6 +32,7 @@ use worldgen_core::{TerrainSurface, ValleyDensityTier, WorldConfig};
 use crate::{
     quality::{self, FrameQuality},
     renderer::{FrameView, Gpu, SKY, create_depth},
+    scheduler::PoolPolicy,
     streaming::{
         ChunkSource, ChunkStreamer, StreamEvent, in_valley_scene, valley_lod_profile,
         valley_reference_plan,
@@ -82,6 +83,8 @@ pub struct RouteOptions {
     pub width: u32,
     pub height: u32,
     pub workers: usize,
+    /// The generation pool's policy (#37).
+    pub policy: PoolPolicy,
     pub capture: bool,
     pub compare: Option<PathBuf>,
 }
@@ -374,6 +377,9 @@ struct FrameRecord {
     missing_chunks: u32,
     fallback_chunks: u32,
     in_flight: usize,
+    /// Generation jobs waiting for a worker and running.
+    pending: usize,
+    running: usize,
 }
 
 pub fn run(options: &RouteOptions) -> Value {
@@ -401,6 +407,7 @@ pub fn run(options: &RouteOptions) -> Value {
             },
             valley_lod_profile(options.tier, VALLEY_RING),
             options.workers,
+            options.policy,
         ),
         Mode::Reference => ChunkStreamer::fixed(
             ChunkSource::Valley {
@@ -514,6 +521,7 @@ pub fn run(options: &RouteOptions) -> Value {
         let cpu_ms = started.elapsed().as_secs_f64() * 1000.0;
 
         let (resident_triangles, resident_bytes) = gpu.resident_triangles_and_bytes();
+        let pool = streamer.pool();
         peak_resident_bytes = peak_resident_bytes.max(resident_bytes);
         if frame.is_multiple_of(60) {
             peak_rss_kib = peak_rss_kib.max(rss_kib().0);
@@ -531,6 +539,8 @@ pub fn run(options: &RouteOptions) -> Value {
             missing_chunks,
             fallback_chunks,
             in_flight: streamer.diagnostics().in_flight_chunks,
+            pending: pool.pending,
+            running: pool.running,
         });
         for (timed, ms) in gpu.take_gpu_times(false) {
             if let Some(record) = records.get_mut(timed as usize) {
@@ -627,6 +637,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "maxMissingChunks": records.iter().map(|r| r.missing_chunks).max(),
             "maxInFlight": records.iter().map(|r| r.in_flight).max(),
         },
+        "pool": pool_report(&streamer, &records, options.policy),
         "memory": {
             "peakResidentGpuBufferBytes": peak_resident_bytes,
             "rssEndKiB": rss_end,
@@ -646,6 +657,24 @@ pub fn run(options: &RouteOptions) -> Value {
     )
     .expect("write report");
     report
+}
+
+/// The generation pool after the route: queue depth per frame and where the
+/// worker time went (#37).
+fn pool_report(streamer: &ChunkStreamer, records: &[FrameRecord], policy: PoolPolicy) -> Value {
+    let counters = streamer.pool().counters;
+    let worker_ms = counters.accepted_ms + counters.stale_ms + counters.aborted_ms;
+    json!({
+        "policy": policy,
+        "pendingJobs": summary_u64(records.iter().map(|r| r.pending as u64)),
+        "runningJobs": summary_u64(records.iter().map(|r| r.running as u64)),
+        "counters": counters,
+        "wastedWorkerShare": if worker_ms > 0.0 {
+            round((counters.stale_ms + counters.aborted_ms) / worker_ms)
+        } else {
+            0.0
+        },
+    })
 }
 
 /// Polls and uploads until no requested chunk is in flight.
@@ -730,13 +759,13 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
     let mut out = BufWriter::new(fs::File::create(path).expect("create frames.csv"));
     writeln!(
         out,
-        "frame,cpu_ms,gpu_ms,triangles,skirt_triangles,drawn_chunks,culled_chunks,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight"
+        "frame,cpu_ms,gpu_ms,triangles,skirt_triangles,drawn_chunks,culled_chunks,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
     )
     .expect("write frames.csv");
     for r in records {
         writeln!(
             out,
-            "{},{:.3},{},{},{},{},{},{},{},{},{},{}",
+            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{}",
             r.frame,
             r.cpu_ms,
             r.gpu_ms.map_or(String::new(), |ms| format!("{ms:.3}")),
@@ -749,6 +778,8 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
             r.missing_chunks,
             r.fallback_chunks,
             r.in_flight,
+            r.pending,
+            r.running,
         )
         .expect("write frames.csv");
     }

@@ -1,15 +1,17 @@
 //! Native execution adapter for `worldgen-runtime`.
 //!
 //! The runtime decides which chunks are desired, cached, and evicted. This
-//! module only runs the requested `worldgen-core` generation jobs on background
-//! threads and reports results back to the runtime. The full-source reference
-//! mode of the valley route (#76) has no LOD decisions to make: it requests a
-//! fixed set of chunks once and keeps them.
+//! module only runs the requested `worldgen-core` generation jobs on a small
+//! pool of background threads, through the shared [`JobQueue`], and reports
+//! results back to the runtime. Obsolete valley detail jobs stop at their
+//! next row (#37). The full-source reference mode of the valley route (#76)
+//! has no LOD decisions to make: it requests a fixed set of chunks once and
+//! keeps them.
 
 use std::{
-    collections::BTreeMap,
     sync::{
         Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -17,14 +19,17 @@ use std::{
 };
 
 use worldgen_core::{
-    ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk, generate_valley_detail,
+    ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk, generate_valley_detail_unless,
     valley_scene_coords,
 };
 use worldgen_runtime::{
     ChunkKey, LodBand, PlannedChunk, RuntimeDiagnostics, StreamingProfile, WorldRuntime,
 };
 
-use crate::mesh::MeshData;
+use crate::{
+    mesh::MeshData,
+    scheduler::{JobQueue, PoolCounters, PoolPolicy},
+};
 
 /// Depth of the LOD skirts hung under valley detail chunks, in metres.
 const VALLEY_SKIRT_DEPTH: f32 = 6.0;
@@ -39,22 +44,40 @@ pub enum ChunkSource {
     Valley { world: WorldConfig, skirts: bool },
 }
 
+/// How a chunk job ended.
+enum Generated {
+    Mesh(MeshData),
+    /// Stopped early because the runtime cancelled it.
+    Aborted,
+    Failed,
+}
+
 impl ChunkSource {
-    fn generate(self, planned: &PlannedChunk) -> Option<MeshData> {
+    fn generate(self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
-            Self::World(world) => generate_chunk(world, planned.coord, planned.config)
-                .ok()
-                .map(|chunk| MeshData::from_chunk(&chunk)),
+            Self::World(world) => match generate_chunk(world, planned.coord, planned.config) {
+                Ok(chunk) => Generated::Mesh(MeshData::from_chunk(&chunk)),
+                Err(_) => Generated::Failed,
+            },
             Self::Valley { world, skirts } => {
                 if !in_valley_scene(planned.coord) {
-                    return Some(MeshData::default());
+                    return Generated::Mesh(MeshData::default());
                 }
-                let detail = generate_valley_detail(world, planned.coord, planned.config).ok()?;
+                let detail = match generate_valley_detail_unless(
+                    world,
+                    planned.coord,
+                    planned.config,
+                    || cancelled.load(Ordering::Relaxed),
+                ) {
+                    Ok(Some(detail)) => detail,
+                    Ok(None) => return Generated::Aborted,
+                    Err(_) => return Generated::Failed,
+                };
                 let mut mesh = MeshData::from_valley(detail);
                 if skirts {
                     mesh.add_skirts(planned.config.resolution, VALLEY_SKIRT_DEPTH);
                 }
-                Some(mesh)
+                Generated::Mesh(mesh)
             }
         }
     }
@@ -132,12 +155,6 @@ pub enum StreamEvent {
     Evicted(ChunkKey),
 }
 
-struct Job {
-    planned: PlannedChunk,
-    revision: u32,
-    requested: Instant,
-}
-
 struct JobResult {
     key: ChunkKey,
     revision: u32,
@@ -146,9 +163,8 @@ struct JobResult {
     requested: Instant,
 }
 
-#[derive(Default)]
 struct Queue {
-    pending: BTreeMap<ChunkKey, Job>,
+    jobs: JobQueue<Instant>,
     shutdown: bool,
 }
 
@@ -181,13 +197,29 @@ pub fn default_worker_count() -> usize {
         .unwrap_or(1)
 }
 
+/// The generation pool's state at one moment.
+#[derive(Debug, Clone, Copy)]
+pub struct PoolState {
+    /// Jobs waiting for a worker.
+    pub pending: usize,
+    /// Jobs a worker is executing.
+    pub running: usize,
+    pub counters: PoolCounters,
+}
+
 impl ChunkStreamer {
     /// Streams `source` around the viewer as the runtime plans it.
-    pub fn new(source: ChunkSource, profile: StreamingProfile, workers: usize) -> Self {
+    pub fn new(
+        source: ChunkSource,
+        profile: StreamingProfile,
+        workers: usize,
+        policy: PoolPolicy,
+    ) -> Self {
         Self::spawn(
             source,
-            Policy::Runtime(Box::new(WorldRuntime::with_profile(profile))),
+            Policy::Runtime(Box::new(policy.runtime(profile))),
             workers,
+            policy.stop_obsolete,
         )
     }
 
@@ -199,16 +231,21 @@ impl ChunkStreamer {
                 outstanding: plan.len(),
             },
             workers,
+            false,
         );
-        streamer.enqueue(&plan, 0);
+        streamer.lock().jobs.enqueue(&plan, 0, Instant::now());
+        streamer.shared.ready.notify_all();
         streamer.desired = plan;
         streamer.refresh_fixed_diagnostics();
         streamer
     }
 
-    fn spawn(source: ChunkSource, policy: Policy, workers: usize) -> Self {
+    fn spawn(source: ChunkSource, policy: Policy, workers: usize, cancel_running: bool) -> Self {
         let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue::default()),
+            queue: Mutex::new(Queue {
+                jobs: JobQueue::new(cancel_running),
+                shutdown: false,
+            }),
             ready: Condvar::new(),
         });
         let (sender, results) = mpsc::channel();
@@ -237,6 +274,10 @@ impl ChunkStreamer {
         }
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.shared.queue.lock().expect("streaming queue poisoned")
+    }
+
     /// Feeds the viewer position to the runtime and schedules its requests.
     pub fn update_view(&mut self, x: f32, z: f32) {
         let Policy::Runtime(runtime) = &mut self.policy else {
@@ -250,35 +291,8 @@ impl ChunkStreamer {
             return;
         }
         self.center = plan.center;
+        self.lock().jobs.apply(&plan, Instant::now());
         self.desired = plan.desired;
-
-        let mut queue = self.shared.queue.lock().expect("streaming queue poisoned");
-        for key in &plan.cancel {
-            queue.pending.remove(key);
-        }
-        for update in &plan.reprioritize {
-            if let Some(job) = queue.pending.get_mut(&update.key) {
-                job.planned.priority = update.priority;
-            }
-        }
-        drop(queue);
-        self.enqueue(&plan.requests, plan.revision);
-    }
-
-    fn enqueue(&self, requests: &[PlannedChunk], revision: u32) {
-        let requested = Instant::now();
-        let mut queue = self.shared.queue.lock().expect("streaming queue poisoned");
-        for planned in requests {
-            queue.pending.insert(
-                planned.key,
-                Job {
-                    planned: planned.clone(),
-                    revision,
-                    requested,
-                },
-            );
-        }
-        drop(queue);
         self.shared.ready.notify_all();
     }
 
@@ -286,6 +300,7 @@ impl ChunkStreamer {
     /// resulting resource changes.
     pub fn poll(&mut self) -> Vec<StreamEvent> {
         let mut events = Vec::new();
+        let mut verdicts = Vec::new();
         while let Ok(result) = self.results.try_recv() {
             match &mut self.policy {
                 Policy::Runtime(runtime) => {
@@ -295,6 +310,7 @@ impl ChunkStreamer {
                     };
                     let completion = runtime.complete_chunk(result.key, result.revision);
                     self.diagnostics = completion.diagnostics;
+                    verdicts.push((completion.accepted, result.generate_ms));
                     if completion.accepted {
                         events.push(StreamEvent::Loaded {
                             key: result.key,
@@ -308,6 +324,7 @@ impl ChunkStreamer {
                 Policy::Fixed { outstanding } => {
                     *outstanding = outstanding.saturating_sub(1);
                     if let Some(mesh) = result.mesh {
+                        verdicts.push((true, result.generate_ms));
                         events.push(StreamEvent::Loaded {
                             key: result.key,
                             mesh: Box::new(mesh),
@@ -316,6 +333,12 @@ impl ChunkStreamer {
                         });
                     }
                 }
+            }
+        }
+        if !verdicts.is_empty() {
+            let mut queue = self.lock();
+            for (accepted, ms) in verdicts {
+                queue.jobs.record_completion(accepted, ms);
             }
         }
         self.refresh_fixed_diagnostics();
@@ -346,13 +369,22 @@ impl ChunkStreamer {
     pub fn diagnostics(&self) -> RuntimeDiagnostics {
         self.diagnostics
     }
+
+    pub fn pool(&self) -> PoolState {
+        let queue = self.lock();
+        PoolState {
+            pending: queue.jobs.pending(),
+            running: queue.jobs.running(),
+            counters: queue.jobs.counters,
+        }
+    }
 }
 
 impl Drop for ChunkStreamer {
     fn drop(&mut self) {
         if let Ok(mut queue) = self.shared.queue.lock() {
             queue.shutdown = true;
-            queue.pending.clear();
+            queue.jobs.clear();
         }
         self.shared.ready.notify_all();
         for worker in self.workers.drain(..) {
@@ -363,36 +395,40 @@ impl Drop for ChunkStreamer {
 
 fn worker(source: ChunkSource, shared: &Shared, sender: &Sender<JobResult>) {
     loop {
-        let job = {
+        let assignment = {
             let mut queue = shared.queue.lock().expect("streaming queue poisoned");
             loop {
                 if queue.shutdown {
                     return;
                 }
-                let next = queue
-                    .pending
-                    .values()
-                    .min_by(|left, right| {
-                        left.planned
-                            .priority
-                            .total_cmp(&right.planned.priority)
-                            .then_with(|| left.planned.key.cmp(&right.planned.key))
-                    })
-                    .map(|job| job.planned.key);
-                if let Some(key) = next {
-                    break queue.pending.remove(&key).expect("job exists");
+                if let Some(assignment) = queue.jobs.take_next() {
+                    break assignment;
                 }
                 queue = shared.ready.wait(queue).expect("streaming queue poisoned");
             }
         };
         let started = Instant::now();
-        let mesh = source.generate(&job.planned);
+        let generated = source.generate(&assignment.job.planned, &assignment.cancelled);
+        let generate_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let aborted = matches!(generated, Generated::Aborted);
+        shared
+            .queue
+            .lock()
+            .expect("streaming queue poisoned")
+            .jobs
+            .finish(assignment.id, !aborted, generate_ms);
+        let mesh = match generated {
+            Generated::Mesh(mesh) => Some(mesh),
+            // The runtime already forgot an aborted job; nothing to report.
+            Generated::Aborted => continue,
+            Generated::Failed => None,
+        };
         let result = JobResult {
-            key: job.planned.key,
-            revision: job.revision,
+            key: assignment.job.planned.key,
+            revision: assignment.job.revision,
             mesh,
-            generate_ms: started.elapsed().as_secs_f64() * 1000.0,
-            requested: job.requested,
+            generate_ms,
+            requested: assignment.job.requested,
         };
         if sender.send(result).is_err() {
             return;
@@ -417,6 +453,7 @@ mod tests {
             ChunkSource::World(WorldConfig::from_seed_text("green hills")),
             StreamingProfile::WORLD,
             default_worker_count(),
+            PoolPolicy::CURRENT,
         );
         let mut resident = BTreeSet::new();
         let mut max_resident = 0;

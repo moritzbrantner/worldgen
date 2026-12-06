@@ -154,6 +154,10 @@ Not in git. On the benchmark machine, under
   comparison frames and `route.mp4`;
 - `reference-vs-lod.mp4`, the two captures side by side.
 
+The generation pool on this route is evaluated in [worker-pool.md](worker-pool.md) (#37):
+urgent-first ordering and stopping obsolete jobs cut the 100M frames missing
+a chunk from 1 318 to 26–173.
+
 ## Not in this slice
 
 The virtual geometry cut on the detail meshes (above). Adaptive source density

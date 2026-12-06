@@ -35,6 +35,11 @@ pub struct PlannedChunk {
     pub collision: bool,
     pub distance: u32,
     pub priority: f32,
+    /// Cached key of another LOD for the same chunk that applications should
+    /// keep displaying until `key` completes. The runtime does not evict it
+    /// while it is needed. `None` when `key` itself is cached or no other LOD
+    /// is available.
+    pub fallback: Option<ChunkKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -50,6 +55,11 @@ pub struct RuntimeDiagnostics {
     pub desired_chunks: usize,
     pub cached_chunks: usize,
     pub in_flight_chunks: usize,
+    /// Desired chunks currently shown through a different cached LOD while the
+    /// requested LOD is pending.
+    pub fallback_chunks: usize,
+    /// Desired chunks with no cached LOD at all.
+    pub missing_chunks: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -180,7 +190,10 @@ impl WorldRuntime {
             });
         }
 
-        let next_desired = desired_chunks(center, direction);
+        let mut next_desired = desired_chunks(center, direction);
+        for planned in next_desired.values_mut() {
+            planned.fallback = self.fallback_for(planned.key);
+        }
         let mut cancel = Vec::new();
         let mut reprioritize = Vec::new();
 
@@ -277,11 +290,48 @@ impl WorldRuntime {
     }
 
     fn diagnostics(&self) -> RuntimeDiagnostics {
+        let mut fallback_chunks = 0;
+        let mut missing_chunks = 0;
+        for key in self.desired.keys() {
+            if self.cached.contains(key) {
+                continue;
+            }
+            if self.fallback_for(*key).is_some() {
+                fallback_chunks += 1;
+            } else {
+                missing_chunks += 1;
+            }
+        }
         RuntimeDiagnostics {
             desired_chunks: self.desired.len(),
             cached_chunks: self.cached.len(),
             in_flight_chunks: self.in_flight.len(),
+            fallback_chunks,
+            missing_chunks,
         }
+    }
+
+    /// The highest-resolution cached LOD of `key`'s chunk, if `key` itself is
+    /// not cached.
+    fn fallback_for(&self, key: ChunkKey) -> Option<ChunkKey> {
+        if self.cached.contains(&key) {
+            return None;
+        }
+        self.cached
+            .range(ChunkKey::new(key.x, key.z, 0)..=ChunkKey::new(key.x, key.z, u32::MAX))
+            .next_back()
+            .copied()
+    }
+
+    /// Whether `candidate` is the fallback currently shown for a pending
+    /// desired chunk.
+    fn is_needed_fallback(&self, candidate: ChunkKey) -> bool {
+        self.desired
+            .range(
+                ChunkKey::new(candidate.x, candidate.z, 0)
+                    ..=ChunkKey::new(candidate.x, candidate.z, u32::MAX),
+            )
+            .any(|(key, _)| self.fallback_for(*key) == Some(candidate))
     }
 
     fn touch_cached(&mut self, key: ChunkKey) {
@@ -304,7 +354,7 @@ impl WorldRuntime {
                 let Some(candidate) = self.cache_order.pop_front() else {
                     break;
                 };
-                if self.desired.contains_key(&candidate) {
+                if self.desired.contains_key(&candidate) || self.is_needed_fallback(candidate) {
                     self.cache_order.push_back(candidate);
                     continue;
                 }
@@ -366,6 +416,7 @@ fn desired_chunks(center: ChunkCoord, direction: [f32; 2]) -> BTreeMap<ChunkKey,
                     collision,
                     distance,
                     priority: distance as f32 - projection * 0.25,
+                    fallback: None,
                 },
             );
         }
@@ -488,6 +539,105 @@ mod tests {
         assert!(!completion.accepted);
         assert_eq!(completion.diagnostics.cached_chunks, 0);
         assert_eq!(completion.diagnostics.in_flight_chunks, 0);
+    }
+
+    fn complete_all(runtime: &mut WorldRuntime, plan: &StreamingPlan) -> ChunkCompletion {
+        let mut last = None;
+        for request in &plan.requests {
+            last = Some(runtime.complete_chunk(request.key, plan.revision));
+        }
+        last.expect("plan had requests")
+    }
+
+    fn planned(plan: &StreamingPlan, x: i32, z: i32) -> &PlannedChunk {
+        plan.desired
+            .iter()
+            .find(|chunk| chunk.coord == ChunkCoord::new(x, z))
+            .unwrap()
+    }
+
+    #[test]
+    fn approaching_lod_boundary_keeps_coarse_fallback_until_promotion() {
+        let mut runtime = WorldRuntime::new();
+        runtime.reset_world();
+        let first = runtime.plan_view(0.0, 0.0).unwrap();
+        complete_all(&mut runtime, &first);
+
+        let approach = runtime.plan_view(CHUNK_SIZE, 0.0).unwrap();
+        let chunk = planned(&approach, 2, 0);
+        assert_eq!(chunk.key, ChunkKey::new(2, 0, 32));
+        assert_eq!(chunk.fallback, Some(ChunkKey::new(2, 0, 16)));
+        assert!(approach.requests.iter().any(|r| r.key == chunk.key));
+        assert!(approach.diagnostics.fallback_chunks > 0);
+        assert_eq!(approach.diagnostics.missing_chunks, 7);
+
+        let completion = runtime.complete_chunk(chunk.key, approach.revision);
+        assert!(completion.accepted);
+        assert_eq!(runtime.fallback_for(chunk.key), None);
+    }
+
+    #[test]
+    fn leaving_lod_boundary_keeps_detailed_fallback_until_coarse_ready() {
+        let mut runtime = WorldRuntime::new();
+        runtime.reset_world();
+        let first = runtime.plan_view(0.0, 0.0).unwrap();
+        complete_all(&mut runtime, &first);
+
+        let leave = runtime.plan_view(-CHUNK_SIZE, 0.0).unwrap();
+        let chunk = planned(&leave, 1, 0);
+        assert_eq!(chunk.key, ChunkKey::new(1, 0, 16));
+        assert_eq!(chunk.fallback, Some(ChunkKey::new(1, 0, 32)));
+    }
+
+    #[test]
+    fn reversing_before_promotion_reuses_cached_lod_without_regenerating() {
+        let mut runtime = WorldRuntime::new();
+        runtime.reset_world();
+        let first = runtime.plan_view(0.0, 0.0).unwrap();
+        complete_all(&mut runtime, &first);
+
+        let approach = runtime.plan_view(CHUNK_SIZE, 0.0).unwrap();
+        assert!(
+            approach
+                .requests
+                .iter()
+                .any(|r| r.key == ChunkKey::new(2, 0, 32))
+        );
+
+        let back = runtime.plan_view(0.0, 0.0).unwrap();
+        let chunk = planned(&back, 2, 0);
+        assert_eq!(chunk.key, ChunkKey::new(2, 0, 16));
+        assert_eq!(chunk.fallback, None);
+        assert!(back.cancel.contains(&ChunkKey::new(2, 0, 32)));
+        assert!(back.requests.is_empty());
+        assert_eq!(back.diagnostics.fallback_chunks, 0);
+        assert_eq!(back.diagnostics.missing_chunks, 0);
+    }
+
+    #[test]
+    fn needed_fallbacks_survive_eviction_during_traversal() {
+        let mut runtime = WorldRuntime::new();
+        let revision = runtime.reset_world().revision;
+        let first = runtime.plan_view(0.0, 0.0).unwrap();
+        complete_all(&mut runtime, &first);
+
+        for step in 1..16 {
+            let plan = runtime.plan_view(step as f32 * CHUNK_SIZE, 0.0).unwrap();
+            assert_eq!(plan.diagnostics.missing_chunks, 7);
+            for request in &plan.requests {
+                let completion = runtime.complete_chunk(request.key, revision);
+                assert!(completion.diagnostics.missing_chunks <= 7);
+                for evicted in &completion.evict {
+                    assert!(plan.desired.iter().all(|chunk| {
+                        chunk.key != *evicted
+                            && (chunk.fallback != Some(*evicted)
+                                || runtime.cached.contains(&chunk.key))
+                    }));
+                }
+            }
+            assert_eq!(runtime.diagnostics().fallback_chunks, 0);
+            assert_eq!(runtime.diagnostics().missing_chunks, 0);
+        }
     }
 
     #[test]

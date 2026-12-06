@@ -87,6 +87,8 @@ export function World({
     desiredChunks: 0,
     cachedChunks: 0,
     inFlightChunks: 0,
+    fallbackChunks: 0,
+    missingChunks: 0,
   });
   const workerGenerationMs = useRef(0);
   const playerPosition = useRef<[number, number, number]>(spawn);
@@ -131,6 +133,8 @@ export function World({
         desiredChunks: runtimeDiagnostics.current.desiredChunks,
         cachedChunks: runtimeDiagnostics.current.cachedChunks,
         queueDepth: runtimeDiagnostics.current.inFlightChunks,
+        fallbackChunks: runtimeDiagnostics.current.fallbackChunks,
+        missingChunks: runtimeDiagnostics.current.missingChunks,
         workerGenerationMs: workerGenerationMs.current,
         integrationMs: performance.now() - integrationStartedAt,
         triangles: nextChunks.reduce(
@@ -240,6 +244,8 @@ export function World({
       desiredChunks: 0,
       cachedChunks: 0,
       inFlightChunks: 0,
+      fallbackChunks: 0,
+      missingChunks: 0,
     };
     workerGenerationMs.current = 0;
     setChunks([]);

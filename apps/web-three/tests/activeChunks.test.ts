@@ -38,6 +38,7 @@ function request(
   resolution: number,
   lod = 0,
   collision = false,
+  fallbackResolution?: number,
 ): RuntimePlannedChunk {
   return {
     key: { x, z, resolution },
@@ -47,6 +48,8 @@ function request(
     collision,
     distance: 0,
     priority: 0,
+    fallback:
+      fallbackResolution === undefined ? undefined : { x, z, resolution: fallbackResolution },
   };
 }
 
@@ -96,28 +99,45 @@ describe("incremental streamed chunk integration", () => {
     expect(next.get(runtimeChunkKey(retainedRequest.key))).toBe(retainedStream);
   });
 
-  test("keeps the previous LOD visible until its desired replacement is available", () => {
+  test("shows the runtime fallback LOD until its desired replacement is available", () => {
     const fallbackRequest = request(2, 0, 8, 2);
-    const desiredRequest = request(2, 0, 16, 1);
+    const desiredRequest = request(2, 0, 16, 1, false, 8);
+    const fallbackKey = runtimeChunkKey(fallbackRequest.key);
     const fallbackSnapshot = snapshot(2, 0, 8);
     const current = new Map<string, StreamedChunk>([
-      [runtimeChunkKey(fallbackRequest.key), streamed(fallbackRequest, fallbackSnapshot)],
+      [fallbackKey, streamed(fallbackRequest, fallbackSnapshot)],
     ]);
+    const cache = new Map([[fallbackKey, fallbackSnapshot]]);
 
-    const waiting = reconcileActiveChunks(current, [desiredRequest], new Map());
+    const waiting = reconcileActiveChunks(current, [desiredRequest], cache);
 
-    expect(waiting).toBe(current);
+    expect([...waiting.keys()]).toEqual([fallbackKey]);
+    expect(waiting.get(fallbackKey)?.snapshot).toBe(fallbackSnapshot);
 
     const desiredSnapshot = snapshot(2, 0, 16);
-    const promoted = reconcileActiveChunks(
-      current,
-      [desiredRequest],
-      new Map([[runtimeChunkKey(desiredRequest.key), desiredSnapshot]]),
-    );
+    const promoted = integrateCompletedChunk(waiting, desiredRequest, desiredSnapshot);
 
     expect(promoted.size).toBe(1);
-    expect(promoted.has(runtimeChunkKey(fallbackRequest.key))).toBe(false);
+    expect(promoted.has(fallbackKey)).toBe(false);
     expect(promoted.get(runtimeChunkKey(desiredRequest.key))?.snapshot).toBe(desiredSnapshot);
+  });
+
+  test("shows a cached fallback for a chunk that was not active yet", () => {
+    const desiredRequest = request(1, 0, 32, 0, true, 16);
+    const fallbackKey = runtimeChunkKey({ x: 1, z: 0, resolution: 16 });
+    const fallbackSnapshot = snapshot(1, 0, 16);
+
+    const next = reconcileActiveChunks(
+      new Map(),
+      [desiredRequest],
+      new Map([[fallbackKey, fallbackSnapshot]]),
+    );
+
+    expect(next.get(fallbackKey)).toEqual({
+      snapshot: fallbackSnapshot,
+      lod: 0,
+      collision: true,
+    });
   });
 });
 

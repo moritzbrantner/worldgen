@@ -48,6 +48,8 @@ export type RuntimePlannedChunk = {
   collision: boolean;
   distance: number;
   priority: number;
+  /** Cached LOD of the same chunk to display until `key` completes. */
+  fallback?: RuntimeChunkKey | null;
 };
 
 export type RuntimePriorityUpdate = {
@@ -59,6 +61,8 @@ export type RuntimeDiagnostics = {
   desiredChunks: number;
   cachedChunks: number;
   inFlightChunks: number;
+  fallbackChunks: number;
+  missingChunks: number;
 };
 
 export type RuntimePlan = {
@@ -116,6 +120,8 @@ export type WorldDiagnostics = {
   desiredChunks: number;
   cachedChunks: number;
   queueDepth: number;
+  fallbackChunks: number;
+  missingChunks: number;
   workerGenerationMs: number;
   integrationMs: number;
   triangles: number;

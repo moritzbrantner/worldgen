@@ -95,7 +95,7 @@ The optional argument is the seed text (default `green hills`, matching the brow
 
 Controls: hold a mouse button and drag to look, `WASD` to move, `E`/`Space` up, `Q`/`Ctrl` down, `Shift` for fast flight, `Esc` to quit. The window title shows FPS/frame time, the current chunk, runtime desired/cached/in-flight counts, resident GPU chunks and submitted triangles.
 
-`--valley 1m|10m|100m` flies the [geological valley](docs/geological-valley.md)'s detail meshes in the runtime's conventional LOD (`--reference` draws every scene chunk at full density). `--route OUT_DIR --valley TIER` renders the fixed benchmark route headless and writes a report; `apps/wgpu-viewer/scripts/valley-route.sh` runs every mode and tier ([valley route](docs/valley-route.md)). Generation runs on a small worker pool over one priority queue; `--pool-model OUT_DIR` compares worker counts and queue policies on that route deterministically ([worker pool](docs/worker-pool.md)).
+`--valley 1m|10m|100m` flies the [geological valley](docs/geological-valley.md)'s detail meshes in the runtime's conventional LOD (`--reference` draws every scene chunk at full density). `--route OUT_DIR --valley TIER` renders the fixed benchmark route headless and writes a report; `apps/wgpu-viewer/scripts/valley-route.sh` runs every mode and tier ([valley route](docs/valley-route.md)). Generation runs on a small worker pool over one priority queue; `--pool-model OUT_DIR` compares worker counts and queue policies on that route deterministically ([worker pool](docs/worker-pool.md)). The valley profile shows a coarse preview first for chunks with nothing on screen; other chunk resources stay one payload ([staged readiness](docs/staged-readiness.md)).
 
 ## Controls
 

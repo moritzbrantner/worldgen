@@ -15,6 +15,13 @@ All planned vertical capabilities are implemented and locally verified:
 - [x] A11 — optional WebGPU compute ground cover (#12, PR #24)
 - [ ] A12 — streamed `physics-engine` open-world probe with structural diagnostics (PR #34; implementation complete, local CI-equivalent verification pending)
 
+In progress:
+
+- [ ] #76 — geological valley for virtual geometry experiments. The valley
+  surface source, its visual detail meshes and density tiers are in place
+  (see [geological valley](geological-valley.md)); viewer fly-through and GPU
+  metrics are later slices.
+
 The intended architecture remains: deterministic browser-agnostic Rust generation;
 a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive
 physics; an optional non-authoritative `physics-engine` stress probe; and a

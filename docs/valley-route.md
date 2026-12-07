@@ -18,8 +18,13 @@ Per tier and mode the script makes a **timed** run and a **capture** run
 Each run writes `report.json`, `frames.csv` (every frame) and a
 `gpu-memory.json` sampled with `nvidia-smi`. A capture run also writes
 `stills/`, `frames/` (every 30th frame) and `route.mp4`, and the script adds
-`reference-vs-lod.mp4` (reference on the left). Rendering is headless,
-through the viewer's own pipeline and shader, at 1280 × 720.
+`reference-vs-lod.mp4` (reference on the left). Rendering is headless, at
+1280 × 720. The results below were measured on the viewer's own pipeline and
+shader. Since #123 these modes draw through render-engine ([native
+viewer](native-render-engine.md)), with its plain scene of one sun and no
+shadows or fog. Each chunk now keeps its own indices (16-bit up to 65 536
+vertices) instead of one shared buffer per grid topology, so the memory
+columns describe the old pipeline.
 `--valley TIER [--reference]` flies the same scene in the window.
 
 - **Route.** 30 s at 60 frames, a pure function of the seed (`geological

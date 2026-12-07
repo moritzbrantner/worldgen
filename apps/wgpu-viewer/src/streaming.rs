@@ -27,7 +27,7 @@ use worldgen_runtime::{
 };
 
 use crate::{
-    mesh::{CompactMesh, GridTopology, MeshData},
+    mesh::ChunkPayload,
     scheduler::{JobQueue, PoolCounters, PoolPolicy},
 };
 
@@ -46,7 +46,7 @@ pub enum ChunkSource {
 
 /// How a chunk job ended.
 enum Generated {
-    Mesh(CompactMesh),
+    Payload(Box<ChunkPayload>),
     /// Stopped early because the runtime cancelled it.
     Aborted,
     Failed,
@@ -56,12 +56,12 @@ impl ChunkSource {
     fn generate(self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
             Self::World(world) => match generate_chunk(world, planned.coord, planned.config) {
-                Ok(chunk) => Generated::Mesh(MeshData::from_chunk(&chunk).compact(None)),
+                Ok(chunk) => Generated::Payload(Box::new(ChunkPayload::from_chunk(chunk))),
                 Err(_) => Generated::Failed,
             },
             Self::Valley { world, skirts } => {
                 if !in_valley_scene(planned.coord) {
-                    return Generated::Mesh(MeshData::default().compact(None));
+                    return Generated::Payload(Box::default());
                 }
                 let detail = match generate_valley_detail_unless(
                     world,
@@ -73,14 +73,10 @@ impl ChunkSource {
                     Ok(None) => return Generated::Aborted,
                     Err(_) => return Generated::Failed,
                 };
-                let mut mesh = MeshData::from_valley(detail);
-                if skirts {
-                    mesh.add_skirts(planned.config.resolution, VALLEY_SKIRT_DEPTH);
-                }
-                Generated::Mesh(mesh.compact(Some(GridTopology {
-                    resolution: planned.config.resolution,
-                    skirts,
-                })))
+                Generated::Payload(Box::new(ChunkPayload::from_valley(
+                    detail,
+                    skirts.then_some(VALLEY_SKIRT_DEPTH),
+                )))
             }
         }
     }
@@ -146,12 +142,12 @@ pub fn valley_reference_plan(tier: ValleyDensityTier) -> Vec<PlannedChunk> {
         .collect()
 }
 
-/// Changes the renderer must apply to its GPU resources.
+/// Changes the scene must apply to its render-engine resources.
 pub enum StreamEvent {
     Loaded {
         key: ChunkKey,
-        mesh: Box<CompactMesh>,
-        /// Worker CPU time of generation and vertex assembly.
+        payload: Box<ChunkPayload>,
+        /// Worker CPU time of generation and mesh assembly.
         generate_ms: f64,
         /// When the job was requested.
         requested: Instant,
@@ -162,7 +158,7 @@ pub enum StreamEvent {
 struct JobResult {
     key: ChunkKey,
     revision: u32,
-    mesh: Option<CompactMesh>,
+    payload: Option<Box<ChunkPayload>>,
     generate_ms: f64,
     requested: Instant,
 }
@@ -309,7 +305,7 @@ impl ChunkStreamer {
         while let Ok(result) = self.results.try_recv() {
             match &mut self.policy {
                 Policy::Runtime(runtime) => {
-                    let Some(mesh) = result.mesh else {
+                    let Some(payload) = result.payload else {
                         runtime.fail_chunk(result.key, result.revision);
                         continue;
                     };
@@ -319,7 +315,7 @@ impl ChunkStreamer {
                     if completion.accepted {
                         events.push(StreamEvent::Loaded {
                             key: result.key,
-                            mesh: Box::new(mesh),
+                            payload,
                             generate_ms: result.generate_ms,
                             requested: result.requested,
                         });
@@ -328,11 +324,11 @@ impl ChunkStreamer {
                 }
                 Policy::Fixed { outstanding } => {
                     *outstanding = outstanding.saturating_sub(1);
-                    if let Some(mesh) = result.mesh {
+                    if let Some(payload) = result.payload {
                         verdicts.push((true, result.generate_ms));
                         events.push(StreamEvent::Loaded {
                             key: result.key,
-                            mesh: Box::new(mesh),
+                            payload,
                             generate_ms: result.generate_ms,
                             requested: result.requested,
                         });
@@ -423,8 +419,8 @@ fn worker(source: ChunkSource, shared: &Shared, sender: &Sender<JobResult>) {
             .expect("streaming queue poisoned")
             .jobs
             .finish(assignment.id, !aborted, generate_ms);
-        let mesh = match generated {
-            Generated::Mesh(mesh) => Some(mesh),
+        let payload = match generated {
+            Generated::Payload(payload) => Some(payload),
             // The runtime already forgot an aborted job; nothing to report.
             Generated::Aborted => continue,
             Generated::Failed => None,
@@ -432,7 +428,7 @@ fn worker(source: ChunkSource, shared: &Shared, sender: &Sender<JobResult>) {
         let result = JobResult {
             key: assignment.job.planned.key,
             revision: assignment.job.revision,
-            mesh,
+            payload,
             generate_ms,
             requested: assignment.job.requested,
         };
@@ -533,8 +529,8 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(30);
         while streamer.diagnostics().in_flight_chunks > 0 && Instant::now() < deadline {
             for event in streamer.poll() {
-                if let StreamEvent::Loaded { key, mesh, .. } = event {
-                    assert_eq!(mesh.triangles(), 2 * 4 * 4);
+                if let StreamEvent::Loaded { key, payload, .. } = event {
+                    assert_eq!(payload.triangles(), 2 * 4 * 4);
                     assert!(loaded.insert(key));
                 }
             }

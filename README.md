@@ -23,7 +23,7 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 worldgen/
 ├── apps/
 │   ├── web-three/         # React / R3F / Three.js browser application
-│   └── wgpu-viewer/       # native Rust winit + wgpu terrain viewer
+│   └── wgpu-viewer/       # native Rust winit + render-engine world viewer
 ├── crates/
 │   ├── worldgen-core/     # deterministic, browser-agnostic world generation
 │   ├── worldgen-runtime/  # renderer-independent streaming/LOD lifecycle policy
@@ -56,7 +56,7 @@ apps/web-three (React / R3F viewer)
 
 worldgen-core + worldgen-runtime (direct Rust dependency, no WASM)
         |
-apps/wgpu-viewer (winit window, wgpu terrain renderer, background generation threads)
+apps/wgpu-viewer (winit window, render-engine scene, background generation threads)
 ```
 
 The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. `worldgen-runtime` decides which chunk/LOD keys are desired, retained, requested, reprioritized, cancelled, cached, or evicted while application adapters execute that work. Application-specific rendering, input, platform execution, worker handles, physics handles, and GPU-resource ownership remain outside the reusable Rust crates. `worldgen-physics-probe` consumes generated snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.
@@ -91,11 +91,11 @@ bun run build
 cargo run --release -p worldgen-wgpu-viewer -- "green hills"
 ```
 
-The optional argument is the seed text (default `green hills`, matching the browser default). The viewer generates chunks with `worldgen-core` on background threads, follows `worldgen-runtime` for desired/LOD/cache/eviction decisions, creates each chunk's vertex/index buffers once on acceptance and drops them on eviction. It renders terrain only (no water, caves, scenery or physics yet).
+The optional argument is the seed text (default `green hills`, matching the browser default). The viewer generates chunks with `worldgen-core` on background threads, follows `worldgen-runtime` for desired/LOD/cache/eviction decisions, and draws every chunk resource through render-engine: terrain, rock overhangs, water through its `WaterMaterial`, and instanced trees, shrubs and rocks, under one `World`. Each chunk's meshes are uploaded on acceptance and removed on eviction; its retained instances exist while it is the LOD shown. The viewer owns the camera, the day clock (`--hour`, default 10.5), the sky colour and render-engine's quality profile (`--quality low|medium|high`). There is no physics in the native viewer. See [native viewer](docs/native-render-engine.md).
 
 Controls: hold a mouse button and drag to look, `WASD` to move, `E`/`Space` up, `Q`/`Ctrl` down, `Shift` for fast flight, `Esc` to quit. The window title shows FPS/frame time, the current chunk, runtime desired/cached/in-flight counts, resident GPU chunks and submitted triangles.
 
-`--valley 1m|10m|100m` flies the [geological valley](docs/geological-valley.md)'s detail meshes in the runtime's conventional LOD (`--reference` draws every scene chunk at full density). `--route OUT_DIR --valley TIER` renders the fixed benchmark route headless and writes a report; `--cut-source` and `--cut PIXELS` render it through render-engine's virtual geometry cut instead; `apps/wgpu-viewer/scripts/valley-route.sh` runs every mode and tier ([valley route](docs/valley-route.md)). Generation runs on a small worker pool over one priority queue; `--pool-model OUT_DIR` compares worker counts and queue policies on that route deterministically ([worker pool](docs/worker-pool.md)). The valley profile shows a coarse preview first for chunks with nothing on screen; other chunk resources stay one payload ([staged readiness](docs/staged-readiness.md)).
+`--route OUT_DIR --river [--capture]` renders the ordinary world's fixed river route headless and writes a report with CPU and GPU frame times, uploads, device memory and a same-seed digest of every snapshot and collision input along it ([native viewer](docs/native-render-engine.md#river-route)). `--valley 1m|10m|100m` flies the [geological valley](docs/geological-valley.md)'s detail meshes in the runtime's conventional LOD (`--reference` draws every scene chunk at full density). `--route OUT_DIR --valley TIER` renders the fixed benchmark route headless and writes a report; `--cut-source` and `--cut PIXELS` render it through render-engine's virtual geometry cut instead; `apps/wgpu-viewer/scripts/valley-route.sh` runs every mode and tier ([valley route](docs/valley-route.md)). Generation runs on a small worker pool over one priority queue; `--pool-model OUT_DIR` compares worker counts and queue policies on that route deterministically ([worker pool](docs/worker-pool.md)). The valley profile shows a coarse preview first for chunks with nothing on screen; other chunk resources stay one payload ([staged readiness](docs/staged-readiness.md)).
 
 ## Controls
 

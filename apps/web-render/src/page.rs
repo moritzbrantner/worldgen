@@ -1,0 +1,509 @@
+//! The page's WebGPU lane: [`WorldRenderer`] runs render-engine-web's frame
+//! loop on the page's canvas around one [`ChunkScene`].
+//!
+//! The page owns the camera, the light, the chunk lifecycle and when frames
+//! happen; this adapter keeps a CPU copy of every shown chunk so a lost
+//! device can be rebuilt (render-engine-web creates the new device and calls
+//! [`App::init`] again).
+
+use std::collections::BTreeMap;
+
+use glam::Vec3;
+use render_engine::{
+    quality::{QualityProfile, ResolvedQuality},
+    renderer::{EncodeWork, PrepareWork, Viewport},
+    wgpu,
+};
+use render_engine_web::{App, DeviceLost, Error, FrameInfo, Gpu, Options, Running, now, timing};
+use wasm_bindgen::prelude::*;
+
+use crate::scene::{ChunkPayload, ChunkScene, Layer, Lighting, View, frame_scene};
+
+/// What [`WorldRenderer::frame`] reports.
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LaneState {
+    Drawing = 1,
+    /// The device is lost and the next one is being created.
+    Recovering = 2,
+    /// No further device could be created: the page must fall back.
+    Failed = 3,
+}
+
+/// Counters of the frames and uploads so far.
+#[derive(Default)]
+struct Stats {
+    frames: u64,
+    prepare_ms: f64,
+    encode_ms: f64,
+    prepared: PrepareWork,
+    encoded: EncodeWork,
+    uploads: u64,
+    upload_bytes: u64,
+    last_upload_ms: f64,
+    max_upload_ms: f64,
+}
+
+struct Page {
+    payloads: BTreeMap<u32, ChunkPayload>,
+    view: View,
+    lighting: Lighting,
+    time: f32,
+    profile: QualityProfile,
+    stats: Stats,
+    lost: Option<String>,
+    failed: Option<String>,
+    /// The adapter, device features and capabilities, as JSON.
+    device: serde_json::Value,
+}
+
+struct State {
+    scene: ChunkScene,
+    viewport: Viewport,
+    quality: ResolvedQuality,
+}
+
+impl Page {
+    fn upload(&mut self, state: &mut State, id: u32) {
+        let Some(payload) = self.payloads.get(&id) else {
+            return;
+        };
+        let started = now();
+        let upload = state.scene.add(id, payload);
+        let ms = now() - started;
+        self.stats.uploads += 1;
+        self.stats.upload_bytes += upload.bytes;
+        self.stats.last_upload_ms = ms;
+        self.stats.max_upload_ms = self.stats.max_upload_ms.max(ms);
+    }
+}
+
+impl App for Page {
+    type State = State;
+
+    fn init(&mut self, gpu: &Gpu, (width, height): (u32, u32)) -> State {
+        let quality = self.profile.resolve(&gpu.renderer.capabilities());
+        let mut viewport = Viewport::new(&gpu.renderer, width.max(1), height.max(1));
+        quality.apply_water(&mut viewport);
+        let mut state = State {
+            scene: ChunkScene::new(&gpu.renderer),
+            viewport,
+            quality,
+        };
+        let ids: Vec<u32> = self.payloads.keys().copied().collect();
+        for id in ids {
+            self.upload(&mut state, id);
+        }
+        state
+    }
+
+    fn frame(
+        &mut self,
+        state: &mut State,
+        gpu: &Gpu,
+        target: &wgpu::TextureView,
+        info: &FrameInfo,
+    ) {
+        if info.resized {
+            state
+                .viewport
+                .resize(&gpu.renderer, info.width.max(1), info.height.max(1));
+        }
+        let scene = frame_scene(self.view, &self.lighting, self.time, &state.quality);
+        let started = now();
+        gpu.renderer
+            .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
+        let prepared = now();
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let encoded = gpu.renderer.encode(
+            &mut encoder,
+            &state.viewport,
+            state.scene.world(),
+            target,
+            None,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        self.stats.frames += 1;
+        self.stats.prepare_ms = prepared - started;
+        self.stats.encode_ms = now() - prepared;
+        self.stats.prepared = state.viewport.work();
+        self.stats.encoded = encoded;
+    }
+
+    fn device_lost(&mut self, lost: &DeviceLost) {
+        self.lost = Some(format!("{:?}: {}", lost.reason, lost.message));
+    }
+
+    fn ready(&mut self, gpu: &Gpu, generation: u32) {
+        self.lost = None;
+        let info = gpu.adapter.get_info();
+        let features = gpu.device.features();
+        let capabilities = gpu.renderer.capabilities();
+        self.device = serde_json::json!({
+            "generation": generation,
+            "adapter": info.name,
+            "vendor": info.vendor,
+            "deviceType": format!("{:?}", info.device_type),
+            "backend": format!("{:?}", info.backend),
+            "driver": info.driver,
+            "driverInfo": info.driver_info,
+            "colorFormat": format!("{:?}", gpu.color_format),
+            "features": {
+                "timestampQuery": features.contains(wgpu::Features::TIMESTAMP_QUERY),
+                "depthClipControl": features.contains(wgpu::Features::DEPTH_CLIP_CONTROL),
+                "dualSourceBlending": features.contains(wgpu::Features::DUAL_SOURCE_BLENDING),
+                "float32Filterable": features.contains(wgpu::Features::FLOAT32_FILTERABLE),
+                "indirectFirstInstance": features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
+            },
+            "capabilities": format!("{capabilities:?}"),
+            "startupMs": {
+                "adapter": gpu.startup.adapter_ms,
+                "device": gpu.startup.device_ms,
+                "renderer": gpu.startup.renderer_ms,
+            },
+        });
+    }
+
+    fn failed(&mut self, error: &Error) {
+        self.failed = Some(error.to_string());
+    }
+}
+
+fn js_error(error: impl std::fmt::Display) -> JsValue {
+    js_sys::Error::new(&error.to_string()).into()
+}
+
+/// The page's world on one canvas.
+#[wasm_bindgen]
+pub struct WorldRenderer {
+    running: Running<Page>,
+}
+
+#[wasm_bindgen]
+impl WorldRenderer {
+    /// Creates the WebGPU device on `canvas` and starts the frame loop,
+    /// drawing an empty world. Rejects when the browser has no usable
+    /// adapter, device or canvas surface, so the page's backend selection
+    /// falls through to WebGL 2.
+    pub async fn start(canvas: web_sys::HtmlCanvasElement) -> Result<WorldRenderer, JsValue> {
+        std::panic::set_hook(Box::new(|info| {
+            web_sys::console::error_1(&JsValue::from_str(&info.to_string()));
+        }));
+        let page = Page {
+            payloads: BTreeMap::new(),
+            view: View {
+                eye: Vec3::new(0.0, 40.0, 0.0),
+                forward: Vec3::NEG_Z,
+                fov_y: 72f32.to_radians(),
+                near: 0.1,
+            },
+            lighting: Lighting::default(),
+            time: 0.0,
+            profile: QualityProfile::High,
+            stats: Stats::default(),
+            lost: None,
+            failed: None,
+            device: serde_json::Value::Null,
+        };
+        let running = render_engine_web::start(canvas, Options::default(), page)
+            .await
+            .map_err(JsValue::from)?;
+        Ok(Self { running })
+    }
+
+    /// Shows a chunk under `id`, replacing what `id` showed: the page's
+    /// terrain mesh, the snapshot's water and overhang, and its trees, shrubs
+    /// and rocks packed `x, y, z, rotation, scale`. Returns the upload's
+    /// milliseconds (0 between a device loss and the next device).
+    #[wasm_bindgen(js_name = addChunk)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_chunk(
+        &self,
+        id: u32,
+        positions: &[f32],
+        normals: &[f32],
+        colors: &[f32],
+        indices: Vec<u32>,
+        water_positions: &[f32],
+        water_depths: &[f32],
+        water_indices: &[u32],
+        cave_positions: &[f32],
+        cave_indices: &[u32],
+        trees: Vec<f32>,
+        shrubs: Vec<f32>,
+        rocks: Vec<f32>,
+    ) -> f64 {
+        let payload = ChunkPayload::from_arrays(
+            positions,
+            normals,
+            colors,
+            indices,
+            water_positions,
+            water_depths,
+            water_indices,
+            cave_positions,
+            cave_indices,
+            trees,
+            shrubs,
+            rocks,
+        );
+        self.running.with(|page, live| {
+            page.payloads.insert(id, payload);
+            match live {
+                Some((_, state)) => {
+                    page.upload(state, id);
+                    page.stats.last_upload_ms
+                }
+                None => 0.0,
+            }
+        })
+    }
+
+    /// Stops showing a chunk and drops its meshes and instances.
+    #[wasm_bindgen(js_name = removeChunk)]
+    pub fn remove_chunk(&self, id: u32) -> bool {
+        self.running.with(|page, live| {
+            if let Some((_, state)) = live {
+                state.scene.remove(id);
+            }
+            page.payloads.remove(&id).is_some()
+        })
+    }
+
+    /// The frame's light (the WebGL 2 lane takes the same values): the
+    /// direction towards the sun (zero at night) and its lux, the ambient
+    /// colour and cd/m², the linear sky colour the fog fades into between
+    /// `fog_start` and `fog_end`, the exposure and the shadow distance.
+    #[wasm_bindgen(js_name = setLighting)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_lighting(
+        &self,
+        to_sun_x: f32,
+        to_sun_y: f32,
+        to_sun_z: f32,
+        sun_illuminance: f32,
+        ambient_r: f32,
+        ambient_g: f32,
+        ambient_b: f32,
+        ambient_brightness: f32,
+        sky_r: f32,
+        sky_g: f32,
+        sky_b: f32,
+        fog_start: f32,
+        fog_end: f32,
+        ev100: f32,
+        shadow_distance: f32,
+    ) {
+        let to_sun = Vec3::new(to_sun_x, to_sun_y, to_sun_z);
+        let lighting = Lighting {
+            to_sun: (to_sun.length_squared() > 0.0).then(|| to_sun.normalize()),
+            sun_illuminance,
+            ambient_color: Vec3::new(ambient_r, ambient_g, ambient_b),
+            ambient_brightness,
+            sky: Vec3::new(sky_r, sky_g, sky_b),
+            fog_start,
+            fog_end,
+            ev100,
+            shadow_distance,
+        };
+        self.running.with(|page, _| page.lighting = lighting);
+    }
+
+    /// render-engine's quality profile: `low`, `medium` or `high`.
+    #[wasm_bindgen(js_name = setQuality)]
+    pub fn set_quality(&self, name: &str) -> Result<(), JsValue> {
+        let profile = QualityProfile::from_name(name)
+            .ok_or_else(|| js_error(format!("unknown quality profile {name}")))?;
+        self.running.with(|page, live| {
+            page.profile = profile;
+            if let Some((gpu, state)) = live {
+                state.quality = profile.resolve(&gpu.renderer.capabilities());
+                state.quality.apply_water(&mut state.viewport);
+            }
+        });
+        Ok(())
+    }
+
+    /// The next frame's camera (metres, radians) and presentation time (s).
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(
+        &self,
+        eye_x: f32,
+        eye_y: f32,
+        eye_z: f32,
+        forward_x: f32,
+        forward_y: f32,
+        forward_z: f32,
+        fov_y: f32,
+        near: f32,
+        time: f32,
+    ) -> LaneState {
+        self.running.with(|page, _| {
+            page.view = View {
+                eye: Vec3::new(eye_x, eye_y, eye_z),
+                forward: Vec3::new(forward_x, forward_y, forward_z).normalize_or(Vec3::NEG_Z),
+                fov_y,
+                near,
+            };
+            page.time = time;
+            if page.failed.is_some() {
+                LaneState::Failed
+            } else if page.lost.is_some() {
+                LaneState::Recovering
+            } else {
+                LaneState::Drawing
+            }
+        })
+    }
+
+    /// Draws and presents a frame now, outside the animation frame, so a
+    /// capture can read the canvas in the same task.
+    #[wasm_bindgen(js_name = renderNow)]
+    pub fn render_now(&self) -> bool {
+        self.running.render_now()
+    }
+
+    /// The last frame's CPU milliseconds in render-engine: `prepare`, then
+    /// `encode` with the submit. Cheap enough to read every frame.
+    #[wasm_bindgen(js_name = frameCpuMs)]
+    pub fn frame_cpu_ms(&self) -> f64 {
+        self.running
+            .with(|page, _| page.stats.prepare_ms + page.stats.encode_ms)
+    }
+
+    /// Bytes every chunk upload so far wrote to the GPU.
+    #[wasm_bindgen(js_name = uploadBytes)]
+    pub fn upload_bytes(&self) -> f64 {
+        self.running.with(|page, _| page.stats.upload_bytes as f64)
+    }
+
+    /// The last frame's drawn work: `[draws, main triangles, shadow
+    /// triangles, drawn instances]`. Cheap enough to read every frame.
+    #[wasm_bindgen(js_name = frameWork)]
+    pub fn frame_work(&self) -> Vec<f64> {
+        self.running.with(|page, _| {
+            let stats = &page.stats;
+            vec![
+                f64::from(stats.encoded.draws),
+                stats.prepared.cpu_triangles as f64,
+                stats.prepared.cpu_shadow_triangles as f64,
+                f64::from(stats.prepared.instances),
+            ]
+        })
+    }
+
+    /// The lane's counters and device as JSON, for the diagnostics overlay
+    /// and the evidence scripts; never a frame's hot path.
+    pub fn report(&self) -> String {
+        self.running.with(|page, live| {
+            let (gpu_errors, last_gpu_error) = live
+                .as_ref()
+                .map_or((0, None), |(gpu, _)| gpu.errors());
+            let scene = live.map(|(_, state)| {
+                let (triangles, bytes) = state.scene.triangles_and_bytes();
+                let instances: serde_json::Map<String, serde_json::Value> = state
+                    .scene
+                    .instances()
+                    .into_iter()
+                    .map(|(layer, count)| (layer.name().to_owned(), count.into()))
+                    .collect();
+                serde_json::json!({
+                    "chunks": state.scene.chunks(),
+                    "triangles": triangles,
+                    "residentBytes": bytes,
+                    "instances": instances,
+                    "layers": Layer::ALL.iter().map(|layer| layer.name()).collect::<Vec<_>>(),
+                    "quality": state.quality.profile.name(),
+                    "degradations": state.quality.degradations.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>(),
+                })
+            });
+            let stats = &page.stats;
+            serde_json::json!({
+                "generation": self.running.generation(),
+                "frames": stats.frames,
+                "prepareMs": stats.prepare_ms,
+                "encodeMs": stats.encode_ms,
+                "drawnInstances": stats.prepared.instances,
+                "views": stats.prepared.views,
+                "mainTriangles": stats.prepared.cpu_triangles,
+                "shadowTriangles": stats.prepared.cpu_shadow_triangles,
+                "draws": stats.encoded.draws,
+                "passes": stats.encoded.passes,
+                "uploads": stats.uploads,
+                "uploadBytes": stats.upload_bytes,
+                "lastUploadMs": stats.last_upload_ms,
+                "maxUploadMs": stats.max_upload_ms,
+                "shownChunks": page.payloads.len(),
+                "scene": scene,
+                "device": page.device,
+                "gpuErrors": gpu_errors,
+                "lastGpuError": last_gpu_error,
+                "lost": page.lost,
+                "failed": page.failed,
+            })
+            .to_string()
+        })
+    }
+
+    /// Times `frames` frames of the current view off screen with GPU
+    /// timestamps where the device has them (render-engine-web's
+    /// `timing::frame_times`): resolves to JSON medians in milliseconds.
+    pub fn measure(&self, frames: u32) -> js_sys::Promise {
+        let running = self.running.clone();
+        wasm_bindgen_futures::future_to_promise(async move {
+            let (view, lighting, time) =
+                running.with(|page, _| (page.view, page.lighting, page.time));
+            let timed = running
+                .suspend(async |gpu: &Gpu, state: &mut State| {
+                    let scene = frame_scene(view, &lighting, time, &state.quality);
+                    timing::frame_times(
+                        gpu,
+                        &mut state.viewport,
+                        state.scene.world_mut(),
+                        &scene,
+                        &[],
+                        frames,
+                        None,
+                    )
+                    .await
+                })
+                .await
+                .ok_or_else(|| js_error("no live device"))??;
+            Ok(JsValue::from_str(
+                &serde_json::json!({
+                    "frames": timed.frames,
+                    "gpuMs": timed.gpu_ms,
+                    "prepareMs": timed.prepare_ms,
+                    "encodeMs": timed.encode_ms,
+                    "submitMs": timed.submit_ms,
+                    "wallMs": timed.wall_ms,
+                    "draws": timed.encoded.draws,
+                })
+                .to_string(),
+            ))
+        })
+    }
+
+    /// Which device the loop is on: 1 for the first, one more after each loss.
+    #[must_use]
+    pub fn generation(&self) -> u32 {
+        self.running.generation()
+    }
+
+    /// Loses the device as a GPU reset would, for the recovery smoke.
+    #[wasm_bindgen(js_name = loseDevice)]
+    pub fn lose_device(&self) {
+        self.running.with(|_, live| {
+            if let Some((gpu, _)) = live {
+                gpu.destroy();
+            }
+        });
+    }
+
+    /// Stops the loop and releases the device.
+    pub fn stop(&self) {
+        self.running.stop();
+    }
+}

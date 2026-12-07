@@ -1,0 +1,27 @@
+[package]
+name = "worldgen-web-render"
+description = "The browser's WebGPU lane (#123): apps/web-three's chunks drawn by render-engine through render-engine-web; owns no generation rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glam = "0.34"
+# Followed by branch, like the native viewer's.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+
+# The page's adapter is the browser's only: on other targets only the scene composition builds,
+# so its tests run natively.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# render-engine's browser adapter: WebGPU device, canvas surface, frame loop, device-loss recovery.
+render-engine-web = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+# render-engine-web pins wasm-bindgen exactly; wasm-pack takes the CLI version from Cargo.lock.
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde_json.workspace = true
+web-sys = { version = "0.3", features = ["console", "HtmlCanvasElement"] }

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { BenchmarkRoute } from "../player/benchmarkRoutes";
 import { Player, type PlayerRelocation } from "../player/Player";
 import {
   activeChunkList,
@@ -39,7 +40,7 @@ type WorldProps = {
   /** Scoped regenerations of the same world: only chunks in their areas are rebuilt. */
   regeneration?: WorldRegeneration;
   spawn: [number, number, number];
-  benchmark: boolean;
+  benchmark: BenchmarkRoute | null;
   physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
   grass: GrassSettings;

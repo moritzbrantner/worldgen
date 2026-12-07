@@ -3,11 +3,13 @@ import { PointerLockControls } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
+import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
 
 type PlayerProps = {
   spawn: [number, number, number];
   onPosition: (position: [number, number, number]) => void;
-  benchmark: boolean;
+  /** A scripted route that replaces the keys (`?benchmark=`), or none. */
+  benchmark: BenchmarkRoute | null;
   /** Moves the player once per serial: a scoped regeneration rebuilt the ground under it. */
   relocate?: PlayerRelocation;
 };
@@ -54,6 +56,8 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
   const grounded = useRef(false);
   const jumpQueued = useRef(false);
   const keys = useRef<KeyState>({ ...INITIAL_KEYS });
+  /** The camera's yaw when the orbit route started. */
+  const orbitYaw = useRef<number | null>(null);
   const camera = useThree((state) => state.camera);
 
   // `?look=yaw,pitch` (degrees): a repeatable view direction for captures and
@@ -145,19 +149,16 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     vectors.forward.normalize();
     vectors.right.crossVectors(vectors.forward, vectors.up).normalize();
 
-    const segment = Math.floor(state.clock.getElapsedTime() / 12) % 4;
-    const benchmarkDirection = [
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-      [0, -1],
-    ][segment] ?? [0, 0];
-    const forwardInput = benchmark
-      ? (benchmarkDirection[1] ?? 0)
+    const route = benchmark ? benchmarkInput(benchmark, state.clock.getElapsedTime()) : null;
+    if (route && benchmark === "orbit") {
+      orbitYaw.current ??= camera.rotation.y;
+      camera.rotation.order = "YXZ";
+      camera.rotation.y = orbitYaw.current + route.yaw;
+    }
+    const forwardInput = route
+      ? route.forward
       : Number(keys.current.forward) - Number(keys.current.backward);
-    const rightInput = benchmark
-      ? (benchmarkDirection[0] ?? 0)
-      : Number(keys.current.right) - Number(keys.current.left);
+    const rightInput = route ? route.right : Number(keys.current.right) - Number(keys.current.left);
     vectors.movement
       .copy(vectors.forward)
       .multiplyScalar(forwardInput)
@@ -165,7 +166,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
 
     if (vectors.movement.lengthSq() > 1) vectors.movement.normalize();
 
-    const speed = benchmark || keys.current.sprint ? 13.0 : 8.0;
+    const speed = route ? route.speed : keys.current.sprint ? SPRINT_SPEED : WALK_SPEED;
     const targetX = vectors.movement.x * speed;
     const targetZ = vectors.movement.z * speed;
     const nextX = THREE.MathUtils.damp(velocity.x, targetX, 14, delta);

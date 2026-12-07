@@ -13,6 +13,7 @@ import {
   type ColorMode,
   type ColorOutput,
 } from "./render/colorOutput";
+import { parseBenchmarkRoute } from "./player/benchmarkRoutes";
 import { WorldCanvas } from "./render/WorldCanvas";
 import { SeedWorkbench } from "./seeds/SeedWorkbench";
 import { SeedSpecStore } from "./seeds/seedSpecs";
@@ -83,7 +84,7 @@ export function App() {
 
   const query = useMemo(() => new URLSearchParams(window.location.search), []);
   const physicsProbe = query.get("physics") === "probe";
-  const benchmark = query.get("benchmark") === "1";
+  const benchmark = parseBenchmarkRoute(query.get("benchmark"));
   // ?color=default|linear-srgb|linear-p3 (#66): opt-in linear canvas output. A
   // failure after start-up drops back to the default path for this session.
   const [colorMode, setColorMode] = useState<ColorMode>(() =>
@@ -210,12 +211,17 @@ export function App() {
       frameMs: current?.frameMs ?? next.frameMs,
     }));
   }, []);
-  const handleFrameMs = useCallback((frameMs: number, width: number, height: number) => {
-    setDiagnostics((current) => (current ? { ...current, frameMs } : current));
-    setCanvasSize((current) =>
-      current[0] === width && current[1] === height ? current : [width, height],
-    );
-  }, []);
+  const [gpuMs, setGpuMs] = useState<number | null>(null);
+  const handleFrameMs = useCallback(
+    (frameMs: number, width: number, height: number, gpu: number | null) => {
+      setDiagnostics((current) => (current ? { ...current, frameMs } : current));
+      setGpuMs(gpu);
+      setCanvasSize((current) =>
+        current[0] === width && current[1] === height ? current : [width, height],
+      );
+    },
+    [],
+  );
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950 text-white">
@@ -332,7 +338,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${colorOutput ? `${describeColorOutput(colorOutput, canvasSize[0], canvasSize[1], colorRestart)}` : ""}${grass.enabled && grassStats ? `\n${grassLine(grassStats)}` : "\ngrass: off"}${benchmark ? "\nbenchmark: square route" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
+          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${colorOutput ? `${describeColorOutput(colorOutput, canvasSize[0], canvasSize[1], colorRestart)}` : ""}${grass.enabled && grassStats ? `\n${grassLine(grassStats)}` : "\ngrass: off"}${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${gpuMs !== null ? `\ngpu: ${gpuMs.toFixed(2)} ms` : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 

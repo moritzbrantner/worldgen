@@ -1,4 +1,5 @@
 import { memo, Suspense, useMemo, useRef } from "react";
+import type { BenchmarkRoute } from "../player/benchmarkRoutes";
 import { Canvas, extend, useFrame, useThree } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
@@ -27,10 +28,15 @@ type WorldCanvasProps = {
   regeneration?: WorldRegeneration;
   forceWebGl: boolean;
   onRendererReady: (backend: Exclude<RendererBackend, "initializing">) => void;
-  benchmark: boolean;
+  benchmark: BenchmarkRoute | null;
   physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
-  onFrameMs?: (frameMs: number, canvasWidth: number, canvasHeight: number) => void;
+  onFrameMs?: (
+    frameMs: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    gpuMs: number | null,
+  ) => void;
   grass: GrassSettings;
   onGrassStats?: (stats: GrassStats) => void;
   /** Requested canvas colour path (#66); `default` is the standard one. */
@@ -64,6 +70,8 @@ function createRenderer(
     depth,
     forceWebGL,
     stencil,
+    // `?gputime=1`: GPU timestamp queries where the backend offers them (#78).
+    trackTimestamp: new URLSearchParams(window.location.search).get("gputime") === "1",
     // The public switch to an rgba16float canvas with extended tone mapping (#66).
     ...(floatCanvas ? { outputType: THREE.HalfFloatType } : {}),
   });
@@ -72,12 +80,39 @@ function createRenderer(
 function FrameMetrics({
   onFrameMs,
 }: {
-  onFrameMs: (frameMs: number, canvasWidth: number, canvasHeight: number) => void;
+  onFrameMs: (
+    frameMs: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    gpuMs: number | null,
+  ) => void;
 }) {
   const canvas = useThree((state) => state.gl.domElement);
+  const renderer = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer & {
+    backend?: { trackTimestamp?: boolean };
+  };
   const elapsedSinceReport = useRef(0);
   const smoothedFrameMs = useRef(0);
+  // GPU time per frame from timestamp queries (`?gputime=1`): each resolve
+  // gives the render passes of the latest frame it covers, smoothed here.
+  const gpu = useRef({ resolving: false, ms: null as number | null });
   useFrame((_, delta) => {
+    if (renderer.backend?.trackTimestamp === true) {
+      const state = gpu.current;
+      if (!state.resolving) {
+        state.resolving = true;
+        void renderer
+          .resolveTimestampsAsync("render")
+          .then((frame) => {
+            if (typeof frame !== "number" || frame <= 0) return;
+            state.ms = state.ms === null ? frame : THREE.MathUtils.lerp(state.ms, frame, 0.1);
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            state.resolving = false;
+          });
+      }
+    }
     const frameMs = delta * 1000;
     smoothedFrameMs.current =
       smoothedFrameMs.current === 0
@@ -86,7 +121,7 @@ function FrameMetrics({
     elapsedSinceReport.current += delta;
     if (elapsedSinceReport.current < 0.25) return;
     elapsedSinceReport.current = 0;
-    onFrameMs(smoothedFrameMs.current, canvas.width, canvas.height);
+    onFrameMs(smoothedFrameMs.current, canvas.width, canvas.height, gpu.current.ms);
   });
   return null;
 }

@@ -1,3 +1,4 @@
+import { parseBenchmarkRoute } from "../player/benchmarkRoutes";
 import {
   createSettingsSession,
   type BrowserSettingsSession,
@@ -131,7 +132,7 @@ export function fallbackEffective(search: string): EffectiveSettings {
 
 /** Benchmark runs stay reproducible: no saved preference is loaded or written. */
 export function isBenchmark(search: string): boolean {
-  return new URLSearchParams(search).get("benchmark") === "1";
+  return parseBenchmarkRoute(new URLSearchParams(search).get("benchmark")) !== null;
 }
 
 /** `localStorage`, or `null` when it is missing or refuses writes. */

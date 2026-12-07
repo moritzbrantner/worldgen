@@ -6,6 +6,7 @@
 use glam::{Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh, WorldInstance};
+use worldgen_meadow::MeadowChunk;
 
 /// Grid quantum of compact terrain positions, metres: a power of two, so a
 /// world coordinate on the grid is exact in `f32` and neighbouring chunks,
@@ -31,12 +32,29 @@ pub struct ChunkPayload {
     pub trees: Vec<WorldInstance>,
     pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
+    /// Grass Lab's meadow patches (#125); `None` for chunks too coarse to
+    /// carry one.
+    pub meadow: Option<MeadowChunk>,
 }
 
 impl ChunkPayload {
     /// Every resource of an ordinary world chunk.
     pub fn from_chunk(chunk: ChunkSnapshot) -> Self {
+        let source = worldgen_meadow::Source {
+            coord: [chunk.coord.x, chunk.coord.z],
+            size: chunk.config.size,
+            resolution: chunk.config.resolution,
+            positions: &chunk.positions,
+            normals: &chunk.normals,
+            biomes: &chunk.biomes,
+            moistures: &chunk.moistures,
+            water_depths: &chunk.water_depths,
+        };
+        let meadow = source
+            .carries_meadow()
+            .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
         Self {
+            meadow,
             terrain: channels(
                 &chunk.positions,
                 &chunk.normals,
@@ -83,6 +101,7 @@ impl ChunkPayload {
             && self.trees.is_empty()
             && self.shrubs.is_empty()
             && self.rocks.is_empty()
+            && self.meadow.is_none()
     }
 
     /// The chunk's own triangles: terrain (skirts included), overhang and water.

@@ -35,6 +35,7 @@ use worldgen_core::{TerrainSurface, ValleyDensityTier, WorldConfig};
 use worldgen_runtime::StreamingProfile;
 
 use render_engine::{headless::Headless, quality::QualityProfile, renderer::Viewport};
+use worldgen_meadow::Quality as MeadowQuality;
 
 use crate::{
     gpu_timer::GpuTimer,
@@ -117,6 +118,10 @@ pub struct RouteOptions {
     /// The river route's render-engine quality profile and hour of the day.
     pub quality: QualityProfile,
     pub hour: f32,
+    /// The river route's meadow quality (#125); `None` draws no grass.
+    pub grass: Option<MeadowQuality>,
+    /// Where the meadow kit was fetched to.
+    pub meadow_kit: PathBuf,
 }
 
 impl RouteOptions {
@@ -419,6 +424,13 @@ struct FrameRecord {
     visible_instances: u32,
     draws: u32,
     instance_edits: u32,
+    /// Meadow patches shown (before culling) and their instance edits.
+    meadow_patches: u32,
+    meadow_edits: u32,
+    /// Main-thread milliseconds of the meadow update and of render-engine's
+    /// `prepare`.
+    meadow_ms: f64,
+    prepare_ms: f64,
     resident_triangles: u64,
     resident_bytes: u64,
     missing_chunks: u32,
@@ -451,6 +463,12 @@ pub fn run(options: &RouteOptions) -> Value {
     let renderer = headless.renderer();
     let (device, queue) = (renderer.device(), renderer.queue());
     let mut chunks = ChunkScene::new(renderer);
+    let meadow_kit = river
+        .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
+        .flatten();
+    if let Some(kit) = &meadow_kit {
+        chunks.set_meadow(options.grass.map(|quality| (kit, quality)));
+    }
     let mut viewport = Viewport::new(renderer, options.width, options.height);
     let quality = options.quality.resolve(&renderer.capabilities());
     quality.apply_water(&mut viewport);
@@ -597,8 +615,13 @@ pub fn run(options: &RouteOptions) -> Value {
                 .filter(|planned| in_scene(planned.coord)),
         );
         let shown = chunks.show(&selection.keys);
+        let meadow_started = Instant::now();
+        let meadow = chunks.update_meadow(pose.position);
+        let meadow_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
         let scene = frame_scene(pose, frame as f32 / FPS as f32);
+        let prepare_started = Instant::now();
         renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
+        let prepare_ms = prepare_started.elapsed().as_secs_f64() * 1000.0;
         let work = viewport.work();
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.encode(
@@ -649,6 +672,10 @@ pub fn run(options: &RouteOptions) -> Value {
             visible_instances: work.visible,
             draws: work.draws,
             instance_edits: shown.instance_edits,
+            meadow_patches: meadow.patches,
+            meadow_edits: meadow.edits,
+            meadow_ms,
+            prepare_ms,
             resident_triangles,
             resident_bytes,
             missing_chunks: selection.missing,
@@ -797,6 +824,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "rssHighWaterKiB": hwm,
             "processVramPeakMiB": peak_vram_mib,
         },
+        "meadow": meadow_report(options, meadow_kit.as_ref(), &records, &stills),
         "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
         "unavailable": [
@@ -811,6 +839,49 @@ pub fn run(options: &RouteOptions) -> Value {
     )
     .expect("write report");
     report
+}
+
+/// The meadow's quality and kit, the patches it showed and edited per frame,
+/// and the frame cost at each still (#125).
+fn meadow_report(
+    options: &RouteOptions,
+    kit: Option<&worldgen_meadow::render::Kit>,
+    records: &[FrameRecord],
+    stills: &[(&str, u32)],
+) -> Value {
+    let Some(kit) = kit.filter(|_| options.grass.is_some()) else {
+        return json!({ "grass": "off" });
+    };
+    let stills: serde_json::Map<String, Value> = stills
+        .iter()
+        .filter_map(|&(name, frame)| {
+            let record = records.get(frame as usize)?;
+            Some((
+                name.to_owned(),
+                json!({
+                    "gpuMs": record.gpu_ms.map(round),
+                    "cpuMs": round(record.cpu_ms),
+                    "meadowPatches": record.meadow_patches,
+                    "triangles": record.triangles,
+                    "shadowTriangles": record.shadow_triangles,
+                }),
+            ))
+        })
+        .collect();
+    json!({
+        "grass": options.grass.map(MeadowQuality::name),
+        "ladder": format!("{:?}", options.grass.map(MeadowQuality::ladder)),
+        "kitTriangles": worldgen_meadow::Species::ALL
+            .iter()
+            .zip(kit.triangles())
+            .map(|(species, triangles)| (species.key().to_owned(), json!(triangles)))
+            .collect::<serde_json::Map<_, _>>(),
+        "patches": summary_u64(records.iter().map(|r| u64::from(r.meadow_patches))),
+        "edits": summary_u64(records.iter().map(|r| u64::from(r.meadow_edits))),
+        "updateMs": summary(&records.iter().map(|r| r.meadow_ms).collect::<Vec<_>>()),
+        "prepareMs": summary(&records.iter().map(|r| r.prepare_ms).collect::<Vec<_>>()),
+        "stills": stills,
+    })
 }
 
 /// The generation pool after the route: queue depth per frame and where the
@@ -947,14 +1018,14 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
     let mut out = BufWriter::new(fs::File::create(path).expect("create frames.csv"));
     writeln!(
         out,
-        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
+        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,meadow_patches,meadow_edits,meadow_ms,prepare_ms,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
     )
     .expect("write frames.csv");
     let ms = |value: Option<f64>| value.map_or(String::new(), |ms| format!("{ms:.3}"));
     for r in records {
         writeln!(
             out,
-            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{},{}",
             r.frame,
             r.cpu_ms,
             ms(r.gpu_ms),
@@ -966,6 +1037,10 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
             r.visible_instances,
             r.draws,
             r.instance_edits,
+            r.meadow_patches,
+            r.meadow_edits,
+            r.meadow_ms,
+            r.prepare_ms,
             r.resident_triangles,
             r.resident_bytes,
             r.missing_chunks,

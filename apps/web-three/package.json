@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build:wasm": "wasm-pack build ../../crates/worldgen-wasm --target web --out-dir ../../apps/web-three/src/generated/worldgen_wasm --out-name worldgen_wasm && wasm-pack build ../../crates/worldgen-physics-probe-wasm --target web --out-dir ../../apps/web-three/src/generated/worldgen_physics_probe_wasm --out-name worldgen_physics_probe_wasm",
+    "build:wasm": "wasm-pack build ../../crates/worldgen-wasm --target web --out-dir ../../apps/web-three/src/generated/worldgen_wasm --out-name worldgen_wasm && wasm-pack build ../../crates/worldgen-physics-probe-wasm --target web --out-dir ../../apps/web-three/src/generated/worldgen_physics_probe_wasm --out-name worldgen_physics_probe_wasm && wasm-pack build ../web-render --target web --out-dir ../web-three/src/generated/worldgen_web_render --out-name worldgen_web_render",
     "dev": "bun run build:wasm && vite",
     "build": "bun run build:wasm && tsc --noEmit && vite build",
     "typecheck": "bun run build:wasm && tsc --noEmit",
@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@moritzbrantner/settings-browser": "github:moritzbrantner/settings#browser-dist",
+    "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#main",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
     "@react-three/rapier": "2.2.0",
@@ -25,6 +26,7 @@
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "6.3.1",
     "oxfmt": "0.81.0",
     "tailwindcss": "4.3.5",

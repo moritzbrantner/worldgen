@@ -1,12 +1,12 @@
 # Browser chunk transfer (#29)
 
-How a chunk travels from `worldgen-core` to the Three.js scene, and which copies remain.
+How a chunk travels from `worldgen-core` to the renderer, and which copies remain.
 
 ## Ownership and copies
 
 1. **WASM → worker.** `worldgen-wasm::chunk_to_js` returns the browser's `ChunkSnapshot`. Each per-vertex and index buffer (positions, normals, colours, climate channels, water, caves, indices, biomes) is copied once out of WASM linear memory into its own JS-owned typed array (`Float32Array`, `Uint32Array`, `Uint8Array`). This copy is the ownership boundary: the Rust `Vec`s are freed when the call returns, and a view into WASM memory would be invalidated by the next allocation that grows it. Coordinates, config and the instance lists (trees, shrubs, rocks) stay small `serde_wasm_bindgen` objects.
 2. **Worker → main thread.** `generation.worker.ts` posts the snapshot as it is and transfers every typed array's buffer (`chunkBuffers`). Transfer moves the buffers without copying them.
-3. **Main thread → Three.js.** Water and overhang geometry wrap the transferred arrays in `BufferAttribute`s without a copy. Terrain needs its four LOD skirts appended, so `terrainMesh` copies positions, normals, colours and indices once into typed arrays sized for the skirts (and applies the `?debug=` colours there, never to the snapshot). The upload to the GPU is Three.js's.
+3. **Main thread → render lane (#123).** Terrain needs its four LOD skirts appended, so `terrainMesh` copies positions, normals, colours and indices once into typed arrays sized for the skirts (and applies the `?debug=` colours there, never to the snapshot). On WebGPU (`webgpuLane.ts`) every array is copied once more into `apps/web-render`'s wasm memory, where render-engine builds the layer meshes (flat-shaded overhangs, water with its depth as vertex alpha) and uploads them, terrain as compact vertices. On WebGL 2 (`webgl2Lane.ts`) terrain wraps the skirt arrays without a copy; overhang and water geometry are rebuilt the same way as on WebGPU, and three.js uploads them at the next draw. Before #123, three.js's `WebGPURenderer` drew the transferred water and overhang arrays as they were.
 
 The snapshot's arrays are read-only after transfer. `activeChunks` reads positions for ground heights and the physics probe passes them to its own WASM module, which copies them in.
 

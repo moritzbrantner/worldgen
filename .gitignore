@@ -5,3 +5,4 @@ apps/web-three/src/generated/worldgen_wasm/
 apps/web-three/src/generated/worldgen_physics_probe_wasm/
 .DS_Store
 *.log
+apps/web-three/src/generated/worldgen_web_render/

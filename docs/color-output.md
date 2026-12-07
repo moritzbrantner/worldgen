@@ -1,5 +1,7 @@
 # Linear canvas output (#66)
 
+> **Retired in #123.** render-engine-web configures the canvas itself (the sRGB view of the browser's preferred format) and tone maps in render-engine, so the linear canvas modes, `colorOutput.ts` and `scripts/color-smoke.py` are gone; `?color=` is ignored. What follows records the experiment as it ran on three.js's `WebGPURenderer`.
+
 An opt-in experiment with the linear canvas colour spaces Chrome's WebGPU gained in 155–156 (`srgb-linear`, `display-p3-linear`). It changes presentation only: generation, hydrology, collision and every Rust snapshot are untouched.
 
 ## Modes

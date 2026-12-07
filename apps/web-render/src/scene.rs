@@ -1,0 +1,783 @@
+//! The browser's WebGPU world in one render-engine `World` (#123).
+//!
+//! render-engine owns the GPU resources and the drawing; this module owns the
+//! scene's composition, as the native viewer's `scene.rs` does (#123 PR A).
+//! The page shows the chunks its streaming chose (a chunk's own LOD, or a
+//! cached LOD standing in for it) and hands each one here once
+//! ([`ChunkScene::add`]): its terrain, overhang and water meshes are uploaded
+//! and retained instances draw them and its trees, shrubs and rocks, which
+//! are instances of meshes the whole world shares. A chunk the page stops
+//! showing is removed with every handle ([`ChunkScene::remove`]). Every layer
+//! has its own material, so later material work changes a layer without
+//! touching the chunk lifecycle.
+//!
+//! The frame's lighting comes from the page ([`Lighting`]), which gives the
+//! WebGL 2 lane the same values, so both lanes draw one composition.
+
+use std::collections::BTreeMap;
+
+use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
+use render_engine::{
+    material::{FlowSpace, StandardMaterial, WaterMaterial},
+    mesh::{MeshData, Shape},
+    quality::ResolvedQuality,
+    renderer::Renderer,
+    scene::{
+        Ambient, Camera, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun, SunShadows,
+        Tonemapping,
+    },
+    world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
+};
+
+/// Terrain vertices are compact on this grid (the native viewer's), so
+/// neighbouring chunks keep identical borders.
+pub const POSITION_QUANTUM: f32 = 1.0 / 128.0;
+/// Water depth (m) at which the water's vertex alpha reaches 1; the
+/// material's fallback depth where nothing is drawn behind the surface.
+pub const WATER_FALLBACK_DEPTH: f32 = 3.0;
+/// Floats per packed scenery instance: x, y, z, rotation, scale.
+pub const INSTANCE_FLOATS: usize = 5;
+
+/// The layers a chunk draws, each with its own material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layer {
+    Terrain,
+    Overhang,
+    Water,
+    Trunk,
+    Crown,
+    Shrub,
+    Rock,
+}
+
+impl Layer {
+    pub const ALL: [Self; 7] = [
+        Self::Terrain,
+        Self::Overhang,
+        Self::Water,
+        Self::Trunk,
+        Self::Crown,
+        Self::Shrub,
+        Self::Rock,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Terrain => "terrain",
+            Self::Overhang => "overhang",
+            Self::Water => "water",
+            Self::Trunk => "trunk",
+            Self::Crown => "crown",
+            Self::Shrub => "shrub",
+            Self::Rock => "rock",
+        }
+    }
+}
+
+/// A linear colour from an sRGB hex value.
+pub fn srgb(hex: u32) -> Vec4 {
+    let channel = |shift: u32| {
+        let encoded = ((hex >> shift) & 0xff) as f32 / 255.0;
+        if encoded <= 0.040_45 {
+            encoded / 12.92
+        } else {
+            ((encoded + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Vec4::new(channel(16), channel(8), channel(0), 1.0)
+}
+
+/// The world's per-layer materials and the scenery's shared meshes.
+struct Layers {
+    materials: BTreeMap<Layer, MaterialId>,
+    shared: BTreeMap<Layer, MeshId>,
+}
+
+impl Layers {
+    fn new(world: &mut World) -> Self {
+        let lit = |base_color: Vec4, roughness: f32| StandardMaterial {
+            base_color,
+            perceptual_roughness: roughness,
+            ..StandardMaterial::default()
+        };
+        let materials = BTreeMap::from([
+            // Terrain colours are the chunk's vertex colours.
+            (Layer::Terrain, world.add_material(&lit(Vec4::ONE, 0.92))),
+            (
+                Layer::Overhang,
+                world.add_material(&StandardMaterial {
+                    double_sided: true,
+                    ..lit(srgb(0x4b4a45), 0.98)
+                }),
+            ),
+            (Layer::Water, world.add_water_material(&water_material())),
+            (Layer::Trunk, world.add_material(&lit(srgb(0x5a3b22), 1.0))),
+            (Layer::Crown, world.add_material(&lit(srgb(0x245b2c), 0.94))),
+            (Layer::Shrub, world.add_material(&lit(srgb(0x3e6f2e), 1.0))),
+            (Layer::Rock, world.add_material(&lit(srgb(0x77756f), 0.98))),
+        ]);
+        let shared = BTreeMap::from([
+            (Layer::Trunk, world.add_mesh(&cylinder(0.28, 0.18, 2.1, 7))),
+            (Layer::Crown, world.add_mesh(&cone(1.05, 2.9, 8))),
+            (Layer::Shrub, world.add_mesh(&sphere(1.0))),
+            (Layer::Rock, world.add_mesh(&rock(0.72))),
+        ]);
+        Self { materials, shared }
+    }
+}
+
+/// The river's water (the WebGL 2 lane's `WaterMaterial` takes the same values).
+pub fn water_material() -> WaterMaterial {
+    WaterMaterial {
+        // The river runs along z.
+        flow: Vec2::new(0.0, 0.5),
+        flow_space: FlowSpace::World,
+        ripple_scale: 0.9,
+        ripple_strength: 0.07,
+        fallback_depth: WATER_FALLBACK_DEPTH,
+        ..WaterMaterial::default()
+    }
+}
+
+/// One chunk as the page hands it over: the arrays of its snapshot (the
+/// terrain already built by the page's `terrainMesh`) and its scenery packed
+/// [`INSTANCE_FLOATS`] floats an instance.
+#[derive(Debug, Default)]
+pub struct ChunkPayload {
+    pub terrain: Option<MeshData>,
+    pub overhang: Option<MeshData>,
+    pub water: Option<MeshData>,
+    pub trees: Vec<f32>,
+    pub shrubs: Vec<f32>,
+    pub rocks: Vec<f32>,
+}
+
+impl ChunkPayload {
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_arrays(
+        positions: &[f32],
+        normals: &[f32],
+        colors: &[f32],
+        indices: Vec<u32>,
+        water_positions: &[f32],
+        water_depths: &[f32],
+        water_indices: &[u32],
+        cave_positions: &[f32],
+        cave_indices: &[u32],
+        trees: Vec<f32>,
+        shrubs: Vec<f32>,
+        rocks: Vec<f32>,
+    ) -> Self {
+        Self {
+            terrain: (!indices.is_empty()).then(|| channels(positions, normals, colors, indices)),
+            overhang: flat_shaded(cave_positions, cave_indices),
+            water: water_surface(water_positions, water_depths, water_indices),
+            trees,
+            shrubs,
+            rocks,
+        }
+    }
+
+    pub fn meshes(&self) -> impl Iterator<Item = (Layer, &MeshData)> {
+        [
+            (Layer::Terrain, self.terrain.as_ref()),
+            (Layer::Overhang, self.overhang.as_ref()),
+            (Layer::Water, self.water.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(layer, mesh)| mesh.map(|mesh| (layer, mesh)))
+    }
+
+    pub fn triangles(&self) -> u64 {
+        self.meshes()
+            .map(|(_, mesh)| mesh.indices.len() as u64 / 3)
+            .sum()
+    }
+
+    /// The scenery's placements, as the native viewer and the WebGL 2 lane
+    /// place them.
+    pub fn scenery(&self) -> Vec<(Layer, Mat4)> {
+        let packed = |values: &[f32]| {
+            values
+                .as_chunks::<INSTANCE_FLOATS>()
+                .0
+                .iter()
+                .map(|[x, y, z, rotation, scale]| (Vec3::new(*x, *y, *z), *rotation, *scale))
+                .collect::<Vec<_>>()
+        };
+        let upright = |(position, rotation, scale): (Vec3, f32, f32), lift: f32| {
+            Mat4::from_scale_rotation_translation(
+                Vec3::splat(scale),
+                Quat::from_rotation_y(rotation),
+                position + Vec3::Y * lift * scale,
+            )
+        };
+        let mut placements = Vec::new();
+        for tree in packed(&self.trees) {
+            placements.push((Layer::Trunk, upright(tree, 1.05)));
+            placements.push((Layer::Crown, upright(tree, 2.5)));
+        }
+        for shrub in packed(&self.shrubs) {
+            placements.push((Layer::Shrub, upright(shrub, 0.0)));
+        }
+        for (position, turn, scale) in packed(&self.rocks) {
+            placements.push((
+                Layer::Rock,
+                Mat4::from_scale_rotation_translation(
+                    Vec3::new(1.2, 0.68, 1.0) * scale,
+                    Quat::from_euler(EulerRot::XYZ, turn * 0.17, turn, turn * 0.31),
+                    position,
+                ),
+            ));
+        }
+        placements
+    }
+}
+
+fn vectors(values: &[f32]) -> Vec<Vec3> {
+    values
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|value| Vec3::from_array(*value))
+        .collect()
+}
+
+fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec<u32>) -> MeshData {
+    MeshData {
+        positions: vectors(positions),
+        normals: vectors(normals),
+        colors: colors
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|[r, g, b]| Vec4::new(*r, *g, *b, 1.0))
+            .collect(),
+        indices,
+        ..MeshData::default()
+    }
+}
+
+/// The overhang trimesh with one normal per face, as the browser drew it.
+fn flat_shaded(positions: &[f32], indices: &[u32]) -> Option<MeshData> {
+    if indices.is_empty() {
+        return None;
+    }
+    let source = vectors(positions);
+    let mut mesh = MeshData::default();
+    for triangle in indices.as_chunks::<3>().0 {
+        let [a, b, c] = triangle.map(|index| source[index as usize]);
+        let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let first = mesh.positions.len() as u32;
+        mesh.positions.extend([a, b, c]);
+        mesh.normals.extend([normal; 3]);
+        mesh.indices.extend([first, first + 1, first + 2]);
+    }
+    Some(mesh)
+}
+
+/// The water surface with its depth as vertex alpha, for the material's
+/// fallback where nothing is drawn behind it. Only referenced vertices are
+/// kept.
+fn water_surface(positions: &[f32], depths: &[f32], indices: &[u32]) -> Option<MeshData> {
+    if indices.is_empty() {
+        return None;
+    }
+    let source = vectors(positions);
+    let mut remap = vec![u32::MAX; source.len()];
+    let mut mesh = MeshData::default();
+    for &index in indices {
+        let slot = &mut remap[index as usize];
+        if *slot == u32::MAX {
+            *slot = mesh.positions.len() as u32;
+            mesh.positions.push(source[index as usize]);
+            mesh.normals.push(Vec3::Y);
+            let depth = depths.get(index as usize).copied().unwrap_or(0.0);
+            let alpha = (depth / WATER_FALLBACK_DEPTH).clamp(0.0, 1.0);
+            mesh.colors.push(Vec4::new(1.0, 1.0, 1.0, alpha));
+        }
+        mesh.indices.push(*slot);
+    }
+    Some(mesh)
+}
+
+/// Which shadow views a layer casts into: scenery small enough to vanish in
+/// the far cascades stays out of them.
+fn casting(layer: Layer) -> ShadowCasting {
+    match layer {
+        Layer::Water => ShadowCasting::NONE,
+        Layer::Shrub | Layer::Rock => ShadowCasting {
+            sun_cascades: 2,
+            ..ShadowCasting::ALL
+        },
+        _ => ShadowCasting::ALL,
+    }
+}
+
+/// One shown chunk: its own meshes and every instance it draws.
+struct Shown {
+    meshes: Vec<(Layer, MeshId)>,
+    instances: Vec<(Layer, InstanceId)>,
+    triangles: u64,
+    bytes: u64,
+}
+
+/// A shown chunk's handles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkHandles {
+    pub meshes: Vec<(Layer, MeshId)>,
+    pub instances: Vec<(Layer, InstanceId)>,
+}
+
+/// One chunk's upload.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UploadStats {
+    pub bytes: u64,
+    pub meshes: u32,
+    pub instances: u32,
+}
+
+pub struct ChunkScene {
+    world: World,
+    layers: Layers,
+    chunks: BTreeMap<u32, Shown>,
+    /// Bytes the shared materials and scenery meshes uploaded.
+    shared_bytes: u64,
+}
+
+impl ChunkScene {
+    pub fn new(renderer: &Renderer) -> Self {
+        let mut world = World::new(renderer);
+        let layers = Layers::new(&mut world);
+        let shared_bytes = world.work().upload_bytes;
+        Self {
+            world,
+            layers,
+            chunks: BTreeMap::new(),
+            shared_bytes,
+        }
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+
+    /// Uploads a chunk's meshes and adds the instances that draw it and its
+    /// scenery, replacing whatever `id` showed.
+    pub fn add(&mut self, id: u32, payload: &ChunkPayload) -> UploadStats {
+        self.remove(id);
+        let before = self.world.work().upload_bytes;
+        let mut meshes = Vec::new();
+        for (layer, mesh) in payload.meshes() {
+            let handle = match layer {
+                // Compact vertices where the chunk fits the quantum's range.
+                Layer::Terrain => self
+                    .world
+                    .add_compact_mesh(mesh, POSITION_QUANTUM)
+                    .unwrap_or_else(|_| self.world.add_mesh(mesh)),
+                _ => self.world.add_mesh(mesh),
+            };
+            meshes.push((layer, handle));
+        }
+        let instance =
+            |layers: &Layers, layer: Layer, mesh: MeshId, world_from_local: Mat4| Instance {
+                mesh,
+                material: layers.materials[&layer],
+                world_from_local,
+                skin: None,
+                shadow: casting(layer),
+            };
+        let mut instances = Vec::new();
+        for &(layer, mesh) in &meshes {
+            let drawn = instance(&self.layers, layer, mesh, Mat4::IDENTITY);
+            instances.push((layer, self.world.add_instance(drawn)));
+        }
+        for (layer, transform) in payload.scenery() {
+            let drawn = instance(&self.layers, layer, self.layers.shared[&layer], transform);
+            instances.push((layer, self.world.add_instance(drawn)));
+        }
+        let stats = UploadStats {
+            bytes: self.world.work().upload_bytes - before,
+            meshes: meshes.len() as u32,
+            instances: instances.len() as u32,
+        };
+        self.chunks.insert(
+            id,
+            Shown {
+                meshes,
+                instances,
+                triangles: payload.triangles(),
+                bytes: stats.bytes,
+            },
+        );
+        stats
+    }
+
+    /// Removes a chunk's instances and meshes. True if it was shown.
+    pub fn remove(&mut self, id: u32) -> bool {
+        let Some(shown) = self.chunks.remove(&id) else {
+            return false;
+        };
+        for (_, instance) in shown.instances {
+            self.world.remove_instance(instance);
+        }
+        for (_, mesh) in shown.meshes {
+            self.world.remove_mesh(mesh);
+        }
+        true
+    }
+
+    pub fn handles(&self, id: u32) -> Option<ChunkHandles> {
+        self.chunks.get(&id).map(|shown| ChunkHandles {
+            meshes: shown.meshes.clone(),
+            instances: shown.instances.clone(),
+        })
+    }
+
+    pub fn chunks(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// The shown chunks' own triangles, and the bytes every shown mesh
+    /// uploaded with the shared ones.
+    pub fn triangles_and_bytes(&self) -> (u64, u64) {
+        self.chunks
+            .values()
+            .fold((0, self.shared_bytes), |(triangles, bytes), shown| {
+                (triangles + shown.triangles, bytes + shown.bytes)
+            })
+    }
+
+    /// The retained instances, per layer.
+    pub fn instances(&self) -> BTreeMap<Layer, u64> {
+        let mut counts = BTreeMap::new();
+        for (layer, _) in self.chunks.values().flat_map(|shown| &shown.instances) {
+            *counts.entry(*layer).or_insert(0) += 1;
+        }
+        counts
+    }
+}
+
+/// The frame's light as the page composes it for both lanes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lighting {
+    /// Towards the sun; `None` at night.
+    pub to_sun: Option<Vec3>,
+    /// Lux.
+    pub sun_illuminance: f32,
+    pub ambient_color: Vec3,
+    /// cd/m².
+    pub ambient_brightness: f32,
+    /// Linear clear colour, which the fog fades into.
+    pub sky: Vec3,
+    pub fog_start: f32,
+    pub fog_end: f32,
+    pub ev100: f32,
+    /// How far the sun casts shadows (m).
+    pub shadow_distance: f32,
+}
+
+impl Default for Lighting {
+    fn default() -> Self {
+        Self {
+            to_sun: Some(Vec3::new(0.4, 0.7, 0.3).normalize()),
+            sun_illuminance: 80_000.0,
+            ambient_color: Vec3::new(0.6, 0.7, 1.0),
+            ambient_brightness: 3_000.0,
+            sky: Vec3::new(0.42, 0.62, 0.86),
+            fog_start: 160.0,
+            fog_end: 330.0,
+            ev100: 14.5,
+            shadow_distance: 200.0,
+        }
+    }
+}
+
+/// The camera of a frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub eye: Vec3,
+    pub forward: Vec3,
+    /// Vertical field of view in radians.
+    pub fov_y: f32,
+    pub near: f32,
+}
+
+/// The frame's scene: the camera, the page's light and the quality profile.
+/// `time` drives the water.
+pub fn frame_scene(view: View, lighting: &Lighting, time: f32, quality: &ResolvedQuality) -> Scene {
+    let mut scene = Scene {
+        camera: Camera {
+            eye: view.eye,
+            target: view.eye + view.forward,
+            fov_y: view.fov_y,
+            near: view.near,
+            ev100: lighting.ev100,
+            shadow_filter: ShadowFilter::Gaussian,
+            tonemapping: Tonemapping::TonyMcMapface,
+        },
+        clear_color: lighting.sky,
+        sun: lighting.to_sun.map(|to_sun| Sun {
+            direction: -to_sun,
+            color: Vec3::ONE,
+            illuminance: lighting.sun_illuminance,
+            shadows: Some(SunShadows {
+                max_distance: lighting.shadow_distance,
+                ..SunShadows::DEFAULT
+            }),
+        }),
+        moon: None,
+        sky: None,
+        point_lights: Vec::new(),
+        spot_lights: Vec::new(),
+        shadow_maps: ShadowMapSizes::default(),
+        ambient: Ambient {
+            color: lighting.ambient_color,
+            brightness: lighting.ambient_brightness,
+        },
+        environment: None,
+        fog: Some(Fog {
+            color: lighting.sky.extend(1.0),
+            falloff: FogFalloff::Linear {
+                start: lighting.fog_start,
+                end: lighting.fog_end,
+            },
+            ..Fog::default()
+        }),
+        overlay: Vec::new(),
+        time,
+    };
+    quality.apply(&mut scene);
+    scene
+}
+
+/// A tapered cylinder of `sides` faces with caps, centred on its middle,
+/// like three's `CylinderGeometry(top, bottom, height, sides)`.
+pub fn cylinder(bottom: f32, top: f32, height: f32, sides: u32) -> MeshData {
+    let mut mesh = MeshData::default();
+    let half = height * 0.5;
+    let slope = (bottom - top) / height;
+    for side in 0..sides {
+        let angles = [side, side + 1].map(|i| i as f32 / sides as f32 * std::f32::consts::TAU);
+        let [a, b] = angles.map(|angle| Vec3::new(angle.cos(), 0.0, angle.sin()));
+        let base = mesh.positions.len() as u32;
+        mesh.positions.extend([
+            a * bottom - Vec3::Y * half,
+            b * bottom - Vec3::Y * half,
+            b * top + Vec3::Y * half,
+            a * top + Vec3::Y * half,
+        ]);
+        mesh.normals
+            .extend([a, b, b, a].map(|around| (around + Vec3::Y * slope).normalize()));
+        mesh.indices
+            .extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+        for (y, radius, normal, order) in [
+            (-half, bottom, -Vec3::Y, [0, 1, 2]),
+            (half, top, Vec3::Y, [0, 2, 1]),
+        ] {
+            let base = mesh.positions.len() as u32;
+            mesh.positions.extend([
+                Vec3::Y * y,
+                a * radius + Vec3::Y * y,
+                b * radius + Vec3::Y * y,
+            ]);
+            mesh.normals.extend([normal; 3]);
+            mesh.indices.extend(order.map(|i| base + i));
+        }
+    }
+    mesh
+}
+
+/// A cone centred on its middle, like three's `ConeGeometry`.
+pub fn cone(radius: f32, height: f32, sides: u32) -> MeshData {
+    cylinder(radius, 0.0, height, sides)
+}
+
+/// A low sphere, like three's `SphereGeometry(radius, 6, 5)`.
+pub fn sphere(radius: f32) -> MeshData {
+    MeshData::shape(Shape::Sphere {
+        radius,
+        sectors: 6,
+        stacks: 5,
+    })
+}
+
+/// A flat-shaded icosahedron, like three's `DodecahedronGeometry(radius, 0)`
+/// in size.
+pub fn rock(radius: f32) -> MeshData {
+    let t = (1.0 + 5f32.sqrt()) * 0.5;
+    let corners: Vec<Vec3> = [
+        [-1.0, t, 0.0],
+        [1.0, t, 0.0],
+        [-1.0, -t, 0.0],
+        [1.0, -t, 0.0],
+        [0.0, -1.0, t],
+        [0.0, 1.0, t],
+        [0.0, -1.0, -t],
+        [0.0, 1.0, -t],
+        [t, 0.0, -1.0],
+        [t, 0.0, 1.0],
+        [-t, 0.0, -1.0],
+        [-t, 0.0, 1.0],
+    ]
+    .iter()
+    .map(|corner| Vec3::from_array(*corner).normalize() * radius)
+    .collect();
+    const FACES: [[usize; 3]; 20] = [
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
+    ];
+    let mut mesh = MeshData::default();
+    for face in FACES {
+        let [a, b, c] = face.map(|index| corners[index]);
+        let normal = (b - a).cross(c - a).normalize();
+        let base = mesh.positions.len() as u32;
+        mesh.positions.extend([a, b, c]);
+        mesh.normals.extend([normal; 3]);
+        mesh.indices.extend([base, base + 1, base + 2]);
+    }
+    mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use render_engine::headless::Headless;
+
+    use super::*;
+
+    /// A 2 × 2 cell chunk with a pond, an overhang triangle and one of each
+    /// scenery kind.
+    fn payload(x: f32) -> ChunkPayload {
+        let mut positions = Vec::new();
+        for z in 0..3 {
+            for column in 0..3 {
+                positions.extend([x + column as f32, 0.5, z as f32]);
+            }
+        }
+        let normals = [0.0, 1.0, 0.0].repeat(9);
+        let colors = [0.3, 0.5, 0.2].repeat(9);
+        let indices = vec![
+            0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5, 3, 6, 4, 4, 6, 7, 4, 7, 5, 5, 7, 8,
+        ];
+        ChunkPayload::from_arrays(
+            &positions,
+            &normals,
+            &colors,
+            indices,
+            &[
+                x,
+                1.0,
+                0.0,
+                x + 2.0,
+                1.0,
+                0.0,
+                x,
+                1.0,
+                2.0,
+                x + 9.0,
+                1.0,
+                9.0,
+            ],
+            &[1.5, 6.0, 0.0, 9.0],
+            &[0, 2, 1],
+            &[x, 0.0, 0.0, x, 1.0, 0.0, x, 0.0, 1.0],
+            &[0, 1, 2],
+            vec![x, 0.5, 1.0, 0.3, 1.0],
+            vec![x + 1.0, 0.5, 1.0, 0.0, 0.8],
+            vec![x + 2.0, 0.5, 1.0, 1.0, 1.2],
+        )
+    }
+
+    #[test]
+    fn payloads_carry_every_layer() {
+        let chunk = payload(0.0);
+        assert_eq!(chunk.triangles(), 8 + 1 + 1);
+        let water = chunk.water.as_ref().unwrap();
+        // The unreferenced fourth vertex is dropped; depth becomes alpha.
+        assert_eq!(water.positions.len(), 3);
+        assert_eq!(
+            water.colors.iter().map(|c| c.w).collect::<Vec<_>>(),
+            [0.5, 0.0, 1.0]
+        );
+        let overhang = chunk.overhang.as_ref().unwrap();
+        assert_eq!(overhang.normals, [Vec3::X; 3]);
+        let layers: Vec<Layer> = chunk.scenery().iter().map(|(layer, _)| *layer).collect();
+        assert_eq!(
+            layers,
+            [Layer::Trunk, Layer::Crown, Layer::Shrub, Layer::Rock]
+        );
+        // A crown stands 2.5 m × scale above its root.
+        let crown = chunk.scenery()[1].1;
+        assert!((crown.w_axis.y - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn props_are_closed_outward_shells() {
+        for mesh in [cylinder(0.28, 0.18, 2.1, 7), cone(1.05, 2.9, 8), rock(0.72)] {
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = triangle.map(|i| mesh.positions[i as usize]);
+                let face = (b - a).cross(c - a);
+                if face.length() < 1e-6 {
+                    continue;
+                }
+                assert!(
+                    face.dot((a + b + c) / 3.0) > 0.0,
+                    "{triangle:?} faces inward"
+                );
+                assert!(mesh.normals[triangle[0] as usize].dot(face) > 0.0);
+            }
+        }
+    }
+
+    /// Handles live exactly while a chunk is shown, and another chunk's
+    /// edits leave them alone.
+    #[test]
+    fn chunk_handles_follow_what_the_page_shows() {
+        let Ok(gpu) = Headless::new() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let mut scene = ChunkScene::new(gpu.renderer());
+        let upload = scene.add(1, &payload(0.0));
+        assert_eq!(upload.meshes, 3);
+        assert_eq!(upload.instances, 3 + 4);
+        assert!(upload.bytes > 0);
+        let first = scene.handles(1).unwrap();
+        scene.add(2, &payload(64.0));
+        assert_eq!(scene.handles(1), Some(first.clone()));
+        assert_eq!(scene.instances()[&Layer::Rock], 2);
+        assert!(scene.remove(2));
+        assert!(!scene.remove(2));
+        assert_eq!(scene.handles(1), Some(first));
+        assert_eq!(scene.chunks(), 1);
+        // Showing a chunk again replaces its handles.
+        scene.add(1, &payload(0.0));
+        assert_eq!(scene.chunks(), 1);
+        assert_eq!(scene.instances().values().sum::<u64>(), 7);
+        assert!(scene.remove(1));
+        assert_eq!(scene.triangles_and_bytes().0, 0);
+        assert!(scene.instances().is_empty());
+    }
+}

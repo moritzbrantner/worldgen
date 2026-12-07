@@ -6,6 +6,7 @@ mod amplify;
 mod erosion;
 mod imported;
 mod review;
+mod route;
 mod scatter;
 mod seeds;
 mod surface;
@@ -38,6 +39,7 @@ pub use review::{
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
     apply_edit, plan_regeneration, preview_impact, review_edit,
 };
+pub use route::{RIVER_ROUTE_FPS, RIVER_ROUTE_SECONDS, RIVER_ROUTE_STILLS, RoutePose, river_route};
 pub use scatter::{
     Band, Collision, ConflictKind as ScatterConflictKind, Corridor, GrassCoverage, GrassSettings,
     GroundSource, GuideBridge, GuideEdit, GuideHydrology, GuideLayer, GuidePoint, GuideProtection,

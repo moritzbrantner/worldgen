@@ -124,6 +124,9 @@ export type WorldDiagnostics = {
   missingChunks: number;
   workerGenerationMs: number;
   integrationMs: number;
+  /** Main-thread milliseconds and bytes of the last chunks handed to the render lane. */
+  uploadMs: number;
+  uploadBytes: number;
   triangles: number;
   terrainColliders: number;
   frameMs: number;

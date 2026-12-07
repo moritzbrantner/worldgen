@@ -1,13 +1,13 @@
 # worldgen
 
-A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, rendered with React Three Fiber and Three.js, with Rapier-authoritative first-person physics and an optional `physics-engine` open-world stress probe.
+A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, drawn by [render-engine](https://github.com/moritzbrantner/render-engine) in the browser (WebGPU, with its three.js port on WebGL 2), with Rapier-authoritative first-person physics and an optional `physics-engine` open-world stress probe.
 
 ## MVP
 
 - Seeded smooth terrain generated in Rust.
 - Rust runs in-browser through WASM; no backend is required for the static build.
-- WebGPU-first rendering through Three.js `WebGPURenderer`.
-- Automatic WebGL 2 fallback, plus an explicit `?renderer=webgl` diagnostic override.
+- WebGPU-first rendering through render-engine (`apps/web-render` on render-engine-web).
+- Automatic WebGL 2 fallback through render-engine's three-lighting port, chosen by render-engine's `selectBackend`, plus `?renderer=webgl2|webgpu|auto` overrides.
 - Rapier rigid-body physics remains authoritative for player and terrain collision.
 - Optional `physics-engine` shadow workload over streamed near-field terrain for open-world scaling diagnostics.
 - WASD movement, mouse look, sprint, jump, and automatic respawn after falling out of the world.
@@ -22,7 +22,8 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 ```text
 worldgen/
 ├── apps/
-│   ├── web-three/         # React / R3F / Three.js browser application
+│   ├── web-three/         # React / R3F browser application (input, Rapier, UI)
+│   ├── web-render/        # the browser's WebGPU lane: render-engine through wasm
 │   └── wgpu-viewer/       # native Rust winit + render-engine world viewer
 ├── crates/
 │   ├── worldgen-core/     # deterministic, browser-agnostic world generation
@@ -45,7 +46,9 @@ worldgen-wasm (thin wasm-bindgen adapter)
         |
 apps/web-three (React / R3F viewer)
         |
-        +-- Three WebGPURenderer -> WebGPU or WebGL 2 fallback
+        +-- render-engine selectBackend
+        |       +-- WebGPU: apps/web-render (wasm) -> render-engine-web -> render-engine
+        |       +-- WebGL 2: three-lighting on three.js WebGLRenderer
         +-- Rapier authoritative player/terrain physics
         |
         +-- optional worldgen-physics-probe-wasm (lazy)
@@ -106,31 +109,27 @@ Controls: hold a mouse button and drag to look, `WASD` to move, `E`/`Space` up, 
 - `Space`: jump
 - `Esc`: release pointer lock
 
-## Rendering fallback
+## Rendering and fallback
 
-The default renderer is Three.js `WebGPURenderer`. It prefers WebGPU and falls back to its WebGL 2 backend when WebGPU is unavailable. If WebGPU initialization itself throws, the app retries with `forceWebGL: true`.
+render-engine draws the browser's world (#123). render-engine's `selectBackend` starts the WebGPU lane, render-engine itself compiled to wasm (`apps/web-render` on render-engine-web), and falls back to the WebGL 2 lane, render-engine's three-lighting port on three.js's `WebGLRenderer`, when the browser has no WebGPU adapter or the device cannot start. Both lanes draw one composition: terrain, rock overhangs, water through `WaterMaterial`, and instanced trees, shrubs and rocks, one material per layer, under the page's sun, fog and quality profile. React Three Fiber keeps the frame loop, camera, input, Rapier and the UI, and draws nothing. A lost WebGPU device is recreated and the shown chunks uploaded again; a device that cannot come back falls back to WebGL 2.
 
-Use `?renderer=webgl` to force the fallback path for testing.
-
-Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so the same material graph transpiles to WebGPU or the WebGL 2 backend. `?time=0.0…1.0` selects the static time-of-day sun direction and atmosphere palette. The fallback preserves world topology, climate colors, water, and lighting; its shader compilation and visual quality may differ from native WebGPU.
-
-`?color=linear-srgb` or `?color=linear-p3` opts into a floating-point WebGPU canvas in the `srgb-linear` or `display-p3-linear` colour space; `?color=default` (the default) keeps the standard 8-bit sRGB canvas. Unsupported browsers, WebGL 2, a rejected canvas configuration and a lost device all return to the default path, and `?diagnostics=1` shows the active path, canvas format and size. See [docs/color-output.md](docs/color-output.md) for the comparison and why it stays opt-in.
+`?renderer=webgl2` forces WebGL 2, `?renderer=webgpu` WebGPU or an error, and `?renderer=auto` (the default) prefers WebGPU. `?time=0.0…1.0` selects the static time-of-day sun. Grass Lab's meadow and the linear canvas modes (`?color=`) were three.js node-material paths and are not drawn under render-engine. See [docs/browser-render-engine.md](docs/browser-render-engine.md) for who owns what, the fallback smoke and the river route measured in Chromium.
 
 ## Settings
 
 The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.
 
-- **Graphics → Renderer backend**: Automatic (WebGPU with the WebGL 2 fallback) or WebGL 2. A device preference saved in `localStorage`; applying it restarts the renderer. The menu shows the requested and the active backend.
+- **Graphics → Renderer backend**: Automatic (WebGPU with the WebGL 2 fallback), WebGPU only, or WebGL 2. A device preference saved in `localStorage`; applying it restarts the renderer. The menu shows the requested and the active backend.
 - **Developer / Experiments**: the diagnostics overlay. It lasts for the session and is never saved.
-- **Grass Lab**: the meadow and its live experiment controls, with performance, baseline and quality presets ([docs/grass-lab.md](docs/grass-lab.md)). They last for the session and are never saved.
+- **Grass Lab**: the meadow's settings and presets ([docs/grass-lab.md](docs/grass-lab.md)), kept for its render-engine port; the meadow is not drawn since #123. They last for the session and are never saved.
 
 The URL switches below still apply. They are command-line overlays, so they win over saved and session values for that page load and the menu marks those controls "Set by URL". Section and global resets remove saved and session values but keep URL switches. A benchmark route (`?benchmark=1`, `square`, `walk`, `reverse` or `orbit`) neither loads nor saves preferences. Without usable storage, or with an unreadable saved snapshot, the menu says so and uses defaults.
 
 ## Diagnostics and traversal benchmark
 
-Use `?diagnostics=1` to show the active renderer, frame time, player chunk, visible/desired/cache/queue counts, worker generation time, main-thread integration time, triangle approximation, and terrain collider count. Combine it with `?renderer=webgl` for the fallback smoke path.
+Use `?diagnostics=1` to show the active and requested backend, each backend that did not start and why, the device (WebGPU adapter, canvas format and timestamp support, or the WebGL 2 renderer string) and the quality profile with what the device could not give it, the lane's CPU time, draws and triangles, chunk uploads, frame time, player chunk, visible/desired/cache/queue counts, worker generation and main-thread integration time, triangle approximation, and terrain collider count. `apps/web-three/scripts/backend-smoke.py` checks the fallback in Chromium.
 
-Chunks become visible independently as their generation completes; overlapping active chunks keep their existing renderer resources while new edge chunks are still pending. Use `?benchmark=1&diagnostics=1` (or `benchmark=square`) to run the repeatable square traversal route at sprint speed for the current seed; `benchmark=walk` runs it at walking speed, `benchmark=reverse` sprints back and forth over one line, and `benchmark=orbit` stands still while the camera turns. `?gputime=1` adds the GPU time per frame from timestamp queries where the backend has them (Chromium quantises WebGPU timestamps to 100 µs unless `--enable-webgpu-developer-features` is set). The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise. How chunk buffers cross from WASM to the worker and the scene, and which copies remain, is in [docs/browser-transfer.md](docs/browser-transfer.md). What #29 measured and removed across generation, transfer, collision and rendering is summarised in [docs/hot-paths.md](docs/hot-paths.md).
+Chunks become visible independently as their generation completes; overlapping active chunks keep their existing renderer resources while new edge chunks are still pending. Use `?benchmark=1&diagnostics=1` (or `benchmark=square`) to run the repeatable square traversal route at sprint speed for the current seed; `benchmark=walk` runs it at walking speed, `benchmark=reverse` sprints back and forth over one line, and `benchmark=orbit` stands still while the camera turns. `?route=river` flies the native viewer's river route instead, paced at 60 frames per second, then times its four stills; `apps/web-three/scripts/river-route.py` runs it on both lanes. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise. How chunk buffers cross from WASM to the worker and the scene, and which copies remain, is in [docs/browser-transfer.md](docs/browser-transfer.md). What #29 measured and removed across generation, transfer, collision and rendering is summarised in [docs/hot-paths.md](docs/hot-paths.md).
 
 Add `?physics=probe` to run the same streamed near-field chunks through `physics-engine` as a non-authoritative diagnostic workload. Each of the 9 near-field chunks is admitted as the geometry Rapier collides with: its generated lattice as a prepared heightfield split along the same triangle diagonal as the drawn mesh, and its overhang as a prepared triangle mesh, under stable per-chunk keys, with preparations reused while a chunk is unchanged. The probe runs 48 sphere and box bodies and 4 capsule characters walking through the engine's character controller, and reports heightfield/overhang/triangle counts, dynamic/sleeping bodies, grounded characters, pair and narrow-phase tests, contact points, swept contacts, preparations and reuses, and advisory step time. Use `?benchmark=1&physics=probe` for the repeatable traversal comparison. Rays agree with Rapier's terrain within 1 mm, capsule sweeps within 2 cm and character traversal within 5 cm; see [docs/physics-probe.md](docs/physics-probe.md) for the comparison, measurements and remaining gaps. Rapier stays authoritative.
 
@@ -165,6 +164,8 @@ Hydrology is generated in `worldgen-core` from world-space coordinates. A determ
 Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider; the ground itself collides as a Rapier heightfield on the drawn triangles ([terrain collision](docs/terrain-collision.md)). This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
 
 ## Grass Lab
+
+**Not drawn since render-engine took over the browser's drawing (#123):** the meadow was a three.js node-material shader with no render-engine counterpart yet. Its placement (`meadowBlades.ts`) and settings stay for the port.
 
 A deterministic, terrain-following meadow expanded from the streamed chunk snapshots on the renderer side (#78): tufts on a world-space grid with stable identities, nested densities, near, mid and far fields measured from the player, blades that dissolve one by one through each transition, and wind. Its settings (blade density, height, coverage distance, transition width, wind, a deterministic diagnostic view) and presets are in the settings menu, `?grass=off|performance|baseline|quality|diagnostic` pins them for a page load, and `?look=yaw,pitch` gives a repeatable view. It replaces the earlier synthetic compute ground-cover experiment; the meadow is built in its own worker and draws through ordinary instancing on WebGPU and WebGL 2 alike. See [docs/grass-lab.md](docs/grass-lab.md) for measurements and what is next.
 

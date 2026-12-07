@@ -1834,6 +1834,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-engine-web"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7283671b76a4913308c48d8755518e27e7ed8948"
+dependencies = [
+ "js-sys",
+ "render-engine",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3053,6 +3065,20 @@ dependencies = [
  "wasm-bindgen",
  "worldgen-core",
  "worldgen-runtime",
+]
+
+[[package]]
+name = "worldgen-web-render"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "js-sys",
+ "render-engine",
+ "render-engine-web",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

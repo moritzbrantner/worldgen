@@ -12,16 +12,16 @@ This repository is a procedural-world generation tech demo, not a general game e
 - Rapier owns authoritative interactive runtime physics for the player and generated terrain in the current web application.
 - `worldgen-physics-probe` may run `physics-engine` as an explicitly non-authoritative diagnostic workload over the same near-field terrain Rapier uses (prepared heightfields on the drawn triangulation and overhang meshes, `docs/physics-probe.md`). Probe state must not drive player movement, generation, or collision truth.
 - Do not replace collisions with ad-hoc terrain-height snapping.
-- Three.js/R3F owns rendering in `apps/web-three`. Generation code must not depend on Three.js types.
+- render-engine owns rendering in `apps/web-three`: on WebGPU through `apps/web-render` (render-engine-web), on WebGL 2 through its three-lighting port on three.js. React Three Fiber keeps the frame loop, camera, input, Rapier and the UI, and draws nothing. Generation code must not depend on three.js or render-engine types.
 - render-engine owns rendering in `apps/wgpu-viewer`. Generation and runtime code must not depend on render-engine types.
 
 ## Rendering
 
-- The engine owns GPU resources and drawing; the consumer owns scene composition, asset loading, the camera and day clock, and the chunk lifecycle ([native viewer](docs/native-render-engine.md)).
+- The engine owns GPU resources and drawing; the consumer owns scene composition, asset loading, the camera and day clock, and the chunk lifecycle ([native viewer](docs/native-render-engine.md), [browser](docs/browser-render-engine.md)).
 - In `apps/wgpu-viewer`, render-engine owns meshes, materials, pipelines, lighting, culling and passes through one `World` per device. Do not add a second native pipeline beside it. The valley's virtual-geometry cut (`cut.rs`) is a render-engine path too.
 - The viewer owns the window, surface and device, input, camera, day clock, sky colour, quality profile and the props' meshes. `src/scene.rs` keeps each chunk's mesh handles from acceptance to eviction and its retained instances while it is the LOD shown. Keep one material per layer (terrain, overhang, water, trunk, crown, shrub, rock) and per-chunk handles there. Material and visual work changes a layer, not the chunk lifecycle.
-- Prefer Three.js `WebGPURenderer` in `apps/web-three`.
-- Preserve the WebGL 2 fallback.
+- In `apps/web-three`, render-engine's `selectBackend` picks the lane: WebGPU (`apps/web-render`'s `WorldRenderer`), else WebGL 2 (three-lighting's `Lighting`, `LitMaterial` and `WaterMaterial`). Both lanes draw one composition: the same chunk lifecycle (`src/render/lane.ts`), layers, materials and light (`src/render/sceneLighting.ts`). Change both lanes or neither ([browser](docs/browser-render-engine.md)).
+- Preserve the WebGL 2 lane. Do not add a three.js `WebGPURenderer` or node-material (TSL) path beside render-engine.
 - Do not add WebGPU-only rendering/compute features without either a compatible fallback or an explicit capability boundary.
 - Prefer instancing for repeated scenery.
 - Do not introduce a generic renderer abstraction merely because multiple applications may exist.

@@ -1,6 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFrame } from "@react-three/fiber";
 import type { BenchmarkRoute } from "../player/benchmarkRoutes";
 import { Player, type PlayerRelocation } from "../player/Player";
+import { RiverRoute } from "../player/RiverRoute";
+import type { RenderLane } from "../render/lane";
+import { useLane } from "../render/WorldCanvas";
 import {
   activeChunkList,
   groundHeightAt,
@@ -9,12 +13,9 @@ import {
   runtimeChunkKey,
   type StreamedChunk,
 } from "./activeChunks";
-import { Caves } from "./Caves";
+import { CaveCollider } from "./Caves";
 import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
-import { Meadow, type GrassSettings, type GrassStats } from "./Meadow";
-import { Scenery } from "./Scenery";
-import { Terrain } from "./Terrain";
-import { Water } from "./Water";
+import { TerrainCollider } from "./Terrain";
 import {
   cancelChunkRequests,
   getWorldStreamingPlanner,
@@ -28,7 +29,6 @@ import type {
   PhysicsProbeDiagnostics,
   RuntimeDiagnostics,
   WorldDiagnostics,
-  WorldInstance,
   WorldRegeneration,
   WorldSource,
 } from "./types";
@@ -41,10 +41,10 @@ type WorldProps = {
   regeneration?: WorldRegeneration;
   spawn: [number, number, number];
   benchmark: BenchmarkRoute | null;
+  /** The camera flies the river route instead of the player walking (#123). */
+  riverRoute: boolean;
   physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
-  grass: GrassSettings;
-  onGrassStats?: (stats: GrassStats) => void;
 };
 
 const snapshotIds = new WeakMap<ChunkSnapshot, number>();
@@ -60,14 +60,13 @@ function snapshotId(snapshot: ChunkSnapshot): number {
   return id;
 }
 
-const StreamedChunkView = memo(function StreamedChunkView({ chunk }: { chunk: StreamedChunk }) {
-  const { snapshot, lod, collision } = chunk;
+/** A near-field chunk's Rapier colliders; the render lane draws every chunk (#123). */
+const ChunkColliders = memo(function ChunkColliders({ chunk }: { chunk: StreamedChunk }) {
   return (
-    <group userData={{ lod, coord: snapshot.coord }}>
-      <Terrain world={snapshot} collision={collision} />
-      <Water world={snapshot} />
-      <Caves world={snapshot} collision={collision} />
-    </group>
+    <>
+      <TerrainCollider world={chunk.snapshot} />
+      <CaveCollider world={chunk.snapshot} />
+    </>
   );
 });
 
@@ -77,11 +76,14 @@ export function World({
   regeneration,
   spawn,
   benchmark,
+  riverRoute,
   physicsProbe,
   onDiagnostics,
-  grass,
-  onGrassStats,
 }: WorldProps) {
+  const holder = useLane();
+  /** The lane that last showed the chunks, so a lane that starts late shows them too. */
+  const shownBy = useRef<RenderLane | null>(null);
+  const upload = useRef({ ms: 0, bytes: 0 });
   // Read when a request is sent, so a scoped regeneration uses the applied spec.
   const sourceRef = useRef(source);
   sourceRef.current = source;
@@ -105,24 +107,28 @@ export function World({
   const regrounding = useRef(false);
   const [relocation, setRelocation] = useState<PlayerRelocation>();
 
-  // TODO(#29): retain the global three-draw-call scenery layout while updating only changed
-  // chunk instance slots instead of re-flattening every visible chunk on each publication.
-  const scenery = useMemo(() => {
-    const trees: WorldInstance[] = [];
-    const shrubs: WorldInstance[] = [];
-    const rocks: WorldInstance[] = [];
-    for (const { snapshot } of chunks) {
-      trees.push(...snapshot.trees);
-      shrubs.push(...snapshot.shrubs);
-      rocks.push(...snapshot.rocks);
-    }
-    return { trees, shrubs, rocks };
-  }, [chunks]);
-
-  const collisionChunks = useMemo(
-    () => chunks.filter((chunk) => chunk.collision).map((chunk) => chunk.snapshot),
-    [chunks],
+  const collisionChunks = useMemo(() => chunks.filter((chunk) => chunk.collision), [chunks]);
+  const probeChunks = useMemo(
+    () => collisionChunks.map((chunk) => chunk.snapshot),
+    [collisionChunks],
   );
+
+  /** Hands the shown chunks to the lane: it uploads the new ones and drops the rest. */
+  const showChunks = useCallback(
+    (shown: readonly StreamedChunk[]) => {
+      const lane = holder.lane;
+      shownBy.current = lane;
+      if (!lane) return;
+      const stats = lane.show(shown);
+      if (stats.added > 0 || stats.removed > 0) {
+        upload.current = { ms: stats.uploadMs, bytes: stats.uploadBytes };
+      }
+    },
+    [holder],
+  );
+  useFrame(() => {
+    if (holder.lane !== shownBy.current) showChunks(activeChunkList(activeChunks.current));
+  });
 
   const publishActive = useCallback(
     (next: ReadonlyMap<string, StreamedChunk>, integrationStartedAt: number) => {
@@ -130,6 +136,7 @@ export function World({
       const changed = next !== activeChunks.current;
       activeChunks.current = next;
       if (changed) {
+        showChunks(nextChunks);
         setChunks(nextChunks);
       }
 
@@ -143,6 +150,8 @@ export function World({
         missingChunks: runtimeDiagnostics.current.missingChunks,
         workerGenerationMs: workerGenerationMs.current,
         integrationMs: performance.now() - integrationStartedAt,
+        uploadMs: upload.current.ms,
+        uploadBytes: upload.current.bytes,
         triangles: nextChunks.reduce(
           (total, chunk) => total + chunk.snapshot.indices.length / 3,
           0,
@@ -154,7 +163,7 @@ export function World({
       latestDiagnostics.current = nextDiagnostics;
       onDiagnostics?.(nextDiagnostics);
     },
-    [onDiagnostics],
+    [onDiagnostics, showChunks],
   );
 
   const updateChunks = useCallback(
@@ -255,6 +264,7 @@ export function World({
     };
     workerGenerationMs.current = 0;
     setChunks([]);
+    showChunks([]);
 
     void getWorldStreamingPlanner().then((currentPlanner) => {
       if (cancelled) return;
@@ -277,7 +287,7 @@ export function World({
       }
       planner.current = undefined;
     };
-  }, [sourceKey, spawn, updateChunks]);
+  }, [sourceKey, spawn, updateChunks, showChunks]);
 
   const regenerated = useRef(regeneration?.serial ?? 0);
   useEffect(() => {
@@ -301,8 +311,8 @@ export function World({
 
   return (
     <group>
-      {chunks.map((chunk) => (
-        <StreamedChunkView
+      {collisionChunks.map((chunk) => (
+        <ChunkColliders
           // A regenerated chunk is a new snapshot under the same key; remounting
           // it rebuilds its collider, which the physics adapter builds only on mount.
           key={`${runtimeChunkKey({
@@ -312,21 +322,27 @@ export function World({
           chunk={chunk}
         />
       ))}
-      <Scenery trees={scenery.trees} shrubs={scenery.shrubs} rocks={scenery.rocks} />
-      <Meadow chunks={chunks} anchor={playerPosition} settings={grass} onStats={onGrassStats} />
       {physicsProbe && (
         <PhysicsProbeRunner
-          chunks={collisionChunks}
+          chunks={probeChunks}
           focus={playerPosition}
           onDiagnostics={handlePhysicsDiagnostics}
         />
       )}
-      <Player
-        spawn={spawn}
-        onPosition={handlePlayerPosition}
-        benchmark={benchmark}
-        relocate={relocation}
-      />
+      {riverRoute ? (
+        <RiverRoute
+          source={source}
+          onPosition={handlePlayerPosition}
+          streaming={() => runtimeDiagnostics.current}
+        />
+      ) : (
+        <Player
+          spawn={spawn}
+          onPosition={handlePlayerPosition}
+          benchmark={benchmark}
+          relocate={relocation}
+        />
+      )}
     </group>
   );
 }

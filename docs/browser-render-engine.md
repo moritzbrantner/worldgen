@@ -1,0 +1,177 @@
+# Browser through render-engine (#123)
+
+render-engine draws the browser's world (`apps/web-three`). render-engine's
+`selectBackend` picks one of two lanes, and both are render-engine:
+
+- **WebGPU:** render-engine itself, compiled to wasm with its browser adapter
+  render-engine-web (`apps/web-render`, `WorldRenderer`).
+- **WebGL 2:** render-engine's three.js port, three-lighting (`Lighting`,
+  `LitMaterial`, `WaterMaterial`), on three's `WebGLRenderer`
+  (`src/render/webgl2Lane.ts`).
+
+The three.js `WebGPURenderer` and its node materials (TSL) are gone. This is
+the browser half of #123; the native viewer moved first
+([native viewer](native-render-engine.md)).
+
+## Who owns what
+
+render-engine owns the GPU resources, pipelines, materials, lighting, shadows,
+culling and drawing in both lanes. The page owns the scene's composition,
+the chunk lifecycle, the camera, the day clock and light, and the quality
+profile. React Three Fiber keeps the frame loop, the camera, input, Rapier and
+the React UI. It draws nothing: on WebGPU its renderer is a stand-in that only
+sizes the canvas, and on WebGL 2 the lane's frame callback takes R3F's render
+over and calls three-lighting's `Lighting.render`. Rapier still owns collision
+(`TerrainCollider`, `CaveCollider`). `worldgen-runtime` still decides which
+chunks are desired, and `worldgen-core` still owns every snapshot.
+
+## One composition, two lanes
+
+- **Chunks** (`src/render/lane.ts`). The world hands the lane the chunks its
+  streaming shows: a chunk's own LOD, or a cached LOD standing in for it.
+  `ShownChunks` gives each shown snapshot an id. A new snapshot is uploaded,
+  one no longer shown is removed with its meshes and instances, and an
+  unchanged one keeps its handles. A regenerated chunk is a new snapshot, so it
+  gets a new id.
+- **Layers.** Terrain (vertex colours, with the page's LOD skirts), overhang
+  rock (flat-shaded, double-sided), water through `WaterMaterial` with the
+  depth as vertex alpha for its fallback, and trunks, crowns, shrubs and rocks
+  as instances of four meshes the whole world shares. Each layer has one
+  material, as in the native viewer's `scene.rs`. Water casts no shadow, and
+  shrubs and rocks cast into the two nearest sun cascades only. On WebGPU each
+  chunk's meshes and instances are retained `World` handles
+  (`apps/web-render/src/scene.rs`). On WebGL 2 each chunk is a group of meshes
+  and `InstancedMesh`es.
+- **Light** (`src/render/sceneLighting.ts`). The page composes it once and
+  gives both lanes the same values: the `?time=` sun (never lower than 0.12, as
+  before), its illuminance, ambient light, the haze colour the linear fog
+  (90–330 m) fades into, EV100 14.5 and shadows to 200 m. Tone mapping is Tony
+  McMapface, and the quality profile is `high`.
+
+## Fallback and recovery
+
+- `?renderer=auto` (the default, also the settings' Automatic) tries WebGPU,
+  then WebGL 2. A probe that fails or a lane that throws while starting falls
+  through. The diagnostics keep each reason.
+- `?renderer=webgpu` is WebGPU or an error page that says why and what to do.
+  `?renderer=webgl2` never tries WebGPU.
+- A WebGPU surface that fails after claiming the canvas leaves the canvas
+  unusable for WebGL 2. Under `auto`, the page then starts WebGL 2 on a fresh
+  canvas.
+- render-engine-web recreates a lost WebGPU device. The lane keeps a CPU copy
+  of every shown chunk and uploads it again. A device that cannot come back
+  makes the page fall back to WebGL 2. On WebGL 2, three.js restores a lost
+  context.
+
+`?diagnostics=1` shows the asked and the active backend, each backend that did
+not start and why, and the device. For WebGPU that is the adapter, canvas
+format and timestamp support. For WebGL 2 it is the renderer string. It also
+shows the quality profile and what the device could not give it, and the
+lane's CPU time, draws, triangles and chunk uploads. `window.__worldgenLane`
+exposes the lane to the evidence scripts.
+
+## Capability boundaries
+
+Two features were three.js node-material paths with no render-engine
+counterpart. They are not drawn under render-engine:
+
+- **Grass Lab's meadow** ([grass lab](grass-lab.md)). Its placement
+  (`meadowBlades.ts`) and settings stay for a port. The settings menu says the
+  meadow is not drawn.
+- **Linear canvas output** ([colour output](color-output.md)).
+  render-engine-web configures the canvas as the sRGB view of the browser's
+  preferred format. `?color=` is ignored.
+
+`?gputime=1` is gone too. GPU time now comes from render-engine's timestamps
+in `RenderLane.measure` (below).
+
+## Fallback smoke
+
+`apps/web-three/scripts/backend-smoke.py` runs against a built app in
+Chromium. Each case is a fresh page that must draw at least 9 chunks and 60
+frames, with a screenshot whose world region is not flat:
+
+| Case | Expected | 2026-12-07, RTX 3060 Ti |
+| --- | --- | --- |
+| `auto` | WebGPU, nothing tried before | ok, 49 chunks |
+| `no-webgpu` (`navigator.gpu` removed) | WebGL 2 with WebGPU's reason | ok, "navigator.gpu is missing" |
+| `?renderer=webgl2` | WebGL 2, WebGPU not tried | ok |
+| `?renderer=webgpu` without WebGPU | the error page | ok |
+| `webgpu-loss` (`GPUDevice.destroy`) | device generation 2, same chunks, drawing | ok, 49 chunks before and after |
+| `webgl2-loss` (`WEBGL_lose_context`) | drawing again after the restore | ok |
+
+`bun run test` covers the same selection without a browser
+(`tests/renderLanes.test.ts`). Fake probes check that WebGPU starts where
+there is an adapter, that `auto` falls back with the reason when there is
+none, that a lane that throws falls back too, that `webgpu` alone fails with
+every reason, and that only a spoiled canvas under `auto` asks for a fresh
+one.
+
+## River route in Chromium
+
+`?route=river` flies the native viewer's river route: the same poses
+(`worldgen_core::river_route`, seed `green hills`), paced the same way (route
+frame *i* at *i*/60 s, never skipped). It first waits for the start's chunks.
+The world streams around the camera as it would around the player. Afterwards
+the page settles at each still (`low` 180, `downstream` 720, `rise` 1440,
+`overview` 1740), times 120 frames there, and under `?routeHold=1` waits for a
+capture. `apps/web-three/scripts/river-route.py` runs it once per lane in
+Chromium at 1920 × 1080, device pixel ratio 1. The frame rate is uncapped
+(`--disable-gpu-vsync --disable-frame-rate-limit`), so the animation frames
+between route frames show the headroom. It writes `report.json`,
+`frames.csv`, the stills and a `summary.json`.
+
+Run once per lane on 2026-12-07: Chromium 159 (Playwright 1.65) with Vulkan on an
+RTX 3060 Ti, NVIDIA 595.99.02. The machine was shared with other agents under
+a thermal guard. `performance.now()` resolves 0.1 ms here.
+
+| | WebGPU (render-engine) | WebGL 2 (three-lighting) |
+| --- | --- | --- |
+| Shown | 49 chunks; ~960 trees, ~250 shrubs, ~520 rocks | the same |
+| Animation frame interval (p50 / p95), uncapped during the paced flight | 1.6 / 4.0 ms | 0.9 / 3.0 ms |
+| Renderer CPU per route frame (p50 / p95) | 0.4 / 3.2 ms (render-engine `prepare` + `encode`) | 0.9 / 10.8 ms (`Lighting.render`, shader compiles at first sight included) |
+| Draws per frame (p50 / p95) | 128 / 150 | 309 / 360 |
+| Triangles per frame (p50 / p95) | 41 106 / 52 600 main view, plus 143 628 / 187 124 in shadow views | 185 996 / 225 706 over every pass |
+| GPU at the stills (median of 120 frames, timestamps) | low 0.75, downstream 0.77, rise 0.69, overview 0.63 ms | not available (no timestamps); wall time with a 1-pixel read-back: 2.0, 2.2, 2.1, 2.0 ms |
+| Route frames missing a chunk (of 1800) | 52 | 42 |
+| Animation frames over 50 ms | 9 (max 275 ms) | 0 (max 28 ms) |
+| Chunk hand-over on the main thread (p50 / p95 / max) | 0.1 / 1.3 / 9.5 ms over 677 chunks | 0.1 / 0.3 / 3.3 ms over 679 chunks |
+| Bytes per chunk (mean) | 14.4 kB uploaded (compact terrain) | 29.6 kB of geometry handed to three.js |
+| Whole-GPU memory, peak minus before Chromium | 1.7 GiB | 0.9 GiB |
+
+- **Against 1080p at 60 Hz.** Both lanes leave most of the 16.7 ms frame
+  free. At the stills, WebGPU takes under 0.8 ms of GPU time with sun shadows,
+  water and every layer. At the 95th percentile, animation frames take 4.0 ms
+  on WebGPU and 3.0 ms on WebGL 2.
+- **Spikes.** WebGPU had 9 animation frames over 50 ms. Their cause was not
+  separated; pipeline creation and buffer growth as layers and chunks first
+  appear are the likely candidates. The largest single chunk hand-over was
+  9.5 ms. WebGL 2 compiles programs in its first frames (its p95 CPU) and
+  uploads geometry lazily at draw time, so its hand-over time leaves the
+  upload out.
+- **Native comparison.** Natively (#123 PR A, the same route at 1080p) the
+  same scene took 3.2 / 6.2 ms GPU (p50 / p95) per route frame, measured per
+  frame during the flight. The browser numbers are 120-frame medians at four
+  fixed poses. Not the same measurement, and not comparable one to one.
+- **Memory.** The memory row is whole-GPU, sampled with `nvidia-smi`, and
+  includes Chromium's GPU process and anything else on the GPU then. Other
+  agents used the GPU, and the baseline differed between the two runs (785
+  and 1534 MiB). Treat it as an upper bound, not a per-lane cost.
+- **Not measured.** The three.js `WebGPURenderer` path this replaces could not
+  fly the route, so there is no browser before/after. The same-seed snapshot
+  and collision digests are the native route's. The browser generates through
+  the same `worldgen-core` calls, and this change does not touch them.
+
+![River route in Chromium, WebGPU (left) and WebGL 2 (right): downstream and rise](images/river-route-browser-lanes.jpg)
+
+The reports, `frames.csv` files and full-size stills are kept outside the
+repository.
+
+## Building
+
+`bun run build:wasm` builds `apps/web-render` with wasm-pack, next to
+`worldgen-wasm` and the physics probe. wasm-pack takes the wasm-bindgen CLI
+version from `Cargo.lock`. render-engine-web pins wasm-bindgen exactly
+(0.2.130), so the workspace resolves that version. The page fetches the
+WebGPU lane's wasm (1.7 MB, 0.84 MB gzipped) only when it tries WebGPU.
+three-lighting's tone-mapping LUTs are bundled as assets.

@@ -1,0 +1,440 @@
+import {
+  DEFAULT_SUN_SHADOWS,
+  FogFalloff,
+  Lighting,
+  LitMaterial,
+  loadToneMappingLuts,
+  WaterMaterial,
+} from "@moritzbrantner/three-lighting";
+import {
+  applyQuality,
+  lightingOptions,
+  resolveQuality,
+  webgl2Capabilities,
+  type QualityProfile,
+  type ResolvedQuality,
+} from "@moritzbrantner/three-lighting/quality";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  ConeGeometry,
+  CylinderGeometry,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  Mesh,
+  Object3D,
+  SphereGeometry,
+  WebGLRenderer,
+  type Material,
+  type PerspectiveCamera,
+  type Scene,
+} from "three";
+import type { StreamedChunk } from "../world/activeChunks";
+import { terrainMesh } from "../world/terrainMesh";
+import type { ChunkSnapshot, WorldInstance } from "../world/types";
+import {
+  ShownChunks,
+  terrainDebug,
+  uploadLog,
+  type LaneReport,
+  type LaneState,
+  type RenderLane,
+  type ShowStats,
+} from "./lane";
+import { linearFromHex, type SceneLighting } from "./sceneLighting";
+
+/** Water depth (m) at which the water's vertex alpha reaches 1 (`apps/web-render`'s). */
+export const WATER_FALLBACK_DEPTH = 3;
+
+type Layer = "terrain" | "overhang" | "water" | "trunk" | "crown" | "shrub" | "rock";
+
+const QUALITY: QualityProfile = "high";
+
+/** One material per layer, as `apps/web-render/src/scene.rs` sets them on WebGPU. */
+function layerMaterials(): Record<Layer, Material> {
+  const lit = (hex: number, perceptualRoughness: number, doubleSided = false) =>
+    new LitMaterial({ baseColor: linearFromHex(hex), perceptualRoughness, doubleSided });
+  return {
+    // Terrain colours are the chunk's vertex colours.
+    terrain: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
+    overhang: lit(0x4b4a45, 0.98, true),
+    water: new WaterMaterial({
+      // The river runs along z.
+      flow: [0, 0.5],
+      flowSpace: "world",
+      rippleScale: 0.9,
+      rippleStrength: 0.07,
+      fallbackDepth: WATER_FALLBACK_DEPTH,
+    }),
+    trunk: lit(0x5a3b22, 1),
+    crown: lit(0x245b2c, 0.94),
+    shrub: lit(0x3e6f2e, 1),
+    rock: lit(0x77756f, 0.98),
+  };
+}
+
+/** The scenery's shared meshes, the shapes `apps/web-render` draws. */
+function sharedGeometry(): Record<"trunk" | "crown" | "shrub" | "rock", BufferGeometry> {
+  return {
+    trunk: new CylinderGeometry(0.18, 0.28, 2.1, 7),
+    crown: new ConeGeometry(1.05, 2.9, 8),
+    shrub: new SphereGeometry(1, 6, 5),
+    rock: new IcosahedronGeometry(0.72, 0),
+  };
+}
+
+function terrainGeometry(snapshot: ChunkSnapshot, debug: string | null): BufferGeometry {
+  const mesh = terrainMesh(snapshot, debug);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+  geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
+  geometry.setAttribute("color", new BufferAttribute(mesh.colors, 3));
+  geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** The overhang trimesh with one normal per face, as on WebGPU. */
+function overhangGeometry(snapshot: ChunkSnapshot): BufferGeometry | null {
+  if (snapshot.caveIndices.length === 0) return null;
+  const indexed = new BufferGeometry();
+  indexed.setAttribute("position", new BufferAttribute(snapshot.cavePositions, 3));
+  indexed.setIndex(new BufferAttribute(snapshot.caveIndices, 1));
+  const geometry = indexed.toNonIndexed();
+  indexed.dispose();
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** The water surface's referenced vertices, with depth as vertex alpha for the fallback. */
+function waterGeometry(snapshot: ChunkSnapshot): BufferGeometry | null {
+  const { waterPositions, waterDepths, waterIndices } = snapshot;
+  if (waterIndices.length === 0) return null;
+  const remap = new Map<number, number>();
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices = new Uint32Array(waterIndices.length);
+  waterIndices.forEach((source, at) => {
+    let slot = remap.get(source);
+    if (slot === undefined) {
+      slot = remap.size;
+      remap.set(source, slot);
+      positions.push(
+        waterPositions[source * 3] ?? 0,
+        waterPositions[source * 3 + 1] ?? 0,
+        waterPositions[source * 3 + 2] ?? 0,
+      );
+      const depth = waterDepths[source] ?? 0;
+      colors.push(1, 1, 1, Math.min(Math.max(depth / WATER_FALLBACK_DEPTH, 0), 1));
+    }
+    indices[at] = slot;
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  const up = new Float32Array(positions.length);
+  for (let at = 1; at < up.length; at += 3) up[at] = 1;
+  geometry.setAttribute("normal", new BufferAttribute(up, 3));
+  geometry.setAttribute("color", new BufferAttribute(new Float32Array(colors), 4));
+  geometry.setIndex(new BufferAttribute(indices, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+const placement = new Object3D();
+
+function instanced(
+  geometry: BufferGeometry,
+  material: Material,
+  instances: readonly WorldInstance[],
+  place: (instance: WorldInstance) => void,
+): InstancedMesh | null {
+  if (instances.length === 0) return null;
+  const mesh = new InstancedMesh(geometry, material, instances.length);
+  instances.forEach((instance, index) => {
+    place(instance);
+    placement.updateMatrix();
+    mesh.setMatrixAt(index, placement.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  return mesh;
+}
+
+function upright(lift: number) {
+  return (instance: WorldInstance) => {
+    const [x, y, z] = instance.position;
+    placement.position.set(x, y + lift * instance.scale, z);
+    placement.rotation.set(0, instance.rotation, 0);
+    placement.scale.setScalar(instance.scale);
+  };
+}
+
+function rockPlacement(instance: WorldInstance) {
+  const turn = instance.rotation;
+  placement.position.set(...instance.position);
+  placement.rotation.set(turn * 0.17, turn, turn * 0.31);
+  placement.scale.set(instance.scale * 1.2, instance.scale * 0.68, instance.scale);
+}
+
+/** One shown chunk: its own geometry, disposed with it, the objects that draw it and the bytes it hands three to upload. */
+type ShownChunk = { group: Group; own: BufferGeometry[]; triangles: number; bytes: number };
+
+function chunkObjects(
+  snapshot: ChunkSnapshot,
+  materials: Record<Layer, Material>,
+  shared: ReturnType<typeof sharedGeometry>,
+  debug: string | null,
+): ShownChunk {
+  const group = new Group();
+  const own: BufferGeometry[] = [];
+  let triangles = 0;
+  const add = (geometry: BufferGeometry | null, material: Material, layer: Layer) => {
+    if (!geometry) return;
+    own.push(geometry);
+    triangles += (geometry.index?.count ?? geometry.getAttribute("position").count) / 3;
+    const mesh = new Mesh(geometry, material);
+    mesh.name = layer;
+    if (layer === "water") mesh.userData.notShadowCaster = true;
+    group.add(mesh);
+  };
+  add(terrainGeometry(snapshot, debug), materials.terrain, "terrain");
+  add(overhangGeometry(snapshot), materials.overhang, "overhang");
+  add(waterGeometry(snapshot), materials.water, "water");
+  const scenery: [Layer, InstancedMesh | null][] = [
+    ["trunk", instanced(shared.trunk, materials.trunk, snapshot.trees, upright(1.05))],
+    ["crown", instanced(shared.crown, materials.crown, snapshot.trees, upright(2.5))],
+    ["shrub", instanced(shared.shrub, materials.shrub, snapshot.shrubs, upright(0))],
+    ["rock", instanced(shared.rock, materials.rock, snapshot.rocks, rockPlacement)],
+  ];
+  for (const [layer, mesh] of scenery) {
+    if (!mesh) continue;
+    mesh.name = layer;
+    // Small scenery stays out of the far cascades, whose texels are larger than it.
+    if (layer === "shrub" || layer === "rock") mesh.userData.shadowCascades = 2;
+    group.add(mesh);
+  }
+  group.userData.coord = snapshot.coord;
+  let bytes = 0;
+  for (const geometry of own) {
+    for (const attribute of Object.values(geometry.attributes)) bytes += attribute.array.byteLength;
+    bytes += geometry.index?.array.byteLength ?? 0;
+  }
+  for (const child of group.children) {
+    if (child instanceof InstancedMesh) bytes += child.instanceMatrix.array.byteLength;
+  }
+  return { group, own, triangles, bytes };
+}
+
+/** The WEBGL_debug_renderer_info strings, where the browser gives them. */
+function contextInfo(gl: WebGL2RenderingContext): Record<string, string | null> {
+  const debug = gl.getExtension("WEBGL_debug_renderer_info");
+  return {
+    vendor: debug ? String(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)) : null,
+    renderer: debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : null,
+    version: String(gl.getParameter(gl.VERSION)),
+  };
+}
+
+/**
+ * render-engine's WebGL 2 port (#123): three-lighting's `Lighting`, `LitMaterial` and
+ * `WaterMaterial` on three's `WebGLRenderer`, with the WebGPU lane's layers and light. The chunks
+ * live under one group that R3F's scene holds ({@link WebGl2Lane.root}).
+ */
+export type WebGl2Lane = RenderLane & { readonly root: Group };
+
+export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2Lane> {
+  // Lighting resolves the frame into an MSAA HDR target and tone maps it itself.
+  const renderer = new WebGLRenderer({
+    canvas,
+    antialias: false,
+    powerPreference: "high-performance",
+  });
+  const gl = renderer.getContext();
+  if (!(gl instanceof WebGL2RenderingContext)) {
+    renderer.dispose();
+    throw new Error("three.js did not create a WebGL 2 context");
+  }
+  renderer.info.autoReset = false;
+  // The LUTs ship with three-lighting; the build emits them as assets.
+  const luts = await loadToneMappingLuts();
+  const quality: ResolvedQuality = resolveQuality(QUALITY, webgl2Capabilities(gl));
+  const lighting = new Lighting(luts, lightingOptions(quality));
+  lighting.tonemapping = "tonyMcMapface";
+  lighting.shadowFilter = "gaussian";
+  const materials = layerMaterials();
+  const shared = sharedGeometry();
+  const root = new Group();
+  root.name = "worldgen chunks";
+  const chunks = new Map<number, ShownChunk>();
+  const shown = new ShownChunks();
+  const debug = terrainDebug(window.location.search);
+  const device = { ...contextInfo(gl), capabilities: quality.capabilities };
+  const stats = {
+    frames: 0,
+    frameMs: 0,
+    uploads: 0,
+    lastUploadMs: 0,
+    maxUploadMs: 0,
+    uploadBytes: 0,
+  };
+  /** The last frame's scene and camera, which `measure` draws again. */
+  let last: { scene: Scene; camera: PerspectiveCamera; seconds: number } | null = null;
+  let disposed = false;
+
+  const remove = (id: number) => {
+    const chunk = chunks.get(id);
+    if (!chunk) return;
+    root.remove(chunk.group);
+    for (const geometry of chunk.own) geometry.dispose();
+    for (const child of chunk.group.children) {
+      if (child instanceof InstancedMesh) child.dispose();
+    }
+    chunks.delete(id);
+  };
+
+  return {
+    backend: "webgl2",
+    gl: renderer,
+    root,
+    show(next: readonly StreamedChunk[]): ShowStats {
+      const started = performance.now();
+      const { added, removed } = shown.diff(next);
+      for (const id of removed) remove(id);
+      let uploadBytes = 0;
+      for (const [id, snapshot] of added) {
+        const uploadStarted = performance.now();
+        const chunk = chunkObjects(snapshot, materials, shared, debug);
+        chunks.set(id, chunk);
+        root.add(chunk.group);
+        const ms = performance.now() - uploadStarted;
+        stats.uploads += 1;
+        stats.lastUploadMs = ms;
+        stats.maxUploadMs = Math.max(stats.maxUploadMs, ms);
+        uploadBytes += chunk.bytes;
+        if (uploadLog.enabled) uploadLog.entries.push({ ms, bytes: chunk.bytes });
+      }
+      stats.uploadBytes += uploadBytes;
+      return {
+        added: added.length,
+        removed: removed.length,
+        uploadMs: performance.now() - started,
+        uploadBytes,
+      };
+    },
+    setLighting(next: SceneLighting) {
+      const [x, y, z] = next.toSun;
+      lighting.sun = {
+        direction: [-x, -y, -z],
+        color: [1, 1, 1],
+        illuminance: next.sunIlluminance,
+        shadows: { ...DEFAULT_SUN_SHADOWS, maxDistance: next.shadowDistance },
+      };
+      lighting.ambient = { color: next.ambientColor, brightness: next.ambientBrightness };
+      lighting.clearColor = next.sky;
+      lighting.fog = {
+        color: [...next.sky, 1],
+        falloff: FogFalloff.linear(next.fogStart, next.fogEnd),
+      };
+      lighting.ev100 = next.ev100;
+      applyQuality(lighting, quality);
+    },
+    frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState {
+      if (gl.isContextLost()) return "recovering";
+      const started = performance.now();
+      renderer.info.reset();
+      lighting.time = seconds;
+      lighting.render(renderer, scene, camera);
+      stats.frames += 1;
+      stats.frameMs = performance.now() - started;
+      last = { scene, camera, seconds };
+      return "drawing";
+    },
+    frameWork() {
+      return {
+        cpuMs: stats.frameMs,
+        draws: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        shadowTriangles: null,
+      };
+    },
+    report(): LaneReport {
+      let triangles = 0;
+      const instances: Record<string, number> = {};
+      for (const chunk of chunks.values()) {
+        triangles += chunk.triangles;
+        for (const child of chunk.group.children) {
+          if (child instanceof InstancedMesh) {
+            instances[child.name] = (instances[child.name] ?? 0) + child.count;
+          }
+        }
+      }
+      return {
+        backend: "webgl2",
+        frames: stats.frames,
+        renderMs: stats.frameMs,
+        draws: renderer.info.render.calls,
+        drawnTriangles: renderer.info.render.triangles,
+        passes: lighting.frameWork.passes,
+        uploads: stats.uploads,
+        uploadBytes: stats.uploadBytes,
+        lastUploadMs: stats.lastUploadMs,
+        maxUploadMs: stats.maxUploadMs,
+        shownChunks: chunks.size,
+        scene: {
+          chunks: chunks.size,
+          triangles,
+          instances,
+          layers: Object.keys(materials),
+          quality: quality.profile,
+          degradations: quality.degradations,
+        },
+        device,
+        lost: gl.isContextLost() ? "context lost" : null,
+        failed: null,
+      };
+    },
+    /**
+     * WebGL 2 has no GPU timestamps here, so the frame is timed whole: `frames` draws of the last
+     * frame, each waited for by a one-pixel read-back, as the median wall time per frame (CPU and
+     * GPU in series, so an upper bound on either).
+     */
+    async measure(frames: number) {
+      if (!last || gl.isContextLost()) return null;
+      const pixel = new Uint8Array(4);
+      const times: number[] = [];
+      const cpu: number[] = [];
+      for (let frame = 0; frame < frames + 10; frame += 1) {
+        const started = performance.now();
+        lighting.render(renderer, last.scene, last.camera);
+        const drawn = performance.now();
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        // The first frames compile and warm up.
+        if (frame >= 10) {
+          times.push(performance.now() - started);
+          cpu.push(drawn - started);
+        }
+      }
+      const median = (values: number[]) =>
+        [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+      return { frames, gpuMs: null, cpuMs: median(cpu), wallMs: median(times) };
+    },
+    loseDevice() {
+      const extension = gl.getExtension("WEBGL_lose_context");
+      extension?.loseContext();
+      // three restores its resources when the context comes back.
+      window.setTimeout(() => extension?.restoreContext(), 500);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const id of [...chunks.keys()]) remove(id);
+      shown.clear();
+      for (const geometry of Object.values(shared)) geometry.dispose();
+      for (const material of Object.values(materials)) material.dispose();
+      lighting.dispose();
+      renderer.dispose();
+    },
+  };
+}

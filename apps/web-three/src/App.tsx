@@ -7,14 +7,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import {
-  describeColorOutput,
-  parseColorMode,
-  type ColorMode,
-  type ColorOutput,
-} from "./render/colorOutput";
 import { parseBenchmarkRoute } from "./player/benchmarkRoutes";
-import { WorldCanvas } from "./render/WorldCanvas";
+import {
+  attemptsText,
+  backendFailureText,
+  retryOnFreshCanvas,
+  type Attempt,
+} from "./render/backend";
+import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./render/lane";
+import { WorldCanvas, type LaneFailure } from "./render/WorldCanvas";
 import { SeedWorkbench } from "./seeds/SeedWorkbench";
 import { SeedSpecStore } from "./seeds/seedSpecs";
 import { SETTING_IDS, textValue } from "./settings/definitions";
@@ -22,7 +23,6 @@ import { SettingsMenu } from "./settings/SettingsMenu";
 import { useWorldgenSettings } from "./settings/useWorldgenSettings";
 import { browserStorage, isBenchmark } from "./settings/worldgenSettings";
 import { loadWorld } from "./world/loadWorld";
-import type { GrassStats } from "./world/Meadow";
 import type {
   RendererBackend,
   WorldBounds,
@@ -40,18 +40,48 @@ function createRandomSeed(): string {
   return `${values[0]?.toString(36) ?? "world"}-${values[1]?.toString(36) ?? "seed"}`;
 }
 
-function grassLine(stats: GrassStats): string {
-  return `grass: ${stats.path}, chunks ${stats.chunks}, blades ${stats.drawn}/${stats.blades} drawn, build ${stats.lastBuildMs.toFixed(1)} ms (max ${stats.maxBuildMs.toFixed(1)}) off-thread, mesh ${stats.lastIntegrateMs.toFixed(1)} ms (max ${stats.maxIntegrateMs.toFixed(1)})`;
+declare global {
+  interface Window {
+    /** The drawing lane, for the backend smoke and route scripts (`scripts/`). */
+    __worldgenLane?: { lane: RenderLane; attempts: readonly Attempt[] };
+  }
 }
 
-function rendererLabel(backend: RendererBackend): string {
+function rendererLabel(backend: RendererBackend, attempts: readonly Attempt[]): string {
   if (backend === "initializing") {
     return "renderer initializing";
   }
   if (backend === "webgpu") {
-    return "WebGPU";
+    return "render-engine · WebGPU";
   }
-  return "WebGL 2 fallback";
+  return attempts.length > 0 ? "render-engine · WebGL 2 fallback" : "render-engine · WebGL 2";
+}
+
+/** The lane's backend, device and work, for the diagnostics overlay. */
+function laneLines(frame: { work: FrameWork; report: LaneReport } | undefined): string {
+  if (!frame) return "";
+  const { work, report } = frame;
+  const device = (report.device ?? {}) as Record<string, unknown>;
+  const scene = (report.scene ?? {}) as Record<string, unknown>;
+  const adapter =
+    report.backend === "webgpu"
+      ? `${String(device.adapter ?? "?")} (${String(device.backend ?? "?")}, ${String(device.colorFormat ?? "?")}, timestamps ${String((device.features as Record<string, unknown> | undefined)?.timestampQuery ?? "?")})`
+      : `${String(device.renderer ?? "?")} (${String(device.version ?? "?")})`;
+  const triangles =
+    work.shadowTriangles === null
+      ? `${work.triangles} all passes`
+      : `${work.triangles} main + ${work.shadowTriangles} shadow`;
+  const degraded = Array.isArray(scene.degradations) && scene.degradations.length > 0;
+  return [
+    `device: ${adapter}`,
+    `lane: ${work.cpuMs.toFixed(2)} ms cpu, ${work.draws} draws, ${triangles} triangles`,
+    `lane chunks/uploads: ${String(report.shownChunks ?? 0)}/${String(report.uploads ?? 0)}, last ${Number(report.lastUploadMs ?? 0).toFixed(2)} ms (max ${Number(report.maxUploadMs ?? 0).toFixed(2)})`,
+    `quality: ${String(scene.quality ?? "?")}${degraded ? `, degraded: ${JSON.stringify(scene.degradations)}` : ""}`,
+    ...(report.lost ? [`lost: ${String(report.lost)}`] : []),
+    ...(Number(report.gpuErrors ?? 0) > 0
+      ? [`gpu errors: ${String(report.gpuErrors)} (${String(report.lastGpuError)})`]
+      : []),
+  ].join("\n");
 }
 
 function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: boolean): string {
@@ -75,8 +105,12 @@ export function App() {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [backend, setBackend] = useState<RendererBackend>("initializing");
+  const [attempts, setAttempts] = useState<readonly Attempt[]>([]);
+  const [laneFailure, setLaneFailure] = useState<string>();
+  /** The lane failed after starting, or WebGPU spoiled the canvas: WebGL 2 for this session. */
+  const [fallback, setFallback] = useState<{ reason: string; attempts: readonly Attempt[] }>();
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
-  const [grassStats, setGrassStats] = useState<GrassStats>();
+  const [laneFrame, setLaneFrame] = useState<{ work: FrameWork; report: LaneReport }>();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -85,24 +119,12 @@ export function App() {
   const query = useMemo(() => new URLSearchParams(window.location.search), []);
   const physicsProbe = query.get("physics") === "probe";
   const benchmark = parseBenchmarkRoute(query.get("benchmark"));
-  // ?color=default|linear-srgb|linear-p3 (#66): opt-in linear canvas output. A
-  // failure after start-up drops back to the default path for this session.
-  const [colorMode, setColorMode] = useState<ColorMode>(() =>
-    parseColorMode(window.location.search),
-  );
-  const [colorOutput, setColorOutput] = useState<ColorOutput>();
-  const [canvasSize, setCanvasSize] = useState<[number, number]>([0, 0]);
-  const [colorRestart, setColorRestart] = useState<string>();
-  const handleColorFallback = useCallback((reason: string) => {
-    console.warn("Linear canvas output failed; restarting on the default path", reason);
-    setColorRestart(reason);
-    setColorMode("default");
-  }, []);
-  // URL switches (?renderer=webgl, ?grass=…, ?diagnostics=1) are command-line
+  const riverRoute = query.get("route") === "river";
+  // URL switches (?renderer=webgl2, ?diagnostics=1, …) are command-line
   // overlays inside the settings session, above saved and session values.
   const settingsState = useWorldgenSettings();
-  const { rendererBackend, diagnostics: diagnosticsEnabled, grass } = settingsState.effective;
-  const forceWebGl = rendererBackend === "webgl2";
+  const { rendererBackend, diagnostics: diagnosticsEnabled } = settingsState.effective;
+  const preference = fallback ? "webgl2" : rendererBackend;
   const settings = settingsState.settings;
 
   // Saved seed specs; the settings session holds only which one is active.
@@ -150,6 +172,11 @@ export function App() {
   useEffect(() => {
     // A renderer preference change restarts the canvas; report the new backend when ready.
     setBackend("initializing");
+    setLaneFailure(undefined);
+  }, [preference]);
+  useEffect(() => {
+    // A chosen preference starts over from the choice, not from an earlier fallback.
+    setFallback(undefined);
   }, [rendererBackend]);
 
   useEffect(() => {
@@ -194,11 +221,38 @@ export function App() {
     };
   }, [sourceKey]);
 
-  const handleRendererReady = useCallback(
-    (nextBackend: Exclude<RendererBackend, "initializing">) => {
-      setBackend(nextBackend);
+  const handleLane = useCallback(
+    ({ lane, attempts: tried }: StartedLane) => {
+      window.__worldgenLane = {
+        lane,
+        attempts: fallback ? [...fallback.attempts, ...tried] : tried,
+      };
+      setBackend(lane.backend);
+      setAttempts(fallback ? [...fallback.attempts, ...tried] : tried);
     },
-    [],
+    [fallback],
+  );
+  const handleLaneFailure = useCallback(
+    (failure: LaneFailure) => {
+      console.warn("Render lane failed", failure.reason);
+      const started = window.__worldgenLane?.lane;
+      // WebGPU failed for good after starting, or spoiled the canvas before WebGL 2 could try:
+      // start again on WebGL 2 with a fresh canvas.
+      if (
+        failure.preference !== "webgl2" &&
+        rendererBackend === "auto" &&
+        (retryOnFreshCanvas(failure.preference, failure.attempts) || started?.backend === "webgpu")
+      ) {
+        setFallback({ reason: failure.reason, attempts: failure.attempts });
+        return;
+      }
+      setLaneFailure(
+        failure.attempts.length > 0
+          ? backendFailureText(failure.preference, failure.attempts)
+          : failure.reason,
+      );
+    },
+    [rendererBackend],
   );
   const diagnosticsVisible = useRef(diagnosticsEnabled);
   diagnosticsVisible.current = diagnosticsEnabled;
@@ -211,37 +265,27 @@ export function App() {
       frameMs: current?.frameMs ?? next.frameMs,
     }));
   }, []);
-  const [gpuMs, setGpuMs] = useState<number | null>(null);
-  const handleFrameMs = useCallback(
-    (frameMs: number, width: number, height: number, gpu: number | null) => {
-      setDiagnostics((current) => (current ? { ...current, frameMs } : current));
-      setGpuMs(gpu);
-      setCanvasSize((current) =>
-        current[0] === width && current[1] === height ? current : [width, height],
-      );
-    },
-    [],
-  );
+  const handleFrame = useCallback((frameMs: number, work: FrameWork, report: LaneReport) => {
+    setDiagnostics((current) => (current ? { ...current, frameMs } : current));
+    setLaneFrame({ work, report });
+  }, []);
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950 text-white">
       {world && settingsState.ready ? (
         <WorldCanvas
-          key={`${world.seed}:${rendererBackend}:${colorMode}`}
+          key={`${world.seed}:${preference}`}
           world={world}
           source={source}
           regeneration={regeneration}
-          forceWebGl={forceWebGl}
-          onRendererReady={handleRendererReady}
+          preference={preference}
+          onLane={handleLane}
+          onLaneFailure={handleLaneFailure}
           benchmark={benchmark}
+          riverRoute={riverRoute}
           physicsProbe={physicsProbe}
           onDiagnostics={handleDiagnostics}
-          onFrameMs={diagnosticsEnabled ? handleFrameMs : undefined}
-          grass={grass}
-          onGrassStats={diagnosticsEnabled ? setGrassStats : undefined}
-          colorMode={colorMode}
-          onColorOutput={setColorOutput}
-          onColorFallback={handleColorFallback}
+          onFrame={diagnosticsEnabled ? handleFrame : undefined}
         />
       ) : (
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
@@ -252,7 +296,7 @@ export function App() {
           <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
             <span>worldgen</span>
             <span className="rounded-full border border-white/15 px-2 py-0.5 normal-case tracking-normal text-slate-200">
-              {rendererLabel(backend)}
+              {rendererLabel(backend, attempts)}
             </span>
           </div>
 
@@ -337,8 +381,8 @@ export function App() {
       </section>
 
       {diagnosticsEnabled && diagnostics && (
-        <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${colorOutput ? `${describeColorOutput(colorOutput, canvasSize[0], canvasSize[1], colorRestart)}` : ""}${grass.enabled && grassStats ? `\n${grassLine(grassStats)}` : "\ngrass: off"}${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${gpuMs !== null ? `\ngpu: ${gpuMs.toFixed(2)} ms` : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
+        <pre className="pointer-events-none absolute bottom-5 left-4 z-10 max-w-[calc(100vw-2rem)] whitespace-pre-wrap break-words rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
+          {`backend: ${backend} (asked ${preference}${fallback ? `, after: ${fallback.reason}` : ""})${attempts.length > 0 ? `\nnot started: ${attemptsText(attempts)}` : ""}\n${laneLines(laneFrame)}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration/upload: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)}/${diagnostics.uploadMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\ngrass: not drawn (render-engine has none yet)${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${riverRoute ? "\nroute: river" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 
@@ -352,6 +396,19 @@ export function App() {
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">
           <div className="rounded-full border border-white/15 bg-slate-950/80 px-4 py-2 text-sm text-slate-200 backdrop-blur">
             Generating {worldLabel}…
+          </div>
+        </div>
+      )}
+
+      {laneFailure && !error && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/90 p-6">
+          <div
+            role="alert"
+            data-render-failure
+            className="max-w-lg rounded-2xl border border-red-400/30 bg-red-950/30 p-5"
+          >
+            <h1 className="font-semibold text-red-100">The world cannot be drawn</h1>
+            <p className="mt-2 break-words text-sm text-red-200/80">{laneFailure}</p>
           </div>
         </div>
       )}

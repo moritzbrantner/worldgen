@@ -72,6 +72,20 @@ pub fn generate_valley_detail(
     serde_wasm_bindgen::to_value(&mesh).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// The river route's camera poses for a text seed (#123), as
+/// `[x, y, z, yaw, pitch]` per frame at `worldgen_core::RIVER_ROUTE_FPS`.
+#[wasm_bindgen]
+pub fn river_route(seed: &str) -> Vec<f32> {
+    console_error_panic_hook::set_once();
+    worldgen_core::river_route(worldgen_core::WorldConfig::from_seed_text(seed))
+        .iter()
+        .flat_map(|pose| {
+            let [x, y, z] = pose.position;
+            [x, y, z, pose.yaw, pose.pitch]
+        })
+        .collect()
+}
+
 /// Stateful logical streaming policy. Platform execution, rendering, physics,
 /// and GPU resources remain owned by the application adapters.
 #[wasm_bindgen]

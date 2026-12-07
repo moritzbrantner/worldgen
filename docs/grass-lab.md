@@ -1,5 +1,7 @@
 # Grass Lab (#78)
 
+> **Not drawn since #123.** render-engine draws the browser's world now ([browser](browser-render-engine.md)), and the meadow was a three.js node-material shader (`Meadow.tsx`, built in `meadow.worker.ts`) with no render-engine counterpart. Both files and `scripts/grass-lab.py` are gone; the placement (`meadowBlades.ts`, tested) and the settings stay for the port. What follows describes the meadow as it was drawn.
+
 A dense, terrain-following meadow as a showcase and test bench for grass rendering. It replaces the synthetic 384-cone compute ground-cover experiment (#12). Generation is untouched: the meadow is a renderer-owned visual expansion of the streamed chunk snapshots (`apps/web-three/src/world/meadowBlades.ts`, built in `meadow.worker.ts` and drawn by `Meadow.tsx`). It reads only the drawn surface and the ecological fields `worldgen-core` already emits.
 
 ## Placement

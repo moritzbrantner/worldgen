@@ -86,3 +86,9 @@ export function cancelChunkRequests(keys: RuntimeChunkKey[], revision: number) {
 export function resetChunkRequests(revision: number) {
   chunks.resetWorld(revision);
 }
+
+/** The river route's poses for a text seed (#123): `[x, y, z, yaw, pitch]` per frame at 60 fps. */
+export async function riverRoute(seed: string): Promise<Float32Array> {
+  const module = await loadWasm();
+  return module.river_route(seed);
+}

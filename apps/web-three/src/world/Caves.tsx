@@ -1,29 +1,18 @@
-import { useEffect, useMemo } from "react";
-import { RigidBody } from "@react-three/rapier";
-import * as THREE from "three/webgpu";
+import { RigidBody, TrimeshCollider } from "@react-three/rapier";
 import type { ChunkSnapshot } from "./types";
 
-export function Caves({ world, collision }: { world: ChunkSnapshot; collision: boolean }) {
-  const geometry = useMemo(() => {
-    if (world.caveIndices.length === 0) return undefined;
-    const next = new THREE.BufferGeometry();
-    next.setAttribute("position", new THREE.BufferAttribute(world.cavePositions, 3));
-    next.setIndex(new THREE.BufferAttribute(world.caveIndices, 1));
-    next.computeVertexNormals();
-    return next;
-  }, [world]);
-  useEffect(() => () => geometry?.dispose(), [geometry]);
-  if (!geometry) return null;
-  const mesh = (
-    <mesh geometry={geometry}>
-      <meshStandardMaterial color="#4b4a45" roughness={0.98} />
-    </mesh>
-  );
-  return collision ? (
-    <RigidBody type="fixed" colliders="trimesh">
-      {mesh}
+/** The overhangs' collision: their trimesh as generated. The render lane draws them (#123). */
+export function CaveCollider({ world }: { world: ChunkSnapshot }) {
+  if (world.caveIndices.length === 0) return null;
+  return (
+    <RigidBody type="fixed" colliders={false}>
+      <TrimeshCollider
+        // Typed as number arrays; Rapier takes the typed arrays as they are.
+        args={[
+          world.cavePositions as unknown as number[],
+          world.caveIndices as unknown as number[],
+        ]}
+      />
     </RigidBody>
-  ) : (
-    mesh
   );
 }

@@ -24,7 +24,7 @@ export const SETTING_IDS = {
 
 export type SettingId = (typeof SETTING_IDS)[keyof typeof SETTING_IDS];
 
-export const RENDERER_BACKENDS = ["auto", "webgl2"] as const;
+export const RENDERER_BACKENDS = ["auto", "webgpu", "webgl2"] as const;
 export type RendererPreference = (typeof RENDERER_BACKENDS)[number];
 
 export const DEVELOPER_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.diagnostics];
@@ -274,8 +274,9 @@ const STRINGS: Record<string, string> = {
   "settings.group.diagnostics": "Diagnostics",
   "settings.renderer_backend.label": "Renderer backend",
   "settings.renderer_backend.description":
-    "Automatic prefers WebGPU and falls back to WebGL 2. Applying a change restarts the renderer.",
+    "render-engine draws the world on WebGPU, or its three-lighting port on WebGL 2. Automatic prefers WebGPU and falls back to WebGL 2. Applying a change restarts the renderer.",
   "settings.renderer_backend.choice.auto": "Automatic (WebGPU, WebGL 2 fallback)",
+  "settings.renderer_backend.choice.webgpu": "WebGPU only",
   "settings.renderer_backend.choice.webgl2": "WebGL 2",
   "settings.diagnostics.label": "Diagnostics overlay",
   "settings.diagnostics.description":

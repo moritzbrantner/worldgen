@@ -4,7 +4,7 @@ The native viewer (`apps/wgpu-viewer`) draws its streamed world through
 render-engine: one `World` per device, every chunk resource under handles,
 render-engine's `Renderer` and `Viewport` doing the passes. The viewer's own
 terrain pipeline (`renderer.rs`, `terrain.wgsl`) is gone. This is the native
-half of #123. The browser (`apps/web-three`) follows in a separate change.
+half of #123; the browser draws through render-engine too ([browser](browser-render-engine.md)).
 
 ## Who owns what
 

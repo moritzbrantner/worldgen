@@ -9,6 +9,10 @@ import type { ChunkSnapshot } from "./types";
  * Each candidate is a tuft of {@link BLADES_PER_TUFT} blades; densities count
  * blades.
  *
+ * Not drawn since render-engine took over the browser's drawing (#123): its
+ * three.js node-material shader has no render-engine counterpart yet. The
+ * placement stays, renderer-independent and tested, for the port.
+ *
  * - **Stable identities.** Tufts sit on a world-space grid of
  *   `CELLS_PER_METRE²` candidate cells. Each cell has one hashed position,
  *   rank, yaw and size from its global integer index, so a blade is the same
@@ -26,7 +30,7 @@ import type { ChunkSnapshot } from "./types";
 
 /** Candidate cells per metre along each axis: up to 16 tufts per m². */
 export const CELLS_PER_METRE = 4;
-/** Blades in one tuft, the drawn instance (`Meadow.tsx`). */
+/** Blades in one tuft, the drawn instance. */
 export const BLADES_PER_TUFT = 4;
 /** Blades per m² when every candidate cell holds a tuft. */
 export const MAX_DENSITY = CELLS_PER_METRE * CELLS_PER_METRE * BLADES_PER_TUFT;

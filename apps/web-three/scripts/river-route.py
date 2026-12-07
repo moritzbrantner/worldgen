@@ -1,0 +1,174 @@
+"""River route in Chromium (#123): the native viewer's `--route --river` flight on both browser
+lanes, render-engine on WebGPU and three-lighting on WebGL 2, with frame times, renderer work,
+chunk upload costs, timed stills and captures.
+
+Against a built app (`bun run build`, then `bunx vite preview --port 4173`), on a machine with a
+GPU:
+
+    uv run --with playwright apps/web-three/scripts/river-route.py \
+        --url http://localhost:4173/ --out artifacts/river-route
+
+Per lane, one Chromium at 1920 × 1080 (device pixel ratio 1) with the frame rate uncapped
+(`--disable-gpu-vsync --disable-frame-rate-limit`), so frame intervals show the cost, not the
+display. The page (`?route=river&routeHold=1`) waits for the start's chunks, flies the 1800 route
+frames one per animation frame, then settles at each still (`low`, `downstream`, `rise`,
+`overview`), times 120 frames of it (`RenderLane.measure`: GPU timestamps on WebGPU, read-back
+synced wall time on WebGL 2) and holds it for this script's capture.
+
+Writes per lane `<lane>/report.json`, `<lane>/frames.csv` and `<lane>/<still>.png`, and a
+`summary.json` of both. Whole-GPU memory comes from `nvidia-smi` where present: the peak while the
+lane runs minus the reading before Chromium started. Evidence, not a CI gate.
+"""
+
+import argparse
+import csv
+import json
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+GPU_ARGS = [
+    "--enable-unsafe-webgpu",
+    "--enable-features=Vulkan,WebGPU",
+    "--use-vulkan=native",
+    "--use-angle=vulkan",
+    "--ignore-gpu-blocklist",
+    "--enable-gpu",
+    "--disable-gpu-vsync",
+    "--disable-frame-rate-limit",
+]
+LANES = ["webgpu", "webgl2"]
+
+
+def gpu_memory_mib():
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return int(out.splitlines()[0].strip())
+    except (subprocess.CalledProcessError, ValueError, IndexError):
+        return None
+
+
+class MemoryPeak:
+    """Samples whole-GPU memory every 250 ms while a lane runs."""
+
+    def __init__(self):
+        self.peak = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self._stop.is_set():
+            used = gpu_memory_mib()
+            if used is not None:
+                self.peak = used if self.peak is None else max(self.peak, used)
+            self._stop.wait(0.25)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._stop.set()
+        self._thread.join()
+
+
+def run_lane(playwright, url, lane, out):
+    out.mkdir(parents=True, exist_ok=True)
+    baseline = gpu_memory_mib()
+    browser = playwright.chromium.launch(args=GPU_ARGS)
+    page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    # The default world, seed `green hills`, as natively.
+    query = f"route=river&routeHold=1&renderer={lane}"
+    with MemoryPeak() as memory:
+        page.goto(f"{url}?{query}")
+        captured = set()
+        deadline = time.time() + 600
+        status = None
+        while time.time() < deadline:
+            status = page.evaluate(
+                "() => { const s = window.__worldgenRoute; return s && "
+                "{ phase: s.phase, frame: s.frame, still: s.still, error: s.error }; }"
+            )
+            if status and status["phase"] == "error":
+                raise RuntimeError(f"{lane}: {status['error']}")
+            if status and status["phase"] == "done":
+                break
+            if status and status["still"] and status["still"] not in captured:
+                page.screenshot(path=str(out / f"{status['still']}.png"))
+                captured.add(status["still"])
+                page.evaluate("() => window.__worldgenRoute.resume()")
+            page.wait_for_timeout(100)
+        else:
+            raise RuntimeError(f"{lane}: route not done: {status}")
+        report = page.evaluate("() => window.__worldgenRoute.report")
+    browser.close()
+    samples = report.pop("samples")
+    with (out / "frames.csv").open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(samples[0].keys()))
+        writer.writeheader()
+        writer.writerows(samples)
+    report["gpuMemoryMiB"] = (
+        {"before": baseline, "peak": memory.peak, "delta": memory.peak - baseline}
+        if baseline is not None and memory.peak is not None
+        else None
+    )
+    report["pageErrors"] = errors
+    (out / "report.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
+def summary(report):
+    def q(name):
+        value = report.get(name) or {}
+        return {k: round(value.get(k, 0), 3) for k in ("p50", "p95", "max")}
+
+    return {
+        "backend": report["backend"],
+        "viewport": report["viewport"],
+        "frames": report["frames"],
+        "intervalMs": q("intervalMs"),
+        "cpuMs": q("cpuMs"),
+        "draws": q("draws"),
+        "triangles": q("triangles"),
+        "shadowTriangles": q("shadowTriangles") if report.get("shadowTriangles") else None,
+        "framesMissingChunks": report["framesMissingChunks"],
+        "longFrames": report["longFrames"],
+        "uploads": report["uploads"],
+        "stills": [
+            {"name": still["name"], **(still.get("measure") or {})} for still in report["stills"]
+        ],
+        "gpuMemoryMiB": report["gpuMemoryMiB"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--url", default="http://localhost:4173/")
+    parser.add_argument("--out", type=Path, default=Path("artifacts/river-route"))
+    parser.add_argument("--lanes", nargs="+", choices=LANES, default=LANES)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    results = {}
+    with sync_playwright() as playwright:
+        for lane in args.lanes:
+            report = run_lane(playwright, args.url, lane, args.out / lane)
+            results[lane] = summary(report)
+            print(json.dumps(results[lane], indent=2))
+    (args.out / "summary.json").write_text(json.dumps(results, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -81,8 +81,8 @@ export function urlOverlays(search: string): { overlays: UrlOverlay[]; ignored: 
   if (renderer !== null) {
     if (renderer === "webgl" || renderer === "webgl2") {
       overlays.push({ id: SETTING_IDS.rendererBackend, value: choiceValue("webgl2") });
-    } else if (renderer === "auto") {
-      overlays.push({ id: SETTING_IDS.rendererBackend, value: choiceValue("auto") });
+    } else if (renderer === "auto" || renderer === "webgpu") {
+      overlays.push({ id: SETTING_IDS.rendererBackend, value: choiceValue(renderer) });
     } else {
       ignored.push(`renderer=${renderer}`);
     }

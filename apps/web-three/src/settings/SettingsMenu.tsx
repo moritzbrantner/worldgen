@@ -423,6 +423,12 @@ export function SettingsMenu({
                 </button>
               </div>
               {category === CATEGORY_GRASS && (
+                <p className="mb-2 text-xs text-amber-200/90" data-grass-not-drawn>
+                  The meadow is not drawn while render-engine draws the world: it has no grass yet.
+                  These settings are kept for its port.
+                </p>
+              )}
+              {category === CATEGORY_GRASS && (
                 <div className="mb-2 flex flex-wrap gap-1.5" data-grass-presets>
                   {GRASS_PRESET_NAMES.map((preset) => (
                     <button

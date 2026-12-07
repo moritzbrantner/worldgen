@@ -1,0 +1,172 @@
+import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "three";
+import { terrainMesh } from "../world/terrainMesh";
+import type { StreamedChunk } from "../world/activeChunks";
+import {
+  packInstances,
+  ShownChunks,
+  terrainDebug,
+  uploadLog,
+  type LaneReport,
+  type LaneState,
+  type RenderLane,
+  type ShowStats,
+} from "./lane";
+import type { SceneLighting } from "./sceneLighting";
+
+type RenderModule = typeof import("../generated/worldgen_web_render/worldgen_web_render.js");
+type WorldRenderer =
+  import("../generated/worldgen_web_render/worldgen_web_render.js").WorldRenderer;
+
+/** `LaneState` of `apps/web-render`'s `WorldRenderer.frame`. */
+const STATES: Record<number, LaneState> = { 1: "drawing", 2: "recovering", 3: "failed" };
+
+let loading: Promise<RenderModule> | undefined;
+
+/** The WebGPU lane's wasm, fetched only when this lane is tried. */
+function loadRenderModule(): Promise<RenderModule> {
+  loading ??= import("../generated/worldgen_web_render/worldgen_web_render.js").then(
+    async (module) => {
+      await module.default();
+      return module;
+    },
+  );
+  return loading;
+}
+
+/**
+ * What R3F calls its renderer while render-engine draws: R3F sizes the canvas through it and never
+ * draws (the lane's frame callback takes R3F's render over). render-engine-web owns the canvas's
+ * WebGPU context, its pixel size (CSS box × device pixel ratio, capped at 2) and the frames.
+ */
+function standIn(canvas: HTMLCanvasElement, renderer: WorldRenderer) {
+  return {
+    domElement: canvas,
+    outputColorSpace: SRGBColorSpace,
+    toneMapping: NoToneMapping,
+    setSize(width: number, height: number) {
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    },
+    setPixelRatio() {},
+    getPixelRatio: () => Math.min(window.devicePixelRatio, 2),
+    render() {},
+    dispose() {
+      renderer.stop();
+    },
+  };
+}
+
+/**
+ * render-engine on WebGPU (#123): `apps/web-render`'s `WorldRenderer` on the page's canvas. Rejects
+ * when the browser has no usable adapter, device or canvas surface, so `selectBackend` falls
+ * through to WebGL 2.
+ */
+export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<RenderLane> {
+  const module = await loadRenderModule();
+  const renderer = await module.WorldRenderer.start(canvas);
+  const shown = new ShownChunks();
+  const debug = terrainDebug(window.location.search);
+  const forward = new Vector3();
+  let uploadedBytes = 0;
+  let disposed = false;
+
+  return {
+    backend: "webgpu",
+    gl: standIn(canvas, renderer),
+    show(chunks: readonly StreamedChunk[]): ShowStats {
+      const started = performance.now();
+      const { added, removed } = shown.diff(chunks);
+      const bytesBefore = uploadedBytes;
+      for (const id of removed) renderer.removeChunk(id);
+      for (const [id, snapshot] of added) {
+        const chunkStarted = performance.now();
+        const terrain = terrainMesh(snapshot, debug);
+        renderer.addChunk(
+          id,
+          terrain.positions,
+          terrain.normals,
+          terrain.colors,
+          terrain.indices,
+          snapshot.waterPositions,
+          snapshot.waterDepths,
+          snapshot.waterIndices,
+          snapshot.cavePositions,
+          snapshot.caveIndices,
+          packInstances(snapshot.trees),
+          packInstances(snapshot.shrubs),
+          packInstances(snapshot.rocks),
+        );
+        if (uploadLog.enabled) {
+          const bytes = renderer.uploadBytes();
+          uploadLog.entries.push({
+            ms: performance.now() - chunkStarted,
+            bytes: bytes - uploadedBytes,
+          });
+          uploadedBytes = bytes;
+        }
+      }
+      if (added.length > 0) uploadedBytes = renderer.uploadBytes();
+      return {
+        added: added.length,
+        removed: removed.length,
+        uploadMs: performance.now() - started,
+        uploadBytes: uploadedBytes - bytesBefore,
+      };
+    },
+    setLighting(lighting: SceneLighting) {
+      const { toSun, ambientColor, sky } = lighting;
+      renderer.setLighting(
+        toSun[0],
+        toSun[1],
+        toSun[2],
+        lighting.sunIlluminance,
+        ambientColor[0],
+        ambientColor[1],
+        ambientColor[2],
+        lighting.ambientBrightness,
+        sky[0],
+        sky[1],
+        sky[2],
+        lighting.fogStart,
+        lighting.fogEnd,
+        lighting.ev100,
+        lighting.shadowDistance,
+      );
+    },
+    frame(_scene, camera: PerspectiveCamera, seconds: number): LaneState {
+      camera.getWorldDirection(forward);
+      const eye = camera.position;
+      const state = renderer.frame(
+        eye.x,
+        eye.y,
+        eye.z,
+        forward.x,
+        forward.y,
+        forward.z,
+        (camera.fov * Math.PI) / 180,
+        camera.near,
+        seconds,
+      );
+      return STATES[state] ?? "drawing";
+    },
+    frameWork() {
+      const [draws = 0, triangles = 0, shadowTriangles = 0] = renderer.frameWork();
+      return { cpuMs: renderer.frameCpuMs(), draws, triangles, shadowTriangles };
+    },
+    report(): LaneReport {
+      return { backend: "webgpu", ...(JSON.parse(renderer.report()) as Record<string, unknown>) };
+    },
+    async measure(frames: number) {
+      return JSON.parse((await renderer.measure(frames)) as string) as Record<string, unknown>;
+    },
+    loseDevice() {
+      renderer.loseDevice();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      shown.clear();
+      renderer.stop();
+    },
+  };
+}

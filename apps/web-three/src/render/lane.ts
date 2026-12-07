@@ -1,0 +1,126 @@
+import type { PerspectiveCamera, Scene } from "three";
+import type { StreamedChunk } from "../world/activeChunks";
+import type { ChunkSnapshot, WorldInstance } from "../world/types";
+import type { Attempt, Backend } from "./backend";
+import type { SceneLighting } from "./sceneLighting";
+
+/**
+ * One way of drawing the world (#123). render-engine draws in both: on WebGPU through
+ * `apps/web-render`, on WebGL 2 through three-lighting. The page composes the scene the same way for
+ * both: the chunks its streaming shows, the layers of each (terrain, overhang, water, trunks, crowns,
+ * shrubs, rocks), one material per layer and the light of {@link SceneLighting}. React Three Fiber
+ * keeps the frame loop, the camera, input and Rapier; it draws nothing itself.
+ */
+export interface RenderLane {
+  readonly backend: Backend;
+  /** What R3F takes as its renderer: three's `WebGLRenderer`, or a stand-in on WebGPU. */
+  readonly gl: unknown;
+  /** Shows exactly `chunks`: uploads the new ones, drops the ones no longer shown. */
+  show(chunks: readonly StreamedChunk[]): ShowStats;
+  setLighting(lighting: SceneLighting): void;
+  /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
+  frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
+  /** The last frame's work; cheap enough to read every frame. */
+  frameWork(): FrameWork;
+  /** Counters and device details for the diagnostics, as plain JSON. */
+  report(): LaneReport;
+  /** GPU and CPU medians of `frames` frames of the current view, where the lane can time them. */
+  measure(frames: number): Promise<Record<string, unknown> | null>;
+  /** Loses the device or context as a GPU reset would, for the recovery smoke. */
+  loseDevice(): void;
+  dispose(): void;
+}
+
+export type LaneState = "drawing" | "recovering" | "failed";
+
+export type LaneReport = Record<string, unknown> & { backend: Backend };
+
+/** What {@link RenderLane.show} changed and what the uploads cost the main thread. */
+export type ShowStats = { added: number; removed: number; uploadMs: number; uploadBytes: number };
+
+/**
+ * One frame's work: the renderer's CPU milliseconds (render-engine's prepare and encode on WebGPU,
+ * three-lighting's `render` on WebGL 2), draw calls and triangles. WebGPU separates the main view's
+ * triangles from the shadow views'; WebGL 2 counts every pass in `triangles`.
+ */
+export type FrameWork = {
+  cpuMs: number;
+  draws: number;
+  triangles: number;
+  shadowTriangles: number | null;
+};
+
+/** A started lane and the backends tried before it. */
+export type StartedLane = { lane: RenderLane; attempts: readonly Attempt[] };
+
+/**
+ * The chunks a lane shows, each under a stable id for as long as the same snapshot is shown. A
+ * regenerated chunk is a new snapshot and gets a new id; a cached LOD standing in for a pending
+ * one keeps its id while it stands in.
+ */
+export class ShownChunks {
+  #ids = new Map<ChunkSnapshot, number>();
+  #next = 1;
+
+  /** The snapshots to add (with their new ids) and the ids to remove to show exactly `chunks`. */
+  diff(chunks: readonly StreamedChunk[]): {
+    added: [number, ChunkSnapshot][];
+    removed: number[];
+  } {
+    const wanted = new Set(chunks.map((chunk) => chunk.snapshot));
+    const removed: number[] = [];
+    for (const [snapshot, id] of this.#ids) {
+      if (!wanted.has(snapshot)) {
+        removed.push(id);
+        this.#ids.delete(snapshot);
+      }
+    }
+    const added: [number, ChunkSnapshot][] = [];
+    for (const snapshot of wanted) {
+      if (this.#ids.has(snapshot)) continue;
+      const id = this.#next++;
+      this.#ids.set(snapshot, id);
+      added.push([id, snapshot]);
+    }
+    return { added, removed };
+  }
+
+  get size(): number {
+    return this.#ids.size;
+  }
+
+  clear(): void {
+    this.#ids.clear();
+  }
+}
+
+/**
+ * Each chunk a lane shows while `enabled`: the main thread's milliseconds to build and hand it to
+ * the renderer, and the bytes it uploads. The river route turns it on for its flight.
+ */
+export const uploadLog = {
+  enabled: false,
+  entries: [] as { ms: number; bytes: number }[],
+};
+
+/** Floats per packed scenery instance: x, y, z, rotation, scale. */
+export const INSTANCE_FLOATS = 5;
+
+/** Instances packed for the WebGPU lane, {@link INSTANCE_FLOATS} floats each. */
+export function packInstances(instances: readonly WorldInstance[]): Float32Array {
+  const packed = new Float32Array(instances.length * INSTANCE_FLOATS);
+  instances.forEach((instance, index) => {
+    const at = index * INSTANCE_FLOATS;
+    packed[at] = instance.position[0];
+    packed[at + 1] = instance.position[1];
+    packed[at + 2] = instance.position[2];
+    packed[at + 3] = instance.rotation;
+    packed[at + 4] = instance.scale;
+  });
+  return packed;
+}
+
+/** `?debug=` colours terrain by biome or climate channel (`terrainMesh`). */
+export function terrainDebug(search: string): string | null {
+  return new URLSearchParams(search).get("debug");
+}

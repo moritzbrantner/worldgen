@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { PointerLockControls } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
-import * as THREE from "three/webgpu";
+import * as THREE from "three";
 import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
 
 type PlayerProps = {

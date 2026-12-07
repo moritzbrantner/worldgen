@@ -23,10 +23,12 @@ In progress:
   conventional LOD and full-source modes with GPU metrics is reported in
   [valley route](valley-route.md); the virtual geometry cut on the detail
   meshes is not wired yet.
-- [ ] #78 — Grass Lab. First slice: a deterministic terrain-following meadow
+- [x] #78 — Grass Lab. First slice: a deterministic terrain-following meadow
   with nested density and near/mid/far fields, live settings and presets
   ([grass lab](grass-lab.md)). Second slice: tufts built in a worker, one
-  shared material. GPU-driven expansion and culling wait on profiling.
+  shared material. Third slice: walking, reversal and turning routes and GPU
+  timestamps; the meadow costs about 0.1–1.2 ms of GPU, so GPU-driven expansion
+  and culling are not justified.
 
 The intended architecture remains: deterministic browser-agnostic Rust generation;
 a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive

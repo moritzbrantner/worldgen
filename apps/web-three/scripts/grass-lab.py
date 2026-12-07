@@ -13,6 +13,11 @@ Against a built app (`bun run build`, then `bunx vite preview --port 4173`):
   after the world settles show what chunk arrival costs the main thread.
   `--compare URL` runs another build interleaved with `--url` (before and
   after a change); `--route-only` stops after the route.
+- **Routes:** walking (`benchmark=walk`), a sudden reversal (`reverse`) and
+  turning on the spot (`orbit`, where the drawn blades must stay put),
+  each with the meadow off and at baseline. GPU time comes from timestamp
+  queries (`?gputime=1`) where the backend has them; `--viewport 2560x1440`
+  loads the GPU harder to isolate the meadow's share.
 - **Stability:** standing at the spawn, the drawn blades must not change
   when the camera turns (the fields follow the player, not the camera) or
   when the page reloads (placement is deterministic).
@@ -39,6 +44,8 @@ ARGS = [
     "--ignore-gpu-blocklist",
     "--disable-gpu-vsync",
     "--disable-frame-rate-limit",
+    # Unquantised GPU timestamps for `?gputime=1`.
+    "--enable-webgpu-developer-features",
 ]
 VIEWS = {"near": "0,-35", "mid": "0,-12", "far": "0,-5", "horizon": "0,-1"}
 GRASS = re.compile(r"grass: (?P<path>[^,]+), chunks (?P<chunks>\d+), blades (?P<drawn>\d+)/(?P<built>\d+) drawn, build (?P<last>[\d.]+) ms \(max (?P<max>[\d.]+)\)(?: off-thread, mesh [\d.]+ ms \(max (?P<mesh>[\d.]+)\))?")
@@ -92,21 +99,26 @@ def settle(page, seconds=30):
     raise RuntimeError("world did not settle")
 
 
-def route_run(browser, url, query, seconds):
-    page = browser.new_page(viewport={"width": 1280, "height": 720})
+def route_run(browser, url, query, seconds, viewport=(1280, 720)):
+    """One route: `query` may pick it (`benchmark=walk`), the square sprint route otherwise."""
+    page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script(MAIN_THREAD)
-    page.goto(f"{url}?benchmark=1&diagnostics=1&look=0,-6&{query}")
+    route = "" if "benchmark=" in query else "benchmark=square&"
+    page.goto(f"{url}?{route}diagnostics=1&gputime=1&look=0,-6&{query}")
     settle(page)
     since = page.evaluate("() => performance.now()")
-    frames, grass, queues = [], [], []
+    frames, gpus, grass, queues = [], [], [], []
     for second in range(seconds):
         page.wait_for_timeout(1000)
         text = hud(page)
         frame = re.search(r"frame: ([\d.]+) ms", text)
         if frame and second >= 5:
             frames.append(float(frame.group(1)))
+        gpu = re.search(r"gpu: ([\d.]+) ms", text)
+        if gpu and second >= 5:
+            gpus.append(float(gpu.group(1)))
         queue = re.search(r"visible/desired/cache/queue: \d+/\d+/(\d+)/(\d+)", text)
         if queue:
             queues.append((int(queue.group(1)), int(queue.group(2))))
@@ -122,7 +134,11 @@ def route_run(browser, url, query, seconds):
         "maxCache": max(cache for cache, _ in queues),
         "maxQueue": max(queue for _, queue in queues),
         "grassChunksMax": max((int(each["chunks"]) for each in grass), default=0),
+        "gpuMedian": statistics.median(gpus) if gpus else None,
         "drawnMedian": statistics.median([int(each["drawn"]) for each in grass]) if grass else 0,
+        # On the orbit route these stay within a few tufts: the fields follow the player, not the camera.
+        "drawnMin": min((int(each["drawn"]) for each in grass), default=0),
+        "drawnMax": max((int(each["drawn"]) for each in grass), default=0),
         "builtMax": max((int(each["built"]) for each in grass), default=0),
         "buildMaxMs": max((float(each["max"]) for each in grass), default=0.0),
         "meshMaxMs": max((float(each["mesh"]) for each in grass if each["mesh"]), default=0.0),
@@ -158,7 +174,9 @@ def main():
     parser.add_argument("--compare", action="append", default=[], help="another build's URL, run interleaved with --url")
     parser.add_argument("--cases", nargs="*", help="route cases to run, e.g. 'webgpu baseline' (default: all)")
     parser.add_argument("--route-only", action="store_true", help="skip the stability checks and captures")
+    parser.add_argument("--viewport", default="1280x720", help="route page size, e.g. 2560x1440 to load the GPU")
     args = parser.parse_args()
+    viewport = tuple(int(each) for each in args.viewport.split("x"))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     report = {"route": {}, "orbit": {}, "reload": [], "captures": []}
@@ -179,6 +197,13 @@ def main():
             ("webgpu quality", "grass=quality"),
             ("webgl2 off", "grass=off&renderer=webgl"),
             ("webgl2 baseline", "grass=baseline&renderer=webgl"),
+            # Walking, a sudden reversal and turning on the spot, each on its own.
+            ("webgpu off walk", "grass=off&benchmark=walk"),
+            ("webgpu baseline walk", "grass=baseline&benchmark=walk"),
+            ("webgpu off reverse", "grass=off&benchmark=reverse"),
+            ("webgpu baseline reverse", "grass=baseline&benchmark=reverse"),
+            ("webgpu off orbit", "grass=off&benchmark=orbit"),
+            ("webgpu baseline orbit", "grass=baseline&benchmark=orbit"),
         ]
         if args.cases:
             cases = [case for case in cases if case[0] in args.cases]
@@ -188,11 +213,12 @@ def main():
             for name, query in cases:
                 for url in urls:
                     label = name if len(urls) == 1 else f"{name} @ {url}"
-                    result = route_run(browser, url, query, args.seconds)
+                    result = route_run(browser, url, query, args.seconds, viewport)
                     report["route"].setdefault(label, []).append(result)
+                    gpu = "n/a" if result["gpuMedian"] is None else f"{result['gpuMedian']:.2f} ms"
                     print(
-                        f"round {round_index} {label}: frame p50 {result['frameMedian']:.2f} p95 {result['frameP95']:.2f} ms, "
-                        f"blades drawn p50 {result['drawnMedian']} of up to {result['builtMax']}, chunks {result['grassChunksMax']}, "
+                        f"round {round_index} {label}: frame p50 {result['frameMedian']:.2f} p95 {result['frameP95']:.2f} ms, gpu p50 {gpu}, "
+                        f"blades drawn p50 {result['drawnMedian']} ({result['drawnMin']}–{result['drawnMax']}) of up to {result['builtMax']}, chunks {result['grassChunksMax']}, "
                         f"build max {result['buildMaxMs']:.1f} ms, mesh max {result['meshMaxMs']:.1f} ms, cache {result['maxCache']}, queue {result['maxQueue']}, errors {len(result['errors'])}; "
                         f"main thread: {result['longTasksPerMin']:.1f} long tasks/min, {result['longTaskMsPerMin']:.0f} ms/min, "
                         f"longest {result['longTaskMax']:.0f} ms, rAF p99 {result['frameP99']:.1f} max {result['frameMax']:.1f} ms, "

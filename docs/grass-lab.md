@@ -38,7 +38,7 @@ All of these are session-scoped and live under **Grass Lab** in the settings men
 - **Presets.** Performance is 12 blades/m², 40 cm, 30 m and 8 m; baseline is 24, 45, 45 and 10; quality is 48, 50, 70 and 14. A preset applies atomically with `preset` provenance.
 - **URL switches.** `?grass=off|on|performance|baseline|quality|diagnostic` pins the meadow for one page load. `?look=yaw,pitch` (degrees) sets a repeatable view direction.
 - **Diagnostics.** `?diagnostics=1` shows the path, resident chunks, blades drawn of blades built, and the last and largest chunk build time.
-- **Compute path.** There is no compute-path control: only instancing is implemented, and it draws on WebGPU and WebGL 2 alike. GPU-driven expansion and culling wait until profiling shows instancing is the limit (below).
+- **Compute path.** There is no compute-path control: only instancing is implemented, and it draws on WebGPU and WebGL 2 alike. GPU-driven expansion and culling were not built: the measured GPU cost of instancing (below) does not justify them.
 
 ## Measurements
 
@@ -76,12 +76,37 @@ Tufts are now built in `meadow.worker.ts`, and all chunks share one material. Th
 - **What remains is not the meadow.** With the meadow off, the main thread still has 50–70 long tasks a minute of 60–120 ms. A CPU profile of them (meadow off) puts about half in the GPU queue's `submit` and `getCurrentTexture`: an uncapped renderer waiting on a GPU that other agents were also using. The chunk-arrival work in them, node-material builds, React reconciliation and the runtime's view planning, comes to about 10 ms per second, so it is not moved in this slice.
 - **Same meadow.** Standing at the spawn, both builds drew 189 880 of 641 172 blades at camera yaw 0° and 90° and looking down, on WebGPU and WebGL 2. With wind frozen (the diagnostic view), the captures differ in at most 0.006 % of pixels.
 
-`tests/meadow.test.ts` checks determinism and identical tufts at any chunk LOD, that the worker's copy of a snapshot builds the same blades and height range, that blades stay inside their own chunk, nested densities and sparse patches, roots on the drawn `b`–`c` triangles, water and slope clearing, rank order, and that the distance fields never grow and change smoothly. `tests/settings.test.ts` covers staged density, live values, bounds, presets and the URL switch.
+### Walking, reversal, turning and GPU time (third slice)
 
-## Not done yet
+`?benchmark=` now picks a route (`player/benchmarkRoutes.ts`). `square` (or `1`) is the sprint square above. `walk` is the same square at walking speed (8 m/s). `reverse` sprints 6 s forward, then 6 s back over the same line. `orbit` stands still while the camera turns a full circle every 8 s. `?gputime=1` reads the GPU time of each frame's render passes from timestamp queries, where the backend offers them. Chromium rounds WebGPU timestamps to 100 µs unless it runs with `--enable-webgpu-developer-features`, which the script passes. The script runs each new route with the meadow off and at baseline. These are two rounds of 30 s at 1280 × 720 (2026-12-07, the same shared machine), each cell giving both rounds:
 
-- GPU-driven expansion and culling, which profiling has not yet justified at these counts.
-- Sprint, reversal and walking measured separately rather than as the one benchmark route.
+| Case | GPU per frame (ms) | Frame p50 (ms) | Blades drawn: p50 (range) | Longest main-thread task (ms) |
+| --- | --- | --- | --- | --- |
+| Sprint square, off | 0.35, 0.27 | 1.6, 1.7 | 0 | 75, 70 |
+| Sprint square, performance | 0.39, 0.34 | 1.3, 1.9 | 60–62 k (47–100 k) | 66, 76 |
+| Sprint square, baseline | 0.45, 0.45 | 1.4, 1.7 | 198–199 k (180–253 k) | 64, 72 |
+| Sprint square, quality | 0.58, 0.58 | 1.3, 1.5 | 670–684 k (632–765 k) | 89, 74 |
+| Walk, off | 0.48, 0.27 | 1.9, 2.0 | 0 | 72, 107 |
+| Walk, baseline | 0.52, 0.43 | 1.8, 1.8 | 191 k (191–193 k) | 139, 81 |
+| Reverse, off | 0.48, 0.30 | 1.8, 1.8 | 0 | 103, 86 |
+| Reverse, baseline | 0.51, 0.46 | 1.6, 1.9 | 208–212 k (189–247 k) | 109, 90 |
+| Orbit, off | 0.32, 0.33 | 1.8, 1.6 | 0 | 76, 68 |
+| Orbit, baseline | 0.45, 0.43 | 1.8, 1.7 | 189 876 (189 876–189 888) | 75, 71 |
+| WebGL 2 square, off | 0.23, 0.48 | 1.5, 2.0 | 0 | 192, 90 |
+| WebGL 2 square, baseline | 0.35, 0.39 | 0.8, 1.2 | 200–205 k (199–205 k) | 79, 80 |
+
+At 2560 × 1440 (two rounds of 20 s, WebGPU, sprint square) the GPU took 0.40 and 0.36 ms per frame with the meadow off, 0.54 and 0.70 ms at baseline, and 0.88 and 1.59 ms at quality.
+
+- **The meadow's GPU cost is small.** It adds about 0.1–0.2 ms per frame at 720p and 0.15–0.35 ms at 1440p at baseline, and 0.5–1.2 ms at 1440p at quality, where about 670 k blades are drawn. The quality round at 1.59 ms also had 13 ms frames, from a loaded machine. Instanced drawing is far from the limit, so GPU-driven expansion and culling are still not justified and are not built.
+- **Turning changes nothing.** On the orbit route the camera turned through 3.75 full circles per run. The drawn blades stayed within 12 of 189 876, three tufts, in every sample. That wobble comes from the standing body settling, not from the camera.
+- **Walking, reversing and sprinting** draw the same counts as their distance from chunk edges allows. Reversal widens the range as the far field is rebuilt behind the player (189–247 k), but no route shows long tasks beyond the meadow-off floor that the second slice measured. One walk round had a 139 ms task, and a meadow-off walk round had 107 ms.
+- **WebGL 2** has timer queries too, and gives about the same meadow cost. On WebGL 2 the square route sometimes stalls at the spawn (cache 49 rather than 96, in both the meadow-off and baseline rounds), as it did before this slice. It is the player's route, not the meadow.
+
+`tests/benchmarkRoutes.test.ts` checks the URL switch, that walking and sprinting share the square, the reversal and the orbit's turn. `tests/meadow.test.ts` checks determinism and identical tufts at any chunk LOD, that the worker's copy of a snapshot builds the same blades and height range, that blades stay inside their own chunk, nested densities and sparse patches, roots on the drawn `b`–`c` triangles, water and slope clearing, rank order, and that the distance fields never grow and change smoothly. `tests/settings.test.ts` covers staged density, live values, bounds, presets and the URL switch.
+
+## Left open
+
+- GPU-driven expansion and culling, which the measured GPU cost (above) does not justify.
 - A real-browser hand check of motion; the route video is headless.
 - Tuning the look against the terrain palette: the plains turf is pale, so the meadow reads pale green.
 - Any reusable render-engine slice. No reusable renderer work was demonstrated yet, so none is proposed.

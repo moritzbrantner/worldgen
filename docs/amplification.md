@@ -68,8 +68,10 @@ final = ground + w · (clamp(cubic) − bilinear + amplitude · Σ_area share ·
 - **cubic − bilinear**: a Catmull-Rom refinement of the source grid. It is
   clamped to its cell's corner range, so steep authored edges do not ring.
   It is zero on source samples.
-- **detail**: value noise with octaves from twice the source step down to
-  twice the target step (8, 4 and 2 m for 4 m → 1 m), ridged on steep ground.
+- **detail**: value noise (rust-kernels `noise_kernels::value2`, one
+  `Lattice::octave` of the area's terrain key per octave) with octaves from
+  twice the source step down to twice the target step (8, 4 and 2 m for
+  4 m → 1 m), ridged on steep ground.
   Its own bilinear interpolation over the source cell is subtracted, so it
   adds only sub-cell detail and is zero on every source sample.
 - **amplitude** and **ridge**: continuous geological parameter fields. They

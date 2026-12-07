@@ -42,6 +42,15 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   chunk's meshes and instances are retained `World` handles
   (`apps/web-render/src/scene.rs`). On WebGL 2 each chunk is a group of meshes
   and `InstancedMesh`es.
+- **Meadow** ([grass lab](grass-lab.md), #125). The generation worker places
+  each chunk's `greyhaven-meadow` kit patches (`worldgen-meadow` through
+  `worldgen-wasm`) and the snapshot carries them. On WebGPU, `apps/web-render`
+  draws them with the native viewer's meadow layer (`worldgen_meadow::render`):
+  retained instances per tile and group. On WebGL 2, each tile and group is
+  one `InstancedMesh` whose `count` is the same prefix, on the same two-sided
+  geometry and tints, and which is in the scene only while it shows patches.
+  The page loads the kit once (`src/render/meadowKit.ts`, Basis atlas through
+  three's `KTX2Loader`) and hands it to the lane with the settings' quality.
 - **Light** (`src/render/sceneLighting.ts`). The page composes it once and
   gives both lanes the same values: the `?time=` sun (never lower than 0.12, as
   before), its illuminance, ambient light, the haze colour the linear fog
@@ -73,11 +82,10 @@ exposes the lane to the evidence scripts.
 ## Capability boundaries
 
 Two features were three.js node-material paths with no render-engine
-counterpart. They are not drawn under render-engine:
+counterpart. Grass Lab's meadow is drawn again since #125, as kit patches
+through render-engine ([grass lab](grass-lab.md)); its shader's wind and
+per-blade dissolve are not. The other is not drawn under render-engine:
 
-- **Grass Lab's meadow** ([grass lab](grass-lab.md)). Its placement
-  (`meadowBlades.ts`) and settings stay for a port. The settings menu says the
-  meadow is not drawn.
 - **Linear canvas output** ([colour output](color-output.md)).
   render-engine-web configures the canvas as the sRGB view of the browser's
   preferred format. `?color=` is ignored.

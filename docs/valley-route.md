@@ -3,7 +3,8 @@
 Second slice of #76: a reproducible fixed-camera route through the
 [geological valley](geological-valley.md) in the native wgpu viewer (#62). It runs in
 the runtime's conventional LOD and in a full-source reference mode, at the 1M,
-10M and 100M source-triangle tiers. This is evidence, not a gate.
+10M and 100M source-triangle tiers, and (fourth slice, below) through
+render-engine's virtual geometry cut. This is evidence, not a gate.
 
 ## Running it
 
@@ -188,44 +189,101 @@ Device memory sampled with `nvidia-smi` is left out of this table. The GPU
 was shared with other agents' runs, and the samples were not repeatable
 (990 to 2 047 MiB above idle for the same 100M reference).
 
-## Virtual geometry cut: gap
+## Virtual geometry cut (fourth slice)
 
-The cut is still not on this route. Since render-engine #248 the cluster
-hierarchy exists for these meshes. What remains is drawing them through
-render-engine and what they then hold:
+The route now also runs through render-engine's opt-in virtual geometry cut
+(`apps/wgpu-viewer/src/cut.rs`). Two modes draw with render-engine's `World` and
+`Viewport` instead of the viewer's pipeline:
 
-1. **A second renderer.** render-engine draws a cluster mesh only through its
-   own `World` and `Viewport`: `World::add_cluster_mesh`,
-   `Viewport::set_virtual_geometry(VirtualGeometry::Cut { pixels })`, and
-   for GPU selection `set_cut_selection(CutSelection::Gpu)`, which needs
-   `MULTI_DRAW_INDIRECT_COUNT`. The viewer draws with its own wgpu pipeline.
-   Running the cut means drawing the valley through render-engine's renderer,
-   with its frame and camera setup, not passing it a buffer. The wgpu major
-   matches (30); glam does not (viewer 0.33, render-engine 0.34).
-2. **The builder (resolved by render-engine #248).**
-   `ClusterMeshData::from_grid(mesh, cells, GridClusters { cluster_cells,
-   diagonal })` is library API. It builds a crack-free quadtree hierarchy over
-   any regular `(cells + 1)²` vertex grid, including vertices that lean off
-   the grid like the valley's ledges and overhangs. The grid size needs no
-   relation to the cluster size, so 88, 280 and 884 cells all work.
-   `Diagonal::Anti` matches the detail mesh's triangulation
-   (`[a, c, b, b, c, d]`). Before it, the only builder was example code for
-   heightfields (`examples/virtual_geometry/heightfield.rs`).
-3. **Resident bytes per triangle (not measured on this route).** The cut
-   keeps every level of its hierarchy resident and has no streaming yet.
-   render-engine's terrain LOD report measured about 54 bytes per triangle
-   (114 MB for 2.1 M source triangles) with the example builder.
-   `from_grid` adds indices only, never vertices, so a valley chunk holds its
-   source vertices once in render-engine's vertex format, plus the indices of
-   every level. That is likely less than 54 bytes per triangle, but still
-   above the compact residency above (8.2 bytes per triangle: 16-byte
-   vertices and grid indices shared across chunks). The first cut run on
-   this route should report it next to the table above.
+- **`--cut-source`.** Every scene chunk's cluster hierarchy, with virtual geometry
+  off. That draws each chunk's source grid, as worldgen triangulates it, at the
+  tier's full density. It is the cut's image reference in the same renderer.
+- **`--cut PIXELS`.** The same hierarchies through the cut at PIXELS of projected
+  error (1 below). The cut is selected on the GPU (`CutSelection::Gpu`) where the
+  device can, and on the CPU otherwise.
 
-So the cut on this route needs a valley mode in the viewer that renders the
-`from_grid` hierarchies through render-engine, measured for residency and
-image quality against the reference and LOD captures above. render-engine is
-building the matching valley harness on its side (#165).
+Each of the 64 scene chunks is the reference mode's detail mesh
+(`generate_valley_detail`). On the generation threads it becomes a crack-free
+quadtree hierarchy, `ClusterMeshData::from_grid` with `Diagonal::Anti` (the
+detail mesh's `[a, c, b, b, c, d]`) and 7–11 cells per cluster side. Each chunk
+is then uploaded as a compact cluster mesh (`World::add_compact_cluster_mesh`,
+render-engine #258): 16 bytes a vertex on the viewer's 1/128 m quantum, so
+neighbouring chunks keep identical borders. The queue is submitted after each
+chunk, so staged uploads do not pile up on the CPU. Like the reference mode,
+every chunk is resident before the route starts, and the cut keeps every level
+of every hierarchy. The scene has one sun, no shadows and no fog. The viewer's
+own shading is close but not the same, so images are compared within one
+renderer: `lod` against `reference`, and `cut` against `cut-source`.
+
+`MODES="reference lod cut-source cut" apps/wgpu-viewer/scripts/valley-route.sh
+OUT 1m 10m 100m` runs all four modes (`CUT_PIXELS` sets the cut's error) and
+writes `cut-source-vs-cut.mp4` beside `reference-vs-lod.mp4`. All four ran in
+one session: RTX 3060 Ti, Vulkan, NVIDIA 595.99.02, 6 generation threads,
+render-engine 7a8be3e, 2026-12-07. The machine was shared with other agents,
+so load times and CPU times are noisy.
+
+| Tier | Mode | Resident tris | Submitted tris (median / p95) | Resident GPU buffers | Bytes per source triangle | RSS peak | Device memory above idle (MiB) | Load | CPU ms (median / p95) | GPU ms (median / p95) | Frames missing a chunk | Off % (median / p95 / max) | Holes px |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1m | reference | 0.99 M | 480 k / 712 k | 8 MB | 8.4 | 310 MiB | 218 | 0.1 s | 0.29 / 0.48 | 0.25 / 0.39 | 0 | — | — |
+| 1m | lod | 0.61 M / 0.96 M | 137 k / 156 k | 8 MB | 8.2 | 312 MiB | 218 | 0.0 s | 0.46 / 0.71 | 0.14 / 0.16 | 2 | 0.99 / 10.0 / 10.5 | 0 |
+| 1m | cut-source | 1.74 M (every level) | 480 k / 836 k | 29 MB | 29.3 | 318 MiB | 223 | 0.1 s | 0.32 / 0.55 | 0.61 / 3.08 | 0 | — | — |
+| 1m | cut 1 px | 1.74 M (every level) | 421 k / 605 k | 29 MB | 29.3 | 319 MiB | 223 | 0.1 s | 0.34 / 0.62 | 0.68 / 3.22 | 0 | 0.01 / 0.09 / 0.10 | 0 |
+| 10m | reference | 10.0 M | 4.86 M / 7.21 M | 83 MB | 8.2 | 467 MiB | 1 091 | 1.0 s | 0.32 / 0.54 | 1.13 / 2.96 | 0 | — | — |
+| 10m | lod | 5.93 M / 9.28 M | 1.29 M / 1.49 M | 78 MB | 7.7 | 349 MiB | 222 | 0.2 s | 0.37 / 0.78 | 0.76 / 0.88 | 2 | 0.85 / 7.5 / 7.9 | 0 |
+| 10m | cut-source | 18.0 M (every level) | 4.86 M / 8.47 M | 297 MB | 29.6 | 348 MiB | 735 | 1.0 s | 0.25 / 0.55 | 2.72 / 5.56 | 0 | — | — |
+| 10m | cut 1 px | 18.0 M (every level) | 2.29 M / 3.14 M | 297 MB | 29.6 | 349 MiB | 735 | 1.0 s | 0.41 / 0.71 | 1.97 / 6.04 | 0 | 0.06 / 1.9 / 1.9 | 0 |
+| 100m | reference | 100.0 M | 48.5 M / 71.9 M | 821 MB | 8.2 | 2 384 MiB | 992 | 36.3 s | 0.43 / 0.62 | 9.61 / 14.17 | 0 | — | — |
+| 100m | lod | 43.7 M / 83.4 M | 9.85 M / 13.4 M | 694 MB | 6.9 | 855 MiB | 731 | 6.1 s | 0.86 / 2.75 | 3.34 / 5.38 | 34 | 0.56 / 4.3 / 4.4 | 1 |
+| 100m | cut-source | 185 M (every level) | 48.5 M / 84.4 M | 3.02 GB | 30.2 | 1 079 MiB | 3 553 | 17.4 s | 0.34 / 0.70 | 8.10 / 11.46 | 0 | — | — |
+| 100m | cut 1 px | 185 M (every level) | 8.80 M / 12.1 M | 3.02 GB | 30.2 | 1 243 MiB | 3 555 | 10.5 s | 0.56 / 0.97 | 4.62 / 4.92 | 0 | 0.36 / 7.4 / 7.6 | 0 |
+
+How to read it:
+
+- **Off %** compares a mode's capture with its own renderer's reference capture
+  (`lod` with `reference`, the cut with `cut-source`), at 60 frames.
+- **Submitted triangles** of the cut are what the GPU selection drew in the
+  camera's view, read back in the capture run. A timed run cannot read them
+  without stalling, and the report says so. cut-source submits as many as the
+  viewer's reference, within its own culling.
+- **GPU ms** sums all of the frame's passes. For render-engine that includes the
+  cut's selection pass, tone mapping and the blit, which the viewer's
+  single-pass time does not have. The passes that draw the terrain (the cut's
+  pass and the lit pass) are in each report as `gpuGeometryMs`. They were within
+  0.15 ms of the totals at 1M and 10M, and 4.59 / 4.89 ms for the 100M cut.
+- **Device memory** is whole-device `nvidia-smi` peak minus idle. As in the
+  third slice it was noisy on the shared GPU, so it is a rough guide only.
+
+What it shows:
+
+- **The cut halves the GPU time of the same source, and more at density.** In
+  the same renderer it cuts 100M from 8.1 to 4.6 ms (p95 11.5 to 4.9) and 10M
+  from 2.7 to 2.0 ms. It submits 8.8 M of the 48.5 M triangles at 100M, and its
+  frame time stays flat along the route where the source's does not. At 1M there
+  is nothing to save: 0.6 against 0.7 ms.
+- **Its image cost is in the far bands, like the LOD's.** At 1 px the cut
+  differs from its source on at most 0.1 % of pixels at 1M and 1.9 % at 10M.
+  At 100M that rises to a p95 of 7.4 % once the route rises above the rims
+  (frames 1200–1770). The differences are fine shading on the plateau's
+  sub-pixel rock relief: the source's normals change faster than one pixel,
+  and the cut's coarser levels smooth them. No tier had a hole pixel or a
+  broken silhouette. The viewer's LOD has the same kind of error against its own
+  reference, 4.3 % at the 100M p95.
+- **Residency is the cost, as the bottleneck above predicted.** The cut keeps
+  every level resident, about 30 bytes per source triangle. That is 3.7× the
+  viewer's compact reference (8.2) and 4.4× its LOD (6.9 at the 100M peak). The
+  100M valley holds 3.0 GB of GPU buffers against 821 MB, which matches
+  render-engine's own valley harness. Its process stays small (1.2 GiB RSS)
+  because nothing is kept on the CPU after upload.
+- **Building the hierarchy adds to generation.** `from_grid` took 0.8, 11 and
+  180–300 ms per chunk at 1M, 10M and 100M, beside generation of 0.01 to 3 s per
+  chunk. Uploading a chunk took 0.7, 5 and 45–110 ms.
+
+So the cut does what it is for, cheaper drawing of a dense source, on this
+route. But a 100M valley was not limited by drawing (above): it was limited by
+producing and holding the source, and the cut holds 3.7× more of it. The cut
+pays off here only with residency that follows it (render-engine's
+`GridClusters::drop_levels` streaming) and cached hierarchy builds. Those are
+follow-ups, not part of #76.
 
 ## Evidence
 
@@ -240,14 +298,20 @@ Not in git. On the benchmark machine, under
 The compact residency runs (third slice) are under
 `/home/moenarch/moritzbrantner/artifacts-wg/76/route/<tier>/<mode>/{timed,capture}/`.
 
+The virtual geometry cut runs (fourth slice, all four modes from one session)
+are under `/home/moenarch/moritzbrantner/artifacts-wg/76/cut/<tier>/`: each
+mode's `{timed,capture}/` and `reference-vs-lod.mp4` and
+`cut-source-vs-cut.mp4`.
+
 The generation pool on this route is evaluated in [worker-pool.md](worker-pool.md) (#37):
 urgent-first ordering and stopping obsolete jobs cut the 100M frames missing
 a chunk from 1 318 to 26–173.
 
 ## Not in this slice
 
-The virtual geometry cut on the detail meshes (above: a viewer mode that
-renders `from_grid` hierarchies through render-engine). Streaming compressed
+Residency that follows the cut (render-engine's `GridClusters::drop_levels`
+streaming) and cached or offline hierarchy builds, which the measurements above
+make the condition for the cut paying off on a 100M valley. Streaming compressed
 residency from disk or a cache instead of regenerating it. Adaptive source density
 on silhouettes. Error-driven LOD selection. Bounding LOD residency to in-scene
 chunks. Repeat runs on an idle machine for tighter CPU timings.

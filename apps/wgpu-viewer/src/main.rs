@@ -3,8 +3,10 @@
 //! Generation comes from `worldgen-core`, chunk/LOD lifecycle from
 //! `worldgen-runtime`; this application owns only windowing, input, camera,
 //! and GPU resources. `--valley TIER` shows the geological valley's detail
-//! meshes (#76) and `--route OUT` renders its fixed benchmark route headless.
+//! meshes (#76) and `--route OUT` renders its fixed benchmark route headless,
+//! also through render-engine's virtual geometry cut (`--cut PIXELS`, `cut.rs`).
 
+mod cut;
 mod mesh;
 mod pool_model;
 mod quality;
@@ -39,7 +41,7 @@ const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]]
-  worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference] [--capture]
+  worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -124,6 +126,9 @@ impl App {
                         streaming::valley_reference_plan(tier),
                         streaming::default_worker_count(),
                     ),
+                    Mode::CutSource | Mode::Cut { .. } => {
+                        usage("--cut and --cut-source run only with --route")
+                    }
                 };
                 let camera = Camera {
                     position: start.position,
@@ -378,6 +383,15 @@ fn main() {
                 );
             }
             "--reference" => mode = Mode::Reference,
+            "--cut-source" => mode = Mode::CutSource,
+            "--cut" => {
+                let pixels = value("--cut")
+                    .parse()
+                    .ok()
+                    .filter(|&pixels: &f32| pixels > 0.0)
+                    .unwrap_or_else(|| usage("--cut needs a positive pixel error"));
+                mode = Mode::Cut { pixels };
+            }
             "--route" => route_out = Some(PathBuf::from(value("--route"))),
             "--capture" => capture = true,
             "--pool-before" => policy = scheduler::PoolPolicy::BEFORE,

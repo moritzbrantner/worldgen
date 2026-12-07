@@ -40,37 +40,48 @@ use crate::{
 };
 
 pub const DEFAULT_SEED: &str = "geological valley";
-const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub(crate) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// Route frame rate: frame `i` shows route time `i / FPS`.
-const FPS: u32 = 60;
+pub(crate) const FPS: u32 = 60;
 const ROUTE_SECONDS: f32 = 30.0;
 /// Every second route frame goes into the MP4 (30 fps).
-const VIDEO_STRIDE: u32 = 2;
+pub(crate) const VIDEO_STRIDE: u32 = 2;
 /// Every 30th frame is compared with the reference.
-const QUALITY_STRIDE: u32 = 30;
+pub(crate) const QUALITY_STRIDE: u32 = 30;
 /// Far plane and fog distance of both modes, metres.
 pub const VALLEY_FAR: f32 = 2600.0;
 /// Ring radius in 240 m chunks: covers [`VALLEY_FAR`].
 pub const VALLEY_RING: i32 = 12;
-const FOV_Y_DEGREES: f32 = 60.0;
-const STILLS: [(&str, u32); 4] = [
+pub(crate) const FOV_Y_DEGREES: f32 = 60.0;
+pub(crate) const STILLS: [(&str, u32); 4] = [
     ("closeup", 150),
     ("transition", 660),
     ("rise", 1380),
     ("mountains", 1740),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mode {
     Lod,
     Reference,
+    /// Every scene chunk's `from_grid` cluster hierarchy, drawn through
+    /// render-engine with its virtual geometry off: the full source, the
+    /// image reference of [`Mode::Cut`] ([`crate::cut`]).
+    CutSource,
+    /// The same hierarchies through render-engine's virtual geometry cut at
+    /// `pixels` of projected error ([`crate::cut`]).
+    Cut {
+        pixels: f32,
+    },
 }
 
 impl Mode {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Lod => "lod",
             Self::Reference => "reference",
+            Self::CutSource => "cut-source",
+            Self::Cut { .. } => "cut",
         }
     }
 }
@@ -240,17 +251,17 @@ pub fn valley_route(world: WorldConfig) -> Vec<Pose> {
     poses
 }
 
-struct Offscreen {
+pub(crate) struct Offscreen {
     color: wgpu::Texture,
-    color_view: wgpu::TextureView,
+    pub(crate) color_view: wgpu::TextureView,
     depth: wgpu::TextureView,
     readback: wgpu::Buffer,
     padded_row: u32,
 }
 
 impl Offscreen {
-    fn new(gpu: &Gpu, width: u32, height: u32) -> Self {
-        let color = gpu.device.create_texture(&wgpu::TextureDescriptor {
+    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("route frame"),
             size: wgpu::Extent3d {
                 width,
@@ -266,7 +277,7 @@ impl Offscreen {
         });
         let padded_row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("route readback"),
             size: u64::from(padded_row) * u64::from(height),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
@@ -275,13 +286,13 @@ impl Offscreen {
         Self {
             color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
             color,
-            depth: create_depth(&gpu.device, width, height),
+            depth: create_depth(device, width, height),
             readback,
             padded_row,
         }
     }
 
-    fn copy_out(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn copy_out(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.color,
@@ -302,12 +313,12 @@ impl Offscreen {
     }
 
     /// Tightly packed RGBA8 of the last copied frame.
-    fn read(&self, gpu: &Gpu) -> Vec<u8> {
+    pub(crate) fn read(&self, device: &wgpu::Device) -> Vec<u8> {
         let size = self.color.size();
         self.readback.map_async(wgpu::MapMode::Read, .., |result| {
             result.expect("map route frame");
         });
-        gpu.device
+        device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll route frame");
         let mut pixels = Vec::with_capacity((size.width * size.height * 4) as usize);
@@ -383,6 +394,9 @@ struct FrameRecord {
 }
 
 pub fn run(options: &RouteOptions) -> Value {
+    if matches!(options.mode, Mode::Cut { .. } | Mode::CutSource) {
+        return crate::cut::run(options);
+    }
     fs::create_dir_all(&options.out).expect("create route output directory");
     let world = WorldConfig::from_seed_text(&options.seed);
     let route = valley_route(world);
@@ -397,7 +411,7 @@ pub fn run(options: &RouteOptions) -> Value {
     .expect("no wgpu adapter");
     let info = adapter.get_info();
     let mut gpu = Gpu::new(&adapter, COLOR_FORMAT);
-    let target = Offscreen::new(&gpu, options.width, options.height);
+    let target = Offscreen::new(&gpu.device, options.width, options.height);
 
     let mut streamer = match options.mode {
         Mode::Lod => ChunkStreamer::new(
@@ -417,6 +431,7 @@ pub fn run(options: &RouteOptions) -> Value {
             valley_reference_plan(options.tier),
             options.workers,
         ),
+        Mode::CutSource | Mode::Cut { .. } => unreachable!("cut modes run in crate::cut"),
     };
     let mut stats = StreamStats::default();
 
@@ -560,7 +575,7 @@ pub fn run(options: &RouteOptions) -> Value {
         }
 
         if read_frame {
-            let pixels = target.read(&gpu);
+            let pixels = target.read(&gpu.device);
             if video_frame && let Some((_, stdin)) = video.as_mut() {
                 stdin.write_all(&pixels).expect("write video frame");
             }
@@ -712,7 +727,10 @@ fn settle(gpu: &mut Gpu, streamer: &mut ChunkStreamer, stats: &mut StreamStats) 
     }
 }
 
-fn quality_summary(qualities: &[(u32, FrameQuality)], reference: Option<&Path>) -> Value {
+pub(crate) fn quality_summary(
+    qualities: &[(u32, FrameQuality)],
+    reference: Option<&Path>,
+) -> Value {
     let Some(reference) = reference else {
         return Value::Null;
     };
@@ -731,7 +749,7 @@ fn quality_summary(qualities: &[(u32, FrameQuality)], reference: Option<&Path>) 
     })
 }
 
-fn summary(values: &[f64]) -> Value {
+pub(crate) fn summary(values: &[f64]) -> Value {
     if values.is_empty() {
         return Value::Null;
     }
@@ -747,7 +765,7 @@ fn summary(values: &[f64]) -> Value {
     })
 }
 
-fn summary_u64(values: impl Iterator<Item = u64>) -> Value {
+pub(crate) fn summary_u64(values: impl Iterator<Item = u64>) -> Value {
     let mut sorted: Vec<u64> = values.collect();
     if sorted.is_empty() {
         return Value::Null;
@@ -761,12 +779,12 @@ fn summary_u64(values: impl Iterator<Item = u64>) -> Value {
     })
 }
 
-fn round(value: f64) -> f64 {
+pub(crate) fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
 }
 
 /// Resident set size and its high-water mark in KiB (Linux; zero elsewhere).
-fn rss_kib() -> (u64, u64) {
+pub(crate) fn rss_kib() -> (u64, u64) {
     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
     let field = |name: &str| {
         status
@@ -809,7 +827,11 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
     }
 }
 
-fn spawn_video(path: &Path, width: u32, height: u32) -> (Child, std::process::ChildStdin) {
+pub(crate) fn spawn_video(
+    path: &Path,
+    width: u32,
+    height: u32,
+) -> (Child, std::process::ChildStdin) {
     let mut child = Command::new("ffmpeg")
         .args([
             "-y",
@@ -832,7 +854,7 @@ fn spawn_video(path: &Path, width: u32, height: u32) -> (Child, std::process::Ch
     (child, stdin)
 }
 
-fn write_png(path: &Path, pixels: &[u8], options: &RouteOptions) {
+pub(crate) fn write_png(path: &Path, pixels: &[u8], options: &RouteOptions) {
     let file = BufWriter::new(fs::File::create(path).expect("create png"));
     let mut encoder = png::Encoder::new(file, options.width, options.height);
     encoder.set_color(png::ColorType::Rgba);
@@ -841,7 +863,7 @@ fn write_png(path: &Path, pixels: &[u8], options: &RouteOptions) {
     writer.write_image_data(pixels).expect("png data");
 }
 
-fn read_png(path: &Path) -> (Vec<u8>, u32, u32) {
+pub(crate) fn read_png(path: &Path) -> (Vec<u8>, u32, u32) {
     let file = BufReader::new(
         fs::File::open(path).unwrap_or_else(|error| panic!("open {}: {error}", path.display())),
     );

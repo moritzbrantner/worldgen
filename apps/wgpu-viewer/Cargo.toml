@@ -16,3 +16,6 @@ wgpu = "30"
 winit = "0.30"
 worldgen-core = { path = "../../crates/worldgen-core" }
 worldgen-runtime = { path = "../../crates/worldgen-runtime" }
+# `--cut` and `--cut-source` (#76): the valley through render-engine's virtual geometry
+# cut. Followed by branch.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }

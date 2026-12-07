@@ -28,6 +28,7 @@ use std::{
 use glam::Vec3;
 use serde_json::{Value, json};
 use worldgen_core::{TerrainSurface, ValleyDensityTier, WorldConfig};
+use worldgen_runtime::StreamingProfile;
 
 use crate::{
     quality::{self, FrameQuality},
@@ -86,8 +87,17 @@ impl Mode {
     }
 }
 
+/// Which scene a route flies through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RouteScene {
+    /// The geological valley's detail meshes at a density tier (#76).
+    Valley(ValleyDensityTier),
+    /// The ordinary world along its river ([`crate::river`], #123).
+    River,
+}
+
 pub struct RouteOptions {
-    pub tier: ValleyDensityTier,
+    pub scene: RouteScene,
     pub mode: Mode,
     pub seed: String,
     pub out: PathBuf,
@@ -99,6 +109,20 @@ pub struct RouteOptions {
     pub capture: bool,
     pub compare: Option<PathBuf>,
 }
+
+impl RouteOptions {
+    /// The valley's density tier; only valley routes have one.
+    pub fn tier(&self) -> ValleyDensityTier {
+        match self.scene {
+            RouteScene::Valley(tier) => tier,
+            RouteScene::River => panic!("the river route has no valley tier"),
+        }
+    }
+}
+
+/// The ordinary world's far plane and fog distance: the active ring.
+pub const WORLD_FAR: f32 =
+    (worldgen_runtime::ACTIVE_RADIUS as f32 + 1.5) * worldgen_runtime::CHUNK_SIZE;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Pose {
@@ -399,7 +423,17 @@ pub fn run(options: &RouteOptions) -> Value {
     }
     fs::create_dir_all(&options.out).expect("create route output directory");
     let world = WorldConfig::from_seed_text(&options.seed);
-    let route = valley_route(world);
+    let river = options.scene == RouteScene::River;
+    let (route, far, stills) = if river {
+        (
+            crate::river::river_route(world),
+            WORLD_FAR,
+            crate::river::STILLS,
+        )
+    } else {
+        (valley_route(world), VALLEY_FAR, STILLS)
+    };
+    let in_scene = |coord| river || in_valley_scene(coord);
 
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -413,25 +447,32 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut gpu = Gpu::new(&adapter, COLOR_FORMAT);
     let target = Offscreen::new(&gpu.device, options.width, options.height);
 
-    let mut streamer = match options.mode {
-        Mode::Lod => ChunkStreamer::new(
+    let mut streamer = match (options.scene, options.mode) {
+        (RouteScene::River, Mode::Lod) => ChunkStreamer::new(
+            ChunkSource::World(world),
+            StreamingProfile::WORLD,
+            options.workers,
+            options.policy,
+        ),
+        (RouteScene::Valley(tier), Mode::Lod) => ChunkStreamer::new(
             ChunkSource::Valley {
                 world,
                 skirts: true,
             },
-            valley_lod_profile(options.tier, VALLEY_RING),
+            valley_lod_profile(tier, VALLEY_RING),
             options.workers,
             options.policy,
         ),
-        Mode::Reference => ChunkStreamer::fixed(
+        (RouteScene::Valley(tier), Mode::Reference) => ChunkStreamer::fixed(
             ChunkSource::Valley {
                 world,
                 skirts: false,
             },
-            valley_reference_plan(options.tier),
+            valley_reference_plan(tier),
             options.workers,
         ),
-        Mode::CutSource | Mode::Cut { .. } => unreachable!("cut modes run in crate::cut"),
+        (RouteScene::River, _) => unreachable!("the river route streams the runtime's LOD"),
+        (_, Mode::CutSource | Mode::Cut { .. }) => unreachable!("cut modes run in crate::cut"),
     };
     let mut stats = StreamStats::default();
 
@@ -442,7 +483,7 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut coverage_ms = None;
     loop {
         stats.apply(&mut gpu, &mut streamer);
-        if coverage_ms.is_none() && missing_in_scene(&gpu, &streamer) == 0 {
+        if coverage_ms.is_none() && missing_in_scene(&gpu, &streamer, in_scene) == 0 {
             coverage_ms = Some(load_started.elapsed().as_secs_f64() * 1000.0);
         }
         if streamer.diagnostics().in_flight_chunks == 0 {
@@ -455,13 +496,15 @@ pub fn run(options: &RouteOptions) -> Value {
         stats.generate_ms.len(),
         gpu.resident_triangles_and_bytes(),
         rss_kib(),
+        stats.uploaded_bytes,
     );
+    let mut peak_vram_mib = gpu_memory_mib();
 
     let projection = glam::camera::rh::proj::directx::perspective(
         FOV_Y_DEGREES.to_radians(),
         options.width as f32 / options.height as f32,
         0.5,
-        VALLEY_FAR,
+        far,
     );
     let sky = quality::sky_srgb(SKY);
     let mut video = options.capture.then(|| {
@@ -494,7 +537,7 @@ pub fn run(options: &RouteOptions) -> Value {
         }
         let video_frame = frame.is_multiple_of(VIDEO_STRIDE);
         let quality_frame = frame.is_multiple_of(QUALITY_STRIDE);
-        let still = STILLS
+        let still = stills
             .iter()
             .find(|(_, at)| *at == frame)
             .map(|(name, _)| *name);
@@ -512,7 +555,7 @@ pub fn run(options: &RouteOptions) -> Value {
         let visible: Vec<_> = streamer
             .desired()
             .iter()
-            .filter(|planned| in_valley_scene(planned.coord))
+            .filter(|planned| in_scene(planned.coord))
             .filter_map(|planned| {
                 let resident = gpu.resident_for(planned.key);
                 match resident {
@@ -527,7 +570,7 @@ pub fn run(options: &RouteOptions) -> Value {
             view_proj: projection
                 * glam::camera::rh::view::look_to_mat4(pose.position, pose.forward(), Vec3::Y),
             camera: pose.position,
-            far: VALLEY_FAR,
+            far,
         };
         let mut encoder = gpu
             .device
@@ -551,6 +594,7 @@ pub fn run(options: &RouteOptions) -> Value {
         peak_resident_bytes = peak_resident_bytes.max(resident_bytes);
         if frame.is_multiple_of(60) {
             peak_rss_kib = peak_rss_kib.max(rss_kib().0);
+            peak_vram_mib = peak_vram_mib.max(gpu_memory_mib());
         }
         records.push(FrameRecord {
             frame,
@@ -612,9 +656,11 @@ pub fn run(options: &RouteOptions) -> Value {
     peak_rss_kib = peak_rss_kib.max(rss_end);
 
     write_frames_csv(&options.out.join("frames.csv"), &records);
+    // After the timed route, so it does not compete with it for the CPU.
+    let same_seed = river.then(|| crate::river::same_seed_digest(world, &route));
     let report = json!({
-        "source": "geologicalValley",
-        "tier": options.tier.name(),
+        "source": if river { "riverWorld" } else { "geologicalValley" },
+        "tier": (!river).then(|| options.tier().name()),
         "mode": options.mode.name(),
         "run": if options.capture { "capture" } else { "timed" },
         "seed": options.seed,
@@ -629,10 +675,10 @@ pub fn run(options: &RouteOptions) -> Value {
         "workers": options.workers,
         "routeFrames": route.len(),
         "routeFps": FPS,
-        "farPlane": VALLEY_FAR,
+        "farPlane": far,
         "ringRadius": if options.mode == Mode::Lod { Some(VALLEY_RING) } else { None },
-        "detailResolution": options.tier.detail_resolution(),
-        "sourceTriangles": options.tier.source_triangles(),
+        "detailResolution": (!river).then(|| options.tier().detail_resolution()),
+        "sourceTriangles": (!river).then(|| options.tier().source_triangles()),
         "initialLoad": {
             "wallMs": round(initial_load_ms),
             "coverageMs": coverage_ms.map(round),
@@ -640,6 +686,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "residentTriangles": initial.1.0,
             "residentBytes": initial.1.1,
             "rssKiB": initial.2.0,
+            "uploadedBytes": initial.3,
         },
         "streaming": {
             "uploadedChunks": stats.uploaded_chunks,
@@ -674,7 +721,9 @@ pub fn run(options: &RouteOptions) -> Value {
             "rssPeakSampledKiB": peak_rss_kib,
             "rssHighWaterKiB": hwm,
             "deviceMemory": "not reported by wgpu; sampled with nvidia-smi by scripts/valley-route.sh",
+            "processVramPeakMiB": peak_vram_mib,
         },
+        "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
         "unavailable": [
             "per-draw GPU counters (primitives, overdraw): wgpu exposes no pipeline statistics query on this path",
@@ -708,11 +757,15 @@ fn pool_report(streamer: &ChunkStreamer, records: &[FrameRecord], policy: PoolPo
 }
 
 /// Desired in-scene chunks with no resident LOD at all.
-fn missing_in_scene(gpu: &Gpu, streamer: &ChunkStreamer) -> usize {
+fn missing_in_scene(
+    gpu: &Gpu,
+    streamer: &ChunkStreamer,
+    in_scene: impl Fn(worldgen_core::ChunkCoord) -> bool,
+) -> usize {
     streamer
         .desired()
         .iter()
-        .filter(|planned| in_valley_scene(planned.coord) && gpu.resident_for(planned.key).is_none())
+        .filter(|planned| in_scene(planned.coord) && gpu.resident_for(planned.key).is_none())
         .count()
 }
 
@@ -781,6 +834,24 @@ pub(crate) fn summary_u64(values: impl Iterator<Item = u64>) -> Value {
 
 pub(crate) fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
+}
+
+/// This process's device memory in MiB as `nvidia-smi` reports it; `None`
+/// without an NVIDIA driver.
+pub(crate) fn gpu_memory_mib() -> Option<u64> {
+    let output = Command::new("nvidia-smi")
+        .args([
+            "--query-compute-apps=pid,used_memory",
+            "--format=csv,noheader,nounits",
+        ])
+        .output()
+        .ok()?;
+    let pid = std::process::id().to_string();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(','))
+        .find(|(process, _)| process.trim() == pid)
+        .and_then(|(_, used)| used.trim().parse().ok())
 }
 
 /// Resident set size and its high-water mark in KiB (Linux; zero elsewhere).

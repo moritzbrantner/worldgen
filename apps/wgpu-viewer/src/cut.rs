@@ -111,7 +111,7 @@ fn cluster_cells(cells: u32) -> u32 {
 
 fn build_chunk(world: WorldConfig, options: &RouteOptions, index: usize) -> Built {
     let coord = valley_scene_coords()[index];
-    let resolution = options.tier.detail_resolution();
+    let resolution = options.tier().detail_resolution();
     let started = Instant::now();
     let config =
         ChunkConfig::new(ChunkConfig::DEMO.size, resolution).expect("tier detail config is valid");
@@ -563,7 +563,7 @@ pub fn run(options: &RouteOptions) -> Value {
     peak_rss_kib = peak_rss_kib.max(rss_end);
 
     write_frames_csv(&options.out.join("frames.csv"), &records);
-    let tier = options.tier;
+    let tier = options.tier();
     let report = json!({
         "source": "geologicalValley",
         "tier": tier.name(),

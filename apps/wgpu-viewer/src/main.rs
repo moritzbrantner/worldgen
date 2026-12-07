@@ -11,6 +11,7 @@ mod mesh;
 mod pool_model;
 mod quality;
 mod renderer;
+mod river;
 mod route;
 mod scheduler;
 mod streaming;
@@ -24,7 +25,7 @@ use std::{
 
 use glam::{Mat4, Vec3};
 use renderer::{FrameView, Renderer};
-use route::{Mode, RouteOptions};
+use route::{Mode, RouteOptions, RouteScene};
 use streaming::{ChunkSource, ChunkStreamer, StreamEvent};
 use winit::{
     application::ApplicationHandler,
@@ -42,6 +43,7 @@ const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -363,6 +365,7 @@ fn main() {
     let mut mode = Mode::Lod;
     let mut route_out = None;
     let mut capture = false;
+    let mut river = false;
     let mut compare = None;
     let mut workers = streaming::default_worker_count();
     let mut policy = scheduler::PoolPolicy::CURRENT;
@@ -394,6 +397,7 @@ fn main() {
             }
             "--route" => route_out = Some(PathBuf::from(value("--route"))),
             "--capture" => capture = true,
+            "--river" => river = true,
             "--pool-before" => policy = scheduler::PoolPolicy::BEFORE,
             "--no-previews" => policy.previews = false,
             "--pool-model" => pool_model_out = Some(PathBuf::from(value("--pool-model"))),
@@ -428,11 +432,16 @@ fn main() {
     }
 
     if let Some(out) = route_out {
-        let tier = tier.unwrap_or_else(|| usage("--route needs --valley TIER"));
+        let (scene, default_seed) = match (river, tier) {
+            (true, None) if mode == Mode::Lod => (RouteScene::River, river::DEFAULT_SEED),
+            (true, _) => usage("--river takes no --valley, --reference or --cut"),
+            (false, Some(tier)) => (RouteScene::Valley(tier), route::DEFAULT_SEED),
+            (false, None) => usage("--route needs --valley TIER or --river"),
+        };
         let report = route::run(&RouteOptions {
-            tier,
+            scene,
             mode,
-            seed: seed.unwrap_or_else(|| route::DEFAULT_SEED.to_owned()),
+            seed: seed.unwrap_or_else(|| default_seed.to_owned()),
             out,
             width: size.0,
             height: size.1,

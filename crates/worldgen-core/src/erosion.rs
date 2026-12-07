@@ -49,7 +49,7 @@ pub const ERODED_FORMAT: &str = "worldgen.eroded-terrain";
 /// Version of [`ERODED_FORMAT`].
 pub const ERODED_VERSION: u32 = 1;
 /// Revision of the erosion algorithm; any change to its output bumps it.
-pub const EROSION_REVISION: u32 = 1;
+pub const EROSION_REVISION: u32 = 2;
 
 /// Class bits 0–1: erosion may change the sample fully.
 pub const EROSION_FREE: u8 = 0;
@@ -139,7 +139,7 @@ impl ErosionProfileOverride {
 pub struct ErosionSettings {
     /// Base of the erosion layer's seed stream; by default the source's
     /// region seed. The layer seed is `derive_seed(base, "layer", "erosion")`.
-    pub seed: Option<u32>,
+    pub seed: Option<u64>,
     /// Target samples per coarse sample; 0 uses the amplification's
     /// subdivision (the source lattice), 1 runs a single scale.
     pub coarse_stride: u32,
@@ -477,7 +477,7 @@ pub struct ErodedHeader {
     /// the settings.
     pub fingerprint: String,
     pub settings: ErosionSettings,
-    pub erosion_seed: u32,
+    pub erosion_seed: u64,
     pub coarse_stride: u32,
     pub lattice: SampleLattice,
     pub height_unit: &'static str,
@@ -548,7 +548,7 @@ pub struct ErosionWorkbench<'a> {
     lattice: SampleLattice,
     shape: Shape,
     stride: usize,
-    seed: u32,
+    seed: u64,
     amplified: Vec<i32>,
     unamplified: Vec<i32>,
     amplified_digest: u64,
@@ -762,7 +762,7 @@ impl<'a> ErosionWorkbench<'a> {
     }
 
     /// The erosion layer's seed.
-    pub fn seed(&self) -> u32 {
+    pub fn seed(&self) -> u64 {
         self.seed
     }
 
@@ -1241,7 +1241,7 @@ impl<'a> ErosionWorkbench<'a> {
         hash.bytes(&self.amplified_digest.to_le_bytes());
         let s = &self.settings;
         hash.u32(s.seed.map_or(0, |_| 1));
-        hash.u32(s.seed.unwrap_or(0));
+        hash.u64(s.seed.unwrap_or(0));
         for value in [
             s.coarse_stride,
             s.coarse_iterations,

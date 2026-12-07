@@ -23,6 +23,7 @@
 
 use std::f32::consts::TAU;
 
+use hash_kernels::stream_key;
 use serde::Serialize;
 
 use crate::{
@@ -74,9 +75,11 @@ pub(crate) struct ValleySample {
     pub side: f32,
 }
 
-fn axis_x(z: f32, seed: u32) -> f32 {
-    let phase = hash_2d(0, 0, seed ^ 0x7a11_0001) * TAU;
-    AXIS_X + (z * 0.0045 + phase).sin() * 34.0 + fbm(z * 0.0021, 19.0, seed ^ 0x7a11_0002, 3) * 40.0
+fn axis_x(z: f32, seed: u64) -> f32 {
+    let phase = hash_2d(0, 0, seed, 0x7a11_0001) * TAU;
+    AXIS_X
+        + (z * 0.0045 + phase).sin() * 34.0
+        + fbm(z * 0.0021, 19.0, stream_key(seed, 0x7a11_0002), 3) * 40.0
 }
 
 fn floor_height(z: f32, axis: f32, field: &SeedField) -> f32 {
@@ -94,7 +97,7 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ValleyRow {
     z: f32,
-    seed: u32,
+    seed: u64,
     axis: f32,
     floor: f32,
     half_width: f32,
@@ -110,8 +113,9 @@ impl ValleyRow {
             seed,
             axis,
             floor: floor_height(z, axis, field),
-            half_width: FLOOR_HALF_WIDTH + fbm(z * 0.006 + 11.0, 3.0, seed ^ 0x7a11_0003, 2) * 10.0,
-            scree_noise: value_noise(z * 0.05, 5.0, seed ^ 0x7a11_0007),
+            half_width: FLOOR_HALF_WIDTH
+                + fbm(z * 0.006 + 11.0, 3.0, stream_key(seed, 0x7a11_0003), 2) * 10.0,
+            scree_noise: value_noise(z * 0.05, 5.0, stream_key(seed, 0x7a11_0007)),
         }
     }
 }
@@ -139,19 +143,24 @@ fn sample_in_row(x: f32, row: &ValleyRow, field: &SeedField) -> ValleySample {
     // Coherent tilted strata: hard bands form cliffs over soft benches.
     let dip = x * 0.018
         + z * 0.026
-        + fbm(x * 0.004 - 31.0, z * 0.004 + 17.0, seed ^ 0x7a11_0004, 3) * 4.0;
+        + fbm(
+            x * 0.004 - 31.0,
+            z * 0.004 + 17.0,
+            stream_key(seed, 0x7a11_0004),
+            3,
+        ) * 4.0;
     let u = (linear + dip) / STRATUM_THICKNESS;
     let band = u.floor();
     let band_fraction = u - band;
     let band = band as i32;
-    let hardness = hash_2d(band, 0, seed ^ 0x7a11_0005);
+    let hardness = hash_2d(band, 0, seed, 0x7a11_0005);
     let exponent = 1.4 + hardness * 6.0;
     let terraced = (band as f32 + band_fraction.powf(exponent)) * STRATUM_THICKNESS - dip;
     let terrace_weight = smoothstep(0.0, 0.12, t);
     let mut height = lerp(linear, terraced, terrace_weight);
 
     // Erosion gullies cut down the walls at a warped spacing along the axis.
-    let gully = z * 0.045 + fbm(x * 0.02, z * 0.02, seed ^ 0x7a11_0006, 2) * 1.2;
+    let gully = z * 0.045 + fbm(x * 0.02, z * 0.02, stream_key(seed, 0x7a11_0006), 2) * 1.2;
     let phase = gully - gully.floor();
     let groove = (1.0 - (phase - 0.5).abs() * 2.0 / 0.3).max(0.0);
     let channel = groove * groove * smoothstep(0.05, 0.3, t) * (1.0 - smoothstep(0.85, 1.0, t));
@@ -246,17 +255,17 @@ fn detail_point(
     // The upper part of a block's cliff face leans out toward the valley,
     // so harder strata overhang the softer bench below, and joints between
     // blocks are recessed.
-    let along = z / 6.5 + fbm(x * 0.05, z * 0.05, seed ^ 0x7a11_0008, 2) * 0.6;
+    let along = z / 6.5 + fbm(x * 0.05, z * 0.05, stream_key(seed, 0x7a11_0008), 2) * 0.6;
     let cell = along.floor();
     let cell_fraction = along - cell;
-    let block = hash_2d(cell as i32, surface.band, seed ^ 0x7a11_0009);
+    let block = hash_2d(cell as i32, surface.band, seed, 0x7a11_0009);
     let ledge = smoothstep(0.55, 0.98, surface.band_fraction);
     let protrusion = (0.35 + 0.65 * surface.hardness) * (0.5 + block) * 2.4 * ledge;
     let joint = 1.0 - smoothstep(0.0, 0.08, cell_fraction.min(1.0 - cell_fraction));
     let rough = fbm(
         x * 0.45,
         z * 0.45 + surface.band as f32 * 3.1,
-        seed ^ 0x7a11_000a,
+        stream_key(seed, 0x7a11_000a),
         3,
     );
     let outward = ((protrusion * (1.0 - joint) - joint * 0.7) + rough * 0.35) * surface.cliff;
@@ -267,14 +276,14 @@ fn detail_point(
         0.0
     } else {
         surface.scree
-            * (fbm(x * 1.1, z * 1.1, seed ^ 0x7a11_000b, 3).abs() * 1.4
-                + value_noise(x * 3.1, z * 3.1, seed ^ 0x7a11_000c) * 0.15)
+            * (fbm(x * 1.1, z * 1.1, stream_key(seed, 0x7a11_000b), 3).abs() * 1.4
+                + value_noise(x * 3.1, z * 3.1, stream_key(seed, 0x7a11_000c)) * 0.15)
     };
     let rock = (surface.cliff + surface.plateau).min(1.0) * rough * 0.25;
     let bed = if surface.channel == 0.0 {
         0.0
     } else {
-        surface.channel * fbm(x * 0.8, z * 0.8, seed ^ 0x7a11_000d, 2) * 0.3
+        surface.channel * fbm(x * 0.8, z * 0.8, stream_key(seed, 0x7a11_000d), 2) * 0.3
     };
     y += rubble + rock - bed;
 

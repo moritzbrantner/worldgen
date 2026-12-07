@@ -64,6 +64,8 @@ pub use valley::{
     valley_source_triangles,
 };
 
+use hash_kernels::{cell_hash2, stream_key, unit_f32};
+use noise_kernels::{Lattice, value2_f32};
 use seeds::SeedField;
 
 const DEFAULT_SIZE: f32 = 240.0;
@@ -96,16 +98,17 @@ impl ChunkCoord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldConfig {
-    pub seed: u32,
+    /// The 64-bit key every layer and area reads.
+    pub seed: u64,
 }
 
 impl WorldConfig {
-    pub const fn new(seed: u32) -> Self {
+    pub const fn new(seed: u64) -> Self {
         Self { seed }
     }
 
     pub fn from_seed_text(seed_text: &str) -> Self {
-        Self::new(hash_seed(seed_text))
+        Self::new(derive_seed(0, "text", seed_text))
     }
 }
 
@@ -219,7 +222,8 @@ pub struct Climate {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldSnapshot {
-    pub seed: u32,
+    #[serde(serialize_with = "seeds::serialize_key")]
+    pub seed: u64,
     pub size: f32,
     pub resolution: u32,
     pub positions: Vec<f32>,
@@ -388,12 +392,13 @@ pub fn generate_overhang_mesh(
     }
     // Placement is shared world context; the ground under it is local terrain.
     let seed = surface.field.shared(Layer::Terrain);
-    if hash_2d(coord.x, coord.z, seed ^ 0xca7e_0001) < 0.78 {
+    let [present, u, v, _] = cell_units(coord.x, coord.z, seed, 0xca7e_0001);
+    if present < 0.78 {
         return (Vec::new(), Vec::new());
     }
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
-    let x = origin_x + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0002) * 0.36);
-    let z = origin_z + config.size * (0.32 + hash_2d(coord.x, coord.z, seed ^ 0xca7e_0003) * 0.36);
+    let x = origin_x + config.size * (0.32 + u * 0.36);
+    let z = origin_z + config.size * (0.32 + v * 0.36);
     let ground = surface.height(x, z);
     let mut positions = Vec::new();
     let mut indices = Vec::new();
@@ -526,12 +531,12 @@ pub fn generate_instances(
             // The area owning the cell centre chooses the instance (ecology)
             // and its cosmetic rotation and scale (scatter).
             let [_, _, seed, scatter, _] = surface.field.local(base_x, base_z);
-            let jitter_x = (hash_2d(world_cell_x, world_cell_z, seed ^ 0x51ed_270b) - 0.5)
-                * TREE_SPACING
-                * 0.72;
-            let jitter_z = (hash_2d(world_cell_x, world_cell_z, seed ^ 0x68bc_21eb) - 0.5)
-                * TREE_SPACING
-                * 0.72;
+            // One cell hash per stream: its lanes are independent values.
+            let [jitter_x, jitter_z, choice, _] =
+                cell_units(world_cell_x, world_cell_z, seed, 0x51ed_270b);
+            let [turn, size, _, _] = cell_units(world_cell_x, world_cell_z, scatter, 0x243f_6a88);
+            let jitter_x = (jitter_x - 0.5) * TREE_SPACING * 0.72;
+            let jitter_z = (jitter_z - 0.5) * TREE_SPACING * 0.72;
             let x = base_x + jitter_x;
             let z = base_z + jitter_z;
             // Instances are rooted on the final, carved surface.
@@ -540,7 +545,6 @@ pub fn generate_instances(
             let slope = surface.gradient_with(x, z, &mut water_memo).slope;
             let biome = sample.biome;
             let water = sample.water;
-            let choice = hash_2d(world_cell_x, world_cell_z, seed ^ 0x7f4a_7c15);
             let near_water = water.channel_depth > 0.05 || (water.surface - y).abs() < 1.2;
             let tree_threshold = match biome {
                 Biome::Forest => 0.18,
@@ -553,25 +557,20 @@ pub fn generate_instances(
             if !near_water && slope < 0.95 && choice > tree_threshold {
                 trees.push(WorldInstance {
                     position: [x, y, z],
-                    rotation: hash_2d(world_cell_x, world_cell_z, scatter ^ 0x243f_6a88)
-                        * std::f32::consts::TAU,
-                    scale: 0.58
-                        + hash_2d(world_cell_x, world_cell_z, scatter ^ 0xb7e1_5163)
-                            * if biome == Biome::Forest { 1.2 } else { 0.72 },
+                    rotation: turn * std::f32::consts::TAU,
+                    scale: 0.58 + size * if biome == Biome::Forest { 1.2 } else { 0.72 },
                 });
             } else if !near_water && slope < 1.25 && choice > 0.34 {
                 shrubs.push(WorldInstance {
                     position: [x, y, z],
-                    rotation: hash_2d(world_cell_x, world_cell_z, scatter ^ 0x223f_6a88)
-                        * std::f32::consts::TAU,
-                    scale: 0.24 + hash_2d(world_cell_x, world_cell_z, scatter ^ 0x917e_5163) * 0.48,
+                    rotation: turn * std::f32::consts::TAU,
+                    scale: 0.24 + size * 0.48,
                 });
             } else if slope < 1.8 && choice < 0.24 {
                 rocks.push(WorldInstance {
                     position: [x, y + 0.18, z],
-                    rotation: hash_2d(world_cell_x, world_cell_z, scatter ^ 0x1319_8a2e)
-                        * std::f32::consts::TAU,
-                    scale: 0.42 + hash_2d(world_cell_x, world_cell_z, scatter ^ 0x0370_7344) * 1.2,
+                    rotation: turn * std::f32::consts::TAU,
+                    scale: 0.42 + size * 1.2,
                 });
             }
         }
@@ -596,26 +595,36 @@ fn terrain_height_with_climate(
     biome: Biome,
 ) -> f32 {
     let shared = field.shared(Layer::Terrain);
-    let warp_x = fbm(x * 0.006, z * 0.006, shared ^ 0x85eb_ca6b, 3) * 22.0;
-    let warp_z = fbm(x * 0.006 + 73.0, z * 0.006 - 41.0, shared ^ 0xc2b2_ae35, 3) * 22.0;
+    let warp_x = fbm(x * 0.006, z * 0.006, stream_key(shared, 0x85eb_ca6b), 3) * 22.0;
+    let warp_z = fbm(
+        x * 0.006 + 73.0,
+        z * 0.006 - 41.0,
+        stream_key(shared, 0xc2b2_ae35),
+        3,
+    ) * 22.0;
     let wx = x + warp_x;
     let wz = z + warp_z;
 
     let [broad, detail, ridges, texture] = field.terrain_relief(x, z, |seed| {
         let broad = fbm(wx * 0.008, wz * 0.008, seed, 5) * 8.5;
-        let detail = fbm(wx * 0.026, wz * 0.026, seed ^ 0x27d4_eb2f, 4) * 2.6;
-        let ridge_noise = fbm(wx * 0.013 - 80.0, wz * 0.013 + 110.0, seed ^ 0x1656_67b1, 4);
+        let detail = fbm(wx * 0.026, wz * 0.026, stream_key(seed, 0x27d4_eb2f), 4) * 2.6;
+        let ridge_noise = fbm(
+            wx * 0.013 - 80.0,
+            wz * 0.013 + 110.0,
+            stream_key(seed, 0x1656_67b1),
+            4,
+        );
         let ridges = (1.0 - ridge_noise.abs()).powi(3) * 7.0 - 2.2;
         let texture = match biome {
-            Biome::Plains => fbm(x * 0.035, z * 0.035, seed ^ 0xa1, 2) * 0.8,
-            Biome::Forest => fbm(x * 0.022, z * 0.022, seed ^ 0xb2, 3) * 1.5,
-            Biome::Drylands => fbm(x * 0.075, z * 0.018, seed ^ 0xc3, 2) * 2.0,
+            Biome::Plains => fbm(x * 0.035, z * 0.035, stream_key(seed, 0xa1), 2) * 0.8,
+            Biome::Forest => fbm(x * 0.022, z * 0.022, stream_key(seed, 0xb2), 3) * 1.5,
+            Biome::Drylands => fbm(x * 0.075, z * 0.018, stream_key(seed, 0xc3), 2) * 2.0,
             Biome::Alpine => 0.0,
-            Biome::Tundra => fbm(x * 0.012, z * 0.012, seed ^ 0xd4, 2) * 1.2,
+            Biome::Tundra => fbm(x * 0.012, z * 0.012, stream_key(seed, 0xd4), 2) * 1.2,
         };
         [broad, detail, ridges, texture]
     });
-    let continental = value_noise(x * 0.0035, z * 0.0035, shared ^ 0xd3a2_646c) * 4.5;
+    let continental = value_noise(x * 0.0035, z * 0.0035, stream_key(shared, 0xd3a2_646c)) * 4.5;
 
     let base = broad + detail + ridges + continental;
     match biome {
@@ -627,12 +636,27 @@ fn terrain_height_with_climate(
     }
 }
 
-fn climate_at(x: f32, z: f32, seed: u32) -> Climate {
+fn climate_at(x: f32, z: f32, seed: u64) -> Climate {
     Climate {
-        temperature: fbm(x * 0.0018 + 130.0, z * 0.0018 - 90.0, seed ^ 0x6d2b_79f5, 4),
-        moisture: fbm(x * 0.0022 - 210.0, z * 0.0022 + 70.0, seed ^ 0x9e37_79b9, 4),
-        continentalness: fbm(x * 0.0013, z * 0.0013, seed ^ 0xd3a2_646c, 4),
-        ruggedness: fbm(x * 0.0031 + 55.0, z * 0.0031 - 30.0, seed ^ 0x27d4_eb2f, 3),
+        temperature: fbm(
+            x * 0.0018 + 130.0,
+            z * 0.0018 - 90.0,
+            stream_key(seed, 0x6d2b_79f5),
+            4,
+        ),
+        moisture: fbm(
+            x * 0.0022 - 210.0,
+            z * 0.0022 + 70.0,
+            stream_key(seed, 0x9e37_79b9),
+            4,
+        ),
+        continentalness: fbm(x * 0.0013, z * 0.0013, stream_key(seed, 0xd3a2_646c), 4),
+        ruggedness: fbm(
+            x * 0.0031 + 55.0,
+            z * 0.0031 - 30.0,
+            stream_key(seed, 0x27d4_eb2f),
+            3,
+        ),
     }
 }
 
@@ -669,13 +693,38 @@ fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
     }
 }
 
-fn fbm(mut x: f32, mut z: f32, seed: u32, octaves: u32) -> f32 {
+/// Most octaves any [`fbm`] call sums.
+const FBM_OCTAVES: usize = 5;
+
+/// Octave lattices of the fbm keys this thread used last, by key: deriving them
+/// costs two `stream_key`s per octave, a third of sampling the octave. A
+/// pure memo, so results never depend on it.
+fn octave_lattices(key: u64) -> [Lattice; FBM_OCTAVES] {
+    type Slots = [Option<(u64, [Lattice; FBM_OCTAVES])>; 64];
+    thread_local! {
+        static SLOTS: std::cell::RefCell<Slots> = const { std::cell::RefCell::new([None; 64]) };
+    }
+    let slot = (key.wrapping_mul(hash_kernels::GOLDEN_GAMMA) >> 58) as usize;
+    SLOTS.with_borrow_mut(|slots| match slots[slot] {
+        Some((cached, lattices)) if cached == key => lattices,
+        _ => {
+            let root = Lattice::new(key);
+            let lattices = std::array::from_fn(|octave| root.octave(octave as u32));
+            slots[slot] = Some((key, lattices));
+            lattices
+        }
+    })
+}
+
+fn fbm(mut x: f32, mut z: f32, key: u64, octaves: u32) -> f32 {
+    debug_assert!(octaves as usize <= FBM_OCTAVES);
+    let lattices = octave_lattices(key);
     let mut amplitude = 0.5;
     let mut total = 0.0;
     let mut normalization = 0.0;
 
     for octave in 0..octaves {
-        total += value_noise(x, z, seed.wrapping_add(octave.wrapping_mul(0x9e37_79b9))) * amplitude;
+        total += value2_f32(&lattices[octave as usize], x, z) * amplitude;
         normalization += amplitude;
         x *= 2.03;
         z *= 2.03;
@@ -685,38 +734,20 @@ fn fbm(mut x: f32, mut z: f32, seed: u32, octaves: u32) -> f32 {
     total / normalization
 }
 
-fn value_noise(x: f32, z: f32, seed: u32) -> f32 {
-    let x0 = x.floor() as i32;
-    let z0 = z.floor() as i32;
-    let tx = smooth(x - x.floor());
-    let tz = smooth(z - z.floor());
-
-    let a = hash_2d(x0, z0, seed) * 2.0 - 1.0;
-    let b = hash_2d(x0 + 1, z0, seed) * 2.0 - 1.0;
-    let c = hash_2d(x0, z0 + 1, seed) * 2.0 - 1.0;
-    let d = hash_2d(x0 + 1, z0 + 1, seed) * 2.0 - 1.0;
-
-    lerp(lerp(a, b, tx), lerp(c, d, tx), tz)
+/// Value noise in `-1..1` on the lattice of `key` (rust-kernels' `value2_f32`).
+fn value_noise(x: f32, z: f32, key: u64) -> f32 {
+    value2_f32(&Lattice::new(key), x, z)
 }
 
-fn hash_2d(x: i32, z: i32, seed: u32) -> f32 {
-    let mut value =
-        seed ^ (x as u32).wrapping_mul(0x9e37_79b1) ^ (z as u32).wrapping_mul(0x85eb_ca77);
-    value ^= value >> 16;
-    value = value.wrapping_mul(0x7feb_352d);
-    value ^= value >> 15;
-    value = value.wrapping_mul(0x846c_a68b);
-    value ^= value >> 16;
-    value as f32 / u32::MAX as f32
+/// Four independent uniform values in `0..1` for integer cell `(x, z)` in
+/// `stream` of `key`: the lanes of rust-kernels' `cell_hash2`.
+fn cell_units(x: i32, z: i32, key: u64, stream: u32) -> [f32; 4] {
+    cell_hash2(key, x, z, stream).map(unit_f32)
 }
 
-fn hash_seed(value: &str) -> u32 {
-    let mut hash = 0x811c_9dc5_u32;
-    for byte in value.as_bytes() {
-        hash ^= u32::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash
+/// One uniform value in `0..1` for integer cell `(x, z)` in `stream` of `key`.
+fn hash_2d(x: i32, z: i32, key: u64, stream: u32) -> f32 {
+    cell_units(x, z, key, stream)[0]
 }
 
 fn smooth(value: f32) -> f32 {
@@ -1051,9 +1082,10 @@ mod tests {
         hash
     }
 
-    /// Hashes captured on `main` (3c5af66) before the final-surface sampler.
-    /// Positions, climate and water stay identical everywhere; chunks without
-    /// water within reach of their samples stay identical in every channel.
+    /// Surface (positions, climate, water) and whole-chunk hashes of reference
+    /// chunks, first captured on `main` (3c5af66) before the final-surface
+    /// sampler and recaptured when seeds became 64-bit rust-kernels keys and
+    /// the noise moved to rust-kernels (#130).
     #[test]
     fn unaffected_reference_samples_match_the_pre_sampler_output() {
         for (seed, coord, size, resolution, surface, whole) in [
@@ -1062,23 +1094,23 @@ mod tests {
                 (3, -2),
                 64.0,
                 16,
-                0xd4df_ec59_2ba1_2fec,
-                Some(0xfdf1_55ca_555e_eec0),
+                0xca7a_030d_2bb2_f29d,
+                Some(0x4b2c_b54b_559f_f17e),
             ),
             (
                 "same seed",
                 (-1, 4),
                 37.5,
                 7,
-                0x6baa_b2cb_3b72_9ea1,
-                Some(0x333e_1c68_5a82_56fd),
+                0x14bd_664f_08f6_908a,
+                Some(0xe5d5_7e2e_f680_72ef),
             ),
             (
                 "finite demo",
                 (0, 0),
                 240.0,
                 128,
-                0x52de_e3a2_2823_ae89,
+                0x799a_db70_2a0f_a457,
                 None,
             ),
             (
@@ -1086,11 +1118,11 @@ mod tests {
                 (2, 5),
                 120.0,
                 48,
-                0x66c4_de04_16f5_6b7b,
-                Some(0x0e87_0c8e_00bc_6580),
+                0x9917_951d_01f3_01f3,
+                Some(0x791d_54c6_6535_9413),
             ),
-            ("same seed", (6, 3), 64.0, 16, 0x6217_b2ad_a270_8608, None),
-            ("same seed", (-6, -3), 64.0, 16, 0xcb45_4a31_9c7e_9962, None),
+            ("same seed", (6, 3), 64.0, 16, 0x5eca_8d4f_c09d_de8a, None),
+            ("same seed", (-6, -3), 64.0, 16, 0x1acc_977a_d7df_a86f, None),
         ] {
             let chunk = generate_chunk(
                 WorldConfig::from_seed_text(seed),
@@ -1131,8 +1163,9 @@ mod tests {
     }
 
     /// Every channel of the default output, captured on `main` (790b1cb)
-    /// before the geological valley surface source existed. The default
-    /// output must stay byte-identical; only the opt-in valley adds output.
+    /// before the geological valley surface source existed and recaptured for
+    /// 64-bit keys and rust-kernels noise (#130). The default output must stay
+    /// byte-identical; only the opt-in valley adds output.
     #[test]
     fn default_output_matches_the_main_golden_hash() {
         let hashes =
@@ -1140,12 +1173,12 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0xfdf1_55ca_555e_eec0,
-                0x333e_1c68_5a82_56fd,
-                0xdde5_fffa_1d1a_7f04,
-                0x0e87_0c8e_00bc_6580,
-                0x0a10_e6fd_ede5_7217,
-                0x7b90_7b35_3289_ab58,
+                0x4b2c_b54b_559f_f17e,
+                0xe5d5_7e2e_f680_72ef,
+                0x28bf_91c1_ccec_6a6c,
+                0x791d_54c6_6535_9413,
+                0xaa55_6dc3_b1f7_ced1,
+                0x6bba_3bb7_6603_2c0a,
             ],
             "default chunk output drifted from main"
         );
@@ -1155,7 +1188,7 @@ mod tests {
         hash_floats(&mut hash, &demo.colors);
         hash_floats(&mut hash, &demo.spawn);
         assert_eq!(
-            hash, 0x7a16_d62f_844c_b84f,
+            hash, 0xe9bc_c650_ea86_dfc4,
             "default demo world drifted from main"
         );
     }
@@ -1173,12 +1206,12 @@ mod tests {
         assert_eq!(
             chunks,
             [
-                0xf96f_10b4_9477_ac8f,
-                0xc820_d351_76e3_e1a6,
-                0x9450_7707_b928_d56e,
-                0x7195_1004_9e79_91ee,
-                0x4fc0_46f2_7b8a_1beb,
-                0x8df4_f33a_4be9_0d71
+                0x4e01_507c_d942_e33b,
+                0x0d81_702f_041e_fa01,
+                0x1f01_b84c_2241_6c61,
+                0xba2e_f8f4_8952_b521,
+                0x3457_027c_e9fa_6f8b,
+                0x43c9_381e_871d_2205
             ],
             "valley chunk output changed"
         );
@@ -1199,6 +1232,6 @@ mod tests {
                 fnv1a(&mut hash, &index.to_le_bytes());
             }
         }
-        assert_eq!(hash, 0x6b37_f2ba_f9d9_6ff1, "valley detail output changed");
+        assert_eq!(hash, 0x8ddf_ea72_3878_9288, "valley detail output changed");
     }
 }

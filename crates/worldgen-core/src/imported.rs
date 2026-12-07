@@ -242,7 +242,7 @@ pub struct ImportedGeography {
     pub(crate) roads: Vec<FixtureRoad>,
     pub(crate) edges: Vec<FixtureEdge>,
     pub(crate) subject_area: u16,
-    pub(crate) region_seed: Option<u32>,
+    pub(crate) region_seed: Option<u64>,
     pub(crate) source_fingerprint: String,
     pub(crate) content_revision: String,
     pub(crate) input_digest: u64,
@@ -361,7 +361,7 @@ impl ImportedGeography {
     }
 
     /// The fixture's region seed, when it declares one.
-    pub fn region_seed(&self) -> Option<u32> {
+    pub fn region_seed(&self) -> Option<u64> {
         self.region_seed
     }
 
@@ -470,7 +470,7 @@ impl ImportedGeography {
             None => hash.bytes(&[0]),
             Some(seed) => {
                 hash.bytes(&[1]);
-                hash.u32(seed);
+                hash.u64(seed);
             }
         }
         hash.finish()

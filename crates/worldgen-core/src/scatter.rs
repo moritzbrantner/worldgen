@@ -47,6 +47,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use hash_kernels::{cell_key2, fmix64};
+use noise_kernels::{Lattice, value2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -59,7 +61,7 @@ pub const SCATTER_FORMAT: &str = "worldgen.scatter-candidate";
 /// The candidate's format version.
 pub const SCATTER_VERSION: u32 = 1;
 /// Bumped whenever the same inputs would scatter differently.
-pub const SCATTER_REVISION: u32 = 1;
+pub const SCATTER_REVISION: u32 = 2;
 /// The settings' saved version.
 pub const SCATTER_SETTINGS_VERSION: u32 = 1;
 
@@ -219,7 +221,7 @@ pub struct LayerSettings {
     pub point_clearance: f64,
     /// Explicit seed pin for this layer: it re-roots only this layer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seed: Option<u32>,
+    pub seed: Option<u64>,
     pub species: Vec<SpeciesSettings>,
 }
 
@@ -245,7 +247,7 @@ pub struct GrassSettings {
     /// Patch contrast, 0 (uniform) to 1.
     pub contrast: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seed: Option<u32>,
+    pub seed: Option<u64>,
 }
 
 /// Everything the scatter reads besides the ground and the guides.
@@ -256,7 +258,7 @@ pub struct ScatterSettings {
     /// Re-roots every area's scatter seeds (`derive_seed(seed, "area", id)`);
     /// otherwise the amplified terrain's area seeds.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub seed: Option<u32>,
+    pub seed: Option<u64>,
     /// Survival share on blend-protected ground (the same 0.35 as height and
     /// erosion).
     pub blend_weight: f64,
@@ -1182,9 +1184,9 @@ pub struct LayerSeeds {
     pub area: u16,
     pub layer: String,
     /// Occupancy, position, species and priority.
-    pub ecology: u32,
+    pub ecology: u64,
     /// Yaw, scale, asset variant, LOD and blend survival.
-    pub scatter: u32,
+    pub scatter: u64,
 }
 
 /// A layer in centimetres, with its derived per-species values.
@@ -1226,12 +1228,12 @@ pub struct ScatterWorkbench {
     guides: ScatterGuides,
     ground: ScatterGround,
     areas: Vec<u16>,
-    area_seeds: BTreeMap<u16, u32>,
-    base_seed: u32,
+    area_seeds: BTreeMap<u16, u64>,
+    base_seed: u64,
     amplified_fingerprint: u64,
     layers: Vec<Layer>,
     /// `[area][layer] -> (ecology, scatter)`.
-    streams: BTreeMap<u16, Vec<(u32, u32)>>,
+    streams: BTreeMap<u16, Vec<(u64, u64)>>,
     slope: Vec<f32>,
     moisture: Vec<f32>,
     water_distance: Vec<f32>,
@@ -1247,30 +1249,24 @@ pub struct ScatterWorkbench {
 }
 
 const CORRIDOR_BUCKET: i64 = 1_600;
-const SALT_X: u64 = 1;
-const SALT_Z: u64 = 2;
-const SALT_OCCUPY: u64 = 3;
-const SALT_SPECIES: u64 = 4;
-const SALT_PRIORITY: u64 = 5;
-const SALT_YAW: u64 = 11;
-const SALT_SCALE: u64 = 12;
-const SALT_STRETCH: u64 = 13;
-const SALT_ASSET: u64 = 14;
-const SALT_LOD: u64 = 15;
-const SALT_BLEND: u64 = 16;
+const SALT_X: u32 = 1;
+const SALT_Z: u32 = 2;
+const SALT_OCCUPY: u32 = 3;
+const SALT_SPECIES: u32 = 4;
+const SALT_PRIORITY: u32 = 5;
+const SALT_YAW: u32 = 11;
+const SALT_SCALE: u32 = 12;
+const SALT_STRETCH: u32 = 13;
+const SALT_ASSET: u32 = 14;
+const SALT_LOD: u32 = 15;
+const SALT_BLEND: u32 = 16;
 
-fn mix64(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-/// A hash of a stream, a cell and a salt: no state is advanced, so a value
-/// depends only on its own inputs.
-fn cell_hash(stream: u32, cx: i64, cz: i64, salt: u64) -> u64 {
-    let mut h = mix64(u64::from(stream) ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    h = mix64(h ^ cx as u64);
-    mix64(h ^ (cz as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f))
+/// A hash of a key, a cell and a salt stream: no state is advanced, so a value
+/// depends only on its own inputs. rust-kernels' `cell_key2` (unique per cell
+/// for one stream key), finished with `fmix64` so every bit avalanches and
+/// `% n` stays fair. Cells are far fewer than 2^31 per axis in any window.
+fn cell_hash(key: u64, cx: i64, cz: i64, salt: u32) -> u64 {
+    fmix64(cell_key2(key, cx as i32, cz as i32, salt))
 }
 
 fn unit(hash: u64) -> f64 {
@@ -1345,7 +1341,7 @@ impl ScatterWorkbench {
             .or(terrain.settings().seed)
             .or(geography.region_seed())
             .unwrap_or(0);
-        let area_seeds: BTreeMap<u16, u32> = terrain
+        let area_seeds: BTreeMap<u16, u64> = terrain
             .seeds()
             .iter()
             .map(|seed| {
@@ -1726,10 +1722,10 @@ impl ScatterWorkbench {
         hash.bytes(&self.ground.digest.to_le_bytes());
         hash.bytes(&[self.ground.source as u8]);
         hash.bytes(&self.guides.digest.to_le_bytes());
-        hash.u32(self.base_seed);
+        hash.u64(self.base_seed);
         for (area, seed) in &self.area_seeds {
             hash.u32(u32::from(*area));
-            hash.u32(*seed);
+            hash.u64(*seed);
         }
         hash_settings(&mut hash, &self.settings);
         hash_placements(&mut hash, &self.accepted);
@@ -1957,7 +1953,7 @@ impl ScatterWorkbench {
         self.areas[self.nearest_source(x, z)]
     }
 
-    fn streams_at(&self, layer: usize, x: i64, z: i64) -> (u32, u32) {
+    fn streams_at(&self, layer: usize, x: i64, z: i64) -> (u64, u64) {
         let area = self.area_at(x, z);
         self.streams
             .get(&area)
@@ -2655,7 +2651,7 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
     };
     hash.u32(settings.version);
     hash.u32(settings.seed.map_or(0, |_| 1));
-    hash.u32(settings.seed.unwrap_or(0));
+    hash.u64(settings.seed.unwrap_or(0));
     for value in [
         settings.blend_weight,
         settings.moisture_area,
@@ -2690,7 +2686,7 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
             hash.str(other);
         }
         hash.u32(layer.seed.map_or(0, |_| 1));
-        hash.u32(layer.seed.unwrap_or(0));
+        hash.u64(layer.seed.unwrap_or(0));
         hash.u32(layer.species.len() as u32);
         for species in &layer.species {
             hash.str(&species.id);
@@ -2729,7 +2725,7 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
     f(hash, grass.patch);
     f(hash, grass.contrast);
     hash.u32(grass.seed.map_or(0, |_| 1));
-    hash.u32(grass.seed.unwrap_or(0));
+    hash.u64(grass.seed.unwrap_or(0));
 }
 
 /// Bilinear interpolation of a row-major grid at fractional `(fx, fz)`,
@@ -2808,14 +2804,7 @@ fn corridor_distance_sq(points: &[[i64; 2]], x: i64, z: i64) -> f64 {
     best
 }
 
-/// Smooth value noise in [0, 1] on the integer lattice.
-fn value_noise(seed: u32, x: f64, z: f64) -> f64 {
-    let (x0, z0) = (x.floor(), z.floor());
-    let (tx, tz) = (x - x0, z - z0);
-    let (sx, sz) = (tx * tx * (3.0 - 2.0 * tx), tz * tz * (3.0 - 2.0 * tz));
-    let (ix, iz) = (x0 as i64, z0 as i64);
-    let corner = |dx: i64, dz: i64| unit(cell_hash(seed, ix + dx, iz + dz, 0x006e_6f69_7365));
-    let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * sx;
-    let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * sx;
-    top + (bottom - top) * sz
+/// Smooth value noise in [0, 1) on the integer lattice of `key`.
+fn value_noise(key: u64, x: f64, z: f64) -> f64 {
+    value2(&Lattice::new(key), x, z) * 0.5 + 0.5
 }

@@ -20,7 +20,7 @@ pub const SEED_SPEC_VERSION: u32 = 1;
 /// Revision of the generation algorithm that artifact fingerprints cover.
 /// A change to what any layer generates from the same seeds bumps it, so every
 /// accepted artifact is reported stale instead of silently replaced.
-pub const ARTIFACT_REVISION: u32 = 1;
+pub const ARTIFACT_REVISION: u32 = 2;
 
 /// Width, in world units, of the band inside a child area's border across
 /// which its local terrain detail blends into its parent's. On the border
@@ -43,7 +43,7 @@ const ECOLOGY_REACH: i32 = 4;
 /// differences ([`crate::GRADIENT_EPSILON`]), which set normals and slopes.
 const SURFACE_REACH: i32 = 1;
 
-const DERIVATION_TAG: &str = "worldgen.seed.v1";
+const DERIVATION_TAG: &str = "worldgen.seed.v2";
 const FINGERPRINT_TAG: &str = "worldgen.artifact.v1";
 
 /// Geographical scale of a seed node. Children are strictly finer than their
@@ -117,15 +117,16 @@ impl fmt::Display for Layer {
     }
 }
 
-/// An explicit numeric seed. Serialized as a JSON number; also read from a
-/// `"0x…"` hexadecimal or decimal string, the form the MMORPG generation
-/// fixture uses for its per-scale seeds.
+/// An explicit 64-bit seed key. Serialized as a `"0x…"` string of 16
+/// hexadecimal digits, so it survives JavaScript numbers; read from a JSON
+/// number or from a `"0x…"` hexadecimal or decimal string, the form the MMORPG
+/// generation fixture uses for its per-scale seeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SeedValue(pub u32);
+pub struct SeedValue(pub u64);
 
 impl Serialize for SeedValue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u32(self.0)
+        serializer.collect_str(&format_args!("{:#018x}", self.0))
     }
 }
 
@@ -149,9 +150,7 @@ impl<'de> Deserialize<'de> for SeedValue {
                 })?
             }
         };
-        u32::try_from(value)
-            .map(Self)
-            .map_err(|_| serde::de::Error::custom(format!("seed {value} exceeds 32 bits")))
+        Ok(Self(value))
     }
 }
 
@@ -312,12 +311,12 @@ impl SeedNode {
         }
     }
 
-    pub fn with_seed(mut self, seed: u32) -> Self {
+    pub fn with_seed(mut self, seed: u64) -> Self {
         self.seed = Some(SeedValue(seed));
         self
     }
 
-    pub fn with_layer_seed(mut self, layer: Layer, seed: u32) -> Self {
+    pub fn with_layer_seed(mut self, layer: Layer, seed: u64) -> Self {
         self.layers.insert(layer, SeedValue(seed));
         self
     }
@@ -338,7 +337,7 @@ pub struct SeedSpec {
 
 impl SeedSpec {
     /// A world with one explicit seed; its layer seeds derive from it.
-    pub fn world(id: impl Into<String>, seed: u32) -> Self {
+    pub fn world(id: impl Into<String>, seed: u64) -> Self {
         Self {
             version: SEED_SPEC_VERSION,
             world: SeedNode {
@@ -443,7 +442,8 @@ pub enum SeedOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedSeed {
-    pub value: u32,
+    #[serde(serialize_with = "serialize_key")]
+    pub value: u64,
     pub origin: SeedOrigin,
 }
 
@@ -676,7 +676,7 @@ impl SeedTree {
         node: usize,
         x: f32,
         z: f32,
-        relief: &impl Fn(u32) -> [f32; 4],
+        relief: &impl Fn(u64) -> [f32; 4],
     ) -> [f32; 4] {
         let own = || relief(self.nodes[node].layer(Layer::Terrain).value);
         let Some(child) = self.child_containing(node, x, z) else {
@@ -762,7 +762,7 @@ impl SeedTree {
             hash.str(id);
             hash.str(read.name());
             hash.bounds(bounds);
-            hash.u32(value);
+            hash.u64(value);
         }
         Fingerprint(hash.finish())
     }
@@ -949,15 +949,19 @@ pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion
     regions
 }
 
-/// The seed of `label` in `domain` below `parent`: a versioned, domain
-/// separated hash of its inputs only, so it is independent of build,
-/// enumeration order and of every other derivation.
-pub fn derive_seed(parent: u32, domain: &str, label: &str) -> u32 {
-    let mut hash = StableHash::new(DERIVATION_TAG);
-    hash.u32(parent);
-    hash.str(domain);
-    hash.str(label);
-    (hash.finish() >> 32) as u32
+/// The 64-bit key of `label` in `domain` below `parent`: rust-kernels'
+/// [`hash_kernels::derive_key`] with worldgen's versioned tag in front of the
+/// domain, so it is independent of build, enumeration order and of every other
+/// derivation. A change to what it returns bumps that tag (`worldgen.seed.v2`).
+pub fn derive_seed(parent: u64, domain: &str, label: &str) -> u64 {
+    let domain = [DERIVATION_TAG.as_bytes(), b"/", domain.as_bytes()].concat();
+    hash_kernels::derive_key(parent, &domain, label.as_bytes())
+}
+
+/// A seed as JSON: a `"0x…"` string of 16 hexadecimal digits, so a 64-bit
+/// key survives JavaScript numbers.
+pub(crate) fn serialize_key<S: Serializer>(key: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&format_args!("{key:#018x}"))
 }
 
 /// FNV-1a over length-prefixed fields, finished with a 64-bit avalanche mix.
@@ -981,6 +985,10 @@ impl StableHash {
         self.bytes(&value.to_le_bytes());
     }
 
+    pub(crate) fn u64(&mut self, value: u64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
     pub(crate) fn str(&mut self, value: &str) {
         self.u32(value.len() as u32);
         self.bytes(value.as_bytes());
@@ -999,12 +1007,7 @@ impl StableHash {
     }
 
     pub(crate) fn finish(self) -> u64 {
-        let mut value = self.0;
-        value ^= value >> 33;
-        value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        value ^= value >> 33;
-        value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-        value ^ (value >> 33)
+        hash_kernels::fmix64(self.0)
     }
 }
 
@@ -1063,13 +1066,13 @@ impl<'de> Deserialize<'de> for Fingerprint {
 /// [`crate::WorldConfig`]) or a resolved tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SeedField {
-    Uniform(u32),
+    Uniform(u64),
     Tree(Arc<SeedTree>),
 }
 
 impl SeedField {
     /// The world's seed of `layer`: shared context no area can override.
-    pub(crate) fn shared(&self, layer: Layer) -> u32 {
+    pub(crate) fn shared(&self, layer: Layer) -> u64 {
         match self {
             Self::Uniform(seed) => *seed,
             Self::Tree(tree) => tree.nodes[0].layer(layer).value,
@@ -1077,7 +1080,7 @@ impl SeedField {
     }
 
     /// The seeds of the node owning `(x, z)`, indexed like [`Layer::ALL`].
-    pub(crate) fn local(&self, x: f32, z: f32) -> [u32; 5] {
+    pub(crate) fn local(&self, x: f32, z: f32) -> [u64; 5] {
         match self {
             Self::Uniform(seed) => [*seed; 5],
             Self::Tree(tree) => tree.nodes[tree.owner_index(x, z)]
@@ -1086,7 +1089,7 @@ impl SeedField {
         }
     }
 
-    pub(crate) fn local_layer(&self, x: f32, z: f32, layer: Layer) -> u32 {
+    pub(crate) fn local_layer(&self, x: f32, z: f32, layer: Layer) -> u64 {
         self.local(x, z)[layer.index()]
     }
 
@@ -1095,7 +1098,7 @@ impl SeedField {
         &self,
         x: f32,
         z: f32,
-        relief: impl Fn(u32) -> [f32; 4],
+        relief: impl Fn(u64) -> [f32; 4],
     ) -> [f32; 4] {
         match self {
             Self::Uniform(seed) => relief(*seed),
@@ -1208,13 +1211,25 @@ mod tests {
 
     #[test]
     fn hex_strings_and_numbers_read_as_seeds() {
-        for (text, value) in [("7", 7), ("\"0x8f2a1c03\"", 0x8f2a_1c03), ("\"12\"", 12)] {
+        for (text, value) in [
+            ("7", 7),
+            ("\"0x8f2a1c03\"", 0x8f2a_1c03),
+            ("\"12\"", 12),
+            ("4294967296", 1 << 32),
+            ("\"0xffffffffffffffff\"", u64::MAX),
+        ] {
             assert_eq!(
                 serde_json::from_str::<SeedValue>(text).unwrap(),
                 SeedValue(value)
             );
         }
-        for bad in ["4294967296", "\"0xzz\"", "\"green\"", "-1"] {
+        for bad in [
+            "18446744073709551616",
+            "\"0x10000000000000000\"",
+            "\"0xzz\"",
+            "\"green\"",
+            "-1",
+        ] {
             assert!(serde_json::from_str::<SeedValue>(bad).is_err(), "{bad}");
         }
     }

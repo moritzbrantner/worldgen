@@ -444,7 +444,7 @@ fn seed_isolation(
     let mut results = Vec::new();
     for (index, layer) in settings.layers.iter().enumerate() {
         let mut changed = settings.clone();
-        changed.layers[index].seed = Some(0x00c0_ffee ^ index as u32);
+        changed.layers[index].seed = Some(0x00c0_ffee ^ index as u64);
         let other =
             ScatterWorkbench::new(terrain, ground.clone(), guides.clone(), changed, Vec::new())?
                 .candidate();
@@ -504,7 +504,7 @@ fn accepted_regeneration(
     let mut changed = settings.clone();
     for (index, layer) in changed.layers.iter_mut().enumerate() {
         if layer.kind == PlacementKind::Solid {
-            layer.seed = Some(0x0bad_5eed ^ index as u32);
+            layer.seed = Some(0x0bad_5eed ^ index as u64);
         }
     }
     let workbench = ScatterWorkbench::new(

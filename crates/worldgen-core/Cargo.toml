@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
+hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
+noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 
 [dev-dependencies]
 serde_json.workspace = true

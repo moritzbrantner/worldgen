@@ -69,16 +69,23 @@ fn fingerprint(tree: &SeedTree, node: &str, layer: Layer) -> u64 {
 
 #[test]
 fn derivation_is_stable_across_builds() {
-    // Golden values: a change here re-seeds every saved world.
-    assert_eq!(derive_seed(0x5eed_0001, "layer", "terrain"), 0xb466_9a1c);
-    assert_eq!(derive_seed(0x5eed_0001, "node", "west"), 0x8bb8_bf0a);
-    assert_eq!(derive_seed(0, "node", ""), 0x8fc3_5eba);
+    // Golden values (worldgen.seed.v2, 64-bit rust-kernels keys since #130): a
+    // change here re-seeds every saved world.
+    assert_eq!(
+        derive_seed(0x5eed_0001, "layer", "terrain"),
+        0x57de_dbc7_d44e_198a
+    );
+    assert_eq!(
+        derive_seed(0x5eed_0001, "node", "west"),
+        0xc5c2_c966_694e_0729
+    );
+    assert_eq!(derive_seed(0, "node", ""), 0x0ba8_b26c_a9e7_4abc);
     let tree = tree(&spec());
     let a = tree.node("a").unwrap();
-    assert_eq!(a.layer(Layer::Terrain).value, 0x5569_10f5);
+    assert_eq!(a.layer(Layer::Terrain).value, 0x382e_3814_ff9c_9b6c);
     assert_eq!(
         fingerprint(&tree, "a", Layer::Scatter),
-        0xd802_cdf7_2397_7c9b
+        0x877a_98bc_0169_cdcb
     );
 }
 
@@ -259,8 +266,13 @@ fn borders_and_rivers_stay_continuous_between_different_seeds() {
         let z = row as f32 * 5.0;
         // On the border both sides take the parent's relief: no crack.
         assert_eq!(surface.natural_height(0.0, z), plain.natural_height(0.0, z));
+        // Across it the ground only slopes as the parent's does.
         let step = surface.natural_height(0.01, z) - surface.natural_height(-0.01, z);
-        assert!(step.abs() < 0.02, "jump {step} at z {z}");
+        let slope = plain.natural_height(0.01, z) - plain.natural_height(-0.01, z);
+        assert!(
+            (step - slope).abs() < 0.005,
+            "jump {step} against {slope} at z {z}"
+        );
         // No lake reaches |x| < 34, so water at the border is the river: one
         // surface on both sides.
         let (west, east) = (surface.water(-0.5, z), surface.water(0.5, z));
@@ -558,10 +570,10 @@ fn serialization_is_versioned_and_round_trips() {
     });
     let json = serde_json::to_value(&spec).unwrap();
     assert_eq!(json["version"], 1);
-    assert_eq!(json["world"]["seed"], 0x5eed_0001);
+    assert_eq!(json["world"]["seed"], "0x000000005eed0001");
     assert_eq!(
         json["world"]["children"][0]["children"][0]["layers"]["scatter"],
-        0x8f2a_1c03_u32
+        "0x000000008f2a1c03"
     );
     assert_eq!(serde_json::from_value::<SeedSpec>(json).unwrap(), spec);
 

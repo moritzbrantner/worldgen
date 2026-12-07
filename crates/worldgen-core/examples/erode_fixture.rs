@@ -105,7 +105,7 @@ fn run() -> Result<Value, Box<dyn std::error::Error>> {
             "--settings" => {
                 settings = serde_json::from_str(&fs::read_to_string(value(&mut args, &arg)?)?)?
             }
-            "--seed" => settings.seed = Some(parse_u32(&value(&mut args, &arg)?)?),
+            "--seed" => settings.seed = Some(parse_seed(&value(&mut args, &arg)?)?),
             "--erodibility" => settings.erodibility = value(&mut args, &arg)?.parse()?,
             "--deposition" => settings.deposition = value(&mut args, &arg)?.parse()?,
             "--coarse-iterations" => {
@@ -272,9 +272,9 @@ fn run() -> Result<Value, Box<dyn std::error::Error>> {
     Ok(report)
 }
 
-fn parse_u32(text: &str) -> Result<u32, std::num::ParseIntError> {
+fn parse_seed(text: &str) -> Result<u64, std::num::ParseIntError> {
     match text.strip_prefix("0x") {
-        Some(hex) => u32::from_str_radix(hex, 16),
+        Some(hex) => u64::from_str_radix(hex, 16),
         None => text.parse(),
     }
 }

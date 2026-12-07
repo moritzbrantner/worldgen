@@ -9,6 +9,7 @@ mod review;
 mod scatter;
 mod seeds;
 mod surface;
+use surface::WaterMemo;
 mod valley;
 
 pub use amplify::{
@@ -298,12 +299,13 @@ fn generate_surface_chunk(
     let mut water_depths = Vec::with_capacity(vertex_count);
     // The mesh is a consumer of the final surface: every vertex, normal,
     // colour and water depth comes from the same sample.
+    let mut water = WaterMemo::default();
     for row in 0..vertices_per_side {
         let z = vertex_world_coordinate(coord.z, row, config.resolution, step, config.size);
         for column in 0..vertices_per_side {
             let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
-            let sample = surface.sample(x, z);
-            let gradient = surface.gradient(x, z);
+            let sample = surface.sample_with(x, z, &mut water);
+            let gradient = surface.gradient_with(x, z, &mut water);
 
             positions.extend_from_slice(&sample.position());
             normals.extend_from_slice(&gradient.normal);
@@ -507,6 +509,7 @@ fn generate_instances(
     let cells = ((config.size - inset * 2.0).max(0.0) / TREE_SPACING).floor() as i32;
     let base_cell_x = coord.x * cells;
     let base_cell_z = coord.z * cells;
+    let mut water_memo = WaterMemo::default();
 
     for row in 0..cells {
         for column in 0..cells {
@@ -526,9 +529,9 @@ fn generate_instances(
             let x = base_x + jitter_x;
             let z = base_z + jitter_z;
             // Instances are rooted on the final, carved surface.
-            let sample = surface.sample(x, z);
+            let sample = surface.sample_with(x, z, &mut water_memo);
             let y = sample.height;
-            let slope = surface.gradient(x, z).slope;
+            let slope = surface.gradient_with(x, z, &mut water_memo).slope;
             let biome = sample.biome;
             let water = sample.water;
             let choice = hash_2d(world_cell_x, world_cell_z, seed ^ 0x7f4a_7c15);

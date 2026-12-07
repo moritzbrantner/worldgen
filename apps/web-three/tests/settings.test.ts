@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { SETTING_IDS, boolValue, choiceValue, textValue } from "../src/settings/definitions";
+import {
+  GRASS_PRESETS,
+  SETTING_IDS,
+  boolValue,
+  choiceValue,
+  numberValue,
+  textValue,
+} from "../src/settings/definitions";
 import {
   DEVICE_STORAGE_KEY,
   fallbackEffective,
@@ -27,6 +34,17 @@ class FullStorage extends MemoryStorage {
   }
 }
 
+const DEFAULT_GRASS = {
+  enabled: true,
+  density: 24,
+  heightCm: 45,
+  coverage: 45,
+  transition: 10,
+  wind: 3,
+  diagnostic: false,
+};
+const GRASS_OFF = { ...DEFAULT_GRASS, enabled: false };
+
 async function open(search = "", storage: StorageLike | null = new MemoryStorage()) {
   return WorldgenSettings.create({ search, storage });
 }
@@ -37,12 +55,12 @@ async function chooseWebGl(settings: WorldgenSettings) {
 }
 
 describe("worldgen settings", () => {
-  test("defaults keep automatic renderer, compute on and diagnostics off", async () => {
+  test("defaults keep automatic renderer, the baseline meadow and diagnostics off", async () => {
     const settings = await open();
     expect(settings.getSnapshot().effective).toEqual({
       rendererBackend: "auto",
       diagnostics: false,
-      computeGroundCover: true,
+      grass: DEFAULT_GRASS,
       seedSpec: "",
     });
     expect(settings.getSnapshot().persistence).toBe("local");
@@ -52,15 +70,14 @@ describe("worldgen settings", () => {
     const settings = await open();
     let notified = 0;
     settings.subscribe(() => (notified += 1));
-    settings.setRendererCapabilities({ webgpuCompute: true });
     settings.set(SETTING_IDS.diagnostics, boolValue(true));
-    settings.set(SETTING_IDS.computeGroundCover, boolValue(false));
+    settings.set(SETTING_IDS.grassEnabled, boolValue(false));
     expect(settings.getSnapshot().effective).toMatchObject({
       diagnostics: true,
-      computeGroundCover: false,
+      grass: GRASS_OFF,
       seedSpec: "",
     });
-    expect(notified).toBe(3);
+    expect(notified).toBe(2);
   });
 
   test("the renderer preference waits for an explicit apply", async () => {
@@ -87,12 +104,12 @@ describe("worldgen settings", () => {
     const storage = new MemoryStorage();
     await chooseWebGl(await open("", storage));
 
-    const overridden = await open("?renderer=auto&compute=0&diagnostics=1", storage);
+    const overridden = await open("?renderer=auto&grass=off&diagnostics=1", storage);
     const snapshot = overridden.getSnapshot();
     expect(snapshot.effective).toEqual({
       rendererBackend: "auto",
       diagnostics: true,
-      computeGroundCover: false,
+      grass: GRASS_OFF,
       seedSpec: "",
     });
     const renderer = snapshot.states.get(SETTING_IDS.rendererBackend);
@@ -106,17 +123,17 @@ describe("worldgen settings", () => {
 
   test("the original query switches still apply", async () => {
     expect(fallbackEffective("?renderer=webgl")).toMatchObject({ rendererBackend: "webgl2" });
-    expect(fallbackEffective("?compute=0")).toMatchObject({ computeGroundCover: false });
+    expect(fallbackEffective("?grass=off")).toMatchObject({ grass: GRASS_OFF });
     expect(fallbackEffective("?physics=probe")).toMatchObject({ diagnostics: true });
-    expect(urlOverlays("?renderer=vulkan&compute=maybe").ignored).toEqual([
+    expect(urlOverlays("?renderer=vulkan&grass=maybe").ignored).toEqual([
       "renderer=vulkan",
-      "compute=maybe",
+      "grass=maybe",
     ]);
-    const settings = await open("?renderer=webgl&compute=0&diagnostics=1");
+    const settings = await open("?renderer=webgl&grass=off&diagnostics=1");
     expect(settings.getSnapshot().effective).toEqual({
       rendererBackend: "webgl2",
       diagnostics: true,
-      computeGroundCover: false,
+      grass: GRASS_OFF,
       seedSpec: "",
     });
   });
@@ -126,7 +143,7 @@ describe("worldgen settings", () => {
     const first = await open("", storage);
     await chooseWebGl(first);
     first.set(SETTING_IDS.diagnostics, boolValue(true));
-    first.set(SETTING_IDS.computeGroundCover, boolValue(false));
+    first.set(SETTING_IDS.grassEnabled, boolValue(false));
     const saved = JSON.parse(storage.getItem(DEVICE_STORAGE_KEY) ?? "{}");
     expect(Object.keys(saved.overrides)).toEqual([SETTING_IDS.rendererBackend]);
 
@@ -134,23 +151,23 @@ describe("worldgen settings", () => {
     expect(reloaded.getSnapshot().effective).toEqual({
       rendererBackend: "webgl2",
       diagnostics: false,
-      computeGroundCover: true,
+      grass: DEFAULT_GRASS,
       seedSpec: "",
     });
   });
 
   test("section and global reset remove overrides and the saved snapshot", async () => {
     const storage = new MemoryStorage();
-    const settings = await open("?compute=0", storage);
+    const settings = await open("?grass=off", storage);
     await chooseWebGl(settings);
     settings.set(SETTING_IDS.diagnostics, boolValue(true));
 
-    settings.reset([SETTING_IDS.diagnostics, SETTING_IDS.computeGroundCover]);
+    settings.reset([SETTING_IDS.diagnostics, SETTING_IDS.grassEnabled]);
     expect(settings.getSnapshot().effective).toMatchObject({
       rendererBackend: "webgl2",
       diagnostics: false,
       // URL switches survive resets.
-      computeGroundCover: false,
+      grass: GRASS_OFF,
       seedSpec: "",
     });
 
@@ -207,14 +224,48 @@ describe("worldgen settings", () => {
     expect(storage.getItem(DEVICE_STORAGE_KEY)).toBe(saved);
   });
 
-  test("compute ground cover is disabled until the renderer reports compute", async () => {
+  test("Grass Lab: density waits for Apply; live values apply at once", async () => {
     const settings = await open();
-    const state = () => settings.getSnapshot().states.get(SETTING_IDS.computeGroundCover);
-    expect(state()?.availability.status).toBe("disabled");
-    settings.setRendererCapabilities({ webgpuCompute: false });
-    expect(state()?.availability.reasons[0]?.type).toBe("capability_mismatch");
-    settings.setRendererCapabilities({ webgpuCompute: true });
-    expect(state()?.availability.status).toBe("available");
+    settings.set(SETTING_IDS.grassWind, numberValue(8));
+    expect(settings.getSnapshot().effective.grass.wind).toBe(8);
+    settings.stage(SETTING_IDS.grassDensity, numberValue(40));
+    expect(settings.getSnapshot().effective.grass.density).toBe(24);
+    expect(settings.getSnapshot().staged.map((change) => change.apply_mode)).toEqual(["apply"]);
+    settings.applyStaged();
+    expect(settings.getSnapshot().effective.grass.density).toBe(40);
+    // Bounded: out-of-range values are refused.
+    expect(settings.set(SETTING_IDS.grassCoverage, numberValue(500))).toBeString();
+    expect(settings.getSnapshot().effective.grass.coverage).toBe(45);
+  });
+
+  test("Grass Lab presets apply atomically and stay in the session", async () => {
+    const storage = new MemoryStorage();
+    const settings = await open("", storage);
+    expect(settings.applyGrassPreset("quality")).toBeUndefined();
+    const quality = GRASS_PRESETS.quality;
+    expect(settings.getSnapshot().effective.grass).toEqual({
+      ...DEFAULT_GRASS,
+      density: quality.density,
+      heightCm: quality.heightCm,
+      coverage: quality.coverage,
+      transition: quality.transition,
+      wind: quality.wind,
+    });
+    expect(settings.getSnapshot().states.get(SETTING_IDS.grassDensity)?.provenance.type).toBe(
+      "preset",
+    );
+    expect(storage.getItem(DEVICE_STORAGE_KEY)).toBeNull();
+    expect((await open("", storage)).getSnapshot().effective.grass).toEqual(DEFAULT_GRASS);
+  });
+
+  test("?grass= pins a preset, the diagnostic view or the meadow off", () => {
+    expect(fallbackEffective("?grass=performance").grass).toMatchObject({
+      density: GRASS_PRESETS.performance.density,
+      coverage: GRASS_PRESETS.performance.coverage,
+    });
+    expect(fallbackEffective("?grass=diagnostic").grass.diagnostic).toBe(true);
+    expect(fallbackEffective("?grass=0").grass.enabled).toBe(false);
+    expect(fallbackEffective("?grass=on").grass).toEqual(DEFAULT_GRASS);
   });
 });
 

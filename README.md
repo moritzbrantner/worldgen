@@ -121,7 +121,8 @@ Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so th
 The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.
 
 - **Graphics → Renderer backend**: Automatic (WebGPU with the WebGL 2 fallback) or WebGL 2. A device preference saved in `localStorage`; applying it restarts the renderer. The menu shows the requested and the active backend.
-- **Developer / Experiments**: the diagnostics overlay and the compute ground-cover experiment (disabled while the active renderer has no WebGPU compute). They last for the session and are never saved.
+- **Developer / Experiments**: the diagnostics overlay. It lasts for the session and is never saved.
+- **Grass Lab**: the meadow and its live experiment controls, with performance, baseline and quality presets ([docs/grass-lab.md](docs/grass-lab.md)). They last for the session and are never saved.
 
 The URL switches below still apply. They are command-line overlays, so they win over saved and session values for that page load and the menu marks those controls "Set by URL". Section and global resets remove saved and session values but keep URL switches. `?benchmark=1` neither loads nor saves preferences. Without usable storage, or with an unreadable saved snapshot, the menu says so and uses defaults.
 
@@ -163,9 +164,9 @@ Hydrology is generated in `worldgen-core` from world-space coordinates. A determ
 
 Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider; the ground itself collides as a Rapier heightfield on the drawn triangles ([terrain collision](docs/terrain-collision.md)). This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
 
-## Optional WebGPU compute
+## Grass Lab
 
-Ground cover has an optional compute lane enabled by default on native WebGPU (`?compute=0` disables it). It dispatches a real TSL storage-buffer compute job to derive per-instance cover offsets and renders those results through a node material. WebGL 2, unavailable compute, and disabled compute use the same ground-cover category as ordinary instanced meshes. The diagnostics HUD reports which lane is active and the compute dispatch time. This is purely a secondary visual workload: it never changes Rust-generated terrain, water, caves, climate, or ecosystem topology.
+A deterministic, terrain-following meadow expanded from the streamed chunk snapshots on the renderer side (#78): tufts on a world-space grid with stable identities, nested densities, near, mid and far fields measured from the player, blades that dissolve one by one through each transition, and wind. Its settings (blade density, height, coverage distance, transition width, wind, a deterministic diagnostic view) and presets are in the settings menu, `?grass=off|performance|baseline|quality|diagnostic` pins them for a page load, and `?look=yaw,pitch` gives a repeatable view. It replaces the earlier synthetic compute ground-cover experiment; the meadow draws through ordinary instancing on WebGPU and WebGL 2 alike. See [docs/grass-lab.md](docs/grass-lab.md) for measurements and what is next.
 
 ## Deliberately out of scope for the first slice
 

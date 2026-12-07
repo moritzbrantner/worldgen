@@ -7,6 +7,9 @@ import type {
 import {
   CATEGORY_DEVELOPER,
   CATEGORY_GRAPHICS,
+  CATEGORY_GRASS,
+  GRASS_PRESET_NAMES,
+  GRASS_SETTING_IDS,
   CATEGORY_WORLD,
   DEVELOPER_SETTING_IDS,
   GRAPHICS_SETTING_IDS,
@@ -38,12 +41,19 @@ const SECTIONS: { category: string; ids: readonly SettingId[]; reset: string }[]
   { category: CATEGORY_GRAPHICS, ids: GRAPHICS_SETTING_IDS, reset: "Reset graphics" },
   { category: CATEGORY_WORLD, ids: WORLD_SETTING_IDS, reset: "Reset world" },
   { category: CATEGORY_DEVELOPER, ids: DEVELOPER_SETTING_IDS, reset: "Reset developer settings" },
+  { category: CATEGORY_GRASS, ids: GRASS_SETTING_IDS, reset: "Reset Grass Lab" },
 ];
 
 const URL_SWITCH: Record<SettingId, string> = {
   [SETTING_IDS.rendererBackend]: "?renderer=",
   [SETTING_IDS.diagnostics]: "?diagnostics= / ?physics=probe",
-  [SETTING_IDS.computeGroundCover]: "?compute=",
+  [SETTING_IDS.grassEnabled]: "?grass=",
+  [SETTING_IDS.grassDensity]: "?grass=",
+  [SETTING_IDS.grassHeight]: "?grass=",
+  [SETTING_IDS.grassCoverage]: "?grass=",
+  [SETTING_IDS.grassTransition]: "?grass=",
+  [SETTING_IDS.grassWind]: "?grass=",
+  [SETTING_IDS.grassDiagnostic]: "?grass=diagnostic",
   [SETTING_IDS.seedSpec]: "",
 };
 
@@ -76,7 +86,7 @@ function unavailableReason(state: SettingState, activeBackend: RendererBackend):
   if (state.availability.reasons.some((reason) => reason.type === "missing_capability")) {
     return "Waiting for the renderer to report its capabilities.";
   }
-  return `Needs WebGPU compute; the active renderer is ${activeBackendLabel(activeBackend)}.`;
+  return `Unavailable with the active renderer (${activeBackendLabel(activeBackend)}).`;
 }
 
 function Row({
@@ -170,6 +180,51 @@ function BoolControl({
       </span>
       {checked ? "On" : "Off"}
     </button>
+  );
+}
+
+/** A slider for `number` and `integer` settings, with the value beside it. */
+function NumberControl({
+  id,
+  definition,
+  state,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  definition: SettingDefinition;
+  state: SettingState;
+  disabled: boolean;
+  onChange: (value: SettingValue) => void;
+}) {
+  const { kind } = definition;
+  if (kind.type !== "number" && kind.type !== "integer") return null;
+  const value =
+    state.value.type === "number" || state.value.type === "integer" ? state.value.value : kind.min;
+  const step = kind.type === "integer" ? 1 : kind.max - kind.min > 20 ? 1 : 0.5;
+  return (
+    <div className="flex items-center gap-3">
+      <input
+        type="range"
+        min={kind.min}
+        max={kind.max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-description`}
+        onChange={(event) => {
+          const next = Number(event.currentTarget.value);
+          onChange(
+            kind.type === "integer"
+              ? { type: "integer", value: Math.round(next) }
+              : { type: "number", value: next },
+          );
+        }}
+        className="w-full accent-sky-400 disabled:opacity-50"
+      />
+      <span className="w-12 shrink-0 text-right text-sm tabular-nums text-slate-200">{value}</span>
+    </div>
   );
 }
 
@@ -367,6 +422,20 @@ export function SettingsMenu({
                   Reset
                 </button>
               </div>
+              {category === CATEGORY_GRASS && (
+                <div className="mb-2 flex flex-wrap gap-1.5" data-grass-presets>
+                  {GRASS_PRESET_NAMES.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => settings.applyGrassPreset(preset)}
+                      className="rounded-md border border-white/15 px-2.5 py-1 text-xs capitalize text-slate-200 transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="space-y-2">
                 {ids.map((settingId) => {
                   const definition = definitionOf(settingId);
@@ -422,6 +491,15 @@ export function SettingsMenu({
                           disabled={disabled}
                           onChange={onChange}
                         />
+                      ) : definition.kind.type === "number" ||
+                        definition.kind.type === "integer" ? (
+                        <NumberControl
+                          id={rowId}
+                          definition={definition}
+                          state={state}
+                          disabled={disabled}
+                          onChange={onChange}
+                        />
                       ) : (
                         <ChoiceControl
                           id={rowId}
@@ -445,7 +523,11 @@ export function SettingsMenu({
             className="flex flex-wrap items-center justify-between gap-2 border-t border-sky-300/20 bg-sky-950/40 px-4 py-3"
             role="status"
           >
-            <span className="text-xs text-sky-100">Applying restarts the renderer.</span>
+            <span className="text-xs text-sky-100">
+              {staged.some((change) => change.apply_mode === "restart")
+                ? "Applying restarts the renderer."
+                : "Applying rebuilds the meadow."}
+            </span>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -459,7 +541,9 @@ export function SettingsMenu({
                 onClick={() => settings.applyStaged()}
                 className="rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-slate-950 transition hover:bg-slate-200"
               >
-                Apply &amp; restart renderer
+                {staged.some((change) => change.apply_mode === "restart")
+                  ? "Apply & restart renderer"
+                  : "Apply"}
               </button>
             </div>
           </div>

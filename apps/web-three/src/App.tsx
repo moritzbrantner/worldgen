@@ -21,6 +21,7 @@ import { SettingsMenu } from "./settings/SettingsMenu";
 import { useWorldgenSettings } from "./settings/useWorldgenSettings";
 import { browserStorage, isBenchmark } from "./settings/worldgenSettings";
 import { loadWorld } from "./world/loadWorld";
+import type { GrassStats } from "./world/Meadow";
 import type {
   RendererBackend,
   WorldBounds,
@@ -36,6 +37,10 @@ function createRandomSeed(): string {
   const values = new Uint32Array(2);
   crypto.getRandomValues(values);
   return `${values[0]?.toString(36) ?? "world"}-${values[1]?.toString(36) ?? "seed"}`;
+}
+
+function grassLine(stats: GrassStats): string {
+  return `grass: ${stats.path}, chunks ${stats.chunks}, blades ${stats.drawn}/${stats.blades} drawn, build ${stats.lastBuildMs.toFixed(1)} ms (max ${stats.maxBuildMs.toFixed(1)})`;
 }
 
 function rendererLabel(backend: RendererBackend): string {
@@ -70,7 +75,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [backend, setBackend] = useState<RendererBackend>("initializing");
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
-  const [computeStatus, setComputeStatus] = useState("Ground cover initializing");
+  const [grassStats, setGrassStats] = useState<GrassStats>();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -92,14 +97,10 @@ export function App() {
     setColorRestart(reason);
     setColorMode("default");
   }, []);
-  // URL switches (?renderer=webgl, ?compute=0, ?diagnostics=1) are command-line
+  // URL switches (?renderer=webgl, ?grass=…, ?diagnostics=1) are command-line
   // overlays inside the settings session, above saved and session values.
   const settingsState = useWorldgenSettings();
-  const {
-    rendererBackend,
-    diagnostics: diagnosticsEnabled,
-    computeGroundCover,
-  } = settingsState.effective;
+  const { rendererBackend, diagnostics: diagnosticsEnabled, grass } = settingsState.effective;
   const forceWebGl = rendererBackend === "webgl2";
   const settings = settingsState.settings;
 
@@ -144,11 +145,6 @@ export function App() {
     setSeedsOpen(true);
   }, []);
   const closeSeeds = useCallback(() => setSeedsOpen(false), []);
-
-  useEffect(() => {
-    if (backend === "initializing") return;
-    settings?.setRendererCapabilities({ webgpuCompute: backend === "webgpu" });
-  }, [backend, settings]);
 
   useEffect(() => {
     // A renderer preference change restarts the canvas; report the new backend when ready.
@@ -235,8 +231,8 @@ export function App() {
           physicsProbe={physicsProbe}
           onDiagnostics={handleDiagnostics}
           onFrameMs={diagnosticsEnabled ? handleFrameMs : undefined}
-          computeGroundCover={computeGroundCover}
-          onComputeStatus={setComputeStatus}
+          grass={grass}
+          onGrassStats={diagnosticsEnabled ? setGrassStats : undefined}
           colorMode={colorMode}
           onColorOutput={setColorOutput}
           onColorFallback={handleColorFallback}
@@ -336,7 +332,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${colorOutput ? `${describeColorOutput(colorOutput, canvasSize[0], canvasSize[1], colorRestart)}\n` : ""}${computeStatus}${benchmark ? "\nbenchmark: square route" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
+          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${colorOutput ? `${describeColorOutput(colorOutput, canvasSize[0], canvasSize[1], colorRestart)}` : ""}${grass.enabled && grassStats ? `\n${grassLine(grassStats)}` : "\ngrass: off"}${benchmark ? "\nbenchmark: square route" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 

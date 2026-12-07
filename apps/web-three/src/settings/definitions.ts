@@ -12,7 +12,13 @@ import type {
 export const SETTING_IDS = {
   rendererBackend: "graphics.renderer_backend",
   diagnostics: "developer.diagnostics_overlay",
-  computeGroundCover: "developer.compute_ground_cover",
+  grassEnabled: "grass.enabled",
+  grassDensity: "grass.density",
+  grassHeight: "grass.height_cm",
+  grassCoverage: "grass.coverage_m",
+  grassTransition: "grass.transition_m",
+  grassWind: "grass.wind",
+  grassDiagnostic: "grass.diagnostic",
   seedSpec: "world.seed_spec",
 } as const;
 
@@ -21,13 +27,36 @@ export type SettingId = (typeof SETTING_IDS)[keyof typeof SETTING_IDS];
 export const RENDERER_BACKENDS = ["auto", "webgl2"] as const;
 export type RendererPreference = (typeof RENDERER_BACKENDS)[number];
 
-/** Capability fact the compute ground-cover experiment needs. */
-export const WEBGPU_COMPUTE_CAPABILITY = "renderer.webgpu_compute";
-
-export const DEVELOPER_SETTING_IDS: readonly SettingId[] = [
-  SETTING_IDS.diagnostics,
-  SETTING_IDS.computeGroundCover,
+export const DEVELOPER_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.diagnostics];
+export const GRASS_SETTING_IDS: readonly SettingId[] = [
+  SETTING_IDS.grassEnabled,
+  SETTING_IDS.grassDensity,
+  SETTING_IDS.grassHeight,
+  SETTING_IDS.grassCoverage,
+  SETTING_IDS.grassTransition,
+  SETTING_IDS.grassWind,
+  SETTING_IDS.grassDiagnostic,
 ];
+
+/** Grass Lab presets (#78): conservative bounded values, applied atomically. */
+export const GRASS_PRESETS = {
+  performance: { density: 12, heightCm: 40, coverage: 30, transition: 8, wind: 3 },
+  baseline: { density: 24, heightCm: 45, coverage: 45, transition: 10, wind: 3 },
+  quality: { density: 48, heightCm: 50, coverage: 70, transition: 14, wind: 3 },
+} as const;
+export type GrassPreset = keyof typeof GRASS_PRESETS;
+export const GRASS_PRESET_NAMES = Object.keys(GRASS_PRESETS) as GrassPreset[];
+
+export function grassPresetValues(preset: GrassPreset): Record<string, SettingValue> {
+  const values = GRASS_PRESETS[preset];
+  return {
+    [SETTING_IDS.grassDensity]: { type: "number", value: values.density },
+    [SETTING_IDS.grassHeight]: { type: "integer", value: values.heightCm },
+    [SETTING_IDS.grassCoverage]: { type: "number", value: values.coverage },
+    [SETTING_IDS.grassTransition]: { type: "number", value: values.transition },
+    [SETTING_IDS.grassWind]: { type: "number", value: values.wind },
+  };
+}
 export const GRAPHICS_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.rendererBackend];
 export const WORLD_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.seedSpec];
 
@@ -52,16 +81,57 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     scope: "session",
     apply_mode: "immediate",
   },
+  // Grass Lab (#78): session-only experiments. The density rebuilds every
+  // chunk's blades, so it is staged until Apply; the rest are live uniforms
+  // or incremental builds.
   {
-    id: SETTING_IDS.computeGroundCover,
+    id: SETTING_IDS.grassEnabled,
     kind: { type: "bool" },
     default: { type: "bool", value: true },
     scope: "session",
     apply_mode: "immediate",
-    availability: {
-      condition: { op: "capability", id: WEBGPU_COMPUTE_CAPABILITY, expected: true },
-      when_unavailable: "disable",
-    },
+  },
+  {
+    id: SETTING_IDS.grassDensity,
+    kind: { type: "number", min: 2, max: 64 },
+    default: { type: "number", value: GRASS_PRESETS.baseline.density },
+    scope: "session",
+    apply_mode: "apply",
+  },
+  {
+    id: SETTING_IDS.grassHeight,
+    kind: { type: "integer", min: 10, max: 120 },
+    default: { type: "integer", value: GRASS_PRESETS.baseline.heightCm },
+    scope: "session",
+    apply_mode: "immediate",
+  },
+  {
+    id: SETTING_IDS.grassCoverage,
+    kind: { type: "number", min: 12, max: 90 },
+    default: { type: "number", value: GRASS_PRESETS.baseline.coverage },
+    scope: "session",
+    apply_mode: "immediate",
+  },
+  {
+    id: SETTING_IDS.grassTransition,
+    kind: { type: "number", min: 2, max: 30 },
+    default: { type: "number", value: GRASS_PRESETS.baseline.transition },
+    scope: "session",
+    apply_mode: "immediate",
+  },
+  {
+    id: SETTING_IDS.grassWind,
+    kind: { type: "number", min: 0, max: 15 },
+    default: { type: "number", value: GRASS_PRESETS.baseline.wind },
+    scope: "session",
+    apply_mode: "immediate",
+  },
+  {
+    id: SETTING_IDS.grassDiagnostic,
+    kind: { type: "bool" },
+    default: { type: "bool", value: false },
+    scope: "session",
+    apply_mode: "immediate",
   },
   {
     // Which saved seed spec generates the world; empty generates from the text
@@ -77,6 +147,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
 export const CATEGORY_GRAPHICS = "settings.category.graphics";
 export const CATEGORY_DEVELOPER = "settings.category.developer";
 export const CATEGORY_WORLD = "settings.category.world";
+export const CATEGORY_GRASS = "settings.category.grass_lab";
 
 export const SETTING_PRESENTATION: readonly PresentationEntry[] = [
   {
@@ -102,13 +173,79 @@ export const SETTING_PRESENTATION: readonly PresentationEntry[] = [
     },
   },
   {
-    id: SETTING_IDS.computeGroundCover,
+    id: SETTING_IDS.grassEnabled,
     metadata: {
-      label_key: "settings.compute_ground_cover.label",
-      description_key: "settings.compute_ground_cover.description",
-      category_key: CATEGORY_DEVELOPER,
-      group_key: "settings.group.experimental_rendering",
+      label_key: "settings.grass_enabled.label",
+      description_key: "settings.grass_enabled.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
+      order: 0,
+      discoverability: "advanced",
+    },
+  },
+  {
+    id: SETTING_IDS.grassDensity,
+    metadata: {
+      label_key: "settings.grass_density.label",
+      description_key: "settings.grass_density.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
       order: 1,
+      discoverability: "advanced",
+    },
+  },
+  {
+    id: SETTING_IDS.grassHeight,
+    metadata: {
+      label_key: "settings.grass_height.label",
+      description_key: "settings.grass_height.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
+      order: 2,
+      discoverability: "advanced",
+    },
+  },
+  {
+    id: SETTING_IDS.grassCoverage,
+    metadata: {
+      label_key: "settings.grass_coverage.label",
+      description_key: "settings.grass_coverage.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
+      order: 3,
+      discoverability: "advanced",
+    },
+  },
+  {
+    id: SETTING_IDS.grassTransition,
+    metadata: {
+      label_key: "settings.grass_transition.label",
+      description_key: "settings.grass_transition.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
+      order: 4,
+      discoverability: "advanced",
+    },
+  },
+  {
+    id: SETTING_IDS.grassWind,
+    metadata: {
+      label_key: "settings.grass_wind.label",
+      description_key: "settings.grass_wind.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
+      order: 5,
+      discoverability: "advanced",
+    },
+  },
+  {
+    id: SETTING_IDS.grassDiagnostic,
+    metadata: {
+      label_key: "settings.grass_diagnostic.label",
+      description_key: "settings.grass_diagnostic.description",
+      category_key: CATEGORY_GRASS,
+      group_key: "settings.group.grass_lab",
+      order: 6,
       discoverability: "advanced",
     },
   },
@@ -135,7 +272,6 @@ const STRINGS: Record<string, string> = {
     "The saved hierarchical seed spec that generates the world, or the text seed. Specs are edited in the seed workbench.",
   "settings.group.renderer": "Renderer",
   "settings.group.diagnostics": "Diagnostics",
-  "settings.group.experimental_rendering": "Experimental rendering",
   "settings.renderer_backend.label": "Renderer backend",
   "settings.renderer_backend.description":
     "Automatic prefers WebGPU and falls back to WebGL 2. Applying a change restarts the renderer.",
@@ -144,9 +280,27 @@ const STRINGS: Record<string, string> = {
   "settings.diagnostics.label": "Diagnostics overlay",
   "settings.diagnostics.description":
     "Frame time, streaming counts and renderer details. This session only.",
-  "settings.compute_ground_cover.label": "Compute ground cover",
-  "settings.compute_ground_cover.description":
-    "Derive ground-cover offsets with a WebGPU compute job. This session only.",
+  [CATEGORY_GRASS]: "Grass Lab",
+  "settings.group.grass_lab": "Meadow",
+  "settings.grass_enabled.label": "Grass",
+  "settings.grass_enabled.description":
+    "A terrain-following meadow expanded from the streamed chunks. This session only.",
+  "settings.grass_density.label": "Blade density (blades/m²)",
+  "settings.grass_density.description":
+    "Blades per square metre in the near field, in tufts of four. Applying rebuilds every chunk's blades.",
+  "settings.grass_height.label": "Blade height (cm)",
+  "settings.grass_height.description": "Average blade height; each blade varies ±30 %.",
+  "settings.grass_coverage.label": "Coverage distance (m)",
+  "settings.grass_coverage.description":
+    "Distance from the player where the far field ends. Near and mid fields end at 35 % and 70 % of it.",
+  "settings.grass_transition.label": "LOD transition width (m)",
+  "settings.grass_transition.description":
+    "Width of each near → mid → far → none transition, over which blades dissolve one by one.",
+  "settings.grass_wind.label": "Wind (m/s)",
+  "settings.grass_wind.description": "Wind speed bending the blades; 0 is still air.",
+  "settings.grass_diagnostic.label": "Diagnostic view",
+  "settings.grass_diagnostic.description":
+    "Freezes the wind and colours blades by field (near green, mid yellow, far red) for repeatable captures.",
 };
 
 export function localize(key: string): string {
@@ -163,4 +317,8 @@ export function choiceValue(value: string): SettingValue {
 
 export function textValue(value: string): SettingValue {
   return { type: "text", value };
+}
+
+export function numberValue(value: number): SettingValue {
+  return { type: "number", value };
 }

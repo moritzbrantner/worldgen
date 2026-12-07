@@ -12,7 +12,9 @@ import {
   SETTING_DEFINITIONS,
   SETTING_IDS,
   SETTING_PRESENTATION,
-  WEBGPU_COMPUTE_CAPABILITY,
+  GRASS_PRESET_NAMES,
+  grassPresetValues,
+  type GrassPreset,
   type RendererPreference,
   type SettingId,
 } from "./definitions";
@@ -28,7 +30,16 @@ export type PersistenceMode = "local" | "memory" | "benchmark";
 export type EffectiveSettings = {
   rendererBackend: RendererPreference;
   diagnostics: boolean;
-  computeGroundCover: boolean;
+  /** Grass Lab (#78) values, in the menu's units. */
+  grass: {
+    enabled: boolean;
+    density: number;
+    heightCm: number;
+    coverage: number;
+    transition: number;
+    wind: number;
+    diagnostic: boolean;
+  };
   /** Id of the saved seed spec generating the world; empty for the text seed. */
   seedSpec: string;
 };
@@ -76,11 +87,23 @@ export function urlOverlays(search: string): { overlays: UrlOverlay[]; ignored: 
     }
   }
 
-  const compute = query.get("compute");
-  if (compute !== null) {
-    const value = parseBoolSwitch(compute);
-    if (value === undefined) ignored.push(`compute=${compute}`);
-    else overlays.push({ id: SETTING_IDS.computeGroundCover, value: boolValue(value) });
+  // ?grass=off|on|performance|baseline|quality|diagnostic: Grass Lab captures
+  // and benchmarks pin the meadow without touching the session's choices.
+  const grass = query.get("grass");
+  if (grass !== null) {
+    if (grass === "off" || grass === "0") {
+      overlays.push({ id: SETTING_IDS.grassEnabled, value: boolValue(false) });
+    } else if (grass === "on" || grass === "1") {
+      overlays.push({ id: SETTING_IDS.grassEnabled, value: boolValue(true) });
+    } else if (grass === "diagnostic") {
+      overlays.push({ id: SETTING_IDS.grassDiagnostic, value: boolValue(true) });
+    } else if ((GRASS_PRESET_NAMES as readonly string[]).includes(grass)) {
+      for (const [id, value] of Object.entries(grassPresetValues(grass as GrassPreset))) {
+        overlays.push({ id: id as SettingId, value });
+      }
+    } else {
+      ignored.push(`grass=${grass}`);
+    }
   }
 
   // The physics probe reports through the diagnostics overlay, so it forces it on.
@@ -131,7 +154,14 @@ function errorText(reason: unknown): string {
 function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
   const renderer = values[SETTING_IDS.rendererBackend];
   const diagnostics = values[SETTING_IDS.diagnostics];
-  const compute = values[SETTING_IDS.computeGroundCover];
+  const number = (id: SettingId, fallback: number) => {
+    const value = values[id];
+    return value?.type === "number" || value?.type === "integer" ? value.value : fallback;
+  };
+  const bool = (id: SettingId, fallback: boolean) => {
+    const value = values[id];
+    return value?.type === "bool" ? value.value : fallback;
+  };
   const seedSpec = values[SETTING_IDS.seedSpec];
   return {
     rendererBackend:
@@ -140,7 +170,15 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
         ? (renderer.value as RendererPreference)
         : "auto",
     diagnostics: diagnostics?.type === "bool" ? diagnostics.value : false,
-    computeGroundCover: compute?.type === "bool" ? compute.value : true,
+    grass: {
+      enabled: bool(SETTING_IDS.grassEnabled, true),
+      density: number(SETTING_IDS.grassDensity, 24),
+      heightCm: number(SETTING_IDS.grassHeight, 45),
+      coverage: number(SETTING_IDS.grassCoverage, 45),
+      transition: number(SETTING_IDS.grassTransition, 10),
+      wind: number(SETTING_IDS.grassWind, 3),
+      diagnostic: bool(SETTING_IDS.grassDiagnostic, false),
+    },
     seedSpec: seedSpec?.type === "text" ? seedSpec.value : "",
   };
 }
@@ -240,10 +278,15 @@ export class WorldgenSettings {
     this.#commit();
   }
 
-  /** Capability facts observed from the active renderer. */
-  setRendererCapabilities({ webgpuCompute }: { webgpuCompute: boolean }): void {
-    this.#session.setCapabilities({ [WEBGPU_COMPUTE_CAPABILITY]: webgpuCompute });
-    this.#changed();
+  /** Apply a Grass Lab preset atomically, with `preset` provenance. */
+  applyGrassPreset(preset: GrassPreset): string | undefined {
+    try {
+      this.#session.setPreset({ id: `grass.${preset}`, values: grassPresetValues(preset) });
+    } catch (reason) {
+      return errorText(reason);
+    }
+    this.#commit();
+    return undefined;
   }
 
   dispose(): void {

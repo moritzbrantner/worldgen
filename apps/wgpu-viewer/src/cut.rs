@@ -1,8 +1,9 @@
 //! The valley route through render-engine's virtual geometry cut (#76).
 //!
-//! The viewer's own modes ([`crate::route`]) draw the valley with its own
-//! pipeline. These two draw it with render-engine's `World` and `Viewport`
-//! instead, so the cut runs on worldgen's scene, route and report:
+//! The viewer's streamed modes ([`crate::route`]) draw the valley through
+//! render-engine as ordinary chunk meshes ([`crate::scene`]). These two draw
+//! it as cluster hierarchies in their own `World`, so the cut runs on
+//! worldgen's scene, route and report:
 //!
 //! - `cut-source` (`--cut-source`): every scene chunk's cluster hierarchy
 //!   with virtual geometry off. That draws each chunk's source grid as
@@ -21,10 +22,10 @@
 //! uploads do not pile up. Like the reference mode, every chunk is resident
 //! before the route starts; the cut keeps every level of every hierarchy.
 //!
-//! The scene is lit by one sun without shadows and no fog, as close to the
-//! viewer's own shading as render-engine's standard material comes, but not
-//! the same: compare images only within one renderer (`cut` against
-//! `cut-source`, `lod` against `reference`).
+//! The scene is the valley benchmark's plain one ([`crate::scene::plain_scene`]):
+//! one sun without shadows, no sky or fog. The streamed modes draw ordinary
+//! meshes with their own LOD and the cut cluster hierarchies: compare images
+//! within one family (`cut` against `cut-source`, `lod` against `reference`).
 
 use std::{
     fs,
@@ -42,8 +43,7 @@ use render_engine::{
     headless::Headless,
     material::StandardMaterial,
     mesh::MeshData,
-    renderer::{FrameTimestamps, Viewport},
-    scene::{Ambient, Camera, Scene, ShadowFilter, ShadowMapSizes, Sun, Tonemapping},
+    renderer::Viewport,
     virtual_geometry::{ClusterMeshData, CutSelection, Diagonal, GridClusters, VirtualGeometry},
     world::{Instance, ShadowCasting, World},
 };
@@ -53,20 +53,14 @@ use worldgen_core::{
 };
 
 use crate::{
+    gpu_timer::GpuTimer,
     mesh::POSITION_QUANTUM,
     quality::{self, FrameQuality},
-    route::{
-        self, FOV_Y_DEGREES, FPS, Mode, Offscreen, Pose, QUALITY_STRIDE, RouteOptions, STILLS,
-        VIDEO_STRIDE,
-    },
+    route::{self, FPS, Mode, Offscreen, Pose, QUALITY_STRIDE, RouteOptions, STILLS, VIDEO_STRIDE},
 };
 
 /// Bytes a compact vertex takes in render-engine (`World::add_compact_cluster_mesh`).
 const COMPACT_VERTEX_BYTES: u64 = 16;
-/// Timestamp queries reserved per frame: a begin and an end for each pass.
-const QUERIES: u32 = 64;
-/// Timestamp readbacks in flight at once.
-const READBACKS: usize = 8;
 
 /// A chunk generated and built into its hierarchy on a worker, before upload.
 struct Built {
@@ -138,176 +132,8 @@ fn build_chunk(world: WorldConfig, options: &RouteOptions, index: usize) -> Buil
 }
 
 /// The route's scene at `pose`: the viewer's camera, one sun, no shadows or fog.
-fn scene(pose: &Pose) -> Scene {
-    Scene {
-        camera: Camera {
-            eye: pose.position,
-            target: pose.position + pose.forward(),
-            fov_y: FOV_Y_DEGREES.to_radians(),
-            near: 0.5,
-            ev100: 14.5,
-            shadow_filter: ShadowFilter::Gaussian,
-            tonemapping: Tonemapping::TonyMcMapface,
-        },
-        clear_color: Vec3::from_array(crate::renderer::SKY),
-        sun: Some(Sun {
-            direction: Vec3::new(0.6, -0.55, -0.4).normalize(),
-            color: Vec3::ONE,
-            illuminance: 80_000.0,
-            shadows: None,
-        }),
-        moon: None,
-        sky: None,
-        ambient: Ambient {
-            color: Vec3::new(0.6, 0.7, 1.0),
-            brightness: 3_000.0,
-        },
-        point_lights: Vec::new(),
-        spot_lights: Vec::new(),
-        shadow_maps: ShadowMapSizes::default(),
-        environment: None,
-        fog: None,
-        overlay: Vec::new(),
-        time: 0.0,
-    }
-}
-
-/// GPU time per frame from the passes' timestamps, read back asynchronously
-/// through a ring of buffers.
-struct GpuTimer {
-    query_set: wgpu::QuerySet,
-    resolve: wgpu::Buffer,
-    slots: Vec<(wgpu::Buffer, Option<(u32, u32)>)>,
-    done: (mpsc::Sender<usize>, mpsc::Receiver<usize>),
-    next: usize,
-    period_ms: f64,
-    /// Per pass label, whether it draws the terrain (the cut's pass and the lit passes).
-    geometry: Vec<bool>,
-    /// (frame, all passes, geometry passes) in ms.
-    times: Vec<(u32, f64, f64)>,
-}
-
-impl GpuTimer {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
-        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-            return None;
-        }
-        let size = u64::from(QUERIES) * 8;
-        let buffer = |label, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-        Some(Self {
-            query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some("cut route timestamps"),
-                ty: wgpu::QueryType::Timestamp,
-                count: QUERIES,
-            }),
-            resolve: buffer(
-                "cut route timestamp resolve",
-                wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-            ),
-            slots: (0..READBACKS)
-                .map(|_| {
-                    (
-                        buffer(
-                            "cut route timestamp readback",
-                            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                        ),
-                        None,
-                    )
-                })
-                .collect(),
-            done: mpsc::channel(),
-            next: 0,
-            period_ms: f64::from(queue.get_timestamp_period()) / 1e6,
-            geometry: Vec::new(),
-            times: Vec::new(),
-        })
-    }
-
-    /// Resolves this frame's `queries` into the next free readback slot.
-    fn resolve(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        viewport: &Viewport,
-        frame: u32,
-    ) {
-        let queries = viewport.timestamp_queries().min(QUERIES);
-        self.geometry = viewport
-            .pass_labels()
-            .iter()
-            .map(|label| *label == "gpu cut" || label.starts_with("lit"))
-            .collect();
-        while self.slots[self.next].1.is_some() {
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .expect("poll timestamps");
-            self.collect();
-        }
-        encoder.resolve_query_set(&self.query_set, 0..queries, &self.resolve, 0);
-        encoder.copy_buffer_to_buffer(
-            &self.resolve,
-            0,
-            &self.slots[self.next].0,
-            0,
-            u64::from(queries) * 8,
-        );
-        self.slots[self.next].1 = Some((frame, queries));
-    }
-
-    /// Maps the slot just resolved, once its frame is submitted.
-    fn after_submit(&mut self) {
-        let slot = self.next;
-        let sender = self.done.0.clone();
-        self.slots[slot]
-            .0
-            .map_async(wgpu::MapMode::Read, .., move |result| {
-                result.expect("map timestamps");
-                let _ = sender.send(slot);
-            });
-        self.next = (self.next + 1) % self.slots.len();
-    }
-
-    /// Reads every slot whose mapping has completed.
-    fn collect(&mut self) {
-        while let Ok(slot) = self.done.1.try_recv() {
-            let (buffer, pending) = &mut self.slots[slot];
-            let Some((frame, queries)) = pending.take() else {
-                continue;
-            };
-            let (mut total, mut geometry) = (0.0, 0.0);
-            {
-                let bytes = buffer
-                    .get_mapped_range(..u64::from(queries) * 8)
-                    .expect("mapped timestamps");
-                let ticks: &[u64] = bytemuck::cast_slice(&bytes);
-                for (pass, [begin, end]) in ticks.as_chunks::<2>().0.iter().enumerate() {
-                    let ms = end.wrapping_sub(*begin) as f64 * self.period_ms;
-                    total += ms;
-                    if self.geometry.get(pass).copied().unwrap_or(false) {
-                        geometry += ms;
-                    }
-                }
-            }
-            buffer.unmap();
-            self.times.push((frame, total, geometry));
-        }
-    }
-
-    fn finish(&mut self, device: &wgpu::Device) {
-        while self.slots.iter().any(|(_, pending)| pending.is_some()) {
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .expect("poll timestamps");
-            self.collect();
-        }
-    }
+fn scene(pose: &Pose) -> render_engine::scene::Scene {
+    crate::scene::plain_scene(pose.position, pose.forward())
 }
 
 struct FrameRecord {
@@ -418,7 +244,10 @@ pub fn run(options: &RouteOptions) -> Value {
     };
     let gpu_cut = selection == Some("gpu");
     let target = Offscreen::new(device, options.width, options.height);
-    let mut timer = GpuTimer::new(device, queue);
+    // The geometry passes: the cut's and the lit ones.
+    let mut timer = GpuTimer::new(device, queue, |label| {
+        label == "gpu cut" || label.starts_with("lit")
+    });
 
     // The sky's colour in a frame: what hole detection takes for "no terrain".
     let sky = {
@@ -472,10 +301,7 @@ pub fn run(options: &RouteOptions) -> Value {
         renderer.prepare(&mut viewport, &world, &scene(pose), &instances);
         let work = viewport.work();
         let mut encoder = device.create_command_encoder(&Default::default());
-        let stamps = timer.as_ref().map(|timer| FrameTimestamps {
-            query_set: &timer.query_set,
-            first: 0,
-        });
+        let stamps = timer.as_ref().map(GpuTimer::stamps);
         renderer.encode(&mut encoder, &viewport, &world, &target.color_view, stamps);
         if let Some(timer) = timer.as_mut() {
             timer.resolve(device, &mut encoder, &viewport, frame);

@@ -1,0 +1,125 @@
+# Native viewer through render-engine (#123)
+
+The native viewer (`apps/wgpu-viewer`) draws its streamed world through
+render-engine: one `World` per device, every chunk resource under handles,
+render-engine's `Renderer` and `Viewport` doing the passes. The viewer's own
+terrain pipeline (`renderer.rs`, `terrain.wgsl`) is gone. This is the native
+half of #123. The browser (`apps/web-three`) follows in a separate change.
+
+## Who owns what
+
+render-engine owns the GPU resources, pipelines, materials, lighting,
+culling and drawing. The viewer owns the window, surface and device, input,
+the camera, the day clock and sky colour, the quality profile, the scene's
+composition, the chunk lifecycle and the props' meshes.
+`worldgen-runtime` still decides which chunks are desired, cached and
+evicted. `worldgen-core` still owns every snapshot.
+
+## Chunk lifecycle (`src/scene.rs`)
+
+- **Accept.** When the runtime accepts a chunk, `ChunkScene::accept`
+  uploads its terrain, its overhang trimesh and its water surface as that
+  chunk's own meshes. Terrain uses render-engine's compact vertices (16 bytes,
+  on the viewer's 1/128 m quantum, so neighbouring chunks keep identical
+  borders) and falls back to full vertices for a chunk too tall for the
+  quantum's range. Workers build the payloads (`src/mesh.rs`). The main thread
+  only hands them to the `World`.
+- **Show.** A resident chunk is drawn through retained instances
+  (`World::add_instance`). These exist while the chunk is the LOD shown for a
+  desired chunk: the chunk itself, or another resident LOD of it while the
+  new one generates. `ChunkScene::show` adds the instances of newly shown
+  chunks and removes those of chunks no longer shown. A chunk that stays shown
+  keeps its handles, so an unchanged frame edits nothing.
+- **Evict.** When the runtime evicts a chunk, `ChunkScene::evict` removes its
+  instances and meshes. Residency is the runtime's cache, as before.
+
+Each layer has its own material: terrain (vertex colours), overhang rock,
+water, trunk, crown, shrub and rock. Water uses render-engine's
+`WaterMaterial`, with the depth as vertex alpha for its fallback. Trees,
+shrubs and rocks are instances of four meshes the whole world shares. They
+use the shapes and placements of the browser's scenery. Small scenery casts
+only into the two nearest sun cascades.
+
+The interactive viewer, the river route and the valley's streamed LOD and
+reference modes all draw through this scene. The valley's virtual-geometry
+cut (`--cut`, `--cut-source`, `src/cut.rs`) keeps its own `World` of
+cluster hierarchies.
+
+## Lighting (`world_scene`)
+
+The ordinary world is a ring of 7 × 7 chunks of 64 m. The day clock
+(`--hour`, default 10.5) places the sun, which casts shadows out to 200 m.
+render-engine's quality profile (`--quality low|medium|high`, default high)
+is applied to every frame and to the water's effects. A physically based
+sky would show its planet's ground below the horizon beyond so small a
+ring. So the viewer keeps a haze clear colour, and fog over the ring's last
+45 % fades into it, as the old pipeline did. The valley benchmark keeps its
+plain scene (one sun, no shadows or fog), so its image comparisons can still
+find holes.
+
+## River route
+
+`--route OUT --river [--capture]` flies the ordinary world along its river
+(seed `green hills`, `src/river.rs`). The river's centre line runs along
+world z. The route is 30 s at 60 frames, a pure function of the seed. It runs
+low over the water for 6 s, fast downstream across ten chunk rows until 20 s,
+then rises to look back down on the valley. Stills: `low` (frame 180),
+`downstream` (720), `rise` (1440) and `overview` (1740). Timed and capture
+runs work as on the [valley route](valley-route.md). The report adds the
+process's device memory from `nvidia-smi` and render-engine's work counters.
+
+**Same-seed check.** The report's `sameSeed` regenerates every chunk the
+world's runtime plans along the route: 426 chunks, of which 85 are
+near-field collision chunks. It hashes every snapshot channel, and
+separately every collision input: the heightfield's lattice and
+triangulation and the overhang trimesh. It does not depend on the renderer or
+on streaming timing.
+
+## Evidence
+
+The route ran once on the old pipeline (the parent of the change) and once
+on render-engine. Each run was a timed run and a capture run, at
+1920 × 1080 on an RTX 3060 Ti (Vulkan, NVIDIA 595.99.02) with 4 generation
+threads, on 2026-12-07. Frame times are from the timed runs. The old pipeline
+drew terrain only. render-engine draws every layer, with shadows, so the two
+columns do different work.
+
+| | Old pipeline (terrain only) | render-engine (every layer) |
+| --- | --- | --- |
+| Shown per frame (median) | 18 terrain chunks after culling | 49 chunks: terrain, overhangs, water, ~960 trees, ~250 shrubs, ~520 rocks; ~710 visible instances |
+| Main-view triangles (median / p95) | 12 288 / 17 024 | 34 062 / 42 590, plus 115 836 / 142 276 in shadow views |
+| Draws (median) | 18, one per chunk | 29 |
+| CPU ms per frame (median / p95) | 0.14 / 0.28 | 1.23 / 4.12 |
+| GPU ms per frame (median / p95) | 0.28 / 0.33 | 3.23 / 6.18; geometry passes (shadows, lit, water) 2.81 / 5.22 |
+| Upload ms per chunk (median / p95 / max) | 0.013 / 0.045 / 0.22 | 0.052 / 0.162 / 7.2 |
+| Uploaded per chunk (mean) | 11.2 kB | 10.7 kB |
+| Resident mesh bytes (peak) | 1.46 MB | 1.56 MB |
+| Process device memory (peak, nvidia-smi) | 200 MiB | 462 MiB |
+| RSS high water | 305 MiB | 333 MiB |
+| Snapshot digest | `d72060774d305254` | `d72060774d305254` |
+| Collision digest (85 chunks, 87 040 heightfield cells, 612 overhang triangles) | `496b3bed3e071f87` | `496b3bed3e071f87` |
+
+- **Against 1080p at 60 Hz.** At p95, render-engine takes 6.2 ms of the
+  16.7 ms frame on the GPU and 4.1 ms on the CPU. Most of the GPU time (2.8
+  of 3.2 ms at the median) goes to the passes that draw geometry: the sun's
+  shadow cascades, the lit pass and the water.
+- **Device memory.** The extra 262 MiB is mostly render-engine's own
+  targets: 4× MSAA HDR colour and depth, the 2048² shadow cascades, the
+  water's scene-colour copy (16.6 MB) and the tone-mapping targets. wgpu does
+  not itemise them. Chunk meshes stay
+  around 1.5 MB, because compact terrain and 16-bit indices offset the new
+  water, overhang and scenery meshes.
+- **Same seed.** Both captures give the same snapshot and collision
+  digests. The renderer change leaves generation and collision topology
+  unchanged.
+- **Not comparable.** Generation and request-to-resident latency rose:
+  generation went from 1.2 to 3.0 ms per chunk (median), request-to-resident
+  from 17 to 56 ms. Frames missing a chunk went from 27 to 73. The workers now
+  do less than before (no compaction). The agents' CPU slice was throttled by
+  the thermal guard while other agents built, and render-engine's main
+  thread and driver threads add load. This was not separated out.
+
+![River route, old pipeline (left) and render-engine (right): downstream and rise](images/river-route-old-vs-render-engine.jpg)
+
+The captures (reports, `frames.csv`, stills, every 30th frame and the MP4s)
+are kept outside the repository.

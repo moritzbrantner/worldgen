@@ -2,8 +2,8 @@
 //!
 //! A fixed camera route (close-up cliff rocks, a fast flight down the valley
 //! floor across chunk borders, a rise to look down-valley at the mountains)
-//! is rendered offscreen through the viewer's own pipeline, in one of two
-//! modes:
+//! is rendered offscreen through render-engine ([`crate::scene`]), in one of
+//! two modes:
 //!
 //! - `lod`: `worldgen-runtime` plans the ring and LOD bands
 //!   ([`valley_lod_profile`]); the viewer generates and uploads what it asks.
@@ -15,6 +15,10 @@
 //! capture run instead waits for streaming to settle before each frame,
 //! writes stills, comparison frames and an MP4, and compares against a
 //! reference capture.
+//!
+//! The river route (`--river`, [`crate::river`], #123) flies the ordinary world
+//! the same way, streamed as the interactive viewer streams it, with every
+//! chunk resource drawn and the viewer's lit scene ([`world_scene`]).
 
 use std::{
     fs,
@@ -30,9 +34,12 @@ use serde_json::{Value, json};
 use worldgen_core::{TerrainSurface, ValleyDensityTier, WorldConfig};
 use worldgen_runtime::StreamingProfile;
 
+use render_engine::{headless::Headless, quality::QualityProfile, renderer::Viewport};
+
 use crate::{
+    gpu_timer::GpuTimer,
     quality::{self, FrameQuality},
-    renderer::{FrameView, Gpu, SKY, create_depth},
+    scene::{ChunkScene, plain_scene, world_scene},
     scheduler::PoolPolicy,
     streaming::{
         ChunkSource, ChunkStreamer, StreamEvent, in_valley_scene, valley_lod_profile,
@@ -53,7 +60,6 @@ pub(crate) const QUALITY_STRIDE: u32 = 30;
 pub const VALLEY_FAR: f32 = 2600.0;
 /// Ring radius in 240 m chunks: covers [`VALLEY_FAR`].
 pub const VALLEY_RING: i32 = 12;
-pub(crate) const FOV_Y_DEGREES: f32 = 60.0;
 pub(crate) const STILLS: [(&str, u32); 4] = [
     ("closeup", 150),
     ("transition", 660),
@@ -108,6 +114,9 @@ pub struct RouteOptions {
     pub policy: PoolPolicy,
     pub capture: bool,
     pub compare: Option<PathBuf>,
+    /// The river route's render-engine quality profile and hour of the day.
+    pub quality: QualityProfile,
+    pub hour: f32,
 }
 
 impl RouteOptions {
@@ -278,7 +287,6 @@ pub fn valley_route(world: WorldConfig) -> Vec<Pose> {
 pub(crate) struct Offscreen {
     color: wgpu::Texture,
     pub(crate) color_view: wgpu::TextureView,
-    depth: wgpu::TextureView,
     readback: wgpu::Buffer,
     padded_row: u32,
 }
@@ -310,7 +318,6 @@ impl Offscreen {
         Self {
             color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
             color,
-            depth: create_depth(device, width, height),
             readback,
             padded_row,
         }
@@ -370,19 +377,19 @@ struct StreamStats {
 }
 
 impl StreamStats {
-    fn apply(&mut self, gpu: &mut Gpu, streamer: &mut ChunkStreamer) {
+    fn apply(&mut self, chunks: &mut ChunkScene, streamer: &mut ChunkStreamer) {
         for event in streamer.poll() {
             match event {
                 StreamEvent::Loaded {
                     key,
-                    mesh,
+                    payload,
                     generate_ms,
                     requested,
                 } => {
-                    if mesh.is_empty() {
+                    if payload.is_empty() {
                         continue;
                     }
-                    let upload = gpu.upload(key, &mesh);
+                    let upload = chunks.accept(key, &payload);
                     self.generate_ms.push(generate_ms);
                     self.upload_ms.push(upload.ms);
                     self.latency_ms
@@ -391,7 +398,7 @@ impl StreamStats {
                     self.uploaded_chunks += 1;
                 }
                 StreamEvent::Evicted(key) => {
-                    gpu.release(key);
+                    chunks.evict(key);
                     self.evicted_chunks += 1;
                 }
             }
@@ -403,10 +410,15 @@ struct FrameRecord {
     frame: u32,
     cpu_ms: f64,
     gpu_ms: Option<f64>,
+    gpu_geometry_ms: Option<f64>,
+    /// Main-view triangles after render-engine's culling.
     triangles: u64,
+    shadow_triangles: u64,
     skirt_triangles: u64,
-    drawn_chunks: u32,
-    culled_chunks: u32,
+    shown_chunks: u32,
+    visible_instances: u32,
+    draws: u32,
+    instance_edits: u32,
     resident_triangles: u64,
     resident_bytes: u64,
     missing_chunks: u32,
@@ -435,17 +447,32 @@ pub fn run(options: &RouteOptions) -> Value {
     };
     let in_scene = |coord| river || in_valley_scene(coord);
 
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        ..Default::default()
-    }))
-    .expect("no wgpu adapter");
-    let info = adapter.get_info();
-    let mut gpu = Gpu::new(&adapter, COLOR_FORMAT);
-    let target = Offscreen::new(&gpu.device, options.width, options.height);
+    let headless = Headless::new().expect("a wgpu adapter for render-engine");
+    let renderer = headless.renderer();
+    let (device, queue) = (renderer.device(), renderer.queue());
+    let mut chunks = ChunkScene::new(renderer);
+    let mut viewport = Viewport::new(renderer, options.width, options.height);
+    let quality = options.quality.resolve(&renderer.capabilities());
+    quality.apply_water(&mut viewport);
+    let target = Offscreen::new(device, options.width, options.height);
+    // The passes that draw the scene's geometry: shadows, the lit parts and water.
+    let mut timer = GpuTimer::new(device, queue, |label| {
+        label == "shadow" || label.starts_with("lit") || label == "water"
+    });
+    let frame_scene = |pose: &Pose, time: f32| {
+        if river {
+            world_scene(
+                pose.position,
+                pose.forward(),
+                far,
+                options.hour,
+                time,
+                &quality,
+            )
+        } else {
+            plain_scene(pose.position, pose.forward())
+        }
+    };
 
     let mut streamer = match (options.scene, options.mode) {
         (RouteScene::River, Mode::Lod) => ChunkStreamer::new(
@@ -482,8 +509,8 @@ pub fn run(options: &RouteOptions) -> Value {
     // Coverage (#38): until every desired in-scene chunk shows some LOD.
     let mut coverage_ms = None;
     loop {
-        stats.apply(&mut gpu, &mut streamer);
-        if coverage_ms.is_none() && missing_in_scene(&gpu, &streamer, in_scene) == 0 {
+        stats.apply(&mut chunks, &mut streamer);
+        if coverage_ms.is_none() && missing_in_scene(&chunks, &streamer, in_scene) == 0 {
             coverage_ms = Some(load_started.elapsed().as_secs_f64() * 1000.0);
         }
         if streamer.diagnostics().in_flight_chunks == 0 {
@@ -494,19 +521,31 @@ pub fn run(options: &RouteOptions) -> Value {
     let initial_load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
     let initial = (
         stats.generate_ms.len(),
-        gpu.resident_triangles_and_bytes(),
+        chunks.resident_triangles_and_bytes(),
         rss_kib(),
         stats.uploaded_bytes,
     );
     let mut peak_vram_mib = gpu_memory_mib();
 
-    let projection = glam::camera::rh::proj::directx::perspective(
-        FOV_Y_DEGREES.to_radians(),
-        options.width as f32 / options.height as f32,
-        0.5,
-        far,
-    );
-    let sky = quality::sky_srgb(SKY);
+    // The sky's colour in a frame of the plain scene: what hole detection
+    // takes for "no terrain" (the river's sky has no single colour).
+    let sky = {
+        let mut up = plain_scene(Vec3::new(0.0, 5000.0, 0.0), Vec3::Y);
+        up.camera.target = up.camera.eye + Vec3::new(1.0, 1.0, 0.0);
+        renderer.prepare(&mut viewport, chunks.world(), &up, &[]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.encode(
+            &mut encoder,
+            &viewport,
+            chunks.world(),
+            &target.color_view,
+            None,
+        );
+        target.copy_out(&mut encoder);
+        queue.submit([encoder.finish()]);
+        let pixels = target.read(device);
+        [pixels[0], pixels[1], pixels[2]]
+    };
     let mut video = options.capture.then(|| {
         spawn_video(
             &options.out.join("route.mp4"),
@@ -525,6 +564,7 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut qualities: Vec<(u32, FrameQuality)> = Vec::new();
     let mut peak_resident_bytes = 0;
     let mut peak_rss_kib = 0;
+    let mut peak_viewport = viewport.memory();
     let route_started = Instant::now();
     for (index, pose) in route.iter().enumerate() {
         let frame = index as u32;
@@ -546,80 +586,80 @@ pub fn run(options: &RouteOptions) -> Value {
         let started = Instant::now();
         streamer.update_view(pose.position.x, pose.position.z);
         if read_frame {
-            settle(&mut gpu, &mut streamer, &mut stats);
+            settle(&mut chunks, &mut streamer, &mut stats);
         } else {
-            stats.apply(&mut gpu, &mut streamer);
+            stats.apply(&mut chunks, &mut streamer);
         }
-        let mut missing_chunks = 0;
-        let mut fallback_chunks = 0;
-        let visible: Vec<_> = streamer
-            .desired()
-            .iter()
-            .filter(|planned| in_scene(planned.coord))
-            .filter_map(|planned| {
-                let resident = gpu.resident_for(planned.key);
-                match resident {
-                    None => missing_chunks += 1,
-                    Some(key) if key != planned.key => fallback_chunks += 1,
-                    Some(_) => {}
-                }
-                resident
-            })
-            .collect();
-        let view = FrameView {
-            view_proj: projection
-                * glam::camera::rh::view::look_to_mat4(pose.position, pose.forward(), Vec3::Y),
-            camera: pose.position,
-            far,
-        };
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let frame_stats = gpu.encode(
-            &mut encoder,
-            &target.color_view,
-            &target.depth,
-            &view,
-            &visible,
+        let selection = chunks.select(
+            streamer
+                .desired()
+                .iter()
+                .filter(|planned| in_scene(planned.coord)),
         );
+        let shown = chunks.show(&selection.keys);
+        let scene = frame_scene(pose, frame as f32 / FPS as f32);
+        renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
+        let work = viewport.work();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.encode(
+            &mut encoder,
+            &viewport,
+            chunks.world(),
+            &target.color_view,
+            timer.as_ref().map(GpuTimer::stamps),
+        );
+        if let Some(timer) = timer.as_mut() {
+            timer.resolve(device, &mut encoder, &viewport, frame);
+        }
         if read_frame {
             target.copy_out(&mut encoder);
         }
-        gpu.queue.submit([encoder.finish()]);
-        gpu.after_submit();
+        queue.submit([encoder.finish()]);
+        if let Some(timer) = timer.as_mut() {
+            timer.after_submit();
+        }
         let cpu_ms = started.elapsed().as_secs_f64() * 1000.0;
+        device.poll(wgpu::PollType::Poll).expect("device poll");
+        if let Some(timer) = timer.as_mut() {
+            timer.collect();
+        }
 
-        let (resident_triangles, resident_bytes) = gpu.resident_triangles_and_bytes();
+        let (resident_triangles, resident_bytes) = chunks.resident_triangles_and_bytes();
         let pool = streamer.pool();
         peak_resident_bytes = peak_resident_bytes.max(resident_bytes);
         if frame.is_multiple_of(60) {
             peak_rss_kib = peak_rss_kib.max(rss_kib().0);
             peak_vram_mib = peak_vram_mib.max(gpu_memory_mib());
+            let memory = viewport.memory();
+            if memory.gpu_buffer_bytes + memory.water_texture_bytes
+                > peak_viewport.gpu_buffer_bytes + peak_viewport.water_texture_bytes
+            {
+                peak_viewport = memory;
+            }
         }
         records.push(FrameRecord {
             frame,
             cpu_ms,
             gpu_ms: None,
-            triangles: frame_stats.triangles,
-            skirt_triangles: frame_stats.skirt_triangles,
-            drawn_chunks: frame_stats.drawn_chunks,
-            culled_chunks: frame_stats.culled_chunks,
+            gpu_geometry_ms: None,
+            triangles: work.cpu_triangles,
+            shadow_triangles: work.cpu_shadow_triangles,
+            skirt_triangles: shown.skirt_triangles,
+            shown_chunks: selection.keys.len() as u32,
+            visible_instances: work.visible,
+            draws: work.draws,
+            instance_edits: shown.instance_edits,
             resident_triangles,
             resident_bytes,
-            missing_chunks,
-            fallback_chunks,
+            missing_chunks: selection.missing,
+            fallback_chunks: selection.fallback,
             in_flight: streamer.diagnostics().in_flight_chunks,
             pending: pool.pending,
             running: pool.running,
         });
-        for (timed, ms) in gpu.take_gpu_times(false) {
-            if let Some(record) = records.get_mut(timed as usize) {
-                record.gpu_ms = Some(ms);
-            }
-        }
 
         if read_frame {
-            let pixels = target.read(&gpu.device);
+            let pixels = target.read(device);
             if video_frame && let Some((_, stdin)) = video.as_mut() {
                 stdin.write_all(&pixels).expect("write video frame");
             }
@@ -642,9 +682,13 @@ pub fn run(options: &RouteOptions) -> Value {
         }
     }
     let route_wall_ms = route_started.elapsed().as_secs_f64() * 1000.0;
-    for (timed, ms) in gpu.take_gpu_times(true) {
-        if let Some(record) = records.get_mut(timed as usize) {
-            record.gpu_ms = Some(ms);
+    if let Some(timer) = timer.as_mut() {
+        timer.finish(device);
+        for &(frame, total, geometry) in &timer.times {
+            if let Some(record) = records.get_mut(frame as usize) {
+                record.gpu_ms = Some(total);
+                record.gpu_geometry_ms = Some(geometry);
+            }
         }
     }
     if let Some((mut child, stdin)) = video.take() {
@@ -658,6 +702,7 @@ pub fn run(options: &RouteOptions) -> Value {
     write_frames_csv(&options.out.join("frames.csv"), &records);
     // After the timed route, so it does not compete with it for the CPU.
     let same_seed = river.then(|| crate::river::same_seed_digest(world, &route));
+    let world_work = chunks.world().work();
     let report = json!({
         "source": if river { "riverWorld" } else { "geologicalValley" },
         "tier": (!river).then(|| options.tier().name()),
@@ -665,12 +710,23 @@ pub fn run(options: &RouteOptions) -> Value {
         "run": if options.capture { "capture" } else { "timed" },
         "seed": options.seed,
         "resolution": [options.width, options.height],
+        "renderer": "render-engine (one World, retained instances per chunk)",
+        "scene": if river {
+            json!({
+                "lighting": "day clock sun with shadows, haze sky the fog at the ring's edge fades into",
+                "hour": options.hour,
+                "quality": options.quality.name(),
+                "degradations": format!("{:?}", quality.degradations),
+            })
+        } else {
+            json!({"lighting": "plain: one sun, no shadows, sky or fog"})
+        },
         "adapter": {
-            "name": info.name,
-            "backend": format!("{:?}", info.backend),
-            "driver": info.driver,
-            "driverInfo": info.driver_info,
-            "timestampQueries": gpu.has_timestamps(),
+            "name": headless.adapter.name,
+            "backend": format!("{:?}", headless.adapter.backend),
+            "driver": headless.adapter.driver,
+            "driverInfo": headless.adapter.driver_info,
+            "timestampQueries": timer.is_some(),
         },
         "workers": options.workers,
         "routeFrames": route.len(),
@@ -695,16 +751,26 @@ pub fn run(options: &RouteOptions) -> Value {
             "generateChunkMs": summary(&stats.generate_ms),
             "uploadChunkMs": summary(&stats.upload_ms),
             "requestToResidentMs": summary(&stats.latency_ms),
+            "worldWork": {
+                "meshBuilds": world_work.mesh_builds,
+                "meshBufferGrowths": world_work.mesh_buffer_growths,
+                "instanceEdits": world_work.instance_edits,
+                "uploadBytes": world_work.upload_bytes,
+            },
         },
         "frames": {
             "routeWallMs": round(route_wall_ms),
             "cpuMs": summary(&records.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
             "gpuMs": summary(&records.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
+            "gpuGeometryMs": summary(&records.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
             "gpuTimedFrames": records.iter().filter(|r| r.gpu_ms.is_some()).count(),
             "submittedTriangles": summary_u64(records.iter().map(|r| r.triangles)),
-            "skirtTriangles": summary_u64(records.iter().map(|r| r.skirt_triangles)),
-            "drawnChunks": summary_u64(records.iter().map(|r| u64::from(r.drawn_chunks))),
-            "culledChunks": summary_u64(records.iter().map(|r| u64::from(r.culled_chunks))),
+            "shadowTriangles": summary_u64(records.iter().map(|r| r.shadow_triangles)),
+            "skirtTrianglesShown": summary_u64(records.iter().map(|r| r.skirt_triangles)),
+            "shownChunks": summary_u64(records.iter().map(|r| u64::from(r.shown_chunks))),
+            "visibleInstances": summary_u64(records.iter().map(|r| u64::from(r.visible_instances))),
+            "draws": summary_u64(records.iter().map(|r| u64::from(r.draws))),
+            "instanceEdits": summary_u64(records.iter().map(|r| u64::from(r.instance_edits))),
             "residentTriangles": summary_u64(records.iter().map(|r| r.resident_triangles)),
             "framesWithMissingChunks": records.iter().filter(|r| r.missing_chunks > 0).count(),
             "framesWithFallbackChunks": records.iter().filter(|r| r.fallback_chunks > 0).count(),
@@ -713,21 +779,30 @@ pub fn run(options: &RouteOptions) -> Value {
         },
         "pool": pool_report(&streamer, &records, options.policy),
         "memory": {
-            "vertexBytes": size_of::<crate::mesh::CompactVertex>(),
+            "terrainVertexBytes": render_engine::compact::COMPACT_VERTEX_BYTES,
             "positionQuantumM": crate::mesh::POSITION_QUANTUM,
-            "indices": "one shared buffer per grid topology (#76)",
-            "peakResidentGpuBufferBytes": peak_resident_bytes,
+            "peakResidentUploadBytes": peak_resident_bytes,
+            "shownInstancesAtEnd": chunks
+                .shown_instances()
+                .into_iter()
+                .map(|(layer, count)| (format!("{layer:?}"), count))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            "viewport": {
+                "gpuBufferBytes": peak_viewport.gpu_buffer_bytes,
+                "clusteredLightingBytes": peak_viewport.clustered_lighting_bytes,
+                "waterTextureBytes": peak_viewport.water_texture_bytes,
+            },
             "rssEndKiB": rss_end,
             "rssPeakSampledKiB": peak_rss_kib,
             "rssHighWaterKiB": hwm,
-            "deviceMemory": "not reported by wgpu; sampled with nvidia-smi by scripts/valley-route.sh",
             "processVramPeakMiB": peak_vram_mib,
         },
         "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
         "unavailable": [
             "per-draw GPU counters (primitives, overdraw): wgpu exposes no pipeline statistics query on this path",
-            "GPU upload completion: upload latency is CPU-side buffer creation; request-to-resident includes it",
+            "GPU upload completion: upload latency is CPU-side (render-engine's compaction and buffer writes); request-to-resident includes it",
+            "render targets and shadow maps: inside render-engine; the process VRAM from nvidia-smi includes them",
         ],
     });
     fs::write(
@@ -758,21 +833,21 @@ fn pool_report(streamer: &ChunkStreamer, records: &[FrameRecord], policy: PoolPo
 
 /// Desired in-scene chunks with no resident LOD at all.
 fn missing_in_scene(
-    gpu: &Gpu,
+    chunks: &ChunkScene,
     streamer: &ChunkStreamer,
     in_scene: impl Fn(worldgen_core::ChunkCoord) -> bool,
 ) -> usize {
     streamer
         .desired()
         .iter()
-        .filter(|planned| in_scene(planned.coord) && gpu.resident_for(planned.key).is_none())
+        .filter(|planned| in_scene(planned.coord) && chunks.resident_for(planned.key).is_none())
         .count()
 }
 
 /// Polls and uploads until no requested chunk is in flight.
-fn settle(gpu: &mut Gpu, streamer: &mut ChunkStreamer, stats: &mut StreamStats) {
+fn settle(chunks: &mut ChunkScene, streamer: &mut ChunkStreamer, stats: &mut StreamStats) {
     loop {
-        stats.apply(gpu, streamer);
+        stats.apply(chunks, streamer);
         if streamer.diagnostics().in_flight_chunks == 0 {
             return;
         }
@@ -872,20 +947,25 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
     let mut out = BufWriter::new(fs::File::create(path).expect("create frames.csv"));
     writeln!(
         out,
-        "frame,cpu_ms,gpu_ms,triangles,skirt_triangles,drawn_chunks,culled_chunks,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
+        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
     )
     .expect("write frames.csv");
+    let ms = |value: Option<f64>| value.map_or(String::new(), |ms| format!("{ms:.3}"));
     for r in records {
         writeln!(
             out,
-            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             r.frame,
             r.cpu_ms,
-            r.gpu_ms.map_or(String::new(), |ms| format!("{ms:.3}")),
+            ms(r.gpu_ms),
+            ms(r.gpu_geometry_ms),
             r.triangles,
+            r.shadow_triangles,
             r.skirt_triangles,
-            r.drawn_chunks,
-            r.culled_chunks,
+            r.shown_chunks,
+            r.visible_instances,
+            r.draws,
+            r.instance_edits,
             r.resident_triangles,
             r.resident_bytes,
             r.missing_chunks,

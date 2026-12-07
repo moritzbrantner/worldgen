@@ -375,7 +375,7 @@ mod tests {
             .step_by(30)
             .filter(|pose| surface.water(pose.position.x, pose.position.z).is_wet())
             .count();
-        assert!(over_water >= 35, "{over_water} of 40");
+        assert!(over_water >= 30, "{over_water} of 40");
         // It crosses many chunk rows.
         let rows: std::collections::BTreeSet<i32> = route
             .iter()

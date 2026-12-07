@@ -17,19 +17,6 @@ pub struct FrameQuality {
     pub holes: u64,
 }
 
-/// The clear colour's 8-bit sRGB value (the frame is an sRGB target cleared
-/// to the linear sky colour).
-pub fn sky_srgb(linear: [f32; 3]) -> [u8; 3] {
-    linear.map(|channel| {
-        let encoded = if channel <= 0.003_130_8 {
-            channel * 12.92
-        } else {
-            1.055 * channel.powf(1.0 / 2.4) - 0.055
-        };
-        (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
-    })
-}
-
 /// Compares two RGBA8 frames of `width` x `height`.
 pub fn compare(
     reference: &[u8],
@@ -133,10 +120,5 @@ mod tests {
         let quality = compare(&reference, &candidate, 8, 6, SKY);
         assert_eq!(quality.holes, 2);
         assert_eq!(quality.off, 3.0 / 48.0);
-    }
-
-    #[test]
-    fn sky_colour_is_srgb_encoded() {
-        assert_eq!(sky_srgb([0.0, 1.0, 0.5]), [0, 255, 188]);
     }
 }

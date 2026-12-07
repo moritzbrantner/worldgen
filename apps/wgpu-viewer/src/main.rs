@@ -1,20 +1,24 @@
 //! Native winit + wgpu viewer for the procedural world.
 //!
 //! Generation comes from `worldgen-core`, chunk/LOD lifecycle from
-//! `worldgen-runtime`; this application owns only windowing, input, camera,
-//! and GPU resources. `--valley TIER` shows the geological valley's detail
+//! `worldgen-runtime`, and render-engine owns the GPU resources and drawing
+//! (#123). This application owns the window, input, camera, day clock, scene
+//! composition and the chunks' render-engine handles ([`scene`]). `--valley TIER` shows the geological valley's detail
 //! meshes (#76) and `--route OUT` renders its fixed benchmark route headless,
 //! also through render-engine's virtual geometry cut (`--cut PIXELS`, `cut.rs`).
 
 mod cut;
+mod gpu_timer;
 mod mesh;
 mod pool_model;
+mod props;
 mod quality;
-mod renderer;
 mod river;
 mod route;
+mod scene;
 mod scheduler;
 mod streaming;
+mod window;
 
 use std::{
     collections::HashSet,
@@ -23,10 +27,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use glam::{Mat4, Vec3};
-use renderer::{FrameView, Renderer};
+use glam::Vec3;
+use render_engine::quality::QualityProfile;
 use route::{Mode, RouteOptions, RouteScene};
 use streaming::{ChunkSource, ChunkStreamer, StreamEvent};
+use window::Display;
 use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
@@ -35,15 +40,15 @@ use winit::{
     window::{Window, WindowId},
 };
 use worldgen_core::{ChunkConfig, ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk};
-use worldgen_runtime::{ACTIVE_RADIUS, CHUNK_SIZE, StreamingProfile};
+use worldgen_runtime::{CHUNK_SIZE, StreamingProfile};
 
 const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--hour H]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--quality low|medium|high] [--hour H] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -61,10 +66,6 @@ impl Camera {
             self.yaw.sin() * self.pitch.cos(),
         )
     }
-
-    fn view(&self) -> Mat4 {
-        glam::camera::rh::view::look_to_mat4(self.position, self.forward(), Vec3::Y)
-    }
 }
 
 struct Diagnostics {
@@ -76,8 +77,12 @@ struct Diagnostics {
 struct App {
     title: String,
     instance: Option<wgpu::Instance>,
-    renderer: Option<Renderer>,
+    display: Option<Display>,
     streamer: ChunkStreamer,
+    /// The render-engine quality profile and the day clock's hour.
+    quality: QualityProfile,
+    hour: f32,
+    started: Instant,
     /// Restricts drawing to the valley scene (valley modes).
     valley: bool,
     far: f32,
@@ -89,7 +94,12 @@ struct App {
 }
 
 impl App {
-    fn new(seed: String, valley: Option<(ValleyDensityTier, Mode)>) -> Self {
+    fn new(
+        seed: String,
+        valley: Option<(ValleyDensityTier, Mode)>,
+        quality: QualityProfile,
+        hour: f32,
+    ) -> Self {
         let (streamer, camera, far, title) = match valley {
             None => {
                 let world = WorldConfig::from_seed_text(&seed);
@@ -104,8 +114,7 @@ impl App {
                     yaw: std::f32::consts::FRAC_PI_4,
                     pitch: -0.25,
                 };
-                let far = (ACTIVE_RADIUS as f32 + 1.5) * CHUNK_SIZE;
-                (streamer, camera, far, seed)
+                (streamer, camera, route::WORLD_FAR, seed)
             }
             Some((tier, mode)) => {
                 let world = WorldConfig::from_seed_text(&seed);
@@ -149,8 +158,11 @@ impl App {
         Self {
             title,
             instance: None,
-            renderer: None,
+            display: None,
             streamer,
+            quality,
+            hour,
+            started: Instant::now(),
             valley: valley.is_some(),
             far,
             camera,
@@ -205,51 +217,50 @@ impl App {
 
         self.streamer
             .update_view(self.camera.position.x, self.camera.position.z);
-        let Some(renderer) = self.renderer.as_mut() else {
+        let Some(display) = self.display.as_mut() else {
             return;
         };
         for event in self.streamer.poll() {
             match event {
-                StreamEvent::Loaded { key, mesh, .. } => {
-                    renderer.gpu.upload(key, &mesh);
+                StreamEvent::Loaded { key, payload, .. } => {
+                    display.chunks.accept(key, &payload);
                 }
-                StreamEvent::Evicted(key) => renderer.gpu.release(key),
+                StreamEvent::Evicted(key) => display.chunks.evict(key),
             }
         }
 
         let valley = self.valley;
-        let visible: Vec<_> = self
-            .streamer
-            .desired()
-            .iter()
-            .filter(|planned| !valley || streaming::in_valley_scene(planned.coord))
-            .filter_map(|planned| renderer.gpu.resident_for(planned.key))
-            .collect();
-
-        let projection = glam::camera::rh::proj::directx::perspective(
-            60f32.to_radians(),
-            renderer.aspect(),
-            0.5,
-            self.far,
+        let selection = display.chunks.select(
+            self.streamer
+                .desired()
+                .iter()
+                .filter(|planned| !valley || streaming::in_valley_scene(planned.coord)),
         );
-        let stats = renderer.render(
-            &FrameView {
-                view_proj: projection * self.camera.view(),
-                camera: self.camera.position,
-                far: self.far,
-            },
-            &visible,
-        );
+        display.chunks.show(&selection.keys);
+        let (eye, forward) = (self.camera.position, self.camera.forward());
+        let scene = if valley {
+            scene::plain_scene(eye, forward)
+        } else {
+            scene::world_scene(
+                eye,
+                forward,
+                self.far,
+                self.hour,
+                self.started.elapsed().as_secs_f32(),
+                &display.quality,
+            )
+        };
+        let work = display.render(&scene);
 
         self.diagnostics.frames += 1;
-        self.diagnostics.triangles = stats.triangles;
+        self.diagnostics.triangles = work.cpu_triangles;
         let elapsed = self.diagnostics.since.elapsed();
         if elapsed >= Duration::from_millis(500) {
             let fps = self.diagnostics.frames as f32 / elapsed.as_secs_f32();
             let runtime = self.streamer.diagnostics();
             let center: ChunkCoord = self.streamer.center();
-            renderer.window().set_title(&format!(
-                "worldgen | {title} | {fps:.0} fps {ms:.1} ms | chunk ({cx}, {cz}) | desired {desired} cached {cached} in-flight {in_flight} gpu {gpu} | {tris} tris",
+            display.window().set_title(&format!(
+                "worldgen | {title} | {fps:.0} fps {ms:.1} ms | chunk ({cx}, {cz}) | desired {desired} cached {cached} in-flight {in_flight} resident {resident} shown {shown} | {instances} instances {draws} draws {tris} tris",
                 title = self.title,
                 ms = 1000.0 / fps.max(f32::EPSILON),
                 cx = center.x,
@@ -257,7 +268,10 @@ impl App {
                 desired = runtime.desired_chunks,
                 cached = runtime.cached_chunks,
                 in_flight = runtime.in_flight_chunks,
-                gpu = renderer.gpu.resident_chunks(),
+                resident = display.chunks.resident_chunks(),
+                shown = display.chunks.shown_chunks(),
+                instances = work.visible,
+                draws = work.draws,
                 tris = self.diagnostics.triangles,
             ));
             self.diagnostics.since = Instant::now();
@@ -268,7 +282,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.renderer.is_some() {
+        if self.display.is_some() {
             return;
         }
         let instance = self.instance.get_or_insert_with(|| {
@@ -279,7 +293,7 @@ impl ApplicationHandler for App {
         let window = event_loop
             .create_window(Window::default_attributes().with_title("worldgen"))
             .expect("create window");
-        self.renderer = Some(Renderer::new(instance, Arc::new(window)));
+        self.display = Some(Display::new(instance, Arc::new(window), self.quality));
         self.last_frame = Instant::now();
     }
 
@@ -287,8 +301,8 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                if let Some(renderer) = self.renderer.as_mut() {
-                    renderer.resize(size.width, size.height);
+                if let Some(display) = self.display.as_mut() {
+                    display.resize(size.width, size.height);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -327,8 +341,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(renderer) = self.renderer.as_ref() {
-            renderer.window().request_redraw();
+        if let Some(display) = self.display.as_ref() {
+            display.window().request_redraw();
         }
     }
 }
@@ -371,6 +385,8 @@ fn main() {
     let mut policy = scheduler::PoolPolicy::CURRENT;
     let mut pool_model_out = None;
     let mut size = (1280, 720);
+    let mut quality = QualityProfile::High;
+    let mut hour = scene::DEFAULT_HOUR;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -409,6 +425,18 @@ fn main() {
                     .ok()
                     .filter(|&count| count > 0)
                     .unwrap_or_else(|| usage("--workers needs a positive integer"));
+            }
+            "--quality" => {
+                let name = value("--quality");
+                quality = QualityProfile::from_name(&name)
+                    .unwrap_or_else(|| usage(&format!("unknown quality {name}")));
+            }
+            "--hour" => {
+                hour = value("--hour")
+                    .parse()
+                    .ok()
+                    .filter(|hour: &f32| hour.is_finite())
+                    .unwrap_or_else(|| usage("--hour needs a number of hours"));
             }
             "--size" => {
                 let text = value("--size");
@@ -449,6 +477,8 @@ fn main() {
             policy,
             capture,
             compare,
+            quality,
+            hour,
         });
         println!(
             "{}",
@@ -466,6 +496,6 @@ fn main() {
         .to_owned()
     });
     let event_loop = EventLoop::new().expect("create event loop");
-    let mut app = App::new(seed, tier.map(|tier| (tier, mode)));
+    let mut app = App::new(seed, tier.map(|tier| (tier, mode)), quality, hour);
     event_loop.run_app(&mut app).expect("run event loop");
 }

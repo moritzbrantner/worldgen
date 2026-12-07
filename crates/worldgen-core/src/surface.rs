@@ -251,6 +251,62 @@ impl TerrainSurface {
     pub fn mesh_height(&self, config: ChunkConfig, x: f32, z: f32) -> f32 {
         mesh_height_of(|x, z| self.height(x, z), config, x, z)
     }
+
+    /// [`Self::water`], reusing `memo`'s river rows and lakes.
+    pub(crate) fn water_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> WaterSample {
+        if self.relief == Relief::GeologicalValley {
+            return valley::water(x, z, &self.field);
+        }
+        let (channel, slot) = memo.channel(x, z, &self.field);
+        WaterSample {
+            surface: memo.surface(&channel, slot, &self.field),
+            channel_depth: channel.depth,
+        }
+    }
+
+    /// [`Self::height`], reusing `memo`'s river rows and lakes.
+    pub(crate) fn height_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> f32 {
+        if self.relief == Relief::GeologicalValley {
+            return self.height(x, z);
+        }
+        let natural = self.natural_height(x, z);
+        let (channel, slot) = memo.channel(x, z, &self.field);
+        if channel.depth > 0.0 {
+            carve(
+                natural,
+                memo.surface(&channel, slot, &self.field),
+                channel.depth,
+            )
+        } else {
+            natural
+        }
+    }
+
+    /// [`Self::sample`], reusing `memo`'s river rows and lakes.
+    pub(crate) fn sample_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> SurfaceSample {
+        let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
+        let biome = biome_at(climate);
+        let natural_height = match self.relief {
+            Relief::SeedDemo => terrain_height_with_climate(x, z, &self.field, climate, biome),
+            Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
+        };
+        let water = self.water_with(x, z, memo);
+        let height = carve_wet(natural_height, water);
+        SurfaceSample {
+            x,
+            z,
+            climate,
+            biome,
+            natural_height,
+            water,
+            height,
+        }
+    }
+
+    /// [`Self::gradient`], reusing `memo`'s river rows and lakes.
+    pub(crate) fn gradient_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> SurfaceGradient {
+        gradient_of(|x, z| self.height_with(x, z, memo), x, z)
+    }
 }
 
 /// Which generation profile a final surface samples.
@@ -299,7 +355,7 @@ impl FinalSurface for TerrainSurface {
     }
 }
 
-fn gradient_of(height: impl Fn(f32, f32) -> f32, x: f32, z: f32) -> SurfaceGradient {
+fn gradient_of(mut height: impl FnMut(f32, f32) -> f32, x: f32, z: f32) -> SurfaceGradient {
     let epsilon = GRADIENT_EPSILON;
     let gradient_x = (height(x + epsilon, z) - height(x - epsilon, z)) / (2.0 * epsilon);
     let gradient_z = (height(x, z + epsilon) - height(x, z - epsilon)) / (2.0 * epsilon);
@@ -377,12 +433,25 @@ struct WaterChannel {
     centre: [f32; 2],
     below_centre: f32,
     depth: f32,
+    lake: bool,
 }
 
-impl WaterChannel {
-    fn at(x: f32, z: f32, field: &SeedField) -> Self {
-        let region_x = (x / LAKE_CELL).floor() as i32;
-        let region_z = (z / LAKE_CELL).floor() as i32;
+/// The lake of one [`LAKE_CELL`] region: its centre and radius.
+#[derive(Debug, Clone, Copy)]
+struct Lake {
+    centre: [f32; 2],
+    radius: f32,
+}
+
+fn lake_region(x: f32, z: f32) -> [i32; 2] {
+    [
+        (x / LAKE_CELL).floor() as i32,
+        (z / LAKE_CELL).floor() as i32,
+    ]
+}
+
+impl Lake {
+    fn of_region([region_x, region_z]: [i32; 2], field: &SeedField) -> Self {
         // A lake belongs to the area owning its cell's centre; the river
         // network is shared world context, so no area border can break it.
         let seed = field.local_layer(
@@ -390,35 +459,173 @@ impl WaterChannel {
             region_z as f32 * LAKE_CELL + LAKE_CELL * 0.5,
             Layer::Erosion,
         );
-        let river_seed = field.shared(Layer::Erosion);
         let lake_x =
             region_x as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x41) * 332.0;
         let lake_z =
             region_z as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x42) * 332.0;
-        let lake_radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
+        let radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
+        Self {
+            centre: [lake_x, lake_z],
+            radius,
+        }
+    }
+}
+
+/// The river's centre line at `z`: it depends on `z` alone.
+fn river_centre_x(z: f32, field: &SeedField) -> f32 {
+    let river_seed = field.shared(Layer::Erosion);
+    (z * 0.012 + fbm(z * 0.003, 17.0, river_seed ^ 0x44, 3) * 4.0).sin() * 115.0
+}
+
+impl WaterChannel {
+    fn at(x: f32, z: f32, field: &SeedField) -> Self {
+        let lake = Lake::of_region(lake_region(x, z), field);
+        Self::nearer(x, z, lake, river_centre_x(z, field))
+    }
+
+    /// The deeper of the region's lake and the river at `(x, z)`.
+    fn nearer(x: f32, z: f32, lake: Lake, river_x: f32) -> Self {
+        let [lake_x, lake_z] = lake.centre;
         let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
-        let lake_depth = ((lake_radius - lake_distance) / lake_radius).clamp(0.0, 1.0) * 3.2;
-        let river_x = (z * 0.012 + fbm(z * 0.003, 17.0, river_seed ^ 0x44, 3) * 4.0).sin() * 115.0;
+        let lake_depth = ((lake.radius - lake_distance) / lake.radius).clamp(0.0, 1.0) * 3.2;
         let river_depth = ((7.5 - (x - river_x).abs()) / 7.5).clamp(0.0, 1.0) * 2.3;
         if lake_depth > river_depth {
             Self {
                 centre: [lake_x, lake_z],
                 below_centre: 0.4,
                 depth: lake_depth,
+                lake: true,
             }
         } else {
             Self {
                 centre: [river_x, z],
                 below_centre: 0.3,
                 depth: river_depth,
+                lake: false,
             }
         }
+    }
+
+    fn is_lake(&self) -> bool {
+        self.lake
     }
 
     /// Water level: the natural height at the lake centre or the river's
     /// centre line, minus a fixed freeboard.
     fn surface(&self, field: &SeedField) -> f32 {
         terrain_height(self.centre[0], self.centre[1], field) - self.below_centre
+    }
+}
+
+/// How many river rows and lake regions a [`WaterMemo`] keeps: a chunk row's
+/// samples and central differences touch three rows and at most a few regions.
+const WATER_MEMO_ENTRIES: usize = 8;
+
+/// Water lookups already made while sampling (#29). The river's centre line
+/// and level depend on `z` alone and a lake's on its region, so the samples
+/// of a chunk row share them instead of recomputing a terrain height per
+/// sample. Every value is computed by the same expressions as without the
+/// memo, keyed by the exact `z` bits or region, so results are bit-identical.
+/// A fixed ring on the stack: a fresh memo costs nothing.
+#[derive(Debug, Default)]
+pub(crate) struct WaterMemo {
+    rivers: Ring<u32, RiverRow>,
+    lakes: Ring<[i32; 2], LakeEntry>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RiverRow {
+    centre_x: f32,
+    surface: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LakeEntry {
+    lake: Lake,
+    surface: Option<f32>,
+}
+
+/// Which memo entry a channel came from.
+#[derive(Debug, Clone, Copy)]
+enum WaterSlot {
+    River(usize),
+    Lake(usize),
+}
+
+impl WaterMemo {
+    fn channel(&mut self, x: f32, z: f32, field: &SeedField) -> (WaterChannel, WaterSlot) {
+        let region = lake_region(x, z);
+        let lake = self.lakes.find_or_insert(region, || LakeEntry {
+            lake: Lake::of_region(region, field),
+            surface: None,
+        });
+        let river = self.rivers.find_or_insert(z.to_bits(), || RiverRow {
+            centre_x: river_centre_x(z, field),
+            surface: None,
+        });
+        let channel = WaterChannel::nearer(
+            x,
+            z,
+            self.lakes.value(lake).lake,
+            self.rivers.value(river).centre_x,
+        );
+        let slot = if channel.is_lake() {
+            WaterSlot::Lake(lake)
+        } else {
+            WaterSlot::River(river)
+        };
+        (channel, slot)
+    }
+
+    /// `channel.surface(field)`, computed once per river row or lake.
+    fn surface(&mut self, channel: &WaterChannel, slot: WaterSlot, field: &SeedField) -> f32 {
+        let cached = match slot {
+            WaterSlot::River(index) => &mut self.rivers.value_mut(index).surface,
+            WaterSlot::Lake(index) => &mut self.lakes.value_mut(index).surface,
+        };
+        *cached.get_or_insert_with(|| channel.surface(field))
+    }
+}
+
+/// A fixed ring of the last [`WATER_MEMO_ENTRIES`] keyed values; a miss
+/// overwrites the oldest.
+#[derive(Debug)]
+struct Ring<K, V> {
+    entries: [Option<(K, V)>; WATER_MEMO_ENTRIES],
+    next: usize,
+}
+
+impl<K, V> Default for Ring<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: std::array::from_fn(|_| None),
+            next: 0,
+        }
+    }
+}
+
+impl<K: PartialEq + Copy, V> Ring<K, V> {
+    /// The slot holding `key`, filled with `value()` on a miss.
+    fn find_or_insert(&mut self, key: K, value: impl FnOnce() -> V) -> usize {
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|entry| entry.as_ref().is_some_and(|(stored, _)| *stored == key))
+        {
+            return index;
+        }
+        let index = self.next;
+        self.entries[index] = Some((key, value()));
+        self.next = (index + 1) % WATER_MEMO_ENTRIES;
+        index
+    }
+
+    fn value(&self, index: usize) -> &V {
+        &self.entries[index].as_ref().expect("a filled slot").1
+    }
+
+    fn value_mut(&mut self, index: usize) -> &mut V {
+        &mut self.entries[index].as_mut().expect("a filled slot").1
     }
 }
 
@@ -649,6 +856,58 @@ mod tests {
             .collect();
         backward.reverse();
         assert_eq!(forward, backward);
+    }
+
+    /// The water memo (#29) changes no bit: across a lake bowl, the river
+    /// and dry ground, in row order with one memo as a chunk samples, and in
+    /// scattered order where it mostly misses.
+    #[test]
+    fn water_memo_matches_the_reference_sampler() {
+        let surface = surface();
+        let lake = (-3..3)
+            .flat_map(|z| (-3..3).map(move |x| [x, z]))
+            .map(|region| Lake::of_region(region, &surface.field))
+            .next()
+            .unwrap();
+        let mut points: Vec<(f32, f32)> = Vec::new();
+        // Rows across the lake, then rows across the river corridor (|x| < 123).
+        for ([centre_x, centre_z], spacing) in [(lake.centre, 1.875), ([0.0, 37.0], 2.8)] {
+            for row in -45..45 {
+                for column in -45..45 {
+                    points.push((
+                        centre_x + column as f32 * spacing,
+                        centre_z + row as f32 * spacing,
+                    ));
+                }
+            }
+        }
+        let (mut lake_wet, mut river_wet, mut dry) = (0, 0, 0);
+        let mut memo = WaterMemo::default();
+        let mut check = |memo: &mut WaterMemo, (x, z): (f32, f32)| {
+            let sample = surface.sample_with(x, z, memo);
+            assert_eq!(sample, surface.sample(x, z));
+            assert_eq!(
+                surface.height_with(x, z, memo).to_bits(),
+                surface.height(x, z).to_bits()
+            );
+            assert_eq!(surface.gradient_with(x, z, memo), surface.gradient(x, z));
+            match WaterChannel::at(x, z, &surface.field) {
+                channel if channel.depth <= 0.0 => dry += 1,
+                channel if channel.is_lake() => lake_wet += 1,
+                _ => river_wet += 1,
+            }
+        };
+        for &point in &points {
+            check(&mut memo, point);
+        }
+        for &point in points.iter().step_by(97) {
+            check(&mut WaterMemo::default(), point);
+            check(&mut memo, point);
+        }
+        assert!(
+            lake_wet > 0 && river_wet > 0 && dry > 0,
+            "{lake_wet} {river_wet} {dry}"
+        );
     }
 
     #[test]

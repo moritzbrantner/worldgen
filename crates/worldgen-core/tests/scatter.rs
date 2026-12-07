@@ -111,11 +111,26 @@ fn every_layer_scatters_and_every_invariant_holds() {
             p.collision.is_some(),
             "{p:?}"
         );
-        let [layer, cx, cz]: [&str; 3] = p.id.split(':').collect::<Vec<_>>().try_into().unwrap();
+        let [layer, cx, cz, k]: [&str; 4] = p.id.split(':').collect::<Vec<_>>().try_into().unwrap();
         assert_eq!(layer, p.layer);
-        let cell = (dense().layers.iter().find(|l| l.id == layer).unwrap().cell * 100.0) as i64;
-        assert_eq!(p.position[0].div_euclid(cell), cx.parse::<i64>().unwrap());
-        assert_eq!(p.position[2].div_euclid(cell), cz.parse::<i64>().unwrap());
+        // The root lies in its dart-throwing cell of side (least spacing +
+        // 2 cm) / √2, floored to whole centimetres.
+        let settings = dense();
+        let layer = settings.layers.iter().find(|l| l.id == layer).unwrap();
+        let least = layer
+            .species
+            .iter()
+            .map(|s| s.spacing.unwrap_or(layer.spacing))
+            .fold(f64::INFINITY, f64::min);
+        let cell = ((least * 100.0).round() + 2.0) * std::f64::consts::FRAC_1_SQRT_2;
+        for (at, c) in [(p.position[0], cx), (p.position[2], cz)] {
+            let c: f64 = c.parse().unwrap();
+            assert!(
+                (c * cell).floor() <= at as f64 && (at as f64) < (c + 1.0) * cell,
+                "{p:?}"
+            );
+        }
+        assert!(k.parse::<u32>().unwrap() < layer.candidates);
     }
     assert!(candidate.grass.coverage.iter().any(|&c| c > 0));
 }

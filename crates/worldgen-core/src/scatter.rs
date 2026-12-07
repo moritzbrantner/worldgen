@@ -12,23 +12,28 @@
 //!
 //! # Contract (`docs/scatter.md`)
 //!
-//! Every layer divides the world into square cells of side `cell`, addressed
-//! globally from world `(0, 0)`: cell `(cx, cz)` covers
-//! `[cx·cell, (cx + 1)·cell) × [cz·cell, (cz + 1)·cell)` centimetres, whatever
-//! window, tile or chunk asks for it. A cell holds at most one raw candidate,
-//! a pure function of its address, its layer's seed streams and the shared
-//! context:
+//! Every layer places its candidates with rust-kernels' bounded-rounds
+//! priority dart throwing (`point-process-kernels`): square cells of side
+//! `r / √2`, where `r` is the layer's smallest spacing plus 2 cm, addressed
+//! globally from world `(0, 0)` whatever window, tile or chunk asks for them.
+//! Each cell holds `candidates` hashed candidates `(cx, cz, k)`, pure functions
+//! of their address, the seed streams of the area owning the cell centre and
+//! the shared context:
 //!
-//! 1. **Ecology** (pre-spacing): the root is jittered inside the cell; the
-//!    continuous species densities at the root (final elevation, slope,
-//!    moisture and water distance, times authored density guides such as
-//!    forests and rockfields) give the occupancy probability
-//!    `min(1, Σ density · cell²)` and the species.
-//! 2. **Spacing**: a raw candidate is dropped when another raw candidate of the
-//!    same layer lies closer than the larger of their spacings and has the
-//!    higher priority. This reads only raw candidates within one spacing, so a
-//!    tile with that much neighbouring context decides exactly as the whole
-//!    window does (asset-tooling #134's scatter rule).
+//! 1. **Ecology** (pre-spacing): the continuous species densities at the root
+//!    (final elevation, slope, moisture and water distance, times authored
+//!    density guides such as forests and rockfields) keep a candidate with
+//!    probability `min(1, Σ density · cell² / candidates)` and pick its
+//!    species.
+//! 2. **Spacing**: within each area, the kernel accepts in at most `rounds`
+//!    rounds every undecided candidate that beats its undecided neighbours
+//!    closer than `r` by hashed priority, and rejects their neighbours. A
+//!    candidate's fate depends only on candidates within `2 · rounds · r`,
+//!    which every call evaluates. Then a candidate is dropped when another one
+//!    of the layer (another area's, or a species with a wider spacing) lies
+//!    closer than the larger of their spacings and has the higher priority.
+//!    That pass reads candidates within one spacing, so a tile with that much
+//!    neighbouring context decides exactly as the whole window does.
 //! 3. **Guides** (filters, only ever remove): exact protection under the root
 //!    (and under a solid's footprint), blend survival, road and river
 //!    corridors, clearances round hand placements, sites and crossings,
@@ -36,8 +41,8 @@
 //!    Editing an exclusion guide therefore removes nearby detail and never
 //!    moves or adds detail elsewhere (asset-tooling's exclusion-mask rule).
 //!
-//! A placement's ID is `<layer>:<cx>:<cz>` and belongs to the tile holding its
-//! root, half-open, so tiles partition placements without gaps or duplicates
+//! A placement's ID is `<layer>:<cx>:<cz>:<k>` and belongs to the tile holding
+//! its root, half-open, so tiles partition placements without gaps or duplicates
 //! and any chunk order or LOD yields the same identities and positions.
 //! Cosmetic layers carry a nested LOD level; a coarser LOD is a subset.
 //! Solids have no LOD: they are gameplay geometry.
@@ -49,6 +54,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hash_kernels::{cell_key2, fmix64};
 use noise_kernels::{Lattice, value2};
+use point_process_kernels::{DartThrowing, Window, priority_dart_throwing};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -61,9 +67,9 @@ pub const SCATTER_FORMAT: &str = "worldgen.scatter-candidate";
 /// The candidate's format version.
 pub const SCATTER_VERSION: u32 = 1;
 /// Bumped whenever the same inputs would scatter differently.
-pub const SCATTER_REVISION: u32 = 2;
+pub const SCATTER_REVISION: u32 = 3;
 /// The settings' saved version.
-pub const SCATTER_SETTINGS_VERSION: u32 = 1;
+pub const SCATTER_SETTINGS_VERSION: u32 = 2;
 
 /// Whether a placement is gameplay geometry or runtime decoration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -195,10 +201,15 @@ pub struct LayerSettings {
     /// Stable layer ID: the placement ID prefix.
     pub id: String,
     pub kind: PlacementKind,
-    /// Candidate cell side, metres (a whole number of centimetres).
-    pub cell: f64,
     /// Minimum distance between placements of the layer, metres.
     pub spacing: f64,
+    /// Dart-throwing candidates per cell of side `r / √2`, 1–64.
+    #[serde(default = "default_candidates")]
+    pub candidates: u32,
+    /// Dart-throwing rounds, 1–64. A candidate's fate depends on candidates
+    /// within `2 · rounds · r`.
+    #[serde(default = "default_rounds")]
+    pub rounds: u32,
     /// Nested LOD levels (cosmetic only; solids have 1).
     #[serde(default = "one")]
     pub lod_levels: u8,
@@ -227,6 +238,15 @@ pub struct LayerSettings {
 
 fn one() -> u8 {
     1
+}
+
+/// The measured configuration of shader-lab#42 (`DartThrowing::new`).
+fn default_candidates() -> u32 {
+    DartThrowing::new(1.0).candidates_per_cell
+}
+
+fn default_rounds() -> u32 {
+    DartThrowing::new(1.0).rounds
 }
 
 /// Runtime grass coverage: a continuous mask the renderer expands (Grass
@@ -294,7 +314,8 @@ impl Default for ScatterSettings {
         let tree = LayerSettings {
             id: "tree".into(),
             kind: PlacementKind::Solid,
-            cell: 3.0,
+            candidates: default_candidates(),
+            rounds: default_rounds(),
             spacing: 3.5,
             lod_levels: 1,
             protection: vec![GuideLayer::Scatter],
@@ -340,7 +361,8 @@ impl Default for ScatterSettings {
         let boulder = LayerSettings {
             id: "boulder".into(),
             kind: PlacementKind::Solid,
-            cell: 6.0,
+            candidates: default_candidates(),
+            rounds: default_rounds(),
             spacing: 6.0,
             lod_levels: 1,
             protection: vec![GuideLayer::Scatter],
@@ -373,7 +395,8 @@ impl Default for ScatterSettings {
         let shrub = LayerSettings {
             id: "shrub".into(),
             kind: PlacementKind::Cosmetic,
-            cell: 2.0,
+            candidates: default_candidates(),
+            rounds: default_rounds(),
             spacing: 1.5,
             lod_levels: 3,
             protection: vec![GuideLayer::Scatter],
@@ -406,7 +429,8 @@ impl Default for ScatterSettings {
         let debris = LayerSettings {
             id: "debris".into(),
             kind: PlacementKind::Cosmetic,
-            cell: 1.5,
+            candidates: default_candidates(),
+            rounds: default_rounds(),
             spacing: 1.0,
             lod_levels: 3,
             protection: vec![GuideLayer::Scatter, GuideLayer::Cosmetic],
@@ -1014,6 +1038,13 @@ impl ScatterRect {
             max: [self.max[0] + by, self.max[1] + by],
         }
     }
+
+    /// The common part of two rectangles, `None` when it is empty.
+    pub fn intersect(&self, other: &Self) -> Option<Self> {
+        let min = [self.min[0].max(other.min[0]), self.min[1].max(other.min[1])];
+        let max = [self.max[0].min(other.max[0]), self.max[1].min(other.max[1])];
+        (min[0] < max[0] && min[1] < max[1]).then_some(Self { min, max })
+    }
 }
 
 /// Runtime grass coverage over the ground lattice: linear UNORM8 weight per
@@ -1192,7 +1223,13 @@ pub struct LayerSeeds {
 /// A layer in centimetres, with its derived per-species values.
 #[derive(Debug, Clone)]
 struct Layer {
-    cell: i64,
+    /// Dart throwing in centimetres: the smallest species spacing plus
+    /// [`ROUNDING_MARGIN`].
+    dart: DartThrowing,
+    /// The kernel's cell side `r / √2`, centimetres.
+    cell: f64,
+    /// Side of the blocks a large rectangle is thrown in, centimetres.
+    block: i64,
     /// Largest spacing of any species, centimetres.
     reach: i64,
     /// Largest footprint radius of any species, centimetres.
@@ -1210,15 +1247,32 @@ struct SpeciesInfo {
     guide_field: Option<usize>,
 }
 
-/// A raw candidate: a pure function of its cell and the shared context.
+/// A dart-throwing survivor of one area, before the cross-area and
+/// cross-species spacing pass: a pure function of its candidate address
+/// `(cx, cz, k)` and the shared context.
 #[derive(Debug, Clone, Copy)]
 struct Raw {
+    area: u16,
     cx: i64,
     cz: i64,
+    k: u32,
     x: i64,
     z: i64,
     species: usize,
     priority: u64,
+}
+
+impl Raw {
+    /// Priority order of the spacing pass; ties break by the unique address.
+    fn beats(&self, other: &Self) -> bool {
+        (self.priority, self.cz, self.cx, self.k) > (other.priority, other.cz, other.cx, other.k)
+    }
+
+    /// A per-candidate value of `stream`: the cell hash with the candidate
+    /// index folded into the salt.
+    fn hash(&self, stream: u64, salt: u32) -> u64 {
+        cell_hash(stream, self.cx, self.cz, salt | (self.k << 8))
+    }
 }
 
 /// Shared context over the whole window plus the per-layer streams.
@@ -1228,6 +1282,8 @@ pub struct ScatterWorkbench {
     guides: ScatterGuides,
     ground: ScatterGround,
     areas: Vec<u16>,
+    /// Per area: the rectangle its source samples' squares cover, centimetres.
+    area_bounds: BTreeMap<u16, ScatterRect>,
     area_seeds: BTreeMap<u16, u64>,
     base_seed: u64,
     amplified_fingerprint: u64,
@@ -1241,6 +1297,9 @@ pub struct ScatterWorkbench {
     weight: [Vec<f32>; 2],
     /// Density-guide multiplier fields per source sample.
     guide_fields: Vec<Vec<f32>>,
+    /// Summed species density per layer and ground sample: the dart-throwing
+    /// keep field, bilinear between samples.
+    density_fields: Vec<Vec<f32>>,
     grass_guide: Option<usize>,
     accepted: Vec<Placement>,
     /// Corridor segments by bucket: `(corridor, first point)`.
@@ -1249,9 +1308,14 @@ pub struct ScatterWorkbench {
 }
 
 const CORRIDOR_BUCKET: i64 = 1_600;
-const SALT_X: u32 = 1;
-const SALT_Z: u32 = 2;
-const SALT_OCCUPY: u32 = 3;
+/// Added to the dart-throwing radius, centimetres: roots are floored to whole
+/// centimetres, which shortens a distance by less than √2 cm, so a floored
+/// pair still keeps its spacing.
+const ROUNDING_MARGIN: i64 = 2;
+/// A large rectangle is thrown in blocks of this many radii; with the halo of
+/// `2 · rounds` radii per side a block stays far below the kernel's candidate
+/// limit for any valid `candidates` and `rounds`.
+const BLOCK_RADII: i64 = 256;
 const SALT_SPECIES: u32 = 4;
 const SALT_PRIORITY: u32 = 5;
 const SALT_YAW: u32 = 11;
@@ -1382,6 +1446,7 @@ impl ScatterWorkbench {
             settings,
             guides,
             areas: geography.areas().to_vec(),
+            area_bounds: BTreeMap::new(),
             area_seeds,
             base_seed,
             amplified_fingerprint: terrain.fingerprint(),
@@ -1392,15 +1457,18 @@ impl ScatterWorkbench {
             water_distance: Vec::new(),
             weight: [Vec::new(), Vec::new()],
             guide_fields: Vec::new(),
+            density_fields: Vec::new(),
             grass_guide: None,
             accepted: Vec::new(),
             corridor_index: HashMap::new(),
             fingerprint: 0,
             ground,
         };
+        workbench.compute_area_bounds();
         workbench.compute_fields();
         workbench.index_corridors();
         workbench.compute_guide_fields();
+        workbench.compute_density_fields();
         workbench.accepted = workbench.validate_accepted(accepted)?;
         workbench.fingerprint = workbench.compute_fingerprint();
         Ok(workbench)
@@ -1488,7 +1556,7 @@ impl ScatterWorkbench {
     /// Summed density of a layer's species at a point, per square metre, as
     /// the ecology stage sees it (before spacing and guides).
     pub fn density_at(&self, layer: usize, x: i64, z: i64) -> f64 {
-        self.densities(layer, x, z).iter().sum()
+        self.species_densities(layer, x, z).sum()
     }
 
     /// The seed streams, per area and layer.
@@ -1505,6 +1573,48 @@ impl ScatterWorkbench {
             }
         }
         seeds
+    }
+
+    /// Each area's rectangle: the squares half a step round its source
+    /// samples, with edge samples reaching to the window's edge, clipped to
+    /// the window. Only roots inside it can belong to the area.
+    fn compute_area_bounds(&mut self) {
+        let w = self.guides.window;
+        let (step, columns, rows) = (i64::from(w.step), w.columns as usize, w.rows as usize);
+        let window = self.window_rect();
+        let span = |index: usize, count: usize, origin: i32, axis: usize| {
+            let at = i64::from(origin) + index as i64 * step;
+            let low = if index == 0 {
+                window.min[axis]
+            } else {
+                at - step / 2 - 1
+            };
+            let high = if index + 1 == count {
+                window.max[axis]
+            } else {
+                at + step / 2 + 2
+            };
+            (low, high)
+        };
+        let mut bounds: BTreeMap<u16, ScatterRect> = BTreeMap::new();
+        for (index, &area) in self.areas.iter().enumerate() {
+            let (x0, x1) = span(index % columns, columns, w.origin[0], 0);
+            let (z0, z1) = span(index / columns, rows, w.origin[1], 1);
+            bounds
+                .entry(area)
+                .and_modify(|r| {
+                    r.min = [r.min[0].min(x0), r.min[1].min(z0)];
+                    r.max = [r.max[0].max(x1), r.max[1].max(z1)];
+                })
+                .or_insert(ScatterRect {
+                    min: [x0, z0],
+                    max: [x1, z1],
+                });
+        }
+        self.area_bounds = bounds
+            .into_iter()
+            .filter_map(|(area, rect)| Some((area, rect.intersect(&window)?)))
+            .collect();
     }
 
     fn compute_fields(&mut self) {
@@ -1589,6 +1699,27 @@ impl ScatterWorkbench {
         self.slope = slope;
         self.water_distance = distance;
         self.moisture = moisture.into_iter().map(|m| m as f32).collect();
+    }
+
+    /// Each layer's summed species density at every ground sample. Dart
+    /// throwing evaluates its keep probability for every candidate of its
+    /// halo, so it reads this field instead of every response and guide.
+    fn compute_density_fields(&mut self) {
+        let l = self.ground.lattice;
+        self.density_fields = (0..self.layers.len())
+            .map(|layer| {
+                // Exact capacity: a flattened iterator would grow by doubling.
+                let mut field = Vec::with_capacity(l.len());
+                for row in 0..i64::from(l.rows) {
+                    for column in 0..i64::from(l.columns) {
+                        let density: f64 =
+                            self.species_densities(layer, l.x(column), l.z(row)).sum();
+                        field.push(density as f32);
+                    }
+                }
+                field
+            })
+            .collect();
     }
 
     fn compute_guide_fields(&mut self) {
@@ -1926,6 +2057,12 @@ impl ScatterWorkbench {
     }
 
     fn densities(&self, layer: usize, x: i64, z: i64) -> Vec<f64> {
+        self.species_densities(layer, x, z).collect()
+    }
+
+    /// Each species' density at a root, without allocating: the callback of
+    /// every dart-throwing candidate, halo included.
+    fn species_densities(&self, layer: usize, x: i64, z: i64) -> impl Iterator<Item = f64> + '_ {
         let settings = &self.settings.layers[layer];
         let elevation = self.height_mm(x, z) / 1000.0;
         let slope = self.bilinear(&self.slope, x, z);
@@ -1935,7 +2072,7 @@ impl ScatterWorkbench {
             .species
             .iter()
             .zip(&self.layers[layer].species)
-            .map(|(species, info)| {
+            .map(move |(species, info)| {
                 let guide = info.guide_field.map_or(1.0, |field| {
                     self.source_bilinear(&self.guide_fields[field], x, z)
                 });
@@ -1946,15 +2083,13 @@ impl ScatterWorkbench {
                     * species.water_distance.response(water)
                     * guide
             })
-            .collect()
     }
 
     fn area_at(&self, x: i64, z: i64) -> u16 {
         self.areas[self.nearest_source(x, z)]
     }
 
-    fn streams_at(&self, layer: usize, x: i64, z: i64) -> (u64, u64) {
-        let area = self.area_at(x, z);
+    fn streams_of(&self, layer: usize, area: u16) -> (u64, u64) {
         self.streams
             .get(&area)
             .map_or((0, 0), |streams| streams[layer])
@@ -1962,57 +2097,99 @@ impl ScatterWorkbench {
 
     // --- generation ---------------------------------------------------------
 
-    /// The raw candidate of one cell: ecology only.
-    fn raw(&self, layer: usize, cx: i64, cz: i64) -> Option<Raw> {
+    /// The area owning the centre of the kernel cell `(cx, cz)`.
+    fn cell_area(&self, layer: usize, cx: i64, cz: i64) -> u16 {
         let cell = self.layers[layer].cell;
-        let (centre_x, centre_z) = (cx * cell + cell / 2, cz * cell + cell / 2);
-        let (ecology, _) = self.streams_at(layer, centre_x, centre_z);
-        let x = cx * cell + (cell_hash(ecology, cx, cz, SALT_X) % cell as u64) as i64;
-        let z = cz * cell + (cell_hash(ecology, cx, cz, SALT_Z) % cell as u64) as i64;
-        if !self.in_window(x, z) {
-            return None;
-        }
-        let densities = self.densities(layer, x, z);
-        let total: f64 = densities.iter().sum();
-        let area = (cell as f64 / 100.0) * (cell as f64 / 100.0);
-        if total <= 0.0 || unit(cell_hash(ecology, cx, cz, SALT_OCCUPY)) >= total * area {
-            return None;
-        }
-        let mut pick = unit(cell_hash(ecology, cx, cz, SALT_SPECIES)) * total;
-        let mut species = densities.len() - 1;
-        for (index, density) in densities.iter().enumerate() {
-            if pick < *density {
-                species = index;
-                break;
-            }
-            pick -= density;
-        }
-        if densities[species] <= 0.0 {
-            species = densities.iter().rposition(|d| *d > 0.0)?;
-        }
-        Some(Raw {
-            cx,
-            cz,
-            x,
-            z,
-            species,
-            priority: cell_hash(ecology, cx, cz, SALT_PRIORITY),
-        })
+        let centre = |c: i64| ((c as f64 + 0.5) * cell).floor() as i64;
+        self.area_at(centre(cx), centre(cz))
     }
 
-    /// Every raw candidate whose cell meets `rect`.
-    fn raws(&self, layer: usize, rect: ScatterRect) -> Vec<Raw> {
-        let cell = self.layers[layer].cell;
-        let (cx0, cz0) = (rect.min[0].div_euclid(cell), rect.min[1].div_euclid(cell));
-        let (cx1, cz1) = (
-            (rect.max[0] - 1).div_euclid(cell),
-            (rect.max[1] - 1).div_euclid(cell),
-        );
+    /// The dart-throwing survivors of every area with roots in `rect`. Each
+    /// area throws with its own ecology stream over the candidates whose cell
+    /// centre it owns; the kernel evaluates its own halo, so the result is
+    /// the global set cut to `rect` for any `rect`.
+    fn darts(&self, layer: usize, rect: ScatterRect) -> Vec<Raw> {
+        let info = &self.layers[layer];
+        let candidates = f64::from(info.dart.candidates_per_cell);
+        // Keep probability per unit density: a cell's area in m² over its
+        // candidates, so the kept candidates have the ecological density.
+        let per_density = (info.cell / 100.0) * (info.cell / 100.0) / candidates;
         let mut raws = Vec::new();
-        for cz in cz0..=cz1 {
-            for cx in cx0..=cx1 {
-                if let Some(raw) = self.raw(layer, cx, cz) {
-                    raws.push(raw);
+        for (&area, bounds) in &self.area_bounds {
+            let Some(clip) = bounds.intersect(&rect) else {
+                continue;
+            };
+            let (ecology, _) = self.streams_of(layer, area);
+            let keep = |p: [f64; 2]| {
+                let (x, z) = (p[0].floor() as i64, p[1].floor() as i64);
+                let (cx, cz) = (
+                    (p[0] / info.cell).floor() as i64,
+                    (p[1] / info.cell).floor() as i64,
+                );
+                if !self.in_window(x, z) || self.cell_area(layer, cx, cz) != area {
+                    return 0.0;
+                }
+                self.bilinear(&self.density_fields[layer], x, z) * per_density
+            };
+            let block = info.block;
+            for bz in clip.min[1].div_euclid(block)..=(clip.max[1] - 1).div_euclid(block) {
+                for bx in clip.min[0].div_euclid(block)..=(clip.max[0] - 1).div_euclid(block) {
+                    let Some(part) = clip.intersect(&ScatterRect {
+                        min: [bx * block, bz * block],
+                        max: [(bx + 1) * block, (bz + 1) * block],
+                    }) else {
+                        continue;
+                    };
+                    let window = Window::new(
+                        [part.min[0] as f64, part.min[1] as f64],
+                        [part.max[0] as f64, part.max[1] as f64],
+                    );
+                    let thrown = priority_dart_throwing(ecology, window, &info.dart, keep)
+                        .expect("validated dart-throwing parameters and block size");
+                    for point in thrown.points {
+                        let (cx, cz) = (i64::from(point.id.cell[0]), i64::from(point.id.cell[1]));
+                        let (x, z) = (
+                            point.position[0].floor() as i64,
+                            point.position[1].floor() as i64,
+                        );
+                        // Exact ownership even where the callback's floor
+                        // and the kernel's cell disagree by rounding.
+                        if self.cell_area(layer, cx, cz) != area {
+                            continue;
+                        }
+                        let mut raw = Raw {
+                            area,
+                            cx,
+                            cz,
+                            k: point.id.k,
+                            x,
+                            z,
+                            species: 0,
+                            priority: 0,
+                        };
+                        let densities = self.densities(layer, x, z);
+                        let total: f64 = densities.iter().sum();
+                        if total <= 0.0 {
+                            continue;
+                        }
+                        let mut pick = unit(raw.hash(ecology, SALT_SPECIES)) * total;
+                        raw.species = densities.len() - 1;
+                        for (index, density) in densities.iter().enumerate() {
+                            if pick < *density {
+                                raw.species = index;
+                                break;
+                            }
+                            pick -= density;
+                        }
+                        if densities[raw.species] <= 0.0 {
+                            let Some(last) = densities.iter().rposition(|d| *d > 0.0) else {
+                                continue;
+                            };
+                            raw.species = last;
+                        }
+                        raw.priority = raw.hash(ecology, SALT_PRIORITY);
+                        raws.push(raw);
+                    }
                 }
             }
         }
@@ -2020,25 +2197,24 @@ impl ScatterWorkbench {
     }
 
     /// The final placements of one layer with roots in `rect`, at full detail.
-    fn layer_placements(&self, layer: usize, rect: ScatterRect) -> Vec<Placement> {
+    /// `earlier` holds the final placements of the layers this one keeps
+    /// clear of, at least within their clearance of `rect`.
+    fn layer_placements(
+        &self,
+        layer: usize,
+        rect: ScatterRect,
+        earlier: &[Placement],
+    ) -> Vec<Placement> {
         let info = &self.layers[layer];
-        // Spacing context: every raw candidate within one reach of `rect`.
-        let raws = self.raws(layer, rect.grow(info.reach));
-        let cell = info.cell;
-        let mut grid: HashMap<(i64, i64), usize> = HashMap::with_capacity(raws.len());
+        // Spacing context: every dart within one reach of `rect`.
+        let raws = self.darts(layer, rect.grow(info.reach));
+        let bucket = info.reach.max(1);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(raws.len());
         for (index, raw) in raws.iter().enumerate() {
-            grid.insert((raw.cx, raw.cz), index);
+            grid.entry((raw.x.div_euclid(bucket), raw.z.div_euclid(bucket)))
+                .or_default()
+                .push(index);
         }
-        let ring = (info.reach + cell - 1) / cell;
-        // Earlier layers this one keeps clear of, with enough context.
-        let earlier: Vec<Placement> = info
-            .clear_of
-            .iter()
-            .flat_map(|&other| {
-                let reach = info.clearance + info.max_footprint + self.layers[other].max_footprint;
-                self.layer_placements(other, rect.grow(reach))
-            })
-            .collect();
         let accepted: Vec<&Placement> = self
             .accepted
             .iter()
@@ -2050,32 +2226,25 @@ impl ScatterWorkbench {
 
         let mut placements = Vec::new();
         for raw in raws.iter().filter(|raw| rect.contains(raw.x, raw.z)) {
+            // Matérn II across areas and spacings: within one area the kernel
+            // already keeps the smallest spacing.
             let spacing = info.species[raw.species].spacing;
-            let mut suppressed = false;
-            'neighbours: for dz in -ring..=ring {
-                for dx in -ring..=ring {
-                    if dx == 0 && dz == 0 {
-                        continue;
-                    }
-                    let Some(&other) = grid.get(&(raw.cx + dx, raw.cz + dz)) else {
-                        continue;
-                    };
-                    let other = &raws[other];
-                    let limit = spacing.max(info.species[other.species].spacing);
-                    let (ddx, ddz) = (other.x - raw.x, other.z - raw.z);
-                    if ddx * ddx + ddz * ddz < limit * limit
-                        && (other.priority, other.cz, other.cx) > (raw.priority, raw.cz, raw.cx)
-                    {
-                        suppressed = true;
-                        break 'neighbours;
-                    }
-                }
-            }
+            let (bx, bz) = (raw.x.div_euclid(bucket), raw.z.div_euclid(bucket));
+            let suppressed = (bz - 1..=bz + 1).any(|gz| {
+                (bx - 1..=bx + 1).any(|gx| {
+                    grid.get(&(gx, gz)).into_iter().flatten().any(|&other| {
+                        let other = &raws[other];
+                        let limit = spacing.max(info.species[other.species].spacing);
+                        let (dx, dz) = (other.x - raw.x, other.z - raw.z);
+                        dx * dx + dz * dz < limit * limit && other.beats(raw)
+                    })
+                })
+            });
             if suppressed {
                 continue;
             }
             let placement = self.place(layer, raw);
-            if self.excluded(layer, &placement, &earlier, &accepted) {
+            if self.excluded(layer, raw, &placement, earlier, &accepted) {
                 continue;
             }
             placements.push(placement);
@@ -2094,6 +2263,7 @@ impl ScatterWorkbench {
     fn excluded(
         &self,
         layer: usize,
+        raw: &Raw,
         placement: &Placement,
         earlier: &[Placement],
         accepted: &[&Placement],
@@ -2112,13 +2282,8 @@ impl ScatterWorkbench {
             .iter()
             .map(|g| self.source_bilinear(&self.weight[*g as usize], x, z))
             .fold(1.0f64, f64::min);
-        let (cx, cz) = (x.div_euclid(info.cell), z.div_euclid(info.cell));
-        let (_, scatter) = self.streams_at(
-            layer,
-            cx * info.cell + info.cell / 2,
-            cz * info.cell + info.cell / 2,
-        );
-        if weight < 1.0 && unit(cell_hash(scatter, cx, cz, SALT_BLEND)) >= weight {
+        let (_, scatter) = self.streams_of(layer, raw.area);
+        if weight < 1.0 && unit(raw.hash(scatter, SALT_BLEND)) >= weight {
             return true;
         }
         let road = metres_cm(settings.road_clearance) + footprint;
@@ -2193,28 +2358,23 @@ impl ScatterWorkbench {
     /// LOD from the scatter stream.
     fn place(&self, layer: usize, raw: &Raw) -> Placement {
         let settings = &self.settings.layers[layer];
-        let info = &self.layers[layer];
         let species = &settings.species[raw.species];
-        let (cx, cz) = (raw.cx, raw.cz);
-        let (_, scatter) = self.streams_at(
-            layer,
-            cx * info.cell + info.cell / 2,
-            cz * info.cell + info.cell / 2,
-        );
-        let pick = |salt| unit(cell_hash(scatter, cx, cz, salt));
+        let (cx, cz, k) = (raw.cx, raw.cz, raw.k);
+        let (_, scatter) = self.streams_of(layer, raw.area);
+        let pick = |salt| unit(raw.hash(scatter, salt));
         let lerp = |[a, b]: [f64; 2], t: f64| a + (b - a) * t;
         let horizontal = lerp(species.scale, pick(SALT_SCALE));
         let vertical = horizontal * lerp(species.stretch, pick(SALT_STRETCH));
         let thousandths = |s: f64| (s * 1000.0).round().max(1.0) as u32;
-        let asset = &species.assets
-            [(cell_hash(scatter, cx, cz, SALT_ASSET) % species.assets.len() as u64) as usize];
+        let asset =
+            &species.assets[(raw.hash(scatter, SALT_ASSET) % species.assets.len() as u64) as usize];
         let lod = if settings.lod_levels > 1 {
             (pick(SALT_LOD) * f64::from(settings.lod_levels)).floor() as u8
         } else {
             0
         };
         Placement {
-            id: format!("{}:{cx}:{cz}", settings.id),
+            id: format!("{}:{cx}:{cz}:{k}", settings.id),
             layer: settings.id.clone(),
             species: species.id.clone(),
             asset: asset.clone(),
@@ -2225,7 +2385,7 @@ impl ScatterWorkbench {
                 (self.height_mm(raw.x, raw.z) / 10.0).round() as i64,
                 raw.z,
             ],
-            yaw: (cell_hash(scatter, cx, cz, SALT_YAW) >> 48) as u16,
+            yaw: (raw.hash(scatter, SALT_YAW) >> 48) as u16,
             scale: [
                 thousandths(horizontal),
                 thousandths(vertical),
@@ -2241,14 +2401,34 @@ impl ScatterWorkbench {
     /// (`u8::MAX` for full detail), in canonical order. Any tiling of a
     /// window, in any order, at any LOD, yields subsets of the same records.
     pub fn generate(&self, rect: ScatterRect, lod: u8) -> Vec<Placement> {
-        let mut placements = Vec::new();
-        for layer in 0..self.layers.len() {
-            placements.extend(
-                self.layer_placements(layer, rect)
-                    .into_iter()
-                    .filter(|p| p.lod <= lod),
-            );
+        // Each layer once, over `rect` grown by the context later layers
+        // need of it for their clearances.
+        let count = self.layers.len();
+        let mut grow = vec![0i64; count];
+        for layer in (0..count).rev() {
+            let info = &self.layers[layer];
+            for &other in &info.clear_of {
+                let reach = grow[layer]
+                    + info.clearance
+                    + info.max_footprint
+                    + self.layers[other].max_footprint;
+                grow[other] = grow[other].max(reach);
+            }
         }
+        let mut layers: Vec<Vec<Placement>> = Vec::with_capacity(count);
+        for layer in 0..count {
+            let earlier: Vec<Placement> = self.layers[layer]
+                .clear_of
+                .iter()
+                .flat_map(|&other| layers[other].iter().cloned())
+                .collect();
+            layers.push(self.layer_placements(layer, rect.grow(grow[layer]), &earlier));
+        }
+        let mut placements: Vec<Placement> = layers
+            .into_iter()
+            .flatten()
+            .filter(|p| p.lod <= lod && rect.contains(p.position[0], p.position[2]))
+            .collect();
         sort_placements(&mut placements, &self.settings);
         placements
     }
@@ -2520,11 +2700,8 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
         if !valid_id(name) || ids.contains(&name.as_str()) {
             return error(format!("layer id {name:?} is invalid or repeated"));
         }
-        let cell = metres_to_cm(&format!("{name}.cell"), layer.cell)?;
-        if cell < 10 || (layer.cell * 100.0 - cell as f64).abs() > 1e-6 {
-            return error(format!(
-                "{name}.cell must be a whole number of centimetres ≥ 0.1 m"
-            ));
+        if !((1..=64).contains(&layer.candidates) && (1..=64).contains(&layer.rounds)) {
+            return error(format!("{name}: candidates and rounds must be in 1–64"));
         }
         if layer.species.is_empty() || layer.protection.is_empty() {
             return error(format!(
@@ -2545,7 +2722,7 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
         }
         let mut species_ids = BTreeSet::new();
         let mut info = Vec::new();
-        let (mut reach, mut max_footprint) = (0, 0);
+        let (mut reach, mut least, mut max_footprint) = (0, i64::MAX, 0);
         for species in &layer.species {
             let label = format!("{name}.{}", species.id);
             if !valid_id(&species.id) || !species_ids.insert(species.id.as_str()) {
@@ -2599,7 +2776,11 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
                     "{label}: spacing {spacing} cm is less than two footprints ({footprint} cm): solids would overlap"
                 ));
             }
+            if spacing < 10 {
+                return error(format!("{label}: spacing must be at least 0.1 m"));
+            }
             reach = reach.max(spacing);
+            least = least.min(spacing);
             max_footprint = max_footprint.max(footprint);
             info.push(SpeciesInfo {
                 spacing,
@@ -2615,8 +2796,15 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
             metres_to_cm(&format!("{name} clearance"), value)?;
         }
         ids.push(name);
+        let radius = least + ROUNDING_MARGIN;
         layers.push(Layer {
-            cell,
+            dart: DartThrowing {
+                radius: radius as f64,
+                candidates_per_cell: layer.candidates,
+                rounds: layer.rounds,
+            },
+            cell: radius as f64 * std::f64::consts::FRAC_1_SQRT_2,
+            block: BLOCK_RADII * radius,
             reach,
             max_footprint,
             clear_of,
@@ -2664,8 +2852,9 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
     for layer in &settings.layers {
         hash.str(&layer.id);
         hash.bytes(&[layer.kind as u8, layer.lod_levels]);
+        hash.u32(layer.candidates);
+        hash.u32(layer.rounds);
         for value in [
-            layer.cell,
             layer.spacing,
             layer.clearance,
             layer.road_clearance,

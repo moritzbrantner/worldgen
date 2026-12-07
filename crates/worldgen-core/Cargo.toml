@@ -9,6 +9,7 @@ license.workspace = true
 serde.workspace = true
 hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
+point-process-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 
 [dev-dependencies]
 serde_json.workspace = true

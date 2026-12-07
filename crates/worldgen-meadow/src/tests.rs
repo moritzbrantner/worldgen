@@ -1,0 +1,315 @@
+use super::*;
+
+/// A lattice chunk: positions of `surface`, upright normals, one biome,
+/// moist ground and water where `water` says.
+struct Lattice {
+    coord: [i32; 2],
+    size: f32,
+    resolution: u32,
+    positions: Vec<f32>,
+    normals: Vec<f32>,
+    biomes: Vec<u8>,
+    moistures: Vec<f32>,
+    water_depths: Vec<f32>,
+}
+
+impl Lattice {
+    fn new(
+        coord: [i32; 2],
+        resolution: u32,
+        surface: impl Fn(f32, f32) -> f32,
+        water: impl Fn(f32, f32) -> f32,
+    ) -> Self {
+        let size = 64.0;
+        let side = resolution as usize + 1;
+        let step = size / resolution as f32;
+        let mut lattice = Self {
+            coord,
+            size,
+            resolution,
+            positions: Vec::new(),
+            normals: Vec::new(),
+            biomes: vec![0; side * side],
+            moistures: vec![0.6; side * side],
+            water_depths: Vec::new(),
+        };
+        for row in 0..side {
+            for column in 0..side {
+                let x = coord[0] as f32 * size - size * 0.5 + column as f32 * step;
+                let z = coord[1] as f32 * size - size * 0.5 + row as f32 * step;
+                lattice.positions.extend([x, surface(x, z), z]);
+                lattice.normals.extend([0.0, 1.0, 0.0]);
+                lattice.water_depths.push(water(x, z));
+            }
+        }
+        lattice
+    }
+
+    fn flat(coord: [i32; 2], resolution: u32) -> Self {
+        Self::new(coord, resolution, |_, _| 2.0, |_, _| 0.0)
+    }
+
+    fn source(&self) -> Source<'_> {
+        Source {
+            coord: self.coord,
+            size: self.size,
+            resolution: self.resolution,
+            positions: &self.positions,
+            normals: &self.normals,
+            biomes: &self.biomes,
+            moistures: &self.moistures,
+            water_depths: &self.water_depths,
+        }
+    }
+}
+
+#[test]
+fn hashes_match_grass_labs_typescript() {
+    // `cellHash` in apps/web-three's tests gives the same values.
+    let expected = [
+        ((0, 0, 1), 0.427_846_25),
+        ((3, -7, 1), 0.152_79),
+        ((-120, 64, 6), 0.788_990_3),
+    ];
+    for ((ix, iz, stream), value) in expected {
+        assert!(
+            (cell_hash(ix, iz, stream) - value).abs() < 1e-6,
+            "{ix} {iz} {stream}: {}",
+            cell_hash(ix, iz, stream)
+        );
+    }
+}
+
+#[test]
+fn placement_is_deterministic_and_lod_independent() {
+    let fine = place(&Lattice::flat([1, -2], 32).source());
+    assert_eq!(fine, place(&Lattice::flat([1, -2], 32).source()));
+    assert!(fine.len() > 1000, "{} patches", fine.len());
+    // The same cells at another lattice step: the same patches, ranks to
+    // rounding (the coverage is interpolated over other corners).
+    let coarse = place(&Lattice::flat([1, -2], 16).source());
+    assert_eq!(fine.len(), coarse.len());
+    for (fine, coarse) in fine.iter().zip(&coarse) {
+        assert!((fine.rank - coarse.rank).abs() < 1e-5);
+        assert_eq!(
+            Patch { rank: 0.0, ..*fine },
+            Patch {
+                rank: 0.0,
+                ..*coarse
+            }
+        );
+    }
+    // Coarse previews carry none.
+    assert!(place(&Lattice::flat([1, -2], 8).source()).is_empty());
+}
+
+#[test]
+fn patches_stay_in_their_chunk_and_on_the_drawn_triangles() {
+    let surface = |x: f32, z: f32| (x * 0.31).sin() * 3.0 + (z * 0.17).cos() * 2.0;
+    let lattice = Lattice::new([0, 0], 16, surface, |_, _| 0.0);
+    let patches = place(&lattice.source());
+    let step = 64.0 / 16.0;
+    for patch in &patches {
+        let [x, y, z] = patch.position;
+        assert!((-32.0..32.0).contains(&x) && (-32.0..32.0).contains(&z));
+        // The drawn triangle's plane through its corners.
+        let (column, row) = (((x + 32.0) / step).floor(), ((z + 32.0) / step).floor());
+        let (u, v) = ((x + 32.0) / step - column, (z + 32.0) / step - row);
+        let corner =
+            |dc: f32, dr: f32| surface((column + dc) * step - 32.0, (row + dr) * step - 32.0);
+        let drawn = if u + v <= 1.0 {
+            corner(0.0, 0.0)
+                + (corner(1.0, 0.0) - corner(0.0, 0.0)) * u
+                + (corner(0.0, 1.0) - corner(0.0, 0.0)) * v
+        } else {
+            corner(1.0, 1.0)
+                + (corner(0.0, 1.0) - corner(1.0, 1.0)) * (1.0 - u)
+                + (corner(1.0, 0.0) - corner(1.0, 1.0)) * (1.0 - v)
+        };
+        assert!((drawn - y).abs() < 1e-3, "{drawn} vs {y}");
+        assert!(patch.slope.iter().all(|g| g.abs() <= 0.75));
+        assert!((0.0..1.0).contains(&patch.rank));
+        assert!((0.8..=1.25).contains(&patch.scale));
+    }
+}
+
+#[test]
+fn water_and_steep_ground_stay_clear_and_banks_grow_tall_grass() {
+    // A river along x = 0: 6 m wide under water.
+    let lattice = Lattice::new(
+        [0, 0],
+        32,
+        |_, _| 2.0,
+        |x, _| if x.abs() <= 3.0 { 1.0 } else { 0.0 },
+    );
+    let patches = place(&lattice.source());
+    assert!(!patches.is_empty());
+    let step = 2.0;
+    for patch in &patches {
+        let x = patch.position[0];
+        // Nothing stands in the cells whose corners are mostly under water.
+        assert!(x.abs() > 3.0, "patch at x = {x}");
+    }
+    // Cells with a corner under water (|x| < 4) are banks.
+    let banks: Vec<_> = patches
+        .iter()
+        .filter(|patch| patch.position[0].abs() < 3.0 + step * 0.5)
+        .collect();
+    assert!(!banks.is_empty());
+    assert!(
+        banks
+            .iter()
+            .all(|patch| matches!(patch.species, Species::GrassTall | Species::GrassClump))
+    );
+
+    let mut steep = Lattice::flat([0, 0], 32);
+    for normal in steep.normals.chunks_mut(3) {
+        // 45° everywhere.
+        normal.copy_from_slice(&[0.0, 0.707, 0.707]);
+    }
+    assert!(place(&steep.source()).is_empty());
+}
+
+#[test]
+fn biomes_choose_species_and_tint() {
+    let mut dry = Lattice::flat([2, 2], 32);
+    dry.biomes.fill(2);
+    let patches = place(&dry.source());
+    assert!(!patches.is_empty());
+    assert!(patches.iter().all(|patch| patch.tint == 2));
+    let dry_grass = patches
+        .iter()
+        .filter(|patch| patch.species == Species::GrassDry)
+        .count();
+    assert!(
+        dry_grass * 2 > patches.len(),
+        "{dry_grass} of {}",
+        patches.len()
+    );
+    // Sparser than the plains.
+    assert!(patches.len() * 2 < place(&Lattice::flat([2, 2], 32).source()).len());
+    // Plains bloom somewhere.
+    let mut flowers = 0;
+    for x in -3..3 {
+        flowers += place(&Lattice::flat([x, 0], 32).source())
+            .iter()
+            .filter(|patch| patch.species >= Species::FlowersYellow)
+            .count();
+    }
+    assert!(flowers > 0);
+}
+
+#[test]
+fn tiles_partition_patches_by_rank() {
+    let patches = place(&Lattice::flat([0, 1], 32).source());
+    let chunk = MeadowChunk::new(patches.iter().rev().copied());
+    assert_eq!(chunk, MeadowChunk::new(patches.iter().copied()));
+    assert_eq!(chunk.patches(), patches.len());
+    assert_eq!(chunk.tiles.len(), 16);
+    for tile in &chunk.tiles {
+        for group in &tile.groups {
+            assert!(group.patches.is_sorted_by(|a, b| a.rank <= b.rank));
+            for patch in &group.patches {
+                let [x, y, z] = patch.position;
+                assert!((tile.min[0]..tile.max[0]).contains(&x));
+                assert!((tile.min[2]..tile.max[2]).contains(&z));
+                assert!((tile.min[1]..=tile.max[1]).contains(&y));
+                assert_eq!((patch.species, patch.tint), (group.species, group.tint));
+            }
+            // Fractions keep prefixes.
+            assert_eq!(group.shown(0.0), 0);
+            assert_eq!(group.shown(1.0), group.patches.len());
+            let half = group.shown(0.5);
+            assert!(group.patches[..half].iter().all(|p| p.rank < 0.5));
+        }
+    }
+    assert_eq!(MeadowChunk::from_packed(&pack(&patches)), chunk);
+}
+
+#[test]
+fn fields_nest_and_thin_smoothly() {
+    let ladder = Quality::High.ladder();
+    let mut last = f32::INFINITY;
+    let mut distance = 0.0;
+    while distance < 80.0 {
+        let fraction = ladder.fraction(distance);
+        assert!(fraction <= last + 1e-6, "grew at {distance}");
+        assert!(
+            last == f32::INFINITY || last - fraction < 0.05,
+            "jumped at {distance}"
+        );
+        last = fraction;
+        distance += 0.25;
+    }
+    assert_eq!(ladder.fraction(0.0), 1.0);
+    assert_eq!(ladder.fraction(KIT_MAX_DISTANCE + 7.0), 0.0);
+    // Grass Lab's fields: the same values in apps/web-three's tests.
+    for (distance, expected) in [
+        (0.0, 1.0),
+        (21.0, 0.725),
+        (30.0, 0.45),
+        (42.0, 0.315),
+        (50.0, 0.18),
+    ] {
+        let fraction = visible_fraction(distance, 60.0, 12.0);
+        assert!((fraction - expected).abs() < 1e-6, "{distance}: {fraction}");
+    }
+    // Each rung draws less and nearer than the next.
+    for pair in Quality::ALL.windows(2) {
+        let (lower, higher) = (pair[0].ladder(), pair[1].ladder());
+        assert!(lower.density < higher.density && lower.coverage < higher.coverage);
+        assert!(lower.detail < higher.detail);
+        for distance in [0.0, 10.0, 25.0, 40.0] {
+            assert!(lower.fraction(distance) <= higher.fraction(distance));
+        }
+    }
+}
+
+#[test]
+fn tile_distance_measures_to_the_box() {
+    let tile = Tile {
+        min: [0.0, 1.0, 0.0],
+        max: [16.0, 3.0, 16.0],
+        groups: Vec::new(),
+    };
+    assert_eq!(tile.distance([8.0, 2.0, 8.0]), 0.0);
+    assert_eq!(tile.distance([-3.0, 2.0, 8.0]), 3.0);
+    assert_eq!(tile.distance([20.0, 6.0, 8.0]), 5.0);
+}
+
+#[test]
+fn the_model_matrix_roots_and_shears_a_patch() {
+    let patch = Patch {
+        position: [10.0, 4.0, -3.0],
+        yaw: 0.7,
+        scale: 1.2,
+        slope: [0.3, -0.2],
+        rank: 0.1,
+        species: Species::GrassShort,
+        tint: 0,
+    };
+    let m = glam::Mat4::from_cols_array(&patch.world_from_local());
+    assert_eq!(
+        m.transform_point3(glam::Vec3::ZERO),
+        glam::Vec3::new(10.0, 4.0, -3.0)
+    );
+    // A card's top stays straight above its foot.
+    let up = m.transform_vector3(glam::Vec3::Y);
+    assert!(up.x.abs() < 1e-6 && up.z.abs() < 1e-6 && (up.y - 1.2).abs() < 1e-6);
+    // A foot out on the ground follows the slope.
+    let foot = m.transform_point3(glam::Vec3::new(0.5, 0.0, 0.25));
+    let expected = 4.0 + 0.3 * (foot.x - 10.0) - 0.2 * (foot.z + 3.0);
+    assert!((foot.y - expected).abs() < 1e-5);
+    // The turn is three's and glam's rotation about +Y.
+    let turned = glam::Mat4::from_scale_rotation_translation(
+        glam::Vec3::splat(1.2),
+        glam::Quat::from_rotation_y(0.7),
+        glam::Vec3::ZERO,
+    );
+    let flat = Patch {
+        slope: [0.0, 0.0],
+        position: [0.0; 3],
+        ..patch
+    };
+    assert!(glam::Mat4::from_cols_array(&flat.world_from_local()).abs_diff_eq(turned, 1e-6));
+}

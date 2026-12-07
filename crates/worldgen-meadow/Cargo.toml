@@ -1,0 +1,21 @@
+[package]
+name = "worldgen-meadow"
+description = "Grass Lab's meadow (#78, #125): a renderer-owned expansion of chunk snapshots into greyhaven-meadow kit patches; presentation only, no colliders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# The patches drawn through render-engine (`render`): the native viewer's and the browser's
+# WebGPU lane's shared meadow layer. Placement alone (the default) has no renderer types, so
+# `worldgen-wasm` can place patches in the page's generation worker.
+render = ["dep:render-engine", "dep:glam"]
+
+[dependencies]
+glam = { version = "0.34", optional = true }
+# Followed by branch, like the viewer's.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }
+
+[dev-dependencies]
+glam = "0.34"

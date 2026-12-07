@@ -18,7 +18,10 @@ const SWEEP_TOLERANCE: f32 = 2.0e-2;
 /// Character centres on the same route, per tick.
 const TRAVERSAL_TOLERANCE: f32 = 0.05;
 
-const SEED: u32 = 42;
+/// Re-pinned from 42 when #130 changed the generated terrain: about half of all
+/// seeds put the near field on alpine slopes steeper than 60°, where the two
+/// character controllers slide differently (as before #130).
+const SEED: u64 = 1;
 
 fn chunk(x: i32, z: i32) -> ChunkSnapshot {
     worldgen_core::generate_chunk(

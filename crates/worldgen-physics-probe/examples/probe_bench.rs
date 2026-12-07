@@ -50,7 +50,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-const SEED: u32 = 42;
+const SEED: u64 = 42;
 const RUNS: usize = 15;
 
 fn chunk(x: i32, z: i32) -> ChunkSnapshot {

@@ -35,6 +35,21 @@ export const MAX_DENSITY = CELLS_PER_METRE * CELLS_PER_METRE * BLADES_PER_TUFT;
 export const BLADE_STRIDE = 9;
 
 /**
+ * The part of a chunk snapshot the meadow reads: its drawn surface and
+ * ecological fields. The main thread copies only these to the meadow worker.
+ */
+export type MeadowSource = Pick<
+  ChunkSnapshot,
+  "coord" | "config" | "positions" | "normals" | "colors" | "biomes" | "moistures" | "waterDepths"
+>;
+
+/** {@link MeadowSource} of a snapshot, without the fields the meadow does not read. */
+export function meadowSource(snapshot: ChunkSnapshot): MeadowSource {
+  const { coord, config, positions, normals, colors, biomes, moistures, waterDepths } = snapshot;
+  return { coord, config, positions, normals, colors, biomes, moistures, waterDepths };
+}
+
+/**
  * One chunk's blades, sorted by local rank `u` ascending, so the first `n`
  * are the blades of any distance band that keeps a fraction `≥ u[n-1]`.
  * Per blade: x, y, z, u, yaw, size and the terrain colour under it (r, g, b).
@@ -45,6 +60,8 @@ export type MeadowChunk = {
   count: number;
   /** World-space rectangle of the chunk: [minX, minZ, maxX, maxZ]. */
   bounds: [number, number, number, number];
+  /** Lowest and highest blade root (m); `[0, 0]` without blades. */
+  heights: [number, number];
   /** Candidates tested and the build time, for diagnostics. */
   candidates: number;
   buildMs: number;
@@ -109,7 +126,7 @@ const BIOME_COVERAGE = [
 ];
 
 /** Ecological coverage in [0, 1] at one lattice vertex of a snapshot. */
-function vertexCoverage(snapshot: ChunkSnapshot, vertex: number): number {
+function vertexCoverage(snapshot: MeadowSource, vertex: number): number {
   if ((snapshot.waterDepths[vertex] ?? 0) > 0) return 0;
   const biome = BIOME_COVERAGE[snapshot.biomes[vertex] ?? 0] ?? 0;
   const moisture =
@@ -125,7 +142,7 @@ function vertexCoverage(snapshot: ChunkSnapshot, vertex: number): number {
  * cell `(column, row)` with fractions `(u, v)`, plus the terrain colour.
  */
 function sampleCell(
-  snapshot: ChunkSnapshot,
+  snapshot: MeadowSource,
   column: number,
   row: number,
   u: number,
@@ -167,7 +184,7 @@ export function cellsPerChunkSide(size: number): number {
  * (clamped to {@link MAX_DENSITY}). Deterministic for a snapshot and density.
  */
 export function buildMeadowChunk(
-  snapshot: ChunkSnapshot,
+  snapshot: MeadowSource,
   density: number,
   key: string,
 ): MeadowChunk {
@@ -228,11 +245,19 @@ export function buildMeadowChunk(
       blades[target * BLADE_STRIDE + field] = kept[source * BLADE_STRIDE + field] ?? 0;
     }
   });
+  let low = count > 0 ? Infinity : 0;
+  let high = count > 0 ? -Infinity : 0;
+  for (let index = 0; index < count; index += 1) {
+    const y = blades[index * BLADE_STRIDE + 1] ?? 0;
+    low = Math.min(low, y);
+    high = Math.max(high, y);
+  }
   return {
     key,
     blades,
     count,
     bounds: [originX, originZ, originX + size, originZ + size],
+    heights: [low, high],
     candidates: cells * cells,
     buildMs: performance.now() - startedAt,
   };

@@ -6,7 +6,6 @@ import {
   float,
   hash,
   attribute,
-  instancedBufferAttribute,
   max,
   min,
   mix,
@@ -26,14 +25,16 @@ import type { StreamedChunk } from "./activeChunks";
 import {
   BLADE_STRIDE,
   BLADES_PER_TUFT,
-  buildMeadowChunk,
   distanceToBounds,
   drawnBlades,
   FAR_FRACTION,
   meadowBands,
+  meadowSource,
   MID_FRACTION,
   type MeadowChunk,
 } from "./meadowBlades";
+import { MeadowBuilder } from "./meadowBuilder";
+import type { ChunkSnapshot } from "./types";
 
 /** Grass Lab's live settings (#78), in the units the settings menu shows. */
 export type GrassSettings = {
@@ -55,13 +56,19 @@ export type GrassStats = {
   chunks: number;
   blades: number;
   drawn: number;
+  /** Worker build time of the last and the slowest chunk (ms). */
   lastBuildMs: number;
   maxBuildMs: number;
+  /** Main-thread time to turn the last and the slowest built chunk into a mesh (ms). */
+  lastIntegrateMs: number;
+  maxIntegrateMs: number;
   path: string;
 };
 
-/** Builds per frame: the nearest chunks first, so a load spreads over frames. */
-const BUILDS_PER_FRAME = 2;
+/** Builds requested from the worker at once, nearest first: a short queue stays current. */
+const BUILDS_IN_FLIGHT = 2;
+/** Finished builds made into meshes per frame, nearest first. */
+const INTEGRATIONS_PER_FRAME = 2;
 /** A chunk's blades are kept until it is this much beyond coverage. */
 const EVICT_MARGIN = 24;
 /** Local-rank width over which a thinning blade dissolves (screen-door). */
@@ -141,12 +148,27 @@ function visibleShare(distance: FloatNode, u: MeadowUniforms): FloatNode {
   return max(toMid.sub(toFar).sub(toNone), 0);
 }
 
-function meadowMaterial(buffer: THREE.InstancedInterleavedBuffer, u: MeadowUniforms) {
-  const offset = instancedBufferAttribute<"vec3">(buffer, "vec3", BLADE_STRIDE, 0);
-  const rank = instancedBufferAttribute<"float">(buffer, "float", BLADE_STRIDE, 3);
-  const yaw = instancedBufferAttribute<"float">(buffer, "float", BLADE_STRIDE, 4);
-  const size = instancedBufferAttribute<"float">(buffer, "float", BLADE_STRIDE, 5);
-  const tint = instancedBufferAttribute<"vec3">(buffer, "vec3", BLADE_STRIDE, 6);
+/**
+ * A chunk's tufts as per-instance attributes over its blade buffer
+ * ({@link BLADE_STRIDE} floats each): root and rank, yaw and size, tint.
+ * Every chunk has the same layout, so all share one material and pipeline.
+ */
+function bladeAttributes(geometry: THREE.InstancedBufferGeometry, blades: Float32Array) {
+  const buffer = new THREE.InstancedInterleavedBuffer(blades, BLADE_STRIDE);
+  geometry.setAttribute("bladeRoot", new THREE.InterleavedBufferAttribute(buffer, 4, 0));
+  geometry.setAttribute("bladeTurn", new THREE.InterleavedBufferAttribute(buffer, 2, 4));
+  geometry.setAttribute("bladeTint", new THREE.InterleavedBufferAttribute(buffer, 3, 6));
+}
+
+/** The one meadow material: every chunk's tufts read their own geometry's attributes. */
+function meadowMaterial(u: MeadowUniforms) {
+  const root4 = attribute<"vec4">("bladeRoot", "vec4");
+  const offset = root4.xyz;
+  const rank = root4.w;
+  const turn2 = attribute<"vec2">("bladeTurn", "vec2");
+  const yaw = turn2.x;
+  const size = turn2.y;
+  const tint = attribute<"vec3">("bladeTint", "vec3");
 
   // Distance from the player's feet, not the camera: orbiting the view must
   // not move the field (MMORPG #1039).
@@ -216,11 +238,22 @@ type ResidentChunk = {
   meadow: MeadowChunk;
   mesh: THREE.Mesh;
   geometry: THREE.InstancedBufferGeometry;
+  /** The snapshot it was built from: a new snapshot under the same key replaces it. */
+  snapshot: ChunkSnapshot;
 };
+
+/** A build waiting in the worker, or done and waiting to be integrated. */
+type PendingBuild = { id: number; snapshot: ChunkSnapshot; meadow?: MeadowChunk };
 
 function residentKey(chunk: StreamedChunk, density: number): string {
   const { coord, config } = chunk.snapshot;
   return `${coord.x}:${coord.z}:${config.resolution}:${density}`;
+}
+
+function snapshotBounds({ coord, config }: ChunkSnapshot): MeadowChunk["bounds"] {
+  const minX = coord.x * config.size - config.size * 0.5;
+  const minZ = coord.z * config.size - config.size * 0.5;
+  return [minX, minZ, minX + config.size, minZ + config.size];
 }
 
 export function Meadow({
@@ -240,7 +273,10 @@ export function Meadow({
   const scene = useThree((state) => state.scene);
   const blade = useMemo(tuftGeometry, []);
   const uniforms = useMemo(createUniforms, []);
+  const material = useMemo(() => meadowMaterial(uniforms), [uniforms]);
   const resident = useRef(new Map<string, ResidentChunk>());
+  const pending = useRef(new Map<string, PendingBuild>());
+  const builder = useRef<MeadowBuilder | null>(null);
   const group = useMemo(() => new THREE.Group(), []);
   const stats = useRef<GrassStats>({
     chunks: 0,
@@ -248,6 +284,8 @@ export function Meadow({
     drawn: 0,
     lastBuildMs: 0,
     maxBuildMs: 0,
+    lastIntegrateMs: 0,
+    maxIntegrateMs: 0,
     path: "",
   });
   const reported = useRef(0);
@@ -283,17 +321,26 @@ export function Meadow({
     if (!entry) return;
     group.remove(entry.mesh);
     entry.geometry.dispose();
-    (entry.mesh.material as THREE.Material).dispose();
     resident.current.delete(key);
   };
 
-  // Everything goes when the meadow unmounts or is disabled.
+  // The worker lives with the meadow; everything goes when it unmounts.
+  useEffect(() => {
+    const worker = new MeadowBuilder();
+    builder.current = worker;
+    return () => {
+      worker.dispose();
+      builder.current = null;
+      pending.current.clear();
+      for (const key of [...resident.current.keys()]) release(key);
+    };
+  }, []);
   useEffect(
     () => () => {
-      for (const key of [...resident.current.keys()]) release(key);
       blade.dispose();
+      material.dispose();
     },
-    [],
+    [blade, material],
   );
 
   useFrame(() => {
@@ -301,64 +348,93 @@ export function Meadow({
     uniforms.anchor.value.set(x, z);
     const band = meadowBands(settings.coverage, settings.transition);
     const reach = settings.coverage + settings.transition * 0.5;
+    // A build still matters while its key shows the same snapshot, in reach.
+    const wanted = (key: string, snapshot: ChunkSnapshot, limit: number) =>
+      settings.enabled &&
+      snapshots.current.get(key)?.snapshot === snapshot &&
+      distanceToBounds(snapshotBounds(snapshot), x, z) <= limit;
 
-    // Drop chunks no longer shown, at another density, or far out of reach.
+    // Drop chunks no longer shown, rebuilt, at another density, or far out of reach.
     for (const [key, entry] of resident.current) {
-      if (
-        !settings.enabled ||
-        !snapshots.current.has(key) ||
-        distanceToBounds(entry.meadow.bounds, x, z) > reach + EVICT_MARGIN
-      ) {
-        release(key);
-      }
+      if (!wanted(key, entry.snapshot, reach + EVICT_MARGIN)) release(key);
     }
-    if (!settings.enabled) return;
 
-    // Build the nearest missing chunks in reach, a few per frame.
-    const missing = [...snapshots.current.entries()]
-      .filter(([key]) => !resident.current.has(key))
-      .map(([key, chunk]) => {
-        const { coord, config } = chunk.snapshot;
-        const half = config.size * 0.5;
-        const minX = coord.x * config.size - half;
-        const minZ = coord.z * config.size - half;
-        const bounds: MeadowChunk["bounds"] = [minX, minZ, minX + config.size, minZ + config.size];
-        return { key, chunk, distance: distanceToBounds(bounds, x, z) };
-      })
-      .filter(({ distance }) => distance <= reach)
+    // Collect finished builds; a superseded or unwanted one is dropped.
+    const worker = builder.current;
+    for (const response of worker?.take() ?? []) {
+      const key = "chunk" in response ? response.chunk.key : response.key;
+      const build = pending.current.get(key);
+      if (!build || build.id !== response.id) continue;
+      if ("error" in response) {
+        console.error(`Meadow build failed for ${key}: ${response.error}`);
+        pending.current.delete(key);
+        continue;
+      }
+      build.meadow = response.chunk;
+      stats.current.lastBuildMs = response.chunk.buildMs;
+      stats.current.maxBuildMs = Math.max(stats.current.maxBuildMs, response.chunk.buildMs);
+    }
+    for (const [key, build] of pending.current) {
+      if (!wanted(key, build.snapshot, reach + EVICT_MARGIN)) pending.current.delete(key);
+    }
+    if (!settings.enabled || !worker) return;
+
+    // Integrate a bounded number of finished builds, nearest first.
+    const finished = [...pending.current.entries()]
+      .filter(([, build]) => build.meadow)
+      .map(([key, build]) => ({
+        key,
+        build,
+        distance: distanceToBounds(snapshotBounds(build.snapshot), x, z),
+      }))
       .sort((left, right) => left.distance - right.distance)
-      .slice(0, BUILDS_PER_FRAME);
-    for (const { key, chunk } of missing) {
-      const meadow = buildMeadowChunk(chunk.snapshot, settings.density, key);
+      .slice(0, INTEGRATIONS_PER_FRAME);
+    for (const { key, build } of finished) {
+      const meadow = build.meadow;
+      if (!meadow) continue;
+      const startedAt = performance.now();
+      pending.current.delete(key);
       const geometry = new THREE.InstancedBufferGeometry();
       geometry.setAttribute("position", blade.getAttribute("position"));
       geometry.setAttribute("tuft", blade.getAttribute("tuft"));
       geometry.setIndex(blade.getIndex());
+      bladeAttributes(geometry, meadow.blades);
       geometry.instanceCount = 0;
       const [minX, minZ, maxX, maxZ] = meadow.bounds;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (let index = 0; index < meadow.count; index += 1) {
-        const y = meadow.blades[index * BLADE_STRIDE + 1] ?? 0;
-        minY = Math.min(minY, y);
-        maxY = Math.max(maxY, y);
-      }
-      if (meadow.count > 0) {
-        const box = new THREE.Box3(
-          new THREE.Vector3(minX, minY, minZ),
-          new THREE.Vector3(maxX, maxY + 2, maxZ),
-        );
-        geometry.boundingBox = box;
-        geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      }
-      const buffer = new THREE.InstancedInterleavedBuffer(meadow.blades, BLADE_STRIDE);
-      const mesh = new THREE.Mesh(geometry, meadowMaterial(buffer, uniforms));
+      const [minY, maxY] = meadow.heights;
+      const box = new THREE.Box3(
+        new THREE.Vector3(minX, minY, minZ),
+        new THREE.Vector3(maxX, maxY + 2, maxZ),
+      );
+      geometry.boundingBox = box;
+      geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = meadow.count > 0;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
-      resident.current.set(key, { meadow, mesh, geometry });
-      stats.current.lastBuildMs = meadow.buildMs;
-      stats.current.maxBuildMs = Math.max(stats.current.maxBuildMs, meadow.buildMs);
+      resident.current.set(key, { meadow, mesh, geometry, snapshot: build.snapshot });
+      const integrateMs = performance.now() - startedAt;
+      stats.current.lastIntegrateMs = integrateMs;
+      stats.current.maxIntegrateMs = Math.max(stats.current.maxIntegrateMs, integrateMs);
+    }
+
+    // Ask the worker for the nearest missing chunks in reach, a few at a time.
+    const inFlight = [...pending.current.values()].filter((build) => !build.meadow).length;
+    if (inFlight < BUILDS_IN_FLIGHT) {
+      const missing = [...snapshots.current.entries()]
+        .filter(([key]) => !resident.current.has(key) && !pending.current.has(key))
+        .map(([key, chunk]) => ({
+          key,
+          chunk,
+          distance: distanceToBounds(snapshotBounds(chunk.snapshot), x, z),
+        }))
+        .filter(({ distance }) => distance <= reach)
+        .sort((left, right) => left.distance - right.distance)
+        .slice(0, BUILDS_IN_FLIGHT - inFlight);
+      for (const { key, chunk } of missing) {
+        const id = worker.request(key, settings.density, meadowSource(chunk.snapshot));
+        pending.current.set(key, { id, snapshot: chunk.snapshot });
+      }
     }
 
     // Draw each chunk's prefix of blades its nearest point can show.

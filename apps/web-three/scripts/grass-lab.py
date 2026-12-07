@@ -9,6 +9,10 @@ Against a built app (`bun run build`, then `bunx vite preview --port 4173`):
   speed across chunk edges and turning at the corners) per meadow preset and
   with the meadow off, on WebGPU and WebGL 2, frame rate uncapped. The
   isolated meadow cost is a preset's frame time minus the meadow-off one.
+  Main-thread long tasks (> 50 ms) and `requestAnimationFrame` intervals
+  after the world settles show what chunk arrival costs the main thread.
+  `--compare URL` runs another build interleaved with `--url` (before and
+  after a change); `--route-only` stops after the route.
 - **Stability:** standing at the spawn, the drawn blades must not change
   when the camera turns (the fields follow the player, not the camera) or
   when the page reloads (placement is deterministic).
@@ -37,7 +41,41 @@ ARGS = [
     "--disable-frame-rate-limit",
 ]
 VIEWS = {"near": "0,-35", "mid": "0,-12", "far": "0,-5", "horizon": "0,-1"}
-GRASS = re.compile(r"grass: (?P<path>[^,]+), chunks (?P<chunks>\d+), blades (?P<drawn>\d+)/(?P<built>\d+) drawn, build (?P<last>[\d.]+) ms \(max (?P<max>[\d.]+)\)")
+GRASS = re.compile(r"grass: (?P<path>[^,]+), chunks (?P<chunks>\d+), blades (?P<drawn>\d+)/(?P<built>\d+) drawn, build (?P<last>[\d.]+) ms \(max (?P<max>[\d.]+)\)(?: off-thread, mesh [\d.]+ ms \(max (?P<mesh>[\d.]+)\))?")
+# Main-thread long tasks and requestAnimationFrame intervals, from page start.
+MAIN_THREAD = """
+window.__longTasks = [];
+new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) window.__longTasks.push([entry.startTime, entry.duration]);
+}).observe({ type: "longtask", buffered: true });
+window.__frames = [];
+let last = 0;
+const tick = (now) => {
+  if (last) window.__frames.push([now, now - last]);
+  last = now;
+  requestAnimationFrame(tick);
+};
+requestAnimationFrame(tick);
+"""
+COLLECT = """(since) => ({
+  longTasks: window.__longTasks.filter(([start]) => start >= since).map(([, duration]) => duration),
+  frames: window.__frames.filter(([start]) => start >= since).map(([, interval]) => interval),
+})"""
+
+
+def main_thread(page, since, seconds):
+    """Long tasks (> 50 ms) and frame intervals since `since`, per minute where counted."""
+    data = page.evaluate(COLLECT, since)
+    tasks, frames = data["longTasks"], sorted(data["frames"])
+    per_minute = 60 / seconds
+    return {
+        "longTasksPerMin": len(tasks) * per_minute,
+        "longTaskMsPerMin": sum(tasks) * per_minute,
+        "longTaskMax": max(tasks, default=0.0),
+        "frameP99": frames[int(len(frames) * 0.99) - 1] if frames else 0.0,
+        "frameMax": frames[-1] if frames else 0.0,
+        "framesOver33PerMin": sum(1 for each in frames if each > 33.3) * per_minute,
+    }
 
 
 def hud(page):
@@ -58,8 +96,10 @@ def route_run(browser, url, query, seconds):
     page = browser.new_page(viewport={"width": 1280, "height": 720})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(MAIN_THREAD)
     page.goto(f"{url}?benchmark=1&diagnostics=1&look=0,-6&{query}")
     settle(page)
+    since = page.evaluate("() => performance.now()")
     frames, grass, queues = [], [], []
     for second in range(seconds):
         page.wait_for_timeout(1000)
@@ -72,7 +112,8 @@ def route_run(browser, url, query, seconds):
             queues.append((int(queue.group(1)), int(queue.group(2))))
         match = GRASS.search(text)
         if match:
-            grass.append({key: match.group(key) for key in ("path", "chunks", "drawn", "built", "last", "max")})
+            grass.append({key: match.group(key) for key in ("path", "chunks", "drawn", "built", "last", "max", "mesh")})
+    main = main_thread(page, since, seconds)
     page.close()
     frames.sort()
     return {
@@ -84,8 +125,10 @@ def route_run(browser, url, query, seconds):
         "drawnMedian": statistics.median([int(each["drawn"]) for each in grass]) if grass else 0,
         "builtMax": max((int(each["built"]) for each in grass), default=0),
         "buildMaxMs": max((float(each["max"]) for each in grass), default=0.0),
+        "meshMaxMs": max((float(each["mesh"]) for each in grass if each["mesh"]), default=0.0),
         "path": grass[-1]["path"] if grass else "off",
         "errors": errors,
+        **main,
     }
 
 
@@ -112,6 +155,9 @@ def main():
     parser.add_argument("--out", default="artifacts/grass-lab")
     parser.add_argument("--seconds", type=int, default=40)
     parser.add_argument("--rounds", type=int, default=2)
+    parser.add_argument("--compare", action="append", default=[], help="another build's URL, run interleaved with --url")
+    parser.add_argument("--cases", nargs="*", help="route cases to run, e.g. 'webgpu baseline' (default: all)")
+    parser.add_argument("--route-only", action="store_true", help="skip the stability checks and captures")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -134,16 +180,29 @@ def main():
             ("webgl2 off", "grass=off&renderer=webgl"),
             ("webgl2 baseline", "grass=baseline&renderer=webgl"),
         ]
+        if args.cases:
+            cases = [case for case in cases if case[0] in args.cases]
+        # Every build under test runs each case once per round, interleaved.
+        urls = [args.url, *args.compare]
         for round_index in range(args.rounds):
             for name, query in cases:
-                result = route_run(browser, args.url, query, args.seconds)
-                report["route"].setdefault(name, []).append(result)
-                print(
-                    f"round {round_index} {name}: frame p50 {result['frameMedian']:.2f} p95 {result['frameP95']:.2f} ms, "
-                    f"blades drawn p50 {result['drawnMedian']} of up to {result['builtMax']}, chunks {result['grassChunksMax']}, "
-                    f"build max {result['buildMaxMs']:.1f} ms, cache {result['maxCache']}, queue {result['maxQueue']}, errors {len(result['errors'])}",
-                    flush=True,
-                )
+                for url in urls:
+                    label = name if len(urls) == 1 else f"{name} @ {url}"
+                    result = route_run(browser, url, query, args.seconds)
+                    report["route"].setdefault(label, []).append(result)
+                    print(
+                        f"round {round_index} {label}: frame p50 {result['frameMedian']:.2f} p95 {result['frameP95']:.2f} ms, "
+                        f"blades drawn p50 {result['drawnMedian']} of up to {result['builtMax']}, chunks {result['grassChunksMax']}, "
+                        f"build max {result['buildMaxMs']:.1f} ms, mesh max {result['meshMaxMs']:.1f} ms, cache {result['maxCache']}, queue {result['maxQueue']}, errors {len(result['errors'])}; "
+                        f"main thread: {result['longTasksPerMin']:.1f} long tasks/min, {result['longTaskMsPerMin']:.0f} ms/min, "
+                        f"longest {result['longTaskMax']:.0f} ms, rAF p99 {result['frameP99']:.1f} max {result['frameMax']:.1f} ms, "
+                        f"{result['framesOver33PerMin']:.1f} frames > 33 ms/min",
+                        flush=True,
+                    )
+        if args.route_only:
+            (out / "report.json").write_text(json.dumps(report, indent=2))
+            browser.close()
+            return
 
         for yaw in (0, 90, 180, 270):
             report["orbit"][yaw] = drawn_at_spawn(browser, args.url, f"{yaw},-10")

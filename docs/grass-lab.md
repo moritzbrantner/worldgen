@@ -1,6 +1,6 @@
-# Grass Lab (#78), first slice
+# Grass Lab (#78)
 
-A dense, terrain-following meadow as a showcase and test bench for grass rendering. It replaces the synthetic 384-cone compute ground-cover experiment (#12). Generation is untouched: the meadow is a renderer-owned visual expansion of the streamed chunk snapshots (`apps/web-three/src/world/meadowBlades.ts`, drawn by `Meadow.tsx`). It reads only the drawn surface and the ecological fields `worldgen-core` already emits.
+A dense, terrain-following meadow as a showcase and test bench for grass rendering. It replaces the synthetic 384-cone compute ground-cover experiment (#12). Generation is untouched: the meadow is a renderer-owned visual expansion of the streamed chunk snapshots (`apps/web-three/src/world/meadowBlades.ts`, built in `meadow.worker.ts` and drawn by `Meadow.tsx`). It reads only the drawn surface and the ecological fields `worldgen-core` already emits.
 
 ## Placement
 
@@ -16,7 +16,8 @@ A dense, terrain-following meadow as a showcase and test bench for grass renderi
 - **No pops.** A leaving tuft dissolves over a narrow rank band with a screen-door dither. It never shrinks or sinks, which was the #930 / #1040 lesson.
 - **Coverage kept.** Blades left in a thinner field widen (up to 2.4×), so ground coverage reads the same. Far blades flatten toward the turf's colour.
 - **Per-chunk prefixes.** Each chunk keeps its tufts sorted by `u` and draws the prefix its nearest point can show (`drawnBlades`). The shader thins the rest per tuft.
-- **Bounded builds.** Chunks are built nearest first, at most two per frame, once they come within coverage. They are released when they leave the plan, change density, or move 24 m beyond reach.
+- **Bounded builds, off the main thread.** Tufts are built in their own worker (`meadow.worker.ts`), off the main thread. The main thread requests the nearest missing chunks within coverage, at most two in flight, and copies only the fields the meadow reads (`meadowSource`). At most two finished builds per frame become meshes, nearest first. A result is dropped if its chunk has meanwhile left the plan, been replaced by a new snapshot, changed density or moved 24 m beyond reach, or if a newer request for it was made. Chunks are released under the same conditions.
+- **One material.** Every chunk reads its tufts as per-instance geometry attributes of one shared material, so a new chunk needs no material of its own.
 
 Roots take the ground's colour and tips a lighter green. Wind bends blades quadratically toward a fixed direction, with gusts travelling across the field.
 
@@ -53,17 +54,32 @@ All of these are session-scoped and live under **Grass Lab** in the settings men
 | WebGL 2 baseline | 1.6, 1.3 | 6.6, 8.5 | 200–201 k | 688 k | 9 | 23.3–38.0 |
 
 - **Frame time.** At this resolution the meadow's own cost is within the noise. Medians stay at 1.3–2.2 ms with and without it, even at 650 k drawn blades (about 2 M triangles), so isolated GPU time could not be separated from the frame. The p95s come from the shared machine. The whole scene stays far inside the 16.7 ms of 60 FPS on this GPU, a development goal and not a guarantee.
-- **Generation and upload are the cost.** A chunk's tufts are built on the main thread: 16–17 ms per chunk at performance, 31–36 ms at baseline, 66 ms at quality. At most two builds run per frame, so streaming into new chunks gives single long frames. That is the next thing to move: into the generation worker, or spread over frames.
+- **Generation and upload were the cost.** In the first slice a chunk's tufts were built on the main thread: 16–17 ms per chunk at performance, 31–36 ms at baseline, 66 ms at quality, so streaming into new chunks gave single long frames. The second slice moved them off the main thread (below).
 - **Memory.** A tuft takes 36 bytes of instance data. Baseline holds 172 k tufts (688 k blades, about 6 MB); quality holds 502 k tufts (2.0 M blades, about 18 MB) in 14 resident chunks.
 - **Streaming.** The world cache stayed at 96 and the generation queue drained in every run. A queue of 19–20 appeared in one sample at a diagonal crossing, as without the meadow.
 - **Stability.** Standing at the spawn, turning the camera to 0°, 90°, 180° and 270° drew exactly 189 880 of 641 172 blades each time. Two reloads gave the same counts: the fields follow the player, and placement is deterministic.
 - **Captures.** Near, mid, far and horizon views are captured on WebGPU, WebGL 2 and in the diagnostic view, plus a 24 s route video. They are evidence, not in git (`artifacts-wg/78/lab/` on the development machine). The two backends draw the same meadow.
 
-`tests/meadow.test.ts` checks determinism and identical tufts at any chunk LOD, that blades stay inside their own chunk, nested densities and sparse patches, roots on the drawn `b`–`c` triangles, water and slope clearing, rank order, and that the distance fields never grow and change smoothly. `tests/settings.test.ts` covers staged density, live values, bounds, presets and the URL switch.
+### Off the main thread (second slice)
 
-## Not in this slice
+Tufts are now built in `meadow.worker.ts`, and all chunks share one material. The same script now also records main-thread long tasks (over 50 ms) and `requestAnimationFrame` intervals after the world settles (`--compare URL` interleaves a second build, `--route-only` skips the captures). Before and after, two interleaved rounds of 30 s per case, 2026-12-07, on the same shared machine. Each cell gives both rounds, before → after:
 
-- Building tufts off the main thread, the measured cost above.
+| Case | Main-thread meadow work per chunk (ms) | Longest main-thread task (ms) | Long-task time (ms/min) | Frames over 33 ms (/min) |
+| --- | ---: | --- | --- | --- |
+| WebGPU, meadow off | — | 90, 90 → 71, 124 | 3222, 4202 → 3740, 4006 | 112, 116 → 124, 102 |
+| WebGPU performance | 12–16 → 0.3 | 80, 112 → 80, 76 | 4214, 3896 → 3886, 4154 | 116, 102 → 112, 112 |
+| WebGPU baseline | 34–40 → 0.2–0.3 | 82, 88 → 79, 90 | 3918, 4138 → 3386, 4136 | 116, 104 → 112, 104 |
+| WebGPU quality | 56–60 → 0.2–0.4 | 130, 109 → 74, 75 | 4978, 4664 → 3524, 3424 | 140, 132 → 116, 106 |
+| WebGL 2 baseline | 35 → 0.3–0.5 | 75, 67 → 76, 81 | 5504, 3978 → 6088, 4086 | 154, 166 → 140, 140 |
+
+- **The meadow's long tasks are gone.** The main thread's meadow work per chunk is now only making the mesh, at most 0.5 ms. Quality was the one preset whose builds stood out above the meadow-off floor, and its longest task fell from 109–130 ms to 74–75 ms, the floor itself. In the worker a build takes about as long as before (28–34, 32–53 and 62–76 ms on the loaded machine). Grass therefore appears one build later, while the chunk is still within coverage.
+- **What remains is not the meadow.** With the meadow off, the main thread still has 50–70 long tasks a minute of 60–120 ms. A CPU profile of them (meadow off) puts about half in the GPU queue's `submit` and `getCurrentTexture`: an uncapped renderer waiting on a GPU that other agents were also using. The chunk-arrival work in them, node-material builds, React reconciliation and the runtime's view planning, comes to about 10 ms per second, so it is not moved in this slice.
+- **Same meadow.** Standing at the spawn, both builds drew 189 880 of 641 172 blades at camera yaw 0° and 90° and looking down, on WebGPU and WebGL 2. With wind frozen (the diagnostic view), the captures differ in at most 0.006 % of pixels.
+
+`tests/meadow.test.ts` checks determinism and identical tufts at any chunk LOD, that the worker's copy of a snapshot builds the same blades and height range, that blades stay inside their own chunk, nested densities and sparse patches, roots on the drawn `b`–`c` triangles, water and slope clearing, rank order, and that the distance fields never grow and change smoothly. `tests/settings.test.ts` covers staged density, live values, bounds, presets and the URL switch.
+
+## Not done yet
+
 - GPU-driven expansion and culling, which profiling has not yet justified at these counts.
 - Sprint, reversal and walking measured separately rather than as the one benchmark route.
 - A real-browser hand check of motion; the route video is headless.

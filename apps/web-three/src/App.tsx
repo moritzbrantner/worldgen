@@ -40,7 +40,7 @@ function createRandomSeed(): string {
 }
 
 function grassLine(stats: GrassStats): string {
-  return `grass: ${stats.path}, chunks ${stats.chunks}, blades ${stats.drawn}/${stats.blades} drawn, build ${stats.lastBuildMs.toFixed(1)} ms (max ${stats.maxBuildMs.toFixed(1)})`;
+  return `grass: ${stats.path}, chunks ${stats.chunks}, blades ${stats.drawn}/${stats.blades} drawn, build ${stats.lastBuildMs.toFixed(1)} ms (max ${stats.maxBuildMs.toFixed(1)}) off-thread, mesh ${stats.lastIntegrateMs.toFixed(1)} ms (max ${stats.maxIntegrateMs.toFixed(1)})`;
 }
 
 function rendererLabel(backend: RendererBackend): string {

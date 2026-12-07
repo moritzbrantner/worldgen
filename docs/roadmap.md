@@ -25,7 +25,8 @@ In progress:
   meshes is not wired yet.
 - [ ] #78 — Grass Lab. First slice: a deterministic terrain-following meadow
   with nested density and near/mid/far fields, live settings and presets
-  ([grass lab](grass-lab.md)); GPU-driven expansion and culling wait on profiling.
+  ([grass lab](grass-lab.md)). Second slice: tufts built in a worker, one
+  shared material. GPU-driven expansion and culling wait on profiling.
 
 The intended architecture remains: deterministic browser-agnostic Rust generation;
 a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive

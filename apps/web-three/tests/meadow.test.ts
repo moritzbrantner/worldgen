@@ -5,6 +5,7 @@ import {
   buildMeadowChunk,
   drawnBlades,
   meadowBands,
+  meadowSource,
   visibleFraction,
 } from "../src/world/meadowBlades";
 import type { ChunkSnapshot } from "../src/world/types";
@@ -93,6 +94,20 @@ describe("meadow placement (#78)", () => {
     for (const blade of right) expect(blade[0]!).toBeGreaterThanOrEqual(-8);
     const all = new Set([...left, ...right].map(placement));
     expect(all.size).toBe(left.length + right.length);
+  });
+
+  test("the worker's copy of a snapshot builds the same blades and height range", () => {
+    // The main thread posts `meadowSource` (structured clone) to the worker.
+    const hilly: Surface = (x, z) => Math.sin(x * 0.4) * 2 + Math.cos(z * 0.3);
+    const snapshot = chunk(2, -3, 16, hilly);
+    const local = buildMeadowChunk(snapshot, 24, "test");
+    const posted = buildMeadowChunk(structuredClone(meadowSource(snapshot)), 24, "test");
+    expect(posted.blades).toEqual(local.blades);
+    expect(posted.count).toBe(local.count);
+    const roots = blades(snapshot, 24).map((blade) => blade[1]!);
+    expect(local.heights).toEqual([Math.min(...roots), Math.max(...roots)]);
+    const water = chunk(0, 0, 4, () => 2, 16, { waterDepths: new Float32Array(25).fill(1) });
+    expect(buildMeadowChunk(water, 24, "test").heights).toEqual([0, 0]);
   });
 
   test("lower densities are subsets of higher ones", () => {

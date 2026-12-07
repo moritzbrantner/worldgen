@@ -1,3 +1,4 @@
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -25,7 +26,7 @@ pub fn generate_chunk(
     let chunk = worldgen_core::generate_chunk(world, coordinate, config)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
-    serde_wasm_bindgen::to_value(&chunk).map_err(|error| JsValue::from_str(&error.to_string()))
+    chunk_to_js(&chunk)
 }
 
 /// Generates one chunk of the opt-in geological valley surface source. It
@@ -48,7 +49,7 @@ pub fn generate_valley_chunk(
         .generate_chunk(coordinate, config)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
-    serde_wasm_bindgen::to_value(&chunk).map_err(|error| JsValue::from_str(&error.to_string()))
+    chunk_to_js(&chunk)
 }
 
 /// Generates the visual detail mesh of one geological-valley chunk. It is not
@@ -137,6 +138,68 @@ impl WorldStreamingRuntime {
 // Hierarchical seeds (#87). Specs, ledgers and reports cross the boundary as
 // the JSON documents `docs/seeds.md` defines, so the browser stores exactly
 // the saved format; every rule stays in `worldgen-core`.
+
+/// The small parts of a chunk, which cross the boundary as plain objects.
+#[derive(Serialize)]
+struct ChunkHeader<'a> {
+    coord: &'a worldgen_core::ChunkCoord,
+    config: &'a worldgen_core::ChunkConfig,
+    trees: &'a [worldgen_core::WorldInstance],
+    shrubs: &'a [worldgen_core::WorldInstance],
+    rocks: &'a [worldgen_core::WorldInstance],
+}
+
+/// A chunk as the browser's `ChunkSnapshot` (#29): every per-vertex and index
+/// buffer becomes a typed array, copied once out of WASM memory into a
+/// JS-owned buffer that the worker transfers as is. Before, `serde_wasm_bindgen`
+/// built a JS array of boxed numbers per buffer and the worker copied it into
+/// a typed array again.
+fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue> {
+    let object = serde_wasm_bindgen::to_value(&ChunkHeader {
+        coord: &chunk.coord,
+        config: &chunk.config,
+        trees: &chunk.trees,
+        shrubs: &chunk.shrubs,
+        rocks: &chunk.rocks,
+    })
+    .map_err(js_error)?;
+    let floats = [
+        ("positions", &chunk.positions),
+        ("normals", &chunk.normals),
+        ("colors", &chunk.colors),
+        ("temperatures", &chunk.temperatures),
+        ("moistures", &chunk.moistures),
+        ("continentalness", &chunk.continentalness),
+        ("waterPositions", &chunk.water_positions),
+        ("waterDepths", &chunk.water_depths),
+        ("cavePositions", &chunk.cave_positions),
+    ];
+    for (name, values) in floats {
+        set(
+            &object,
+            name,
+            &js_sys::Float32Array::from(values.as_slice()),
+        )?;
+    }
+    let indices = [
+        ("indices", &chunk.indices),
+        ("waterIndices", &chunk.water_indices),
+        ("caveIndices", &chunk.cave_indices),
+    ];
+    for (name, values) in indices {
+        set(&object, name, &js_sys::Uint32Array::from(values.as_slice()))?;
+    }
+    set(
+        &object,
+        "biomes",
+        &js_sys::Uint8Array::from(chunk.biomes.as_slice()),
+    )?;
+    Ok(object)
+}
+
+fn set(object: &JsValue, name: &str, value: &JsValue) -> Result<(), JsValue> {
+    js_sys::Reflect::set(object, &JsValue::from_str(name), value).map(|_| ())
+}
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
@@ -270,6 +333,6 @@ impl SeededChunkGenerator {
             .world
             .generate_chunk(coordinate, config)
             .map_err(js_error)?;
-        serde_wasm_bindgen::to_value(&chunk).map_err(js_error)
+        chunk_to_js(&chunk)
     }
 }

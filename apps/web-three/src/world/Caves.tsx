@@ -7,8 +7,8 @@ export function Caves({ world, collision }: { world: ChunkSnapshot; collision: b
   const geometry = useMemo(() => {
     if (world.caveIndices.length === 0) return undefined;
     const next = new THREE.BufferGeometry();
-    next.setAttribute("position", new THREE.Float32BufferAttribute(world.cavePositions, 3));
-    next.setIndex(new THREE.Uint32BufferAttribute(world.caveIndices, 1));
+    next.setAttribute("position", new THREE.BufferAttribute(world.cavePositions, 3));
+    next.setIndex(new THREE.BufferAttribute(world.caveIndices, 1));
     next.computeVertexNormals();
     return next;
   }, [world]);

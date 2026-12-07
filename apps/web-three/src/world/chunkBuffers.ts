@@ -1,0 +1,29 @@
+import type { ChunkSnapshot } from "./types";
+
+/**
+ * The buffers a worker transfers with a chunk (#29). `worldgen-wasm` copies
+ * each per-vertex and index buffer once out of WASM memory into its own
+ * JS-owned typed array, so the worker sends them as they are: no JS array of
+ * numbers, no second typed-array copy.
+ */
+export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
+  const buffers = new Set<ArrayBuffer>();
+  for (const array of [
+    chunk.positions,
+    chunk.normals,
+    chunk.colors,
+    chunk.indices,
+    chunk.biomes,
+    chunk.temperatures,
+    chunk.moistures,
+    chunk.continentalness,
+    chunk.waterPositions,
+    chunk.waterIndices,
+    chunk.waterDepths,
+    chunk.cavePositions,
+    chunk.caveIndices,
+  ]) {
+    buffers.add(array.buffer as ArrayBuffer);
+  }
+  return [...buffers];
+}

@@ -30,5 +30,5 @@ The benchmark script and its output are evidence, not in git (`artifacts-wg/29/b
 ## Remaining
 
 - Generation itself dominates the WASM call; what is left of the conversion is one copy per buffer (`docs/terrain-surface.md` has the generation cost).
-- Terrain collision still builds a Rapier trimesh from the drawn geometry, skirts included (#29's collision item).
+- Terrain collision is a Rapier heightfield built from the transferred positions ([terrain collision](terrain-collision.md)), no longer a trimesh of a geometry clone.
 - Frame time in a real browser was not measured for this change.

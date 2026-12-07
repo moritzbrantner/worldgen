@@ -1,12 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  GRASS_PRESETS,
-  SETTING_IDS,
-  boolValue,
-  choiceValue,
-  numberValue,
-  textValue,
-} from "../src/settings/definitions";
+import { SETTING_IDS, boolValue, choiceValue, textValue } from "../src/settings/definitions";
 import {
   DEVICE_STORAGE_KEY,
   fallbackEffective,
@@ -34,15 +27,7 @@ class FullStorage extends MemoryStorage {
   }
 }
 
-const DEFAULT_GRASS = {
-  enabled: true,
-  density: 24,
-  heightCm: 45,
-  coverage: 45,
-  transition: 10,
-  wind: 3,
-  diagnostic: false,
-};
+const DEFAULT_GRASS = { enabled: true, quality: "high" };
 const GRASS_OFF = { ...DEFAULT_GRASS, enabled: false };
 
 async function open(search = "", storage: StorageLike | null = new MemoryStorage()) {
@@ -224,48 +209,26 @@ describe("worldgen settings", () => {
     expect(storage.getItem(DEVICE_STORAGE_KEY)).toBe(saved);
   });
 
-  test("Grass Lab: density waits for Apply; live values apply at once", async () => {
-    const settings = await open();
-    settings.set(SETTING_IDS.grassWind, numberValue(8));
-    expect(settings.getSnapshot().effective.grass.wind).toBe(8);
-    settings.stage(SETTING_IDS.grassDensity, numberValue(40));
-    expect(settings.getSnapshot().effective.grass.density).toBe(24);
-    expect(settings.getSnapshot().staged.map((change) => change.apply_mode)).toEqual(["apply"]);
-    settings.applyStaged();
-    expect(settings.getSnapshot().effective.grass.density).toBe(40);
-    // Bounded: out-of-range values are refused.
-    expect(settings.set(SETTING_IDS.grassCoverage, numberValue(500))).toBeString();
-    expect(settings.getSnapshot().effective.grass.coverage).toBe(45);
-  });
-
-  test("Grass Lab presets apply atomically and stay in the session", async () => {
+  test("Grass Lab: the quality applies at once and stays in the session", async () => {
     const storage = new MemoryStorage();
     const settings = await open("", storage);
-    expect(settings.applyGrassPreset("quality")).toBeUndefined();
-    const quality = GRASS_PRESETS.quality;
-    expect(settings.getSnapshot().effective.grass).toEqual({
-      ...DEFAULT_GRASS,
-      density: quality.density,
-      heightCm: quality.heightCm,
-      coverage: quality.coverage,
-      transition: quality.transition,
-      wind: quality.wind,
-    });
-    expect(settings.getSnapshot().states.get(SETTING_IDS.grassDensity)?.provenance.type).toBe(
-      "preset",
-    );
+    expect(settings.set(SETTING_IDS.grassQuality, choiceValue("low"))).toBeUndefined();
+    expect(settings.getSnapshot().effective.grass).toEqual({ enabled: true, quality: "low" });
+    expect(settings.getSnapshot().staged).toEqual([]);
+    // Only the ladder's rungs.
+    expect(settings.set(SETTING_IDS.grassQuality, choiceValue("ultra"))).toBeString();
+    expect(settings.getSnapshot().effective.grass.quality).toBe("low");
     expect(storage.getItem(DEVICE_STORAGE_KEY)).toBeNull();
     expect((await open("", storage)).getSnapshot().effective.grass).toEqual(DEFAULT_GRASS);
   });
 
-  test("?grass= pins a preset, the diagnostic view or the meadow off", () => {
-    expect(fallbackEffective("?grass=performance").grass).toMatchObject({
-      density: GRASS_PRESETS.performance.density,
-      coverage: GRASS_PRESETS.performance.coverage,
-    });
-    expect(fallbackEffective("?grass=diagnostic").grass.diagnostic).toBe(true);
+  test("?grass= pins a rung, a former preset's rung or the meadow off", () => {
+    expect(fallbackEffective("?grass=medium").grass).toEqual({ enabled: true, quality: "medium" });
+    expect(fallbackEffective("?grass=performance").grass.quality).toBe("low");
+    expect(fallbackEffective("?grass=quality").grass.quality).toBe("high");
     expect(fallbackEffective("?grass=0").grass.enabled).toBe(false);
     expect(fallbackEffective("?grass=on").grass).toEqual(DEFAULT_GRASS);
+    expect(urlOverlays("?grass=diagnostic").ignored).toEqual(["grass=diagnostic"]);
   });
 });
 

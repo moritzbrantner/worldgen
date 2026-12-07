@@ -8,7 +8,6 @@ import {
   CATEGORY_DEVELOPER,
   CATEGORY_GRAPHICS,
   CATEGORY_GRASS,
-  GRASS_PRESET_NAMES,
   GRASS_SETTING_IDS,
   CATEGORY_WORLD,
   DEVELOPER_SETTING_IDS,
@@ -48,12 +47,7 @@ const URL_SWITCH: Record<SettingId, string> = {
   [SETTING_IDS.rendererBackend]: "?renderer=",
   [SETTING_IDS.diagnostics]: "?diagnostics= / ?physics=probe",
   [SETTING_IDS.grassEnabled]: "?grass=",
-  [SETTING_IDS.grassDensity]: "?grass=",
-  [SETTING_IDS.grassHeight]: "?grass=",
-  [SETTING_IDS.grassCoverage]: "?grass=",
-  [SETTING_IDS.grassTransition]: "?grass=",
-  [SETTING_IDS.grassWind]: "?grass=",
-  [SETTING_IDS.grassDiagnostic]: "?grass=diagnostic",
+  [SETTING_IDS.grassQuality]: "?grass=",
   [SETTING_IDS.seedSpec]: "",
 };
 
@@ -422,26 +416,6 @@ export function SettingsMenu({
                   Reset
                 </button>
               </div>
-              {category === CATEGORY_GRASS && (
-                <p className="mb-2 text-xs text-amber-200/90" data-grass-not-drawn>
-                  The meadow is not drawn while render-engine draws the world: it has no grass yet.
-                  These settings are kept for its port.
-                </p>
-              )}
-              {category === CATEGORY_GRASS && (
-                <div className="mb-2 flex flex-wrap gap-1.5" data-grass-presets>
-                  {GRASS_PRESET_NAMES.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => settings.applyGrassPreset(preset)}
-                      className="rounded-md border border-white/15 px-2.5 py-1 text-xs capitalize text-slate-200 transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              )}
               <div className="space-y-2">
                 {ids.map((settingId) => {
                   const definition = definitionOf(settingId);
@@ -532,7 +506,7 @@ export function SettingsMenu({
             <span className="text-xs text-sky-100">
               {staged.some((change) => change.apply_mode === "restart")
                 ? "Applying restarts the renderer."
-                : "Applying rebuilds the meadow."}
+                : "Apply the staged changes."}
             </span>
             <div className="flex gap-2">
               <button

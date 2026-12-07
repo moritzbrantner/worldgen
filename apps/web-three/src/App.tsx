@@ -84,6 +84,13 @@ function laneLines(frame: { work: FrameWork; report: LaneReport } | undefined): 
   ].join("\n");
 }
 
+/** The meadow the lane drew (#125): its quality and the patches shown last frame. */
+function meadowLine(report: LaneReport | undefined): string {
+  const meadow = report?.meadow as { quality?: string | null; patches?: number } | undefined;
+  if (!meadow?.quality) return "off";
+  return `${meadow.quality}, ${String(meadow.patches ?? 0)} patches`;
+}
+
 function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: boolean): string {
   if (!enabled) {
     return "";
@@ -126,6 +133,11 @@ export function App() {
   const { rendererBackend, diagnostics: diagnosticsEnabled } = settingsState.effective;
   const preference = fallback ? "webgl2" : rendererBackend;
   const settings = settingsState.settings;
+  const { enabled: grassEnabled, quality: grassQuality } = settingsState.effective.grass;
+  const grass = useMemo(
+    () => ({ enabled: grassEnabled, quality: grassQuality }),
+    [grassEnabled, grassQuality],
+  );
 
   // Saved seed specs; the settings session holds only which one is active.
   // Benchmark runs never read or write them, like other saved preferences.
@@ -284,6 +296,7 @@ export function App() {
           benchmark={benchmark}
           riverRoute={riverRoute}
           physicsProbe={physicsProbe}
+          grass={grass}
           onDiagnostics={handleDiagnostics}
           onFrame={diagnosticsEnabled ? handleFrame : undefined}
         />
@@ -382,7 +395,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 max-w-[calc(100vw-2rem)] whitespace-pre-wrap break-words rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend} (asked ${preference}${fallback ? `, after: ${fallback.reason}` : ""})${attempts.length > 0 ? `\nnot started: ${attemptsText(attempts)}` : ""}\n${laneLines(laneFrame)}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration/upload: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)}/${diagnostics.uploadMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\ngrass: not drawn (render-engine has none yet)${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${riverRoute ? "\nroute: river" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
+          {`backend: ${backend} (asked ${preference}${fallback ? `, after: ${fallback.reason}` : ""})${attempts.length > 0 ? `\nnot started: ${attemptsText(attempts)}` : ""}\n${laneLines(laneFrame)}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration/upload: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)}/${diagnostics.uploadMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\ngrass: ${meadowLine(laneFrame?.report)}${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${riverRoute ? "\nroute: river" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 

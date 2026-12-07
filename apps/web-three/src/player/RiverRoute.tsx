@@ -52,6 +52,8 @@ type Still = {
   frame: number;
   settledMs: number;
   measure: Record<string, unknown> | null;
+  /** The lane's meadow at the still (#125): its quality and the patches it showed. */
+  meadow?: unknown;
 };
 
 /** What `window.__worldgenRoute` shows the evidence script (`scripts/river-route.py`). */
@@ -196,7 +198,13 @@ export function RiverRoute({
         phase.current = { kind: "measuring" };
         void lane.measure(STILL_FRAMES).then(
           (measure) => {
-            stills.current.push({ name, frame, settledMs: waited, measure });
+            stills.current.push({
+              name,
+              frame,
+              settledMs: waited,
+              measure,
+              meadow: lane.report().meadow ?? null,
+            });
             const next = (): void => {
               status.still = null;
               phase.current = { kind: "stills", index: index + 1 };

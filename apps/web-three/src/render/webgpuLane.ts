@@ -11,7 +11,12 @@ import {
   type RenderLane,
   type ShowStats,
 } from "./lane";
+import type { MeadowQuality } from "../world/meadow";
+import type { MeadowKit } from "./meadowKit";
 import type { SceneLighting } from "./sceneLighting";
+
+/** A chunk without meadow patches. */
+const NO_MEADOW = new Float32Array();
 
 type RenderModule = typeof import("../generated/worldgen_web_render/worldgen_web_render.js");
 type WorldRenderer =
@@ -69,6 +74,7 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
   const forward = new Vector3();
   let uploadedBytes = 0;
   let disposed = false;
+  let meadowKit: MeadowKit | null = null;
 
   return {
     backend: "webgpu",
@@ -95,6 +101,7 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
           packInstances(snapshot.trees),
           packInstances(snapshot.shrubs),
           packInstances(snapshot.rocks),
+          snapshot.meadow ?? NO_MEADOW,
         );
         if (uploadLog.enabled) {
           const bytes = renderer.uploadBytes();
@@ -112,6 +119,34 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
         uploadMs: performance.now() - started,
         uploadBytes: uploadedBytes - bytesBefore,
       };
+    },
+    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null) {
+      // The kit goes over once; render-engine-web keeps it for a new device.
+      if (kit && kit !== meadowKit) {
+        meadowKit = kit;
+        kit.meshes.forEach((pair, species) => {
+          pair.forEach((mesh, variant) => {
+            renderer.setMeadowPiece(
+              species,
+              variant,
+              mesh.positions,
+              mesh.normals,
+              mesh.uvs,
+              mesh.colors,
+              mesh.indices,
+            );
+          });
+        });
+        const { width, height, levels } = kit.atlas;
+        const texels = new Uint8Array(levels.reduce((sum, level) => sum + level.length, 0));
+        let at = 0;
+        for (const level of levels) {
+          texels.set(level, at);
+          at += level.length;
+        }
+        renderer.setMeadowAtlas(width, height, texels);
+      }
+      renderer.setMeadowQuality(kit && quality ? quality : "off");
     },
     setLighting(lighting: SceneLighting) {
       const { toSun, ambientColor, sky } = lighting;

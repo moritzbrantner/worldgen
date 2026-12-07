@@ -28,6 +28,10 @@ use render_engine::{
     },
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
+use worldgen_meadow::{
+    MeadowChunk, Quality as MeadowQuality,
+    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
+};
 
 /// Terrain vertices are compact on this grid (the native viewer's), so
 /// neighbouring chunks keep identical borders.
@@ -150,6 +154,8 @@ pub struct ChunkPayload {
     pub trees: Vec<f32>,
     pub shrubs: Vec<f32>,
     pub rocks: Vec<f32>,
+    /// Grass Lab's meadow patches (#125), from the generation worker.
+    pub meadow: Option<MeadowChunk>,
 }
 
 impl ChunkPayload {
@@ -167,6 +173,7 @@ impl ChunkPayload {
         trees: Vec<f32>,
         shrubs: Vec<f32>,
         rocks: Vec<f32>,
+        meadow: &[f32],
     ) -> Self {
         Self {
             terrain: (!indices.is_empty()).then(|| channels(positions, normals, colors, indices)),
@@ -175,6 +182,7 @@ impl ChunkPayload {
             trees,
             shrubs,
             rocks,
+            meadow: (!meadow.is_empty()).then(|| MeadowChunk::from_packed(meadow)),
         }
     }
 
@@ -320,6 +328,9 @@ struct Shown {
     instances: Vec<(Layer, InstanceId)>,
     triangles: u64,
     bytes: u64,
+    /// Its meadow patches (#125) and the instances the eye keeps.
+    meadow: Option<MeadowChunk>,
+    meadow_shown: ShownMeadow,
 }
 
 /// A shown chunk's handles.
@@ -343,6 +354,8 @@ pub struct ChunkScene {
     chunks: BTreeMap<u32, Shown>,
     /// Bytes the shared materials and scenery meshes uploaded.
     shared_bytes: u64,
+    /// The meadow kit's meshes and materials (#125), when grass is drawn.
+    meadow: Option<MeadowLayer>,
 }
 
 impl ChunkScene {
@@ -355,7 +368,41 @@ impl ChunkScene {
             layers,
             chunks: BTreeMap::new(),
             shared_bytes,
+            meadow: None,
         }
+    }
+
+    /// Draws the meadow from `kit` at `quality` (#125), or no grass for
+    /// `None`, as the native viewer's scene does.
+    pub fn set_meadow(&mut self, meadow: Option<(&Kit, MeadowQuality)>) {
+        for shown in self.chunks.values_mut() {
+            shown.meadow_shown.clear(&mut self.world);
+        }
+        if let Some(layer) = self.meadow.take() {
+            layer.remove(&mut self.world);
+        }
+        self.meadow = meadow.map(|(kit, quality)| MeadowLayer::new(&mut self.world, kit, quality));
+    }
+
+    pub fn meadow_quality(&self) -> Option<MeadowQuality> {
+        self.meadow.as_ref().map(MeadowLayer::quality)
+    }
+
+    /// Shows each chunk's meadow as seen from `eye`; an unchanged view edits
+    /// nothing.
+    pub fn update_meadow(&mut self, eye: Vec3) -> MeadowWork {
+        let mut work = MeadowWork::default();
+        let Some(layer) = &self.meadow else {
+            return work;
+        };
+        for shown in self.chunks.values_mut() {
+            if let Some(meadow) = &shown.meadow {
+                work += shown
+                    .meadow_shown
+                    .update(&mut self.world, layer, meadow, eye.to_array());
+            }
+        }
+        work
     }
 
     pub fn world(&self) -> &World {
@@ -412,6 +459,8 @@ impl ChunkScene {
                 instances,
                 triangles: payload.triangles(),
                 bytes: stats.bytes,
+                meadow: payload.meadow.clone(),
+                meadow_shown: ShownMeadow::default(),
             },
         );
         stats
@@ -419,9 +468,10 @@ impl ChunkScene {
 
     /// Removes a chunk's instances and meshes. True if it was shown.
     pub fn remove(&mut self, id: u32) -> bool {
-        let Some(shown) = self.chunks.remove(&id) else {
+        let Some(mut shown) = self.chunks.remove(&id) else {
             return false;
         };
+        shown.meadow_shown.clear(&mut self.world);
         for (_, instance) in shown.instances {
             self.world.remove_instance(instance);
         }
@@ -707,6 +757,7 @@ mod tests {
             vec![x, 0.5, 1.0, 0.3, 1.0],
             vec![x + 1.0, 0.5, 1.0, 0.0, 0.8],
             vec![x + 2.0, 0.5, 1.0, 1.0, 1.2],
+            &[],
         )
     }
 

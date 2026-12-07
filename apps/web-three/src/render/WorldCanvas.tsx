@@ -16,7 +16,9 @@ import {
   type Attempt,
   type RendererPreference,
 } from "./backend";
+import type { MeadowQuality } from "../world/meadow";
 import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./lane";
+import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { sceneLighting, timeOfDay } from "./sceneLighting";
 import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
 import { startWebGpuLane } from "./webgpuLane";
@@ -49,9 +51,29 @@ type WorldCanvasProps = {
   /** `?route=river`: the camera flies the river route instead of the player walking (#123). */
   riverRoute: boolean;
   physicsProbe: boolean;
+  grass: GrassSettings;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
   onFrame?: (frameMs: number, work: FrameWork, report: LaneReport) => void;
 };
+
+/** Grass Lab's meadow as the settings ask for it (#125). */
+export type GrassSettings = { enabled: boolean; quality: MeadowQuality };
+
+let kitLoading: Promise<MeadowKit | null> | undefined;
+
+/**
+ * The meadow kit, fetched once per page. Without it (not fetched, or a broken file) the page
+ * draws no grass and says why in the console.
+ */
+function meadowKit(): Promise<MeadowKit | null> {
+  kitLoading ??= loadMeadowKit(meadowKitUrl()).catch((error: unknown) => {
+    console.warn(
+      `meadow: no grass (${String(error)}); run apps/web-three/scripts/fetch-meadow-kit.sh`,
+    );
+    return null;
+  });
+  return kitLoading;
+}
 
 /** What R3F holds when no backend started: draws nothing, so the page can show why. */
 function inert(canvas: HTMLCanvasElement) {
@@ -71,21 +93,32 @@ function inert(canvas: HTMLCanvasElement) {
 function LaneFrame({
   onFrame,
   onFailure,
+  grass,
 }: {
   onFrame?: WorldCanvasProps["onFrame"];
   onFailure: (reason: string) => void;
+  grass: GrassSettings;
 }) {
   const holder = useLane();
   const failed = useRef(false);
   const sinceReport = useRef(0);
   const smoothed = useRef(0);
   const lit = useRef<RenderLane | null>(null);
+  const meadow = useRef<{ lane: RenderLane; grass: GrassSettings } | null>(null);
   useFrame((state, delta) => {
     const lane = holder.lane;
     if (!lane) return;
     if (lit.current !== lane) {
       lit.current = lane;
       lane.setLighting(sceneLighting(timeOfDay(window.location.search)));
+    }
+    if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
+      meadow.current = { lane, grass };
+      void meadowKit().then((kit) => {
+        if (meadow.current?.lane === lane && meadow.current.grass === grass) {
+          lane.setMeadow(kit, grass.enabled ? grass.quality : null);
+        }
+      });
     }
     const laneState = lane.frame(
       state.scene,
@@ -139,6 +172,7 @@ export const WorldCanvas = memo(function WorldCanvas({
   benchmark,
   riverRoute,
   physicsProbe,
+  grass,
   onDiagnostics,
   onFrame,
 }: WorldCanvasProps) {
@@ -196,6 +230,7 @@ export const WorldCanvas = memo(function WorldCanvas({
           </Physics>
         </Suspense>
         <LaneFrame
+          grass={grass}
           onFrame={onFrame}
           onFailure={(reason) => {
             const lane = holder.lane;

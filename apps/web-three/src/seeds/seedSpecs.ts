@@ -189,7 +189,7 @@ function editNode(spec: SeedSpec, id: string, change: (node: SeedNode) => void):
 }
 
 /** Pins the node seed, or clears the pin with `undefined`. The world keeps its seed. */
-export function setNodeSeed(spec: SeedSpec, id: string, seed: number | undefined): SeedSpec {
+export function setNodeSeed(spec: SeedSpec, id: string, seed: SeedValue | undefined): SeedSpec {
   return editNode(spec, id, (node) => {
     if (seed !== undefined) node.seed = seed;
     else if (node.scale !== "world") delete node.seed;
@@ -201,7 +201,7 @@ export function setLayerPin(
   spec: SeedSpec,
   id: string,
   layer: Layer,
-  seed: number | undefined,
+  seed: SeedValue | undefined,
 ): SeedSpec {
   return editNode(spec, id, (node) => {
     const layers: Partial<Record<Layer, SeedValue>> = { ...node.layers };
@@ -252,19 +252,23 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Reads a seed typed by the author: decimal or `0x` hexadecimal, 32 bits. */
-export function parseSeedInput(text: string): number | undefined {
+const SEED_MAX = (1n << 64n) - 1n;
+
+/**
+ * Reads a seed typed by the author: decimal or `0x` hexadecimal, 64 bits. Returns the
+ * canonical `"0x…"` form (16 hexadecimal digits) worldgen writes, since JavaScript numbers
+ * cannot hold every 64-bit key.
+ */
+export function parseSeedInput(text: string): string | undefined {
   const trimmed = text.trim();
-  const value = /^0x[0-9a-f]{1,8}$/i.test(trimmed)
-    ? Number.parseInt(trimmed.slice(2), 16)
-    : /^\d{1,10}$/.test(trimmed)
-      ? Number(trimmed)
-      : Number.NaN;
-  return Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff ? value : undefined;
+  if (!/^(0x[0-9a-f]{1,16}|\d{1,20})$/i.test(trimmed)) return undefined;
+  const value = BigInt(trimmed);
+  return value <= SEED_MAX ? `0x${value.toString(16).padStart(16, "0")}` : undefined;
 }
 
-export function formatSeed(value: number): string {
-  return `0x${value.toString(16).padStart(8, "0")}`;
+/** A saved or resolved seed in the canonical `"0x…"` form. */
+export function formatSeed(value: SeedValue): string {
+  return parseSeedInput(String(value)) ?? String(value);
 }
 
 const EVERYWHERE: Bounds = { min: [-2147483648, -2147483648], max: [2147483647, 2147483647] };

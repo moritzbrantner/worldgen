@@ -41,7 +41,7 @@ store this spec rather than a separate config store of their own.
   "world": {
     "id": "world",
     "scale": "world",
-    "seed": 1592590337,
+    "seed": "0x000000005eed0001",
     "children": [
       {
         "id": "greyhaven",
@@ -59,10 +59,13 @@ store this spec rather than a separate config store of their own.
   starting with a letter or digit, at most 64 bytes.
 - `scale`: `world`, `continent`, `region` or `subregion`. A child is strictly
   finer than its parent. Levels can be skipped.
-- `seed`: optional explicit override. Required on the world. Seeds are 32-bit
-  integers, written as JSON numbers. A `"0x…"` hex or decimal string is also
-  accepted, which is the form the MMORPG generation fixture uses for its
-  per-scale seeds (moenarch-games/mmorpg `docs/GENERATION_FIXTURE.md`).
+- `seed`: optional explicit override. Required on the world. Seeds are 64-bit
+  keys, written as `"0x…"` strings of 16 hexadecimal digits so that JavaScript
+  numbers cannot round them. A JSON number or a shorter `"0x…"` hex or decimal
+  string is also accepted, which is the form the MMORPG generation fixture uses
+  for its per-scale seeds (moenarch-games/mmorpg `docs/GENERATION_FIXTURE.md`).
+  Specs saved with 32-bit numbers still read; the resolved tree reports every
+  seed in the 16-digit form.
 - `layers`: optional per-layer pins (`terrain`, `erosion`, `ecology`, `scatter`,
   `valley`).
 - `bounds`: the node's world-space area in whole world units, half-open
@@ -75,11 +78,21 @@ generates exactly the single-seed world.
 
 ## Derivation
 
-`derive_seed(parent, domain, label)` is a hash of the tag `worldgen.seed.v1`
-and its length-prefixed inputs: FNV-1a 64, then a 64-bit avalanche mix, keeping
-the high 32 bits. No PRNG is advanced, so a seed depends only on its own inputs.
-Build, enumeration order and sibling count cannot change it. Golden values in
-`tests/seeds.rs` hold the derivation fixed.
+`derive_seed(parent, domain, label)` is rust-kernels' `hash_kernels::derive_key`
+(64-bit FNV-1a over the versioned kernel tag and length-prefixed inputs,
+finished with `fmix64`), with worldgen's own tag in front of the domain:
+`derive_key(parent, "worldgen.seed.v2/" + domain, label)`. Keys are 64 bits, so
+even odds of a collision need about 5 × 10^9 keys instead of 77,000. No PRNG is
+advanced, so a seed depends only on its own inputs. Build, enumeration order and
+sibling count cannot change it. Golden values in `tests/seeds.rs` hold the
+derivation fixed.
+
+Generation reads keys only through rust-kernels: noise is `noise_kernels::Lattice`
+value noise (`value2_f32` for the demo surface, `value2` for amplification,
+erosion and scatter), each fbm octave on its own `Lattice::octave`, and
+per-cell choices are the lanes of `hash_kernels::cell_hash2`. A sub-stream is
+`hash_kernels::stream_key(key, stream)`, mixed before any lattice hashing, so
+two layers of one key never share a lattice family (as `seed ^ salt` did).
 
 For each node:
 
@@ -246,3 +259,20 @@ area holding no lake centre changes no chunk).
   terrain profile (`docs/amplification.md`). Landscape profiles (Q3) start
   there as per-area terrain-shaping overrides; this contract only provides the
   seeds, locks and review they build on.
+
+## Version 2 (#130)
+
+Seeds became 64-bit rust-kernels keys and every hash and value noise moved to
+rust-kernels (`hash-kernels`, `noise-kernels`). This deliberately changes every
+generated output for the same seeds: the demo terrain and its climate, water,
+scenery and overhangs, the geological valley, amplified detail, erosion strata
+and scatter placements. The derivation tag is now `worldgen.seed.v2`, and
+`ARTIFACT_REVISION`, `AMPLIFY_REVISION`, `EROSION_REVISION` and
+`SCATTER_REVISION` are 2, so every accepted artifact and every amplified,
+eroded or scattered artifact from version 1 is reported stale instead of
+silently replaced. Text seeds hash through the same derivation
+(`derive_seed(0, "text", text)`). The value noise now interpolates with the
+quintic fade instead of the cubic smoothstep, and fbm octaves no longer share
+one lattice family.
+
+![The demo terrain for seed "green hills" before and after version 2](images/seeds-v2-demo-before-after.jpg)

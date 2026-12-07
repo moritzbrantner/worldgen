@@ -27,14 +27,14 @@ Physics Engine gives dynamic spheres and boxes rigid contacts with heightfields 
 
 ## Comparison with Rapier
 
-`tests/rapier_parity.rs` builds the demo's Rapier trimeshes from the same generated 3×3 near field (seed 42 around chunk (-1, 0), negative coordinates, three overhangs) and compares (`cargo test -p worldgen-physics-probe --release`):
+`tests/rapier_parity.rs` builds the demo's Rapier trimeshes from the same generated 3×3 near field (seed 1, re-pinned from 42 in #130 when the terrain changed; negative coordinates) and compares (`cargo test -p worldgen-physics-probe --release`):
 
-| Check | Samples | Tolerance | Observed (2026-12-02) |
+| Check | Samples | Tolerance | Observed (2026-12-07) |
 | --- | --- | --- | --- |
-| Vertical rays, every 0.5 m (every lattice line, seam and corner) and every 0.37 m between | 415,780 | 1 mm height; same kind; same chunk off seams | 0.046 mm; 3,844 overhang hits |
+| Vertical rays, every 0.5 m (every lattice line, seam and corner) and every 0.37 m between | 415,780 | 1 mm height; same kind; same chunk off seams | 0.045 mm; 1,297 overhang hits |
 | Horizontal rays into the overhang supports and upward rays under the roof | 80 | 1 mm | 0.004 mm |
-| Capsule sweeps: down from 4 m above the ground, sideways into the overhang | 4,127 | 2 cm time of impact | 5.2 mm |
-| Character traversal: four 8–10 s routes across seams, diagonally and under the overhang (Rapier's controller with the engine's offset, slope and snap) | 2,280 ticks | 5 cm centre per tick | 1.1 cm |
+| Capsule sweeps: down from 4 m above the ground, sideways into the overhang | 4,144 | 2 cm time of impact | 5.4 mm |
+| Character traversal: four 8–10 s routes across seams, diagonally and under the overhang (Rapier's controller with the engine's offset, slope and snap) | 2,280 ticks | 5 cm centre per tick | 0.8 cm |
 
 Unit tests also pin rays to the drawn triangle IDs and to `TerrainSurface::mesh_height` (≤ 1 mm), gap-free seams and corners at negative coordinates (rays and capsule casts), identical results and keys across load orders and evict/reload churn, bounded residency while streaming 12 chunks out and back, bodies and characters resting on the drawn surface, and fail-closed input.
 

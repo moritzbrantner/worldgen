@@ -1,7 +1,7 @@
 use super::*;
 use worldgen_core::{ChunkConfig, ChunkCoord, ChunkSnapshot, TerrainSurface, WorldConfig};
 
-const SEED: u32 = 42;
+const SEED: u64 = 42;
 
 fn config() -> ChunkConfig {
     ChunkConfig::new(64.0, 32).expect("near-field chunk config")

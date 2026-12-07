@@ -97,7 +97,7 @@ function SeedPinEditor({
   label: string;
   seed: ResolvedSeed;
   canClear: boolean;
-  onPin: (value: number) => void;
+  onPin: (value: string) => void;
   onClear: () => void;
 }) {
   const [text, setText] = useState("");
@@ -117,7 +117,7 @@ function SeedPinEditor({
         placeholder={formatSeed(seed.value)}
         value={text}
         onChange={(event) => setText(event.currentTarget.value)}
-        className={`${input} w-28`}
+        className={`${input} w-44`}
         spellCheck={false}
         autoComplete="off"
         aria-invalid={text !== "" && value === undefined}

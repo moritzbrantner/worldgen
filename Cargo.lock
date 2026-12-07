@@ -186,7 +186,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bvh-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#37ee8446042ebece8b84ce359614077d1b545d49"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
 dependencies = [
  "spatial-kernels",
 ]
@@ -569,7 +569,7 @@ dependencies = [
 [[package]]
 name = "geometry-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#37ee8446042ebece8b84ce359614077d1b545d49"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
 dependencies = [
  "spatial-kernels",
 ]
@@ -704,6 +704,11 @@ dependencies = [
  "num-traits",
  "zerocopy",
 ]
+
+[[package]]
+name = "hash-kernels"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
 
 [[package]]
 name = "hash32"
@@ -1080,6 +1085,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "noise-kernels"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
+dependencies = [
+ "hash-kernels",
 ]
 
 [[package]]
@@ -2104,7 +2117,7 @@ dependencies = [
 [[package]]
 name = "spatial-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#37ee8446042ebece8b84ce359614077d1b545d49"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
 
 [[package]]
 name = "spirv"
@@ -2984,6 +2997,8 @@ dependencies = [
 name = "worldgen-core"
 version = "0.1.0"
 dependencies = [
+ "hash-kernels",
+ "noise-kernels",
  "serde",
  "serde_json",
 ]

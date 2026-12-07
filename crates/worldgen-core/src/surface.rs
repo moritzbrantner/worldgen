@@ -62,10 +62,11 @@
 //! that artifact instead of resampling. Quantization itself is exact for any
 //! given `f32`, so it adds no further rounding differences.
 
+use hash_kernels::stream_key;
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, Climate, WorldConfig, biome_at, climate_at, fbm, hash_2d,
+    Biome, ChunkConfig, Climate, WorldConfig, biome_at, cell_units, climate_at, fbm,
     seeds::{LAKE_CELL, Layer, SeedField, SeededWorld},
     terrain_height, terrain_height_with_climate, valley,
 };
@@ -459,11 +460,10 @@ impl Lake {
             region_z as f32 * LAKE_CELL + LAKE_CELL * 0.5,
             Layer::Erosion,
         );
-        let lake_x =
-            region_x as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x41) * 332.0;
-        let lake_z =
-            region_z as f32 * 512.0 + 90.0 + hash_2d(region_x, region_z, seed ^ 0x42) * 332.0;
-        let radius = 24.0 + hash_2d(region_x, region_z, seed ^ 0x43) * 32.0;
+        let [u, v, size, _] = cell_units(region_x, region_z, seed, 0x41);
+        let lake_x = region_x as f32 * 512.0 + 90.0 + u * 332.0;
+        let lake_z = region_z as f32 * 512.0 + 90.0 + v * 332.0;
+        let radius = 24.0 + size * 32.0;
         Self {
             centre: [lake_x, lake_z],
             radius,
@@ -474,7 +474,7 @@ impl Lake {
 /// The river's centre line at `z`: it depends on `z` alone.
 fn river_centre_x(z: f32, field: &SeedField) -> f32 {
     let river_seed = field.shared(Layer::Erosion);
-    (z * 0.012 + fbm(z * 0.003, 17.0, river_seed ^ 0x44, 3) * 4.0).sin() * 115.0
+    (z * 0.012 + fbm(z * 0.003, 17.0, stream_key(river_seed, 0x44), 3) * 4.0).sin() * 115.0
 }
 
 impl WaterChannel {

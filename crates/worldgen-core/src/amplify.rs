@@ -30,6 +30,7 @@
 
 use std::collections::BTreeMap;
 
+use noise_kernels::{Lattice, value2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -45,7 +46,7 @@ pub const AMPLIFIED_FORMAT: &str = "worldgen.amplified-terrain";
 pub const AMPLIFIED_VERSION: u32 = 1;
 /// Revision of the amplification algorithm, part of every fingerprint: bump it
 /// when the same inputs would produce different output.
-pub const AMPLIFY_REVISION: u32 = 1;
+pub const AMPLIFY_REVISION: u32 = 2;
 
 /// Constraint byte, bits 0–1: no protection, full detail.
 pub const CONSTRAINT_FREE: u8 = 0;
@@ -110,10 +111,10 @@ pub struct AmplifySettings {
     pub subdivision: u32,
     /// Base seed of the area seeds. Defaults to the fixture's region seed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seed: Option<u32>,
+    pub seed: Option<u64>,
     /// Explicit seed pins per area ID.
     #[serde(default)]
-    pub area_seeds: BTreeMap<u16, u32>,
+    pub area_seeds: BTreeMap<u16, u64>,
     #[serde(default)]
     pub profile: TerrainProfile,
     #[serde(default)]
@@ -233,10 +234,10 @@ impl std::error::Error for AmplifyError {}
 #[serde(rename_all = "camelCase")]
 pub struct AreaSeed {
     pub area: u16,
-    pub seed: u32,
+    pub seed: u64,
     pub origin: SeedOrigin,
     /// The domain-separated terrain-layer seed the detail reads.
-    pub terrain: u32,
+    pub terrain: u64,
 }
 
 /// A regular lattice of sample addresses, in centimetres.
@@ -420,6 +421,9 @@ pub struct AmplifiedTerrain {
     findings: Vec<SourceFinding>,
     seeds: Vec<AreaSeed>,
     octaves: Vec<(f64, f64)>,
+    /// Per seed index, the value-noise lattice of each octave of its terrain
+    /// key, derived once rather than per sample.
+    lattices: Vec<Vec<Lattice>>,
     /// Ground after overrides, centimetres.
     ground: Vec<i32>,
     overridden: Vec<bool>,
@@ -636,6 +640,15 @@ impl AmplifiedTerrain {
         for octave in &mut octaves {
             octave.1 /= total;
         }
+        let lattices = seeds
+            .iter()
+            .map(|seed| {
+                let root = Lattice::new(seed.terrain);
+                (0..octaves.len() as u32)
+                    .map(|octave| root.octave(octave))
+                    .collect()
+            })
+            .collect();
 
         let mut terrain = Self {
             fingerprint: 0,
@@ -645,6 +658,7 @@ impl AmplifiedTerrain {
             constraints,
             seeds,
             octaves,
+            lattices,
             ground,
             overridden,
             weight,
@@ -923,9 +937,8 @@ impl AmplifiedTerrain {
                 )
             });
             for entry in &mut regions {
-                let seed = self.seeds[entry.0 as usize].terrain;
                 for k in 0..4 {
-                    entry.2[k] = self.detail(corner_at[k].0, corner_at[k].1, seed, ridge[k]);
+                    entry.2[k] = self.detail(corner_at[k].0, corner_at[k].1, entry.0, ridge[k]);
                 }
             }
         }
@@ -984,8 +997,7 @@ impl AmplifiedTerrain {
             if share <= 0.0 {
                 continue;
             }
-            let seed = self.seeds[*region as usize].terrain;
-            detail += share * (self.detail(x, z, seed, ridge) - bilerp(*corners, u, v));
+            detail += share * (self.detail(x, z, *region, ridge) - bilerp(*corners, u, v));
         }
         let offset = weight * (refine + amplitude * detail);
         let height = ground + (offset * 1000.0).round() as i32;
@@ -1003,11 +1015,12 @@ impl AmplifiedTerrain {
     }
 
     /// Multi-octave detail in roughly `-1..1`, ridged by `ridge`.
-    fn detail(&self, x: i64, z: i64, seed: u32, ridge: f64) -> f64 {
+    /// `region` indexes the area seeds.
+    fn detail(&self, x: i64, z: i64, region: u16, ridge: f64) -> f64 {
         let mut total = 0.0;
-        for (octave, &(wavelength, gain)) in self.octaves.iter().enumerate() {
-            let seed = seed.wrapping_add((octave as u32).wrapping_mul(0x9e37_79b9));
-            let n = value_noise(x as f64 / wavelength, z as f64 / wavelength, seed);
+        let lattices = &self.lattices[usize::from(region)];
+        for (lattice, &(wavelength, gain)) in lattices.iter().zip(&self.octaves) {
+            let n = value2(lattice, x as f64 / wavelength, z as f64 / wavelength);
             let shaped = n + ridge * ((1.0 - 2.0 * n.abs()) - n);
             total += gain * shaped;
         }
@@ -1021,11 +1034,11 @@ impl AmplifiedTerrain {
         let settings = &self.settings;
         hash.u32(settings.subdivision);
         hash.u32(settings.seed.map_or(0, |_| 1));
-        hash.u32(settings.seed.unwrap_or(0));
+        hash.u64(settings.seed.unwrap_or(0));
         hash.u32(settings.area_seeds.len() as u32);
         for (area, seed) in &settings.area_seeds {
             hash.bytes(&area.to_le_bytes());
-            hash.u32(*seed);
+            hash.u64(*seed);
         }
         let profile = |hash: &mut StableHash, profile: TerrainProfile| {
             for value in [profile.roughness, profile.slope_gain, profile.ridge] {
@@ -1457,27 +1470,9 @@ pub(crate) fn smoothstep(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-pub(crate) fn value_noise(x: f64, z: f64, seed: u32) -> f64 {
-    let (xf, zf) = (x.floor(), z.floor());
-    let (xi, zi) = (xf as i64, zf as i64);
-    let (tx, tz) = (smoothstep(x - xf), smoothstep(z - zf));
-    let top = lattice_value(xi, zi, seed) * (1.0 - tx) + lattice_value(xi + 1, zi, seed) * tx;
-    let bottom =
-        lattice_value(xi, zi + 1, seed) * (1.0 - tx) + lattice_value(xi + 1, zi + 1, seed) * tx;
-    top * (1.0 - tz) + bottom * tz
-}
-
-/// A value in `-1..1` for one integer lattice point.
-fn lattice_value(x: i64, z: i64, seed: u32) -> f64 {
-    let mut value = (x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        ^ (z as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
-        ^ u64::from(seed).wrapping_mul(0x1656_67b1_9e37_79f9);
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-    value ^= value >> 33;
-    (value >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+/// Value noise in `-1..1` on the lattice of `key` (rust-kernels' `value2`).
+pub(crate) fn value_noise(x: f64, z: f64, key: u64) -> f64 {
+    value2(&Lattice::new(key), x, z)
 }
 
 #[cfg(test)]
@@ -1525,7 +1520,10 @@ mod tests {
 
     #[test]
     fn lattice_values_are_spread_over_minus_one_to_one() {
-        let values: Vec<f64> = (0..1000).map(|i| lattice_value(i, -i * 3, 7)).collect();
+        // At lattice points value noise is the corner value itself.
+        let values: Vec<f64> = (0..1000)
+            .map(|i| value_noise(i as f64, (-i * 3) as f64, 7))
+            .collect();
         assert!(values.iter().all(|v| (-1.0..1.0).contains(v)));
         let mean = values.iter().sum::<f64>() / values.len() as f64;
         assert!(mean.abs() < 0.1, "{mean}");

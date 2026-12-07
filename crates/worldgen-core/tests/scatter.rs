@@ -185,7 +185,7 @@ fn a_layer_seed_reaches_only_that_layer_and_its_declared_dependents() {
         (1, "boulder", vec!["tree"]),
     ] {
         let mut settings = dense();
-        settings.layers[index].seed = Some(0x5eed_0000 + index as u32);
+        settings.layers[index].seed = Some(0x5eed_0000 + index as u64);
         let other = workbench(&setup, settings, Vec::new()).candidate();
         let diff = placement_diff(&base.placements, &other.placements);
         assert!(!diff[pinned].is_unchanged(), "{pinned} must change");

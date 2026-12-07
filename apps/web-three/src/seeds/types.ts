@@ -12,7 +12,10 @@ export type Scale = (typeof SCALES)[number];
 
 export type Bounds = { min: [number, number]; max: [number, number] };
 
-/** A saved seed: a JSON number, or a `"0x…"` hexadecimal or decimal string. */
+/**
+ * A saved seed: worldgen writes a `"0x…"` string of 16 hexadecimal digits (a 64-bit key);
+ * it also reads a JSON number or a decimal string.
+ */
 export type SeedValue = number | string;
 
 export type SeedNode = {
@@ -38,7 +41,8 @@ export type AcceptedArtifact = {
 export type ReviewLedger = { version: number; artifacts: AcceptedArtifact[] };
 
 export type SeedOrigin = "pinned" | "derived";
-export type ResolvedSeed = { value: number; origin: SeedOrigin };
+/** `value` is the 64-bit key as a `"0x…"` string of 16 hexadecimal digits. */
+export type ResolvedSeed = { value: string; origin: SeedOrigin };
 
 export type ResolvedNode = {
   id: string;

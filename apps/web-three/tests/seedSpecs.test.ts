@@ -157,13 +157,24 @@ describe("spec edits", () => {
     expect(() => removeArea(SPEC, "world")).toThrow();
   });
 
-  test("seed input accepts decimal and 0x hexadecimal 32-bit values", () => {
-    expect(parseSeedInput("0x00A1b2c3")).toBe(0x00a1b2c3);
-    expect(parseSeedInput(" 4294967295 ")).toBe(0xffffffff);
-    for (const bad of ["4294967296", "-1", "0x", "0x123456789", "green", "1.5", ""]) {
+  test("seed input accepts decimal and 0x hexadecimal 64-bit values", () => {
+    expect(parseSeedInput("0x00A1b2c3")).toBe("0x0000000000a1b2c3");
+    expect(parseSeedInput(" 4294967296 ")).toBe("0x0000000100000000");
+    expect(parseSeedInput("18446744073709551615")).toBe("0xffffffffffffffff");
+    expect(parseSeedInput("0xFFFFFFFFFFFFFFFF")).toBe("0xffffffffffffffff");
+    for (const bad of [
+      "18446744073709551616",
+      "-1",
+      "0x",
+      "0x1ffffffffffffffff",
+      "green",
+      "1.5",
+      "",
+    ]) {
       expect(parseSeedInput(bad)).toBeUndefined();
     }
-    expect(formatSeed(7)).toBe("0x00000007");
+    expect(formatSeed(7)).toBe("0x0000000000000007");
+    expect(formatSeed("0x00a1b2c3")).toBe("0x0000000000a1b2c3");
   });
 
   test("changed regions become chunk invalidation areas", () => {

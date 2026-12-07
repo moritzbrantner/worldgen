@@ -137,7 +137,10 @@ The streams follow `docs/seeds.md`. For area `a` with seed `S(a)`:
 - ecology = `derive_seed(derive_seed(S(a), "layer", "ecology"), "scatter-layer", id)`
 - scatter = `derive_seed(derive_seed(S(a), "layer", "scatter"), "scatter-layer", id)`
 
-The area owning the cell centre picks the stream. A layer `seed` pin re-roots
+The area owning the cell centre picks the stream. Each per-cell value (position,
+occupancy, species, priority, yaw, scale, asset, LOD, blend survival) is
+`fmix64(cell_key2(stream, cx, cz, salt))` from rust-kernels' `hash-kernels`,
+one salt stream per value. A layer `seed` pin re-roots
 only that layer, as `derive_seed(pin, "area", a)` then the same layer split.
 `ScatterSettings::seed` re-roots every area. The grass patch noise has its
 own stream.

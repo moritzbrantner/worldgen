@@ -12,7 +12,7 @@ All planned vertical capabilities are implemented and locally verified:
 - [x] A8 — biome-aware ecosystems (#9, PR #21)
 - [x] A9 — TSL materials and atmosphere (#10, PR #22)
 - [x] A10 — hybrid cave-capable terrain (#11, PR #23)
-- [x] A11 — optional WebGPU compute ground cover (#12, PR #24)
+- [x] A11 — optional WebGPU compute ground cover (#12, PR #24); replaced by the Grass Lab meadow (#78)
 - [ ] A12 — streamed `physics-engine` open-world probe with structural diagnostics (PR #34; implementation complete, local CI-equivalent verification pending)
 
 In progress:
@@ -23,6 +23,9 @@ In progress:
   conventional LOD and full-source modes with GPU metrics is reported in
   [valley route](valley-route.md); the virtual geometry cut on the detail
   meshes is not wired yet.
+- [ ] #78 — Grass Lab. First slice: a deterministic terrain-following meadow
+  with nested density and near/mid/far fields, live settings and presets
+  ([grass lab](grass-lab.md)); GPU-driven expansion and culling wait on profiling.
 
 The intended architecture remains: deterministic browser-agnostic Rust generation;
 a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive

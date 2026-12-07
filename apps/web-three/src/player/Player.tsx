@@ -56,6 +56,20 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
   const keys = useRef<KeyState>({ ...INITIAL_KEYS });
   const camera = useThree((state) => state.camera);
 
+  // `?look=yaw,pitch` (degrees): a repeatable view direction for captures and
+  // routes (#78); the mouse takes over once the pointer is captured.
+  useEffect(() => {
+    const look = new URLSearchParams(window.location.search).get("look");
+    const [yaw, pitch] = (look ?? "").split(",").map(Number);
+    if (look === null || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
+    camera.rotation.set(
+      THREE.MathUtils.degToRad(pitch ?? 0),
+      THREE.MathUtils.degToRad(yaw ?? 0),
+      0,
+      "YXZ",
+    );
+  }, [camera]);
+
   const vectors = useMemo(
     () => ({
       forward: new THREE.Vector3(),

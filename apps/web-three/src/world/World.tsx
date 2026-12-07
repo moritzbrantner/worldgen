@@ -10,6 +10,7 @@ import {
 } from "./activeChunks";
 import { Caves } from "./Caves";
 import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
+import { Meadow, type GrassSettings, type GrassStats } from "./Meadow";
 import { Scenery } from "./Scenery";
 import { Terrain } from "./Terrain";
 import { Water } from "./Water";
@@ -41,6 +42,8 @@ type WorldProps = {
   benchmark: boolean;
   physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
+  grass: GrassSettings;
+  onGrassStats?: (stats: GrassStats) => void;
 };
 
 const snapshotIds = new WeakMap<ChunkSnapshot, number>();
@@ -75,6 +78,8 @@ export function World({
   benchmark,
   physicsProbe,
   onDiagnostics,
+  grass,
+  onGrassStats,
 }: WorldProps) {
   // Read when a request is sent, so a scoped regeneration uses the applied spec.
   const sourceRef = useRef(source);
@@ -307,6 +312,7 @@ export function World({
         />
       ))}
       <Scenery trees={scenery.trees} shrubs={scenery.shrubs} rocks={scenery.rocks} />
+      <Meadow chunks={chunks} anchor={playerPosition} settings={grass} onStats={onGrassStats} />
       {physicsProbe && (
         <PhysicsProbeRunner
           chunks={collisionChunks}

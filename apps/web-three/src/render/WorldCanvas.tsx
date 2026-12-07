@@ -3,7 +3,6 @@ import { Canvas, extend, useFrame, useThree } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { World } from "../world/World";
-import { GroundCover } from "./GroundCover";
 import {
   configureLinearCanvas,
   OUTPUT_COLOR_SPACE,
@@ -11,6 +10,7 @@ import {
   type ColorMode,
   type ColorOutput,
 } from "./colorOutput";
+import type { GrassSettings, GrassStats } from "../world/Meadow";
 import type {
   RendererBackend,
   WorldDiagnostics,
@@ -31,8 +31,8 @@ type WorldCanvasProps = {
   physicsProbe: boolean;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
   onFrameMs?: (frameMs: number, canvasWidth: number, canvasHeight: number) => void;
-  computeGroundCover: boolean;
-  onComputeStatus: (status: string) => void;
+  grass: GrassSettings;
+  onGrassStats?: (stats: GrassStats) => void;
   /** Requested canvas colour path (#66); `default` is the standard one. */
   colorMode: ColorMode;
   onColorOutput: (output: ColorOutput) => void;
@@ -101,8 +101,8 @@ export const WorldCanvas = memo(function WorldCanvas({
   physicsProbe,
   onDiagnostics,
   onFrameMs,
-  computeGroundCover,
-  onComputeStatus,
+  grass,
+  onGrassStats,
   colorMode,
   onColorOutput,
   onColorFallback,
@@ -210,8 +210,9 @@ export const WorldCanvas = memo(function WorldCanvas({
             benchmark={benchmark}
             physicsProbe={physicsProbe}
             onDiagnostics={onDiagnostics}
+            grass={grass}
+            onGrassStats={onGrassStats}
           />
-          <GroundCover enabled={computeGroundCover} onStatus={onComputeStatus} />
           {onFrameMs && <FrameMetrics onFrameMs={onFrameMs} />}
         </Physics>
       </Suspense>

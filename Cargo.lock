@@ -180,7 +180,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bvh-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#38dd3f942f3684e183fd5f82d288b127d6dfc624"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#37ee8446042ebece8b84ce359614077d1b545d49"
 dependencies = [
  "spatial-kernels",
 ]
@@ -543,7 +543,7 @@ dependencies = [
 [[package]]
 name = "geometry-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#38dd3f942f3684e183fd5f82d288b127d6dfc624"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#37ee8446042ebece8b84ce359614077d1b545d49"
 dependencies = [
  "spatial-kernels",
 ]
@@ -915,9 +915,9 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memmap2"
@@ -1506,7 +1506,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "physics-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/physics-engine?branch=main#76c5a77666007a75ca80f508bf5bafa20bfc5aa6"
+source = "git+https://github.com/moritzbrantner/physics-engine?branch=main#2c8cf2278d71c4fec9cf48868695c920c66d321a"
 dependencies = [
  "bvh-kernels",
  "geometry-kernels",
@@ -1536,9 +1536,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -2029,7 +2029,7 @@ dependencies = [
 [[package]]
 name = "spatial-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#38dd3f942f3684e183fd5f82d288b127d6dfc624"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#37ee8446042ebece8b84ce359614077d1b545d49"
 
 [[package]]
 name = "spirv"

@@ -186,7 +186,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bvh-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#41a91aec07d1cbadea8dad59f4ec1f5cdfd3494f"
 dependencies = [
  "spatial-kernels",
 ]
@@ -569,7 +569,7 @@ dependencies = [
 [[package]]
 name = "geometry-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#41a91aec07d1cbadea8dad59f4ec1f5cdfd3494f"
 dependencies = [
  "spatial-kernels",
 ]
@@ -708,7 +708,7 @@ dependencies = [
 [[package]]
 name = "hash-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#41a91aec07d1cbadea8dad59f4ec1f5cdfd3494f"
 
 [[package]]
 name = "hash32"
@@ -1090,7 +1090,7 @@ dependencies = [
 [[package]]
 name = "noise-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#41a91aec07d1cbadea8dad59f4ec1f5cdfd3494f"
 dependencies = [
  "hash-kernels",
 ]
@@ -1614,6 +1614,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "point-process-kernels"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#41a91aec07d1cbadea8dad59f4ec1f5cdfd3494f"
+dependencies = [
+ "hash-kernels",
+]
+
+[[package]]
 name = "polling"
 version = "3.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2117,7 +2125,7 @@ dependencies = [
 [[package]]
 name = "spatial-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f3c07f8e302378fcd2e5f814e7b89acc593e4516"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#41a91aec07d1cbadea8dad59f4ec1f5cdfd3494f"
 
 [[package]]
 name = "spirv"
@@ -2999,6 +3007,7 @@ version = "0.1.0"
 dependencies = [
  "hash-kernels",
  "noise-kernels",
+ "point-process-kernels",
  "serde",
  "serde_json",
 ]

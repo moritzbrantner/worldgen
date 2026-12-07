@@ -15,9 +15,12 @@ seed-only demo profile's chunk scatter (`generate_chunk`) is unchanged.
 
 The two never cover the same ground: no placement has two sources. The
 contract follows asset-tooling's terrain-patch detail scatter (#134) and its
-exclusion masks (`instances.filter.exclusion-mask@1`, #140). It uses the same
-cell rule, the same raw-candidate spacing and the same `<layer>:<cellX>:<cellZ>`
-IDs, and exclusions only remove. Masks use the same layout as asset-tooling's
+exclusion masks (`instances.filter.exclusion-mask@1`, #140): globally addressed
+cells, hashed candidates, IDs from the generating cell, and exclusions that
+only remove. Placement itself is rust-kernels' `point-process-kernels`
+priority dart throwing, which packs more densely at the same spacing than one
+candidate per cell; IDs gain the candidate index,
+`<layer>:<cellX>:<cellZ>:<k>`. Masks use the same layout as asset-tooling's
 masks: linear UNORM8, columns along +X, rows along +Z. Those contracts are
 TypeScript asset recipes, so this is a Rust implementation of the contract,
 not a second recipe engine. Grass stays a coverage mask that the renderer
@@ -43,7 +46,8 @@ expands, which keeps it compatible with Grass Lab (#78).
 - **Area seeds**: the amplified terrain's area seeds, as in
   `docs/amplification.md`.
 - **Accepted placements**: placements accepted in an earlier review.
-- **Settings**: `ScatterSettings`, version 1, camelCase JSON, partial allowed.
+- **Settings**: `ScatterSettings`, version 2 (version 1 had a per-layer `cell`;
+  version 2 has `candidates` and `rounds`), camelCase JSON, partial allowed.
 
 ## Fields
 
@@ -66,21 +70,37 @@ density · elevation(h) · slope(s) · moisture(m) · waterDistance(d) · Π gui
 ```
 
 Each response is a smooth band (`rise`, `fall`). Biome labels never enter it.
+The context also samples each layer's summed density at every ground sample
+(4 bytes per sample and layer): dart throwing evaluates a keep probability
+for every candidate of its halo, and reads it bilinearly from that field.
+The species of a kept candidate comes from the exact densities at its root.
 
 ## Generation
 
-Each layer has its own square cell of side `cell`, addressed from world
-(0, 0). The grid does not depend on the window, tile or chunk.
+Each layer throws darts with rust-kernels' `priority_dart_throwing`
+(`point-process-kernels`, Blelloch et al.'s bounded-rounds greedy maximal
+independent set). Its radius `r` is the layer's smallest species spacing plus
+2 cm: roots are floored to whole centimetres, which shortens a distance by
+less than √2 cm. Cells of side `r / √2` are addressed from world (0, 0), so
+the grid does not depend on the window, tile or chunk. Each cell holds
+`candidates` hashed candidates `(cx, cz, k)` (default 4).
 
-1. **Ecology.** The root is jittered inside the cell. The cell is occupied
-   with probability `min(1, Σ density · cell²)`, and the species is drawn
-   from the density shares. These are all hashes of the layer's ecology
-   stream and the cell.
-2. **Spacing.** A raw candidate is dropped when another raw candidate of its
-   layer is closer than the larger of their spacings and has a higher
-   priority. Ties break by cell. This reads only raw candidates within one
-   spacing (`reach`). So a tile with `reach` of neighbouring context decides
-   exactly as the whole window does: this is the explicit neighbour context.
+1. **Ecology.** The area owning a cell's centre throws its candidates with
+   its own ecology stream. A candidate is kept with probability
+   `min(1, Σ density · cell² / candidates)`, so the kept candidates have the
+   ecological density, and its species is drawn from the density shares.
+2. **Spacing.** Within an area, the kernel runs at most `rounds` rounds
+   (default 8): an undecided candidate that beats every undecided candidate
+   closer than `r` by hashed priority is accepted, and its neighbours are
+   rejected. Candidates still undecided after the last round are dropped. A
+   candidate's fate depends only on candidates within `2 · rounds · r`, and
+   every call evaluates that halo, so any window is exactly its part of the
+   global set. Then one Matérn II pass covers what the kernel does not: a
+   candidate is dropped when another one of the layer (another area's, or a
+   species with a wider spacing) is closer than the larger of their spacings
+   and has the higher priority; ties break by address. That pass reads one
+   spacing (`reach`) of context. Large rectangles are thrown in blocks of
+   256 `r`, which keeps every call far below the kernel's candidate limit.
 3. **Guides.** These filters only ever remove a placement:
    - exact protection of an obeyed layer under the root, or, for a solid,
      anywhere under its footprint disc;
@@ -137,10 +157,12 @@ The streams follow `docs/seeds.md`. For area `a` with seed `S(a)`:
 - ecology = `derive_seed(derive_seed(S(a), "layer", "ecology"), "scatter-layer", id)`
 - scatter = `derive_seed(derive_seed(S(a), "layer", "scatter"), "scatter-layer", id)`
 
-The area owning the cell centre picks the stream. Each per-cell value (position,
-occupancy, species, priority, yaw, scale, asset, LOD, blend survival) is
-`fmix64(cell_key2(stream, cx, cz, salt))` from rust-kernels' `hash-kernels`,
-one salt stream per value. A layer `seed` pin re-roots
+The area owning the cell centre picks the stream. The ecology stream is the
+dart-throwing key: the kernel hashes each candidate's position, existence
+and kernel priority from it. Every other per-candidate value (species,
+spacing-pass priority, yaw, scale, asset, LOD, blend survival) is
+`fmix64(cell_key2(stream, cx, cz, salt | k << 8))` from rust-kernels'
+`hash-kernels`, one salt stream per value. A layer `seed` pin re-roots
 only that layer, as `derive_seed(pin, "area", a)` then the same layer split.
 `ScatterSettings::seed` re-roots every area. The grass patch noise has its
 own stream.
@@ -163,12 +185,12 @@ The workbench and the tests check this per layer.
 These defaults are engineering choices for owner review, not owner
 decisions. They use Greyhaven's nature and kit assets:
 
-| Layer | Kind | Cell / spacing | Species and assets | Guides |
+| Layer | Kind | Spacing (radius `r`) | Species and assets | Guides |
 | --- | --- | --- | --- | --- |
-| `tree` | solid, trunk collision | 3 m / 3.5–4.5 m | conifer (higher, drier), broadleaf (lower, moister); `greyhaven.nature.tree.*` | forest ×14, rockfield ×0.4–0.6 |
-| `boulder` | solid, rock collision | 6 m / 6 m | `limestone-rocks.kit.block-1..3` on moderate slopes | rockfield ×20 |
-| `shrub` | cosmetic, 3 LODs | 2 m / 1.5 m | `greyhaven.nature.bush.1..3`, moist ground | forest ×6 |
-| `debris` | cosmetic, 3 LODs | 1.5 m / 1 m | scree (limestone block 1, steep) and river stones (`river-stones.kit.bank-*`, near water) | rockfield ×8 |
+| `tree` | solid, trunk collision | 3.5–4.5 m (3.52 m) | conifer (higher, drier), broadleaf (lower, moister); `greyhaven.nature.tree.*` | forest ×14, rockfield ×0.4–0.6 |
+| `boulder` | solid, rock collision | 6 m (6.02 m) | `limestone-rocks.kit.block-1..3` on moderate slopes | rockfield ×20 |
+| `shrub` | cosmetic, 3 LODs | 1.5 m (1.52 m) | `greyhaven.nature.bush.1..3`, moist ground | forest ×6 |
+| `debris` | cosmetic, 3 LODs | 1 m (1.02 m) | scree (limestone block 1, steep) and river stones (`river-stones.kit.bank-*`, near water) | rockfield ×8 |
 | grass | coverage mask | ground lattice | slope, moisture and water bands, patch noise | forest ×0.4, rockfield ×0.5 |
 
 Validation fails closed in these cases:
@@ -177,6 +199,7 @@ Validation fails closed in these cases:
 - solid spacing below two footprints, where colliders would overlap;
 - a solid with more than one LOD;
 - `clearOf` naming a layer that is not earlier;
+- `candidates` or `rounds` outside 1–64, or a spacing below 0.1 m;
 - unordered bands, or IDs that are invalid or repeated.
 
 ## Output and the MMORPG consumer
@@ -334,6 +357,43 @@ machine; timings are a diagnostic, not a budget.
   - The exports are 0.36 MB of solids, 0.49 MB of cosmetic detail and 8.5 MB
     of grass JSON (a 2.4 MB mask).
   - Instance matrices take 64 B each, 386 kB in total.
+
+## Dart throwing, 2026-12-07
+
+Revision 3 replaced one candidate per cell and Matérn II spacing with
+rust-kernels' dart throwing (worldgen#130). It was measured on the Delving
+Heights fixture adopted by moenarch-games/mmorpg#1394 (fingerprint
+`979dc7c8…`): the same 1697 × 1421 m window of default eroded ground,
+against the current `nature.json`. Both builds ran once, with default
+settings, on a loaded development machine. The timings are a diagnostic,
+not a budget.
+
+- **Invariants.** All checks hold. The repeat build is identical. 648 tiles
+  of 64 m and 1,880 tiles of 37 m, each in a shuffled order, reproduce the
+  whole window with 0 duplicates. Every LOD is the filtered full set and
+  contains the coarser one. Every layer's seed pin stays isolated, and
+  accepting 1,240 solids keeps them unchanged through a reroll. The three
+  refusals still refuse.
+- **Counts.** Matérn II, then dart throwing: trees 2,430 and 2,430, boulders
+  35 and 50, shrubs 2,943 and 2,850, debris 661 and 638. The default
+  densities are far below the hard-core limit, so ecology sets the count,
+  not packing. Minimum spacings hold: trees 3.53 m, shrubs 1.53 m, debris
+  1.15 m and boulders 7.4 m.
+- **Packing.** On the synthetic valley, with shrub density saturated (10/m²),
+  the same exclusions and checks, Matérn II places 0.121 shrubs/m² and dart
+  throwing places 0.190/m² (×1.56) at the same 1.5 m spacing. rust-kernels
+  measured 0.359 and 0.585 points per r² without exclusions.
+- **Cost.** The whole window takes 5.7 s instead of 2.5 s, and a 64 m tile
+  31 ms instead of 3 ms (p95 75 ms). Each call evaluates the kernel's halo
+  of 2 · rounds · r, which for trees is 56 m per side. The context takes
+  1.3 s. It measured 123 MB of heap instead of 67 MB, because the density
+  fields grew by doubling. They now take their exact 38 MB (about 105 MB in
+  all; not re-measured).
+  Generation peaked at 146 MB, context included. The exports are unchanged
+  in size
+  (0.36 MB solids, 0.49 MB cosmetic).
+
+![Forest crop: current, Matérn II and dart throwing](images/scatter-dart-forest.jpg)
 
 ## Not in this slice
 

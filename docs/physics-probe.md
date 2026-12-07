@@ -4,7 +4,7 @@
 
 ## Geometry
 
-The probe admits exactly the geometry Rapier collides with in the demo (`Terrain.tsx` and `Caves.tsx` give every near-field chunk a fixed trimesh collider):
+The probe admits exactly the geometry Rapier collides with in the demo (`Terrain.tsx` gives every near-field chunk a fixed Rapier heightfield on the same lattice and diagonal, `Caves.tsx` a trimesh for its overhang; [terrain collision](terrain-collision.md)):
 
 - **Ground**: the chunk's generated lattice (`ChunkSnapshot.positions`) as one `PreparedHeightfield`: origin at the first vertex, one cell per lattice step, heights read in the snapshot's row-major order (Z rows, X columns). Physics Engine splits every cell along the `b`–`c` diagonal (`HeightfieldDiagonal3::Fixed`, parry's split), which is the triangulation of the chunk's `indices` and of `worldgen_core::interpolate_cell` (`docs/terrain-surface.md`). Heightfield triangle `2 × (row × resolution + column) + k` is the chunk's index triangle of the same number, so a body resting on the terrain rests on what is drawn. The conversion lives in `terrain.rs` only; vertices off the regular lattice fail closed.
 - **Overhangs**: `cave_positions` / `cave_indices` unchanged as a `PreparedTriangleMesh`.

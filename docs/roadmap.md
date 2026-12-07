@@ -17,12 +17,13 @@ All planned vertical capabilities are implemented and locally verified:
 
 In progress:
 
-- [ ] #76 — geological valley for virtual geometry experiments. The valley
+- [x] #76 — geological valley for virtual geometry experiments. The valley
   surface source, its visual detail meshes and density tiers are in place
   (see [geological valley](geological-valley.md)); the native-viewer fly-through in
   conventional LOD and full-source modes with GPU metrics is reported in
-  [valley route](valley-route.md); the virtual geometry cut on the detail
-  meshes is not wired yet.
+  [valley route](valley-route.md), and the route through render-engine's virtual
+  geometry cut (`--cut`) halves the GPU time of the same 100M source while
+  holding 3.7× the viewer's compact residency.
 - [x] #78 — Grass Lab. First slice: a deterministic terrain-following meadow
   with nested density and near/mid/far fields, live settings and presets
   ([grass lab](grass-lab.md)). Second slice: tufts built in a worker, one

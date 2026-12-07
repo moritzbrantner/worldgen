@@ -83,7 +83,7 @@ class MemoryPeak:
         self._thread.join()
 
 
-def run_lane(playwright, url, lane, out):
+def run_lane(playwright, url, lane, out, grass=None):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
     browser = playwright.chromium.launch(args=GPU_ARGS)
@@ -92,6 +92,8 @@ def run_lane(playwright, url, lane, out):
     page.on("pageerror", lambda error: errors.append(str(error)))
     # The default world, seed `green hills`, as natively.
     query = f"route=river&routeHold=1&renderer={lane}"
+    if grass:
+        query += f"&grass={grass}"
     with MemoryPeak() as memory:
         page.goto(f"{url}?{query}")
         captured = set()
@@ -148,7 +150,8 @@ def summary(report):
         "longFrames": report["longFrames"],
         "uploads": report["uploads"],
         "stills": [
-            {"name": still["name"], **(still.get("measure") or {})} for still in report["stills"]
+            {"name": still["name"], **(still.get("measure") or {}), "meadow": still.get("meadow")}
+            for still in report["stills"]
         ],
         "gpuMemoryMiB": report["gpuMemoryMiB"],
     }
@@ -159,12 +162,17 @@ def main():
     parser.add_argument("--url", default="http://localhost:4173/")
     parser.add_argument("--out", type=Path, default=Path("artifacts/river-route"))
     parser.add_argument("--lanes", nargs="+", choices=LANES, default=LANES)
+    parser.add_argument(
+        "--grass",
+        choices=["off", "low", "medium", "high"],
+        help="pins the meadow (#125) with ?grass=; the page's default otherwise",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
     with sync_playwright() as playwright:
         for lane in args.lanes:
-            report = run_lane(playwright, args.url, lane, args.out / lane)
+            report = run_lane(playwright, args.url, lane, args.out / lane, args.grass)
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))
     (args.out / "summary.json").write_text(json.dumps(results, indent=2))

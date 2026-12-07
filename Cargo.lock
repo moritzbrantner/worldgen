@@ -127,6 +127,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "basisu"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36056503b9996959defdfcf058811637fdf68a2e35a48ee8e39c89a787fe9cdc"
+dependencies = [
+ "portable-atomic",
+ "ruzstd 0.7.3",
+]
+
+[[package]]
 name = "bevy_mikktspace"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1829,7 +1839,7 @@ dependencies = [
  "ktx2",
  "pollster",
  "rand",
- "ruzstd",
+ "ruzstd 0.9.1",
  "wgpu",
 ]
 
@@ -1914,6 +1924,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fad02996bfc73da3e301efe90b1837be9ed8f4a462b6ed410aa35d00381de89f"
 
 [[package]]
 name = "ruzstd"
@@ -3025,6 +3041,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-meadow"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "render-engine",
+]
+
+[[package]]
 name = "worldgen-physics-probe"
 version = "0.1.0"
 dependencies = [
@@ -3064,6 +3088,7 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "worldgen-core",
+ "worldgen-meadow",
  "worldgen-runtime",
 ]
 
@@ -3079,12 +3104,14 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "worldgen-meadow",
 ]
 
 [[package]]
 name = "worldgen-wgpu-viewer"
 version = "0.1.0"
 dependencies = [
+ "basisu",
  "bytemuck",
  "glam 0.34.3",
  "png",
@@ -3095,6 +3122,7 @@ dependencies = [
  "wgpu",
  "winit",
  "worldgen-core",
+ "worldgen-meadow",
  "worldgen-runtime",
 ]
 

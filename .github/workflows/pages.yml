@@ -36,6 +36,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: apps/web-three
         run: bun install
+      # Grass Lab's meadow (#125): asset-tooling's greyhaven-meadow kit, served from public/.
+      - name: Fetch the meadow kit
+        working-directory: apps/web-three
+        run: bash scripts/fetch-meadow-kit.sh
       - name: Build
         working-directory: apps/web-three
         env:

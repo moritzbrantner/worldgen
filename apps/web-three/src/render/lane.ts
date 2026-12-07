@@ -2,13 +2,15 @@ import type { PerspectiveCamera, Scene } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
 import type { ChunkSnapshot, WorldInstance } from "../world/types";
 import type { Attempt, Backend } from "./backend";
+import type { MeadowQuality } from "../world/meadow";
+import type { MeadowKit } from "./meadowKit";
 import type { SceneLighting } from "./sceneLighting";
 
 /**
  * One way of drawing the world (#123). render-engine draws in both: on WebGPU through
  * `apps/web-render`, on WebGL 2 through three-lighting. The page composes the scene the same way for
  * both: the chunks its streaming shows, the layers of each (terrain, overhang, water, trunks, crowns,
- * shrubs, rocks), one material per layer and the light of {@link SceneLighting}. React Three Fiber
+ * shrubs, rocks, meadow), one material per layer and the light of {@link SceneLighting}. React Three Fiber
  * keeps the frame loop, the camera, input and Rapier; it draws nothing itself.
  */
 export interface RenderLane {
@@ -18,6 +20,11 @@ export interface RenderLane {
   /** Shows exactly `chunks`: uploads the new ones, drops the ones no longer shown. */
   show(chunks: readonly StreamedChunk[]): ShowStats;
   setLighting(lighting: SceneLighting): void;
+  /**
+   * Draws Grass Lab's meadow (#125) from `kit` at `quality`, or no grass for `null`. Each frame
+   * then shows, per tile, the patches the camera's distance keeps.
+   */
+  setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */

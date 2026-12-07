@@ -86,6 +86,36 @@ pub fn river_route(seed: &str) -> Vec<f32> {
         .collect()
 }
 
+/// Grass Lab's meadow patches of one chunk snapshot (#125), packed
+/// `worldgen_meadow::PATCH_FLOATS` floats a patch; empty for a chunk too
+/// coarse to carry a meadow. The placement stays in `worldgen-meadow`; the
+/// page's generation worker calls this with the snapshot's own arrays.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn meadow_patches(
+    positions: &[f32],
+    normals: &[f32],
+    biomes: &[u8],
+    moistures: &[f32],
+    water_depths: &[f32],
+    x: i32,
+    z: i32,
+    size: f32,
+    resolution: u32,
+) -> Vec<f32> {
+    let source = worldgen_meadow::Source {
+        coord: [x, z],
+        size,
+        resolution,
+        positions,
+        normals,
+        biomes,
+        moistures,
+        water_depths,
+    };
+    worldgen_meadow::pack(&worldgen_meadow::place(&source))
+}
+
 /// Stateful logical streaming policy. Platform execution, rendering, physics,
 /// and GPU resources remain owned by the application adapters.
 #[wasm_bindgen]

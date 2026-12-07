@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 glam = "0.34"
 # Followed by branch, like the native viewer's.
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+# Grass Lab's meadow (#125): the native viewer's meadow layer, shared.
+worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
 
 # The page's adapter is the browser's only: on other targets only the scene composition builds,
 # so its tests run natively.

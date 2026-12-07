@@ -40,6 +40,16 @@ shrubs and rocks are instances of four meshes the whole world shares. They
 use the shapes and placements of the browser's scenery. Small scenery casts
 only into the two nearest sun cascades.
 
+The meadow ([grass lab](grass-lab.md), #125) is the kit's patches, placed on
+the generation threads with the rest of a chunk's payload
+(`worldgen-meadow`) and drawn by its `render` layer: one material per tint,
+and per shown chunk the retained instances its tiles keep for the camera
+(`ChunkScene::update_meadow`, each frame after `show`). `--grass
+off|low|medium|high` picks the rung (by default the one named like
+`--quality`), and `--meadow-kit DIR` the kit (by default the page's
+`apps/web-three/public/kits/greyhaven-meadow`). The river route reports the
+meadow's patches, edits, update and `prepare` milliseconds per frame.
+
 The interactive viewer, the river route and the valley's streamed LOD and
 reference modes all draw through this scene. The valley's virtual-geometry
 cut (`--cut`, `--cut-source`, `src/cut.rs`) keeps its own `World` of

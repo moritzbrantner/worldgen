@@ -19,20 +19,37 @@ import {
   BufferGeometry,
   ConeGeometry,
   CylinderGeometry,
+  DataTexture,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   Mesh,
   Object3D,
+  RepeatWrapping,
+  RGBAFormat,
   SphereGeometry,
+  SRGBColorSpace,
+  UnsignedByteType,
   WebGLRenderer,
   type Material,
   type PerspectiveCamera,
   type Scene,
 } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
+import {
+  LADDERS,
+  meadowTiles,
+  shownCount,
+  tileView,
+  TINTS,
+  type MeadowQuality,
+  type MeadowTile,
+} from "../world/meadow";
 import { terrainMesh } from "../world/terrainMesh";
 import type { ChunkSnapshot, WorldInstance } from "../world/types";
+import { twoSided, type MeadowKit } from "./meadowKit";
 import {
   ShownChunks,
   terrainDebug,
@@ -178,8 +195,106 @@ function rockPlacement(instance: WorldInstance) {
   placement.scale.set(instance.scale * 1.2, instance.scale * 0.68, instance.scale);
 }
 
+/**
+ * The meadow kit in three (#125): each piece's two-sided geometry (single-sided materials keep the
+ * kit's upward normals on both faces, as `worldgen_meadow::render` does), one alpha-masked
+ * material per tint over the atlas.
+ */
+type MeadowLayer = {
+  kit: MeadowKit;
+  geometries: [BufferGeometry, BufferGeometry][];
+  materials: LitMaterial[];
+  atlas: DataTexture;
+};
+
+function meadowLayer(kit: MeadowKit): MeadowLayer {
+  const geometries = kit.meshes.map((pair) =>
+    pair.map((mesh) => {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+      geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
+      geometry.setAttribute("uv", new BufferAttribute(mesh.uvs, 2));
+      geometry.setAttribute("color", new BufferAttribute(mesh.colors, 4));
+      geometry.setIndex(new BufferAttribute(twoSided(mesh.indices), 1));
+      geometry.computeBoundingSphere();
+      return geometry;
+    }),
+  ) as [BufferGeometry, BufferGeometry][];
+  const { width, height, levels } = kit.atlas;
+  const atlas = new DataTexture(levels[0], width, height, RGBAFormat, UnsignedByteType);
+  atlas.mipmaps = levels.map((data, level) => ({
+    data,
+    width: Math.max(1, width >> level),
+    height: Math.max(1, height >> level),
+  })) as never;
+  atlas.colorSpace = SRGBColorSpace;
+  atlas.wrapS = RepeatWrapping;
+  atlas.wrapT = RepeatWrapping;
+  atlas.magFilter = LinearFilter;
+  atlas.minFilter = levels.length > 1 ? LinearMipmapLinearFilter : LinearFilter;
+  atlas.generateMipmaps = false;
+  atlas.needsUpdate = true;
+  const materials = TINTS.map(
+    (tint) =>
+      new LitMaterial({
+        baseColor: [...tint],
+        baseColorTexture: atlas,
+        alphaMode: "mask",
+        alphaCutoff: 0.5,
+        metallic: 0,
+        perceptualRoughness: 0.92,
+      }),
+  );
+  return { kit, geometries, materials, atlas };
+}
+
+/**
+ * One chunk's meadow: its tiles, per tile and group one instanced mesh (on the full-detail or the
+ * `lod1` geometry), and what each tile last showed. A mesh is in the scene only while it shows
+ * patches, so hidden tiles cost three-lighting's traversal nothing.
+ */
+type ChunkMeadow = {
+  tiles: MeadowTile[];
+  meshes: InstancedMesh[][];
+  views: ({ fraction: number; detailed: boolean } | null)[];
+  group: Group;
+};
+
+function chunkMeadow(packed: Float32Array, layer: MeadowLayer): ChunkMeadow {
+  const tiles = meadowTiles(packed);
+  const group = new Group();
+  group.name = "meadow";
+  const meshes = tiles.map((tile) =>
+    tile.groups.map((patches) => {
+      const geometry = layer.geometries[patches.species]?.[0] ?? new BufferGeometry();
+      const material = layer.materials[patches.tint] ?? layer.materials[0];
+      const mesh = new InstancedMesh(geometry, material, patches.ranks.length);
+      mesh.name = "meadow";
+      mesh.instanceMatrix.array.set(patches.matrices);
+      mesh.instanceMatrix.needsUpdate = true;
+      // The sphere of every patch on the larger geometry, so any prefix stays inside it.
+      mesh.computeBoundingSphere();
+      mesh.count = 0;
+      return mesh;
+    }),
+  );
+  return { tiles, meshes, views: tiles.map(() => null), group };
+}
+
+function disposeMeadow(meadow: ChunkMeadow): void {
+  meadow.group.removeFromParent();
+  for (const mesh of meadow.meshes.flat()) mesh.dispose();
+}
+
 /** One shown chunk: its own geometry, disposed with it, the objects that draw it and the bytes it hands three to upload. */
-type ShownChunk = { group: Group; own: BufferGeometry[]; triangles: number; bytes: number };
+type ShownChunk = {
+  group: Group;
+  own: BufferGeometry[];
+  triangles: number;
+  bytes: number;
+  snapshot: ChunkSnapshot;
+  meadow: ChunkMeadow | null;
+};
 
 function chunkObjects(
   snapshot: ChunkSnapshot,
@@ -224,7 +339,7 @@ function chunkObjects(
   for (const child of group.children) {
     if (child instanceof InstancedMesh) bytes += child.instanceMatrix.array.byteLength;
   }
-  return { group, own, triangles, bytes };
+  return { group, own, triangles, bytes, snapshot, meadow: null };
 }
 
 /** The WEBGL_debug_renderer_info strings, where the browser gives them. */
@@ -282,10 +397,61 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   /** The last frame's scene and camera, which `measure` draws again. */
   let last: { scene: Scene; camera: PerspectiveCamera; seconds: number } | null = null;
   let disposed = false;
+  // Grass Lab's meadow (#125): the kit's resources, the quality drawn and the last frame's patches.
+  let meadow: MeadowLayer | null = null;
+  let meadowQuality: MeadowQuality | null = null;
+  let meadowPatches = 0;
+
+  const dropMeadows = () => {
+    for (const chunk of chunks.values()) {
+      if (chunk.meadow) disposeMeadow(chunk.meadow);
+      chunk.meadow = null;
+    }
+  };
+
+  /** Shows, per tile and group, the patches the eye's distance keeps. */
+  const updateMeadow = (eye: readonly [number, number, number]) => {
+    meadowPatches = 0;
+    if (!meadow || !meadowQuality) return;
+    const ladder = LADDERS[meadowQuality];
+    for (const chunk of chunks.values()) {
+      if (!chunk.meadow) {
+        const packed = chunk.snapshot.meadow;
+        if (!packed || packed.length === 0) continue;
+        chunk.meadow = chunkMeadow(packed, meadow);
+        chunk.group.add(chunk.meadow.group);
+      }
+      const { tiles, meshes, views, group: parent } = chunk.meadow;
+      tiles.forEach((tile, t) => {
+        const view = tileView(tile, eye, ladder);
+        const last = views[t];
+        const unchanged = last?.fraction === view.fraction && last.detailed === view.detailed;
+        views[t] = view;
+        tile.groups.forEach((group, g) => {
+          const mesh = meshes[t]?.[g];
+          if (!mesh) return;
+          if (unchanged) {
+            meadowPatches += mesh.count;
+            return;
+          }
+          const count = shownCount(group, view.fraction);
+          meadowPatches += count;
+          const geometry = meadow?.geometries[group.species]?.[view.detailed ? 0 : 1];
+          if (geometry && mesh.geometry !== geometry) mesh.geometry = geometry;
+          mesh.count = count;
+          mesh.userData.notShadowCaster = ladder.shadowCascades === 0;
+          mesh.userData.shadowCascades = ladder.shadowCascades;
+          if (count > 0 && !mesh.parent) parent.add(mesh);
+          else if (count === 0 && mesh.parent) mesh.removeFromParent();
+        });
+      });
+    }
+  };
 
   const remove = (id: number) => {
     const chunk = chunks.get(id);
     if (!chunk) return;
+    if (chunk.meadow) disposeMeadow(chunk.meadow);
     root.remove(chunk.group);
     for (const geometry of chunk.own) geometry.dispose();
     for (const child of chunk.group.children) {
@@ -323,6 +489,20 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         uploadBytes,
       };
     },
+    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null) {
+      if (meadow && meadow.kit !== kit) {
+        dropMeadows();
+        for (const pair of meadow.geometries) for (const geometry of pair) geometry.dispose();
+        for (const material of meadow.materials) material.dispose();
+        meadow.atlas.dispose();
+        meadow = null;
+      }
+      if (kit && !meadow) meadow = meadowLayer(kit);
+      meadowQuality = kit ? quality : null;
+      // Another rung: every tile shows its patches again.
+      for (const chunk of chunks.values()) chunk.meadow?.views.fill(null);
+      if (!meadowQuality) dropMeadows();
+    },
     setLighting(next: SceneLighting) {
       const [x, y, z] = next.toSun;
       lighting.sun = {
@@ -343,6 +523,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
     frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState {
       if (gl.isContextLost()) return "recovering";
       const started = performance.now();
+      updateMeadow([camera.position.x, camera.position.y, camera.position.z]);
       renderer.info.reset();
       lighting.time = seconds;
       lighting.render(renderer, scene, camera);
@@ -382,6 +563,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         lastUploadMs: stats.lastUploadMs,
         maxUploadMs: stats.maxUploadMs,
         shownChunks: chunks.size,
+        meadow: { quality: meadow ? meadowQuality : null, patches: meadowPatches },
         scene: {
           chunks: chunks.size,
           triangles,
@@ -433,6 +615,11 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       shown.clear();
       for (const geometry of Object.values(shared)) geometry.dispose();
       for (const material of Object.values(materials)) material.dispose();
+      if (meadow) {
+        for (const pair of meadow.geometries) for (const geometry of pair) geometry.dispose();
+        for (const material of meadow.materials) material.dispose();
+        meadow.atlas.dispose();
+      }
       lighting.dispose();
       renderer.dispose();
     },

@@ -13,12 +13,13 @@ import {
   SETTING_DEFINITIONS,
   SETTING_IDS,
   SETTING_PRESENTATION,
-  GRASS_PRESET_NAMES,
-  grassPresetValues,
-  type GrassPreset,
+  GRASS_PRESET_ALIASES,
+  GRASS_QUALITIES,
   type RendererPreference,
   type SettingId,
 } from "./definitions";
+
+import type { MeadowQuality } from "../world/meadow";
 
 export const DEVICE_STORAGE_KEY = "worldgen.settings.device";
 
@@ -31,15 +32,10 @@ export type PersistenceMode = "local" | "memory" | "benchmark";
 export type EffectiveSettings = {
   rendererBackend: RendererPreference;
   diagnostics: boolean;
-  /** Grass Lab (#78) values, in the menu's units. */
+  /** Grass Lab's meadow (#78, #125): drawn or not, and at which rung of its ladder. */
   grass: {
     enabled: boolean;
-    density: number;
-    heightCm: number;
-    coverage: number;
-    transition: number;
-    wind: number;
-    diagnostic: boolean;
+    quality: MeadowQuality;
   };
   /** Id of the saved seed spec generating the world; empty for the text seed. */
   seedSpec: string;
@@ -88,20 +84,21 @@ export function urlOverlays(search: string): { overlays: UrlOverlay[]; ignored: 
     }
   }
 
-  // ?grass=off|on|performance|baseline|quality|diagnostic: Grass Lab captures
-  // and benchmarks pin the meadow without touching the session's choices.
+  // ?grass=off|on|low|medium|high: captures and benchmarks pin the meadow
+  // without touching the session's choices. Grass Lab's former presets
+  // (performance, baseline, quality) name the rungs too.
   const grass = query.get("grass");
   if (grass !== null) {
+    const quality = (GRASS_QUALITIES as readonly string[]).includes(grass)
+      ? grass
+      : GRASS_PRESET_ALIASES[grass];
     if (grass === "off" || grass === "0") {
       overlays.push({ id: SETTING_IDS.grassEnabled, value: boolValue(false) });
     } else if (grass === "on" || grass === "1") {
       overlays.push({ id: SETTING_IDS.grassEnabled, value: boolValue(true) });
-    } else if (grass === "diagnostic") {
-      overlays.push({ id: SETTING_IDS.grassDiagnostic, value: boolValue(true) });
-    } else if ((GRASS_PRESET_NAMES as readonly string[]).includes(grass)) {
-      for (const [id, value] of Object.entries(grassPresetValues(grass as GrassPreset))) {
-        overlays.push({ id: id as SettingId, value });
-      }
+    } else if (quality !== undefined) {
+      overlays.push({ id: SETTING_IDS.grassEnabled, value: boolValue(true) });
+      overlays.push({ id: SETTING_IDS.grassQuality, value: choiceValue(quality) });
     } else {
       ignored.push(`grass=${grass}`);
     }
@@ -155,10 +152,7 @@ function errorText(reason: unknown): string {
 function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
   const renderer = values[SETTING_IDS.rendererBackend];
   const diagnostics = values[SETTING_IDS.diagnostics];
-  const number = (id: SettingId, fallback: number) => {
-    const value = values[id];
-    return value?.type === "number" || value?.type === "integer" ? value.value : fallback;
-  };
+  const quality = values[SETTING_IDS.grassQuality];
   const bool = (id: SettingId, fallback: boolean) => {
     const value = values[id];
     return value?.type === "bool" ? value.value : fallback;
@@ -173,12 +167,10 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
     diagnostics: diagnostics?.type === "bool" ? diagnostics.value : false,
     grass: {
       enabled: bool(SETTING_IDS.grassEnabled, true),
-      density: number(SETTING_IDS.grassDensity, 24),
-      heightCm: number(SETTING_IDS.grassHeight, 45),
-      coverage: number(SETTING_IDS.grassCoverage, 45),
-      transition: number(SETTING_IDS.grassTransition, 10),
-      wind: number(SETTING_IDS.grassWind, 3),
-      diagnostic: bool(SETTING_IDS.grassDiagnostic, false),
+      quality:
+        quality?.type === "choice" && (GRASS_QUALITIES as readonly string[]).includes(quality.value)
+          ? (quality.value as MeadowQuality)
+          : "high",
     },
     seedSpec: seedSpec?.type === "text" ? seedSpec.value : "",
   };
@@ -277,17 +269,6 @@ export class WorldgenSettings {
   resetAll(): void {
     this.#session.resetAll();
     this.#commit();
-  }
-
-  /** Apply a Grass Lab preset atomically, with `preset` provenance. */
-  applyGrassPreset(preset: GrassPreset): string | undefined {
-    try {
-      this.#session.setPreset({ id: `grass.${preset}`, values: grassPresetValues(preset) });
-    } catch (reason) {
-      return errorText(reason);
-    }
-    this.#commit();
-    return undefined;
   }
 
   dispose(): void {

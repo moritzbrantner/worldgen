@@ -1,201 +1,155 @@
 import { describe, expect, test } from "bun:test";
+import { twoSided } from "../src/render/meadowKit";
 import {
-  BLADE_STRIDE,
-  BLADES_PER_TUFT,
-  buildMeadowChunk,
-  drawnBlades,
-  meadowBands,
-  meadowSource,
+  LADDERS,
+  ladderFraction,
+  MEADOW_QUALITIES,
+  meadowTiles,
+  PATCH_FLOATS,
+  patchMatrix,
+  shownCount,
+  tileDistance,
+  tileView,
+  TILE,
   visibleFraction,
-} from "../src/world/meadowBlades";
-import type { ChunkSnapshot } from "../src/world/types";
+} from "../src/world/meadow";
 
-type Surface = (x: number, z: number) => number;
-
-/** A lattice chunk of `surface`, all plains, moist, dry ground. */
-function chunk(
-  x: number,
-  z: number,
-  resolution: number,
-  surface: Surface = () => 2,
-  size = 16,
-  overrides: Partial<ChunkSnapshot> = {},
-): ChunkSnapshot {
-  const side = resolution + 1;
-  const vertices = side * side;
-  const positions = new Float32Array(vertices * 3);
-  const normals = new Float32Array(vertices * 3);
-  const colors = new Float32Array(vertices * 3);
-  for (let row = 0; row < side; row += 1) {
-    for (let column = 0; column < side; column += 1) {
-      const i = row * side + column;
-      const wx = (x * resolution + column) * (size / resolution) - size / 2;
-      const wz = (z * resolution + row) * (size / resolution) - size / 2;
-      positions.set([wx, surface(wx, wz), wz], i * 3);
-      normals.set([0, 1, 0], i * 3);
-      colors.set([0.3, 0.5, 0.2], i * 3);
-    }
-  }
-  return {
-    coord: { x, z },
-    config: { size, resolution },
-    positions,
-    normals,
-    colors,
-    indices: new Uint32Array(),
-    biomes: new Uint8Array(vertices),
-    temperatures: new Float32Array(vertices),
-    moistures: new Float32Array(vertices).fill(0.6),
-    continentalness: new Float32Array(vertices),
-    waterPositions: new Float32Array(),
-    waterIndices: new Uint32Array(),
-    waterDepths: new Float32Array(vertices),
-    cavePositions: new Float32Array(),
-    caveIndices: new Uint32Array(),
-    trees: [],
-    shrubs: [],
-    rocks: [],
-    ...overrides,
-  };
-}
-
-function blades(snapshot: ChunkSnapshot, density: number) {
-  const meadow = buildMeadowChunk(snapshot, density, "test");
-  return Array.from({ length: meadow.count }, (_, index) =>
-    Array.from(meadow.blades.subarray(index * BLADE_STRIDE, (index + 1) * BLADE_STRIDE)),
-  );
-}
-
-const placement = (blade: number[]) => `${blade[0]}:${blade[2]}`;
-
-describe("meadow placement (#78)", () => {
-  test("is deterministic and the same blades at any chunk LOD", () => {
-    const fine = blades(chunk(-1, 2, 32), 8);
-    expect(blades(chunk(-1, 2, 32), 8)).toEqual(fine);
-    const coarse = blades(chunk(-1, 2, 8), 8);
-    // Identity (position, yaw, size) is exact; the local rank depends on the
-    // coverage interpolated at each LOD, here equal up to rounding.
-    const identity = (list: number[][]) =>
-      list
-        .map((blade) => [blade[0], blade[2], blade[4], blade[5]])
-        .sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
-    expect(identity(coarse)).toEqual(identity(fine));
-    const fineRank = new Map(fine.map((blade) => [placement(blade), blade[3]!]));
-    for (const blade of coarse) expect(blade[3]!).toBeCloseTo(fineRank.get(placement(blade))!, 6);
-    // About 8 blades per m² on full coverage, in tufts of four.
-    expect((fine.length * BLADES_PER_TUFT) / (16 * 16)).toBeGreaterThan(7);
-    expect((fine.length * BLADES_PER_TUFT) / (16 * 16)).toBeLessThan(9);
-  });
-
-  test("every blade stays inside its own chunk, so neighbours never share one", () => {
-    const left = blades(chunk(-1, 0, 16), 64);
-    const right = blades(chunk(0, 0, 16), 64);
-    for (const blade of left) expect(blade[0]!).toBeLessThan(-8);
-    for (const blade of right) expect(blade[0]!).toBeGreaterThanOrEqual(-8);
-    const all = new Set([...left, ...right].map(placement));
-    expect(all.size).toBe(left.length + right.length);
-  });
-
-  test("the worker's copy of a snapshot builds the same blades and height range", () => {
-    // The main thread posts `meadowSource` (structured clone) to the worker.
-    const hilly: Surface = (x, z) => Math.sin(x * 0.4) * 2 + Math.cos(z * 0.3);
-    const snapshot = chunk(2, -3, 16, hilly);
-    const local = buildMeadowChunk(snapshot, 24, "test");
-    const posted = buildMeadowChunk(structuredClone(meadowSource(snapshot)), 24, "test");
-    expect(posted.blades).toEqual(local.blades);
-    expect(posted.count).toBe(local.count);
-    const roots = blades(snapshot, 24).map((blade) => blade[1]!);
-    expect(local.heights).toEqual([Math.min(...roots), Math.max(...roots)]);
-    const water = chunk(0, 0, 4, () => 2, 16, { waterDepths: new Float32Array(25).fill(1) });
-    expect(buildMeadowChunk(water, 24, "test").heights).toEqual([0, 0]);
-  });
-
-  test("lower densities are subsets of higher ones", () => {
-    const hilly: Surface = (x, z) => Math.sin(x * 0.4) * 2 + Math.cos(z * 0.3);
-    let previous = new Set<string>();
-    for (const density of [4, 12, 24, 48, 64]) {
-      const current = new Set(blades(chunk(1, -1, 16, hilly), density).map(placement));
-      for (const each of previous) expect(current.has(each)).toBe(true);
-      expect(current.size).toBeGreaterThan(previous.size);
-      previous = current;
-    }
-  });
-
-  test("blades stand on the drawn triangles, split along b–c", () => {
-    // One cell with only corner d raised: triangle [a, c, b] is flat at 0,
-    // [b, c, d] rises towards d.
-    const saddle = chunk(0, 0, 1, (x, z) => (x > 0 && z > 0 ? 4 : 0), 4);
-    for (const blade of blades(saddle, 16)) {
-      const u = (blade[0]! + 2) / 4;
-      const v = (blade[2]! + 2) / 4;
-      const expected = u + v <= 1 ? 0 : 4 * (u + v - 1);
-      expect(blade[1]!).toBeCloseTo(expected, 4);
-    }
-  });
-
-  test("water, steep slopes and sparse biomes thin or clear the meadow", () => {
-    const vertices = 17 * 17;
-    const wet = chunk(0, 0, 16, undefined, 16, {
-      waterDepths: new Float32Array(vertices).fill(0.5),
-    });
-    expect(blades(wet, 16)).toHaveLength(0);
-    const steepNormals = new Float32Array(vertices * 3);
-    for (let i = 0; i < vertices; i += 1) steepNormals.set([0.7, 0.5, 0.5], i * 3);
-    expect(blades(chunk(0, 0, 16, undefined, 16, { normals: steepNormals }), 16)).toHaveLength(0);
-    const alpine = blades(
-      chunk(0, 0, 16, undefined, 16, { biomes: new Uint8Array(vertices).fill(3) }),
-      16,
+/** Packed patches as `worldgen-meadow` packs them. */
+function pack(
+  patches: {
+    x: number;
+    y?: number;
+    z: number;
+    rank: number;
+    species?: number;
+    tint?: number;
+    yaw?: number;
+    scale?: number;
+    slope?: [number, number];
+  }[],
+): Float32Array {
+  const packed = new Float32Array(patches.length * PATCH_FLOATS);
+  patches.forEach((p, i) => {
+    packed.set(
+      [
+        p.x,
+        p.y ?? 0,
+        p.z,
+        p.yaw ?? 0,
+        p.scale ?? 1,
+        p.slope?.[0] ?? 0,
+        p.slope?.[1] ?? 0,
+        p.rank,
+        p.species ?? 0,
+        p.tint ?? 0,
+      ],
+      i * PATCH_FLOATS,
     );
-    const plains = blades(chunk(0, 0, 16), 16);
-    expect(alpine.length).toBeLessThan(plains.length * 0.2);
-    // Sparse patches keep the same blades, only fewer.
-    const set = new Set(plains.map(placement));
-    for (const blade of alpine) expect(set.has(placement(blade))).toBe(true);
   });
+  return packed;
+}
 
-  test("blades are sorted by local rank in [0, 1)", () => {
-    const sorted = blades(
-      chunk(2, 3, 16, (x) => x * 0.1),
-      10,
-    ).map((blade) => blade[3]!);
-    expect(sorted).toEqual([...sorted].sort((a, b) => a - b));
-    expect(sorted[0]!).toBeGreaterThanOrEqual(0);
-    expect(sorted.at(-1)!).toBeLessThan(1);
-  });
-});
-
-describe("meadow distance bands (#78)", () => {
-  const band = meadowBands(40, 8);
-
-  test("the visible share never grows with distance and ends at coverage", () => {
-    let previous = 1;
-    for (let distance = 0; distance <= 50; distance += 0.25) {
-      const fraction = visibleFraction(distance, band);
-      expect(fraction).toBeLessThanOrEqual(previous + 1e-12);
-      previous = fraction;
+describe("Grass Lab meadow (#125)", () => {
+  test("fields match worldgen-meadow's and nest", () => {
+    // The values `worldgen_meadow`'s tests expect.
+    for (const [distance, expected] of [
+      [0, 1],
+      [21, 0.725],
+      [30, 0.45],
+      [42, 0.315],
+      [50, 0.18],
+    ] as const) {
+      expect(visibleFraction(distance, 60, 12)).toBeCloseTo(expected, 6);
     }
-    expect(visibleFraction(0, band)).toBe(1);
-    expect(visibleFraction(20, band)).toBeCloseTo(0.45, 2);
-    expect(visibleFraction(35, band)).toBeCloseTo(0.18, 2);
-    expect(visibleFraction(44.01, band)).toBe(0);
+    for (const quality of MEADOW_QUALITIES) {
+      const ladder = LADDERS[quality];
+      let last = Infinity;
+      for (let distance = 0; distance < 80; distance += 0.25) {
+        const fraction = ladderFraction(ladder, distance);
+        expect(fraction).toBeLessThanOrEqual(last + 1e-9);
+        last = fraction;
+      }
+      expect(ladderFraction(ladder, ladder.coverage + ladder.transition)).toBe(0);
+    }
+    // Each rung draws less, and nearer, than the next.
+    expect(LADDERS.low.coverage).toBeLessThan(LADDERS.medium.coverage);
+    expect(LADDERS.medium.coverage).toBeLessThan(LADDERS.high.coverage);
+    expect(LADDERS.low.density).toBeLessThan(LADDERS.medium.density);
+    expect(LADDERS.high.shadowCascades).toBe(1);
+    expect(LADDERS.low.shadowCascades + LADDERS.medium.shadowCascades).toBe(0);
   });
 
-  test("transitions are smooth: no step larger than the band allows", () => {
-    for (let distance = 0; distance <= 50; distance += 0.05) {
-      const jump = visibleFraction(distance, band) - visibleFraction(distance + 0.05, band);
-      expect(jump).toBeLessThan(0.02);
-    }
+  test("tiles group by species and tint, ranked, with world-aligned boxes", () => {
+    const packed = pack([
+      { x: 3, y: 2, z: 3, rank: 0.7 },
+      { x: 5, y: 4, z: 9, rank: 0.2 },
+      { x: 6, z: 2, rank: 0.5, species: 4 },
+      { x: TILE + 1, z: 1, rank: 0.1, tint: 2 },
+    ]);
+    const tiles = meadowTiles(packed);
+    expect(tiles).toHaveLength(2);
+    const [first, second] = tiles;
+    expect(first?.min).toEqual([0, 0, 0]);
+    expect(first?.max[0]).toBe(TILE);
+    expect(first?.max[1]).toBeCloseTo(4 + 1.2, 6);
+    expect(first?.groups.map((g) => [g.species, g.tint, g.ranks.length])).toEqual([
+      [0, 0, 2],
+      [4, 0, 1],
+    ]);
+    expect([...(first?.groups[0]?.ranks ?? [])]).toEqual([
+      expect.closeTo(0.2, 6),
+      expect.closeTo(0.7, 6),
+    ]);
+    expect(second?.groups[0]?.tint).toBe(2);
+    const group = first?.groups[0];
+    if (!group) throw new Error("no group");
+    expect(shownCount(group, 0)).toBe(0);
+    expect(shownCount(group, 0.5)).toBe(1);
+    expect(shownCount(group, 1)).toBe(2);
+    // The same patches in another order: the same tiles.
+    const reversed = pack([
+      { x: TILE + 1, z: 1, rank: 0.1, tint: 2 },
+      { x: 6, z: 2, rank: 0.5, species: 4 },
+      { x: 5, y: 4, z: 9, rank: 0.2 },
+      { x: 3, y: 2, z: 3, rank: 0.7 },
+    ]);
+    expect(meadowTiles(reversed)).toEqual(tiles);
   });
 
-  test("drawn prefixes nest as the anchor moves away", () => {
-    const meadow = buildMeadowChunk(chunk(0, 0, 16), 16, "test");
-    let previous = meadow.count;
-    for (let x = 0; x <= 60; x += 2) {
-      const drawn = drawnBlades(meadow, band, 8 + x, 0);
-      expect(drawn).toBeLessThanOrEqual(previous);
-      previous = drawn;
-    }
-    expect(drawnBlades(meadow, band, 0, 0)).toBe(meadow.count);
-    expect(drawnBlades(meadow, band, 70, 0)).toBe(0);
+  test("tiles show less with distance and switch to lod1 past the detail distance", () => {
+    const [tile] = meadowTiles(pack([{ x: 1, z: 1, rank: 0.9 }]));
+    if (!tile) throw new Error("no tile");
+    expect(tileDistance(tile, [8, 0.5, 8])).toBe(0);
+    expect(tileDistance(tile, [-3, 0.5, 8])).toBe(3);
+    const near = tileView(tile, [8, 1, 8], LADDERS.high);
+    expect(near).toEqual({ fraction: 1, detailed: true });
+    const far = tileView(tile, [8, 1, 8 + 50], LADDERS.high);
+    expect(far.detailed).toBe(false);
+    expect(far.fraction).toBeLessThan(0.5);
+    expect(tileView(tile, [8, 1, 8 + 50], LADDERS.low).fraction).toBe(0);
+  });
+
+  test("a patch's matrix roots it and shears it onto the slope, as in Rust", () => {
+    const packed = pack([
+      { x: 10, y: 4, z: -3, rank: 0.1, yaw: 0.7, scale: 1.2, slope: [0.3, -0.2] },
+    ]);
+    const m = new Float32Array(16);
+    patchMatrix(packed, 0, m, 0);
+    const apply = ([x, y, z]: [number, number, number]) => [
+      (m[0] ?? 0) * x + (m[4] ?? 0) * y + (m[8] ?? 0) * z + (m[12] ?? 0),
+      (m[1] ?? 0) * x + (m[5] ?? 0) * y + (m[9] ?? 0) * z + (m[13] ?? 0),
+      (m[2] ?? 0) * x + (m[6] ?? 0) * y + (m[10] ?? 0) * z + (m[14] ?? 0),
+    ];
+    expect(apply([0, 0, 0])).toEqual([10, 4, -3]);
+    const [fx, fy, fz] = apply([0.5, 0, 0.25]) as [number, number, number];
+    expect(fy).toBeCloseTo(4 + 0.3 * (fx - 10) - 0.2 * (fz + 3), 5);
+    // Upright cards stay upright.
+    expect([m[4], m[5], m[6]]).toEqual([0, expect.closeTo(1.2, 6), 0]);
+  });
+
+  test("two-sided indices add every triangle reversed", () => {
+    expect([...twoSided(new Uint32Array([0, 1, 2, 2, 1, 3]))]).toEqual([
+      0, 1, 2, 2, 1, 3, 0, 2, 1, 2, 3, 1,
+    ]);
   });
 });

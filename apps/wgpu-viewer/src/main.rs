@@ -9,6 +9,7 @@
 
 mod cut;
 mod gpu_timer;
+mod meadow_kit;
 mod mesh;
 mod pool_model;
 mod props;
@@ -40,15 +41,16 @@ use winit::{
     window::{Window, WindowId},
 };
 use worldgen_core::{ChunkConfig, ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk};
+use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_runtime::{CHUNK_SIZE, StreamingProfile};
 
 const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--hour H]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--meadow-kit DIR] [--hour H]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--quality low|medium|high] [--hour H] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--quality low|medium|high] [--grass off|low|medium|high] [--hour H] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -82,6 +84,9 @@ struct App {
     /// The render-engine quality profile and the day clock's hour.
     quality: QualityProfile,
     hour: f32,
+    /// The meadow's quality (#125) and its kit, when grass is drawn.
+    grass: Option<MeadowQuality>,
+    meadow_kit: Option<worldgen_meadow::render::Kit>,
     started: Instant,
     /// Restricts drawing to the valley scene (valley modes).
     valley: bool,
@@ -99,7 +104,13 @@ impl App {
         valley: Option<(ValleyDensityTier, Mode)>,
         quality: QualityProfile,
         hour: f32,
+        grass: Option<MeadowQuality>,
+        meadow_kit: &std::path::Path,
     ) -> Self {
+        let meadow_kit = valley
+            .is_none()
+            .then(|| meadow_kit::for_quality(grass, meadow_kit))
+            .flatten();
         let (streamer, camera, far, title) = match valley {
             None => {
                 let world = WorldConfig::from_seed_text(&seed);
@@ -162,6 +173,8 @@ impl App {
             streamer,
             quality,
             hour,
+            grass,
+            meadow_kit,
             started: Instant::now(),
             valley: valley.is_some(),
             far,
@@ -238,6 +251,7 @@ impl App {
         );
         display.chunks.show(&selection.keys);
         let (eye, forward) = (self.camera.position, self.camera.forward());
+        let meadow = display.chunks.update_meadow(eye);
         let scene = if valley {
             scene::plain_scene(eye, forward)
         } else {
@@ -260,7 +274,7 @@ impl App {
             let runtime = self.streamer.diagnostics();
             let center: ChunkCoord = self.streamer.center();
             display.window().set_title(&format!(
-                "worldgen | {title} | {fps:.0} fps {ms:.1} ms | chunk ({cx}, {cz}) | desired {desired} cached {cached} in-flight {in_flight} resident {resident} shown {shown} | {instances} instances {draws} draws {tris} tris",
+                "worldgen | {title} | {fps:.0} fps {ms:.1} ms | chunk ({cx}, {cz}) | desired {desired} cached {cached} in-flight {in_flight} resident {resident} shown {shown} | {instances} instances {draws} draws {tris} tris | grass {grass} {patches} patches",
                 title = self.title,
                 ms = 1000.0 / fps.max(f32::EPSILON),
                 cx = center.x,
@@ -273,6 +287,11 @@ impl App {
                 instances = work.visible,
                 draws = work.draws,
                 tris = self.diagnostics.triangles,
+                grass = display
+                    .chunks
+                    .meadow_quality()
+                    .map_or("off", |quality| quality.name()),
+                patches = meadow.patches,
             ));
             self.diagnostics.since = Instant::now();
             self.diagnostics.frames = 0;
@@ -293,7 +312,15 @@ impl ApplicationHandler for App {
         let window = event_loop
             .create_window(Window::default_attributes().with_title("worldgen"))
             .expect("create window");
-        self.display = Some(Display::new(instance, Arc::new(window), self.quality));
+        let mut display = Display::new(instance, Arc::new(window), self.quality);
+        if !self.valley
+            && let Some(kit) = &self.meadow_kit
+        {
+            display
+                .chunks
+                .set_meadow(self.grass.map(|quality| (kit, quality)));
+        }
+        self.display = Some(display);
         self.last_frame = Instant::now();
     }
 
@@ -387,6 +414,9 @@ fn main() {
     let mut size = (1280, 720);
     let mut quality = QualityProfile::High;
     let mut hour = scene::DEFAULT_HOUR;
+    // The meadow follows the quality profile unless `--grass` says otherwise.
+    let mut grass: Option<Option<MeadowQuality>> = None;
+    let mut meadow_kit = meadow_kit::default_dir();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -431,6 +461,18 @@ fn main() {
                 quality = QualityProfile::from_name(&name)
                     .unwrap_or_else(|| usage(&format!("unknown quality {name}")));
             }
+            "--grass" => {
+                let name = value("--grass");
+                grass = Some(if name == "off" {
+                    None
+                } else {
+                    Some(
+                        MeadowQuality::from_name(&name)
+                            .unwrap_or_else(|| usage(&format!("unknown grass quality {name}"))),
+                    )
+                });
+            }
+            "--meadow-kit" => meadow_kit = PathBuf::from(value("--meadow-kit")),
             "--hour" => {
                 hour = value("--hour")
                     .parse()
@@ -451,6 +493,8 @@ fn main() {
             other => usage(&format!("unknown argument {other}")),
         }
     }
+
+    let grass = grass.unwrap_or(MeadowQuality::from_name(quality.name()));
 
     if let Some(out) = pool_model_out {
         let tiers = tier.map_or_else(|| ValleyDensityTier::ALL.to_vec(), |tier| vec![tier]);
@@ -479,6 +523,8 @@ fn main() {
             compare,
             quality,
             hour,
+            grass,
+            meadow_kit,
         });
         println!(
             "{}",
@@ -496,6 +542,13 @@ fn main() {
         .to_owned()
     });
     let event_loop = EventLoop::new().expect("create event loop");
-    let mut app = App::new(seed, tier.map(|tier| (tier, mode)), quality, hour);
+    let mut app = App::new(
+        seed,
+        tier.map(|tier| (tier, mode)),
+        quality,
+        hour,
+        grass,
+        &meadow_kit,
+    );
     event_loop.run_app(&mut app).expect("run event loop");
 }

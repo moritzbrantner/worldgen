@@ -32,6 +32,12 @@ export type ChunkSnapshot = {
   trees: WorldInstance[];
   shrubs: WorldInstance[];
   rocks: WorldInstance[];
+  /**
+   * Grass Lab's meadow patches (#125), packed `PATCH_FLOATS` floats each by
+   * `worldgen-meadow` in the generation worker; empty for chunks too coarse
+   * to carry a meadow. Presentation only.
+   */
+  meadow?: Float32Array;
 };
 
 export type RuntimeChunkKey = {

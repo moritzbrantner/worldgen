@@ -1,5 +1,6 @@
 import init, {
   generate_chunk,
+  meadow_patches,
   SeededChunkGenerator,
 } from "../generated/worldgen_wasm/worldgen_wasm.js";
 import { chunkBuffers } from "./chunkBuffers";
@@ -67,6 +68,19 @@ function processNext() {
       // The adapter already returns JS-owned typed arrays (#29): transfer
       // their buffers as they are, no second copy.
       const chunk = generate(next.source, next.coordinate, next.config) as ChunkSnapshot;
+      // Grass Lab's meadow (#125): placed here, off the main thread, from the
+      // snapshot's own arrays.
+      chunk.meadow = meadow_patches(
+        chunk.positions,
+        chunk.normals,
+        chunk.biomes,
+        chunk.moistures,
+        chunk.waterDepths,
+        chunk.coord.x,
+        chunk.coord.z,
+        chunk.config.size,
+        chunk.config.resolution,
+      );
       send(
         {
           type: "chunk",

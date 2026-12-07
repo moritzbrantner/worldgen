@@ -17,3 +17,5 @@ js-sys = "0.3"
 wasm-bindgen = "0.2"
 worldgen-core = { path = "../worldgen-core" }
 worldgen-runtime = { path = "../worldgen-runtime" }
+# Grass Lab's meadow placement (#125), run in the page's generation worker.
+worldgen-meadow = { path = "../worldgen-meadow" }

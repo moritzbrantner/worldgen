@@ -17,6 +17,16 @@ use render_engine::{
 use render_engine_web::{App, DeviceLost, Error, FrameInfo, Gpu, Options, Running, now, timing};
 use wasm_bindgen::prelude::*;
 
+use glam::{Vec2, Vec4};
+use render_engine::{
+    material::{Sampler, TextureData},
+    mesh::MeshData,
+};
+use worldgen_meadow::{
+    Quality as MeadowQuality, Species,
+    render::{Kit, MeadowWork},
+};
+
 use crate::scene::{ChunkPayload, ChunkScene, Layer, Lighting, View, frame_scene};
 
 /// What [`WorldRenderer::frame`] reports.
@@ -42,10 +52,43 @@ struct Stats {
     upload_bytes: u64,
     last_upload_ms: f64,
     max_upload_ms: f64,
+    /// The last frame's meadow patches and instance edits (#125).
+    meadow: MeadowWork,
+}
+
+/// The meadow kit as the page hands it over, piece by piece (#125): kept on
+/// the CPU like the chunks, so a new device gets it again.
+#[derive(Default)]
+struct MeadowSource {
+    pieces: Vec<[Option<MeshData>; 2]>,
+    atlas: Option<TextureData>,
+    quality: Option<MeadowQuality>,
+}
+
+impl MeadowSource {
+    /// The whole kit and the quality, once every piece and the atlas are here
+    /// and grass is on.
+    fn kit(&self) -> Option<(Kit, MeadowQuality)> {
+        let quality = self.quality?;
+        let meshes = self
+            .pieces
+            .iter()
+            .map(|[full, lod1]| Some([full.clone()?, lod1.clone()?]))
+            .collect::<Option<Vec<_>>>()?;
+        (meshes.len() == Species::ALL.len()).then_some(())?;
+        Some((
+            Kit {
+                meshes,
+                atlas: self.atlas.clone()?,
+            },
+            quality,
+        ))
+    }
 }
 
 struct Page {
     payloads: BTreeMap<u32, ChunkPayload>,
+    meadow: MeadowSource,
     view: View,
     lighting: Lighting,
     time: f32,
@@ -64,6 +107,15 @@ struct State {
 }
 
 impl Page {
+    /// Hands the kit and quality to the scene (no grass until the kit is
+    /// whole).
+    fn apply_meadow(&self, state: &mut State) {
+        let kit = self.meadow.kit();
+        state
+            .scene
+            .set_meadow(kit.as_ref().map(|(kit, quality)| (kit, *quality)));
+    }
+
     fn upload(&mut self, state: &mut State, id: u32) {
         let Some(payload) = self.payloads.get(&id) else {
             return;
@@ -90,6 +142,7 @@ impl App for Page {
             viewport,
             quality,
         };
+        self.apply_meadow(&mut state);
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
             self.upload(&mut state, id);
@@ -111,6 +164,7 @@ impl App for Page {
         }
         let scene = frame_scene(self.view, &self.lighting, self.time, &state.quality);
         let started = now();
+        self.stats.meadow = state.scene.update_meadow(self.view.eye);
         gpu.renderer
             .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
         let prepared = now();
@@ -193,6 +247,7 @@ impl WorldRenderer {
         }));
         let page = Page {
             payloads: BTreeMap::new(),
+            meadow: MeadowSource::default(),
             view: View {
                 eye: Vec3::new(0.0, 40.0, 0.0),
                 forward: Vec3::NEG_Z,
@@ -214,9 +269,10 @@ impl WorldRenderer {
     }
 
     /// Shows a chunk under `id`, replacing what `id` showed: the page's
-    /// terrain mesh, the snapshot's water and overhang, and its trees, shrubs
-    /// and rocks packed `x, y, z, rotation, scale`. Returns the upload's
-    /// milliseconds (0 between a device loss and the next device).
+    /// terrain mesh, the snapshot's water and overhang, its trees, shrubs
+    /// and rocks packed `x, y, z, rotation, scale`, and its meadow patches
+    /// packed by `worldgen-meadow` (#125). Returns the upload's milliseconds
+    /// (0 between a device loss and the next device).
     #[wasm_bindgen(js_name = addChunk)]
     #[allow(clippy::too_many_arguments)]
     pub fn add_chunk(
@@ -234,6 +290,7 @@ impl WorldRenderer {
         trees: Vec<f32>,
         shrubs: Vec<f32>,
         rocks: Vec<f32>,
+        meadow: &[f32],
     ) -> f64 {
         let payload = ChunkPayload::from_arrays(
             positions,
@@ -248,6 +305,7 @@ impl WorldRenderer {
             trees,
             shrubs,
             rocks,
+            meadow,
         );
         self.running.with(|page, live| {
             page.payloads.insert(id, payload);
@@ -270,6 +328,108 @@ impl WorldRenderer {
             }
             page.payloads.remove(&id).is_some()
         })
+    }
+
+    /// One piece of the meadow kit (#125): `species` in
+    /// `worldgen_meadow::Species` order, `variant` 0 for full detail and 1
+    /// for `lod1`, with its glTF arrays (colours RGBA).
+    #[wasm_bindgen(js_name = setMeadowPiece)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_meadow_piece(
+        &self,
+        species: u8,
+        variant: u8,
+        positions: &[f32],
+        normals: &[f32],
+        uvs: &[f32],
+        colors: &[f32],
+        indices: Vec<u32>,
+    ) -> Result<(), JsValue> {
+        let (species, variant) = (usize::from(species), usize::from(variant));
+        if species >= Species::ALL.len() || variant > 1 {
+            return Err(js_error(format!("no meadow piece {species}/{variant}")));
+        }
+        let vec3 = |values: &[f32]| {
+            values
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|v| Vec3::from_array(*v))
+                .collect()
+        };
+        let mesh = MeshData {
+            positions: vec3(positions),
+            normals: vec3(normals),
+            uvs: uvs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|v| Vec2::from_array(*v))
+                .collect(),
+            colors: colors
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|v| Vec4::from_array(*v))
+                .collect(),
+            indices,
+            ..MeshData::default()
+        };
+        self.running.with(|page, _| {
+            let pieces = &mut page.meadow.pieces;
+            if pieces.len() < Species::ALL.len() {
+                pieces.resize_with(Species::ALL.len(), Default::default);
+            }
+            pieces[species][variant] = Some(mesh);
+        });
+        Ok(())
+    }
+
+    /// The meadow kit's atlas: its sRGB RGBA8 mip chain, level 0 first,
+    /// levels concatenated.
+    #[wasm_bindgen(js_name = setMeadowAtlas)]
+    pub fn set_meadow_atlas(&self, width: u32, height: u32, texels: &[u8]) -> Result<(), JsValue> {
+        let mut levels = Vec::new();
+        let (mut w, mut h, mut at) = (width, height, 0usize);
+        while at < texels.len() {
+            let size = (w * h * 4) as usize;
+            let level = texels
+                .get(at..at + size)
+                .ok_or_else(|| js_error("meadow atlas levels are short"))?;
+            levels.push(level.to_vec());
+            at += size;
+            (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        }
+        self.running.with(|page, _| {
+            page.meadow.atlas = Some(TextureData {
+                width,
+                height,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                levels,
+                sampler: Sampler::default(),
+            });
+        });
+        Ok(())
+    }
+
+    /// Draws the meadow at `low`, `medium` or `high`, or no grass for `off`,
+    /// once the kit is whole.
+    #[wasm_bindgen(js_name = setMeadowQuality)]
+    pub fn set_meadow_quality(&self, name: &str) -> Result<(), JsValue> {
+        let quality = match name {
+            "off" => None,
+            name => Some(
+                MeadowQuality::from_name(name)
+                    .ok_or_else(|| js_error(format!("unknown grass quality {name}")))?,
+            ),
+        };
+        self.running.with(|page, live| {
+            page.meadow.quality = quality;
+            if let Some((_, state)) = live {
+                page.apply_meadow(state);
+            }
+        });
+        Ok(())
     }
 
     /// The frame's light (the WebGL 2 lane takes the same values): the
@@ -401,6 +561,10 @@ impl WorldRenderer {
             let (gpu_errors, last_gpu_error) = live
                 .as_ref()
                 .map_or((0, None), |(gpu, _)| gpu.errors());
+            let meadow_quality = live
+                .as_ref()
+                .and_then(|(_, state)| state.scene.meadow_quality())
+                .map(MeadowQuality::name);
             let scene = live.map(|(_, state)| {
                 let (triangles, bytes) = state.scene.triangles_and_bytes();
                 let instances: serde_json::Map<String, serde_json::Value> = state
@@ -436,6 +600,11 @@ impl WorldRenderer {
                 "lastUploadMs": stats.last_upload_ms,
                 "maxUploadMs": stats.max_upload_ms,
                 "shownChunks": page.payloads.len(),
+                "meadow": {
+                    "quality": meadow_quality,
+                    "patches": stats.meadow.patches,
+                    "edits": stats.meadow.edits,
+                },
                 "scene": scene,
                 "device": page.device,
                 "gpuErrors": gpu_errors,

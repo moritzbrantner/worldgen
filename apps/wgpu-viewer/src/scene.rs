@@ -9,7 +9,9 @@
 //! for a desired chunk ([`ChunkScene::show`]): its own meshes and its trees,
 //! shrubs and rocks as instances of meshes the whole world shares. Every
 //! layer has its own material, so later material work (#124–#129) changes a
-//! layer without touching the chunk lifecycle.
+//! layer without touching the chunk lifecycle. A shown chunk's meadow
+//! patches (#125) are retained instances too, which the camera's distance
+//! keeps per tile ([`ChunkScene::update_meadow`], `worldgen_meadow::render`).
 //!
 //! The frame's lighting is also the viewer's: the sun from a day clock, the
 //! haze sky the ring's edge fogs into and the quality profile
@@ -33,6 +35,10 @@ use render_engine::{
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
 use worldgen_core::WorldInstance;
+use worldgen_meadow::{
+    MeadowChunk, Quality as MeadowQuality,
+    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
+};
 use worldgen_runtime::{ChunkKey, PlannedChunk};
 
 use crate::{
@@ -194,6 +200,9 @@ struct Resident {
     skirt_triangles: u64,
     /// Bytes its meshes uploaded.
     bytes: u64,
+    /// Its meadow patches (#125) and, while shown, their instances.
+    meadow: Option<MeadowChunk>,
+    meadow_shown: ShownMeadow,
 }
 
 /// A resident chunk's handles: its meshes and, while shown, its instances.
@@ -238,6 +247,8 @@ pub struct ChunkScene {
     chunks: BTreeMap<ChunkKey, Resident>,
     /// Bytes the shared scenery meshes uploaded.
     shared_bytes: u64,
+    /// The meadow kit's meshes and materials (#125), when grass is drawn.
+    meadow: Option<MeadowLayer>,
 }
 
 impl ChunkScene {
@@ -250,7 +261,43 @@ impl ChunkScene {
             layers,
             chunks: BTreeMap::new(),
             shared_bytes,
+            meadow: None,
         }
+    }
+
+    /// Draws the meadow from `kit` at `quality` (#125), or no grass for
+    /// `None`. Replaces the kit and quality drawn before.
+    pub fn set_meadow(&mut self, meadow: Option<(&Kit, MeadowQuality)>) {
+        for resident in self.chunks.values_mut() {
+            resident.meadow_shown.clear(&mut self.world);
+        }
+        if let Some(layer) = self.meadow.take() {
+            layer.remove(&mut self.world);
+        }
+        self.meadow = meadow.map(|(kit, quality)| MeadowLayer::new(&mut self.world, kit, quality));
+    }
+
+    /// The meadow's quality, when grass is drawn.
+    pub fn meadow_quality(&self) -> Option<MeadowQuality> {
+        self.meadow.as_ref().map(MeadowLayer::quality)
+    }
+
+    /// Shows the shown chunks' meadow as seen from `eye`: per tile, the
+    /// patches its distance keeps (#125). An unchanged view edits nothing.
+    pub fn update_meadow(&mut self, eye: Vec3) -> MeadowWork {
+        let mut work = MeadowWork::default();
+        let Some(layer) = &self.meadow else {
+            return work;
+        };
+        for resident in self.chunks.values_mut() {
+            if let (Some(_), Some(meadow)) = (&resident.shown, &resident.meadow) {
+                work +=
+                    resident
+                        .meadow_shown
+                        .update(&mut self.world, layer, meadow, eye.to_array());
+            }
+        }
+        work
     }
 
     pub fn world(&self) -> &World {
@@ -309,6 +356,8 @@ impl ChunkScene {
                 triangles: payload.triangles(),
                 skirt_triangles: u64::from(payload.skirt_triangles),
                 bytes: self.world.work().upload_bytes - before,
+                meadow: payload.meadow.clone(),
+                meadow_shown: ShownMeadow::default(),
             },
         );
         UploadStats {
@@ -319,9 +368,10 @@ impl ChunkScene {
 
     /// Removes an evicted chunk's instances and meshes.
     pub fn evict(&mut self, key: ChunkKey) {
-        let Some(resident) = self.chunks.remove(&key) else {
+        let Some(mut resident) = self.chunks.remove(&key) else {
             return;
         };
+        resident.meadow_shown.clear(&mut self.world);
         for (_, instance) in resident.shown.into_iter().flatten() {
             self.world.remove_instance(instance);
         }
@@ -383,6 +433,7 @@ impl ChunkScene {
                         self.world.remove_instance(handle);
                         stats.instance_edits += 1;
                     }
+                    stats.instance_edits += resident.meadow_shown.clear(&mut self.world);
                     stats.hidden_chunks += 1;
                 }
                 _ => {}

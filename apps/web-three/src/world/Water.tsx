@@ -7,8 +7,8 @@ export function Water({ world }: { world: ChunkSnapshot }) {
   const geometry = useMemo(() => {
     if (world.waterIndices.length === 0) return undefined;
     const next = new THREE.BufferGeometry();
-    next.setAttribute("position", new THREE.Float32BufferAttribute(world.waterPositions, 3));
-    next.setIndex(new THREE.Uint32BufferAttribute(world.waterIndices, 1));
+    next.setAttribute("position", new THREE.BufferAttribute(world.waterPositions, 3));
+    next.setIndex(new THREE.BufferAttribute(world.waterIndices, 1));
     next.computeVertexNormals();
     return next;
   }, [world]);

@@ -2,7 +2,8 @@ import init, {
   generate_chunk,
   SeededChunkGenerator,
 } from "../generated/worldgen_wasm/worldgen_wasm.js";
-import type { ChunkConfig, ChunkCoord, WorldInstance, WorldSource } from "./types";
+import { chunkBuffers } from "./chunkBuffers";
+import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldSource } from "./types";
 
 type GenerateRequest = {
   type: "generate";
@@ -23,27 +24,6 @@ type ReprioritizeRequest = {
   updates: Array<{ key: string; priority: number }>;
 };
 type Request = GenerateRequest | ResetRequest | CancelRequest | ReprioritizeRequest;
-
-type RawChunkSnapshot = {
-  coord: ChunkCoord;
-  config: ChunkConfig;
-  positions: number[];
-  normals: number[];
-  colors: number[];
-  indices: number[];
-  biomes: number[];
-  temperatures: number[];
-  moistures: number[];
-  continentalness: number[];
-  shrubs: WorldInstance[];
-  waterPositions: number[];
-  waterIndices: number[];
-  waterDepths: number[];
-  cavePositions: number[];
-  caveIndices: number[];
-  trees: WorldInstance[];
-  rocks: WorldInstance[];
-};
 
 const requests: GenerateRequest[] = [];
 let minimumRevision = 0;
@@ -84,58 +64,18 @@ function processNext() {
     .then(() => {
       if (next.revision < minimumRevision) return;
       const startedAt = performance.now();
-      const chunk = generate(next.source, next.coordinate, next.config) as RawChunkSnapshot;
-      const positions = new Float32Array(chunk.positions);
-      const normals = new Float32Array(chunk.normals);
-      const colors = new Float32Array(chunk.colors);
-      const indices = new Uint32Array(chunk.indices);
-      const biomes = new Uint8Array(chunk.biomes);
-      const temperatures = new Float32Array(chunk.temperatures);
-      const moistures = new Float32Array(chunk.moistures);
-      const continentalness = new Float32Array(chunk.continentalness);
-      const waterPositions = new Float32Array(chunk.waterPositions);
-      const waterIndices = new Uint32Array(chunk.waterIndices);
-      const waterDepths = new Float32Array(chunk.waterDepths);
-      const cavePositions = new Float32Array(chunk.cavePositions);
-      const caveIndices = new Uint32Array(chunk.caveIndices);
+      // The adapter already returns JS-owned typed arrays (#29): transfer
+      // their buffers as they are, no second copy.
+      const chunk = generate(next.source, next.coordinate, next.config) as ChunkSnapshot;
       send(
         {
           type: "chunk",
           id: next.id,
           revision: next.revision,
           generationMs: performance.now() - startedAt,
-          chunk: {
-            ...chunk,
-            positions,
-            normals,
-            colors,
-            indices,
-            biomes,
-            temperatures,
-            moistures,
-            continentalness,
-            waterPositions,
-            waterIndices,
-            waterDepths,
-            cavePositions,
-            caveIndices,
-          },
+          chunk,
         },
-        [
-          positions.buffer,
-          normals.buffer,
-          colors.buffer,
-          indices.buffer,
-          biomes.buffer,
-          temperatures.buffer,
-          moistures.buffer,
-          continentalness.buffer,
-          waterPositions.buffer,
-          waterIndices.buffer,
-          waterDepths.buffer,
-          cavePositions.buffer,
-          caveIndices.buffer,
-        ],
+        chunkBuffers(chunk),
       );
     })
     .catch((reason: unknown) => {

@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react";
-import { RigidBody } from "@react-three/rapier";
+import { HeightfieldCollider, RigidBody } from "@react-three/rapier";
 import * as THREE from "three/webgpu";
 import { attribute } from "three/tsl";
+import { terrainHeightfield } from "./terrainHeightfield";
 import { terrainMesh } from "./terrainMesh";
 import type { ChunkSnapshot } from "./types";
 
@@ -41,11 +42,26 @@ function TerrainSurface({ world }: { world: ChunkSnapshot }) {
   );
 }
 
-export function Terrain({ world, collision }: TerrainProps) {
-  if (!collision) return <TerrainSurface world={world} />;
+/** The ground's collision: a heightfield on the drawn triangles (#29). */
+function TerrainCollider({ world }: { world: ChunkSnapshot }) {
+  const field = useMemo(() => terrainHeightfield(world), [world]);
   return (
-    <RigidBody type="fixed" colliders="trimesh">
-      <TerrainSurface world={world} />
+    <RigidBody type="fixed" colliders={false}>
+      <HeightfieldCollider
+        // `@react-three/rapier` types the heights as `number[]` but hands them
+        // to Rapier unchanged, which takes a `Float32Array`.
+        args={[field.rows, field.columns, field.heights as unknown as number[], { ...field.scale }]}
+        position={field.position}
+      />
     </RigidBody>
+  );
+}
+
+export function Terrain({ world, collision }: TerrainProps) {
+  return (
+    <>
+      <TerrainSurface world={world} />
+      {collision ? <TerrainCollider world={world} /> : null}
+    </>
   );
 }

@@ -159,7 +159,7 @@ Hydrology is generated in `worldgen-core` from world-space coordinates. A determ
 
 ## Hybrid caves and overhangs
 
-Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider. This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
+Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider; the ground itself collides as a Rapier heightfield on the drawn triangles ([terrain collision](docs/terrain-collision.md)). This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
 
 ## Optional WebGPU compute
 

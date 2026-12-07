@@ -7,6 +7,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import {
+  describeColorOutput,
+  parseColorMode,
+  type ColorMode,
+  type ColorOutput,
+} from "./render/colorOutput";
 import { WorldCanvas } from "./render/WorldCanvas";
 import { SeedWorkbench } from "./seeds/SeedWorkbench";
 import { SeedSpecStore } from "./seeds/seedSpecs";
@@ -73,6 +79,19 @@ export function App() {
   const query = useMemo(() => new URLSearchParams(window.location.search), []);
   const physicsProbe = query.get("physics") === "probe";
   const benchmark = query.get("benchmark") === "1";
+  // ?color=default|linear-srgb|linear-p3 (#66): opt-in linear canvas output. A
+  // failure after start-up drops back to the default path for this session.
+  const [colorMode, setColorMode] = useState<ColorMode>(() =>
+    parseColorMode(window.location.search),
+  );
+  const [colorOutput, setColorOutput] = useState<ColorOutput>();
+  const [canvasSize, setCanvasSize] = useState<[number, number]>([0, 0]);
+  const [colorRestart, setColorRestart] = useState<string>();
+  const handleColorFallback = useCallback((reason: string) => {
+    console.warn("Linear canvas output failed; restarting on the default path", reason);
+    setColorRestart(reason);
+    setColorMode("default");
+  }, []);
   // URL switches (?renderer=webgl, ?compute=0, ?diagnostics=1) are command-line
   // overlays inside the settings session, above saved and session values.
   const settingsState = useWorldgenSettings();
@@ -195,15 +214,18 @@ export function App() {
       frameMs: current?.frameMs ?? next.frameMs,
     }));
   }, []);
-  const handleFrameMs = useCallback((frameMs: number) => {
+  const handleFrameMs = useCallback((frameMs: number, width: number, height: number) => {
     setDiagnostics((current) => (current ? { ...current, frameMs } : current));
+    setCanvasSize((current) =>
+      current[0] === width && current[1] === height ? current : [width, height],
+    );
   }, []);
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-slate-950 text-white">
       {world && settingsState.ready ? (
         <WorldCanvas
-          key={`${world.seed}:${rendererBackend}`}
+          key={`${world.seed}:${rendererBackend}:${colorMode}`}
           world={world}
           source={source}
           regeneration={regeneration}
@@ -215,6 +237,9 @@ export function App() {
           onFrameMs={diagnosticsEnabled ? handleFrameMs : undefined}
           computeGroundCover={computeGroundCover}
           onComputeStatus={setComputeStatus}
+          colorMode={colorMode}
+          onColorOutput={setColorOutput}
+          onColorFallback={handleColorFallback}
         />
       ) : (
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
@@ -311,7 +336,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${computeStatus}${benchmark ? "\nbenchmark: square route" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
+          {`backend: ${backend}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\n${colorOutput ? `${describeColorOutput(colorOutput, canvasSize[0], canvasSize[1], colorRestart)}\n` : ""}${computeStatus}${benchmark ? "\nbenchmark: square route" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 

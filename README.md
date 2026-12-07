@@ -114,6 +114,8 @@ Use `?renderer=webgl` to force the fallback path for testing.
 
 Terrain and water use Three node materials (TSL) through `WebGPURenderer`, so the same material graph transpiles to WebGPU or the WebGL 2 backend. `?time=0.0…1.0` selects the static time-of-day sun direction and atmosphere palette. The fallback preserves world topology, climate colors, water, and lighting; its shader compilation and visual quality may differ from native WebGPU.
 
+`?color=linear-srgb` or `?color=linear-p3` opts into a floating-point WebGPU canvas in the `srgb-linear` or `display-p3-linear` colour space; `?color=default` (the default) keeps the standard 8-bit sRGB canvas. Unsupported browsers, WebGL 2, a rejected canvas configuration and a lost device all return to the default path, and `?diagnostics=1` shows the active path, canvas format and size. See [docs/color-output.md](docs/color-output.md) for the comparison and why it stays opt-in.
+
 ## Settings
 
 The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.

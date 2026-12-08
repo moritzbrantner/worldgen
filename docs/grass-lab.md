@@ -98,6 +98,64 @@ normal of a back face) and light half the cards from below, near black. So both
 lanes draw single-sided materials over two-sided geometry: every triangle again
 with the opposite winding, sharing its vertices.
 
+## The grass field (#142, native viewer)
+
+The native viewer draws the meadow's grass as render-engine's procedural grass
+(render-engine#298) by default; `--grass-source kit` keeps the patches above.
+`worldgen_meadow::field` turns each chunk that carries a meadow into a grass
+field: the drawn lattice's heights and four species' coverage at its vertices,
+from the patches' ecology (biome, moisture, water and slope, thinned between
+the same stands). The patches' coverage is the share of ground their tufts
+cover; blades need more to cover the same share (render-engine sharpens coverage
+around one half into tufts and clearings), so the field takes its square root.
+The biome splits it into plains grass, the forest floor's and alpine short grass
+and the drylands' dry grass; dry ground beside water grows bank grass instead,
+fading out within 6 m. A border vertex looks for water along its own border
+only, so two chunks give a shared vertex the same coverage.
+
+Each shown chunk hands its field to the `World` as a grass tile, split along
+the chunk's own triangle diagonal (render-engine#308) so every blade roots on
+the drawn ground, and removes it when hidden or evicted. render-engine places,
+culls and draws the blades on the GPU on its own world-space lattice: no chunk
+seams, density thinning continuously with distance instead of the ladder's
+bands, clumps, coherent gusts in a light breeze. The quality rung picks
+render-engine's grass view of the same name (high: full density to 12 m,
+thinning out to 120 m). The kit draws only its flowers. The ground under the
+grass takes the blades' colour seen from above (`tint_ground`, by the same cover
+at every level of detail, so the rings meet), and the field fades into it
+without a line. The browser lanes keep
+the patches until three-lighting draws the field on WebGL 2 (render-engine#304):
+both lanes change together.
+
+![River route, high: the kit's patches (left) and the grass field (right) at the grass, low and landscape stills](images/grass-field-river-route.jpg)
+
+River route on high, paced at 60 fps (`--route OUT --river --grass-source kit|field`), two
+alternating runs each, RTX 3060 Ti, 1280 × 720, 2026-12-08, other builds and agents on the
+machine (indicative). GPU: the scene's geometry passes (shadows, lit, water, and the field's
+placement), median of 120 frames at each acceptance view (the same to 0.05 ms in both runs)
+and of the 1 800 route frames (which moved by up to 2.4 ms between runs); CPU: the main
+thread's frame.
+
+| | Kit grass | Grass field |
+| --- | ---: | ---: |
+| View `water` / `grass` GPU (ms) | 2.34 / 2.35 | 1.84 / 1.88 |
+| View `rock` / `house` / `landscape` GPU (ms) | 1.72 / 1.25 / 1.50 | 2.12 / 1.86 / 1.99 |
+| Route GPU median, runs 1 / 2 (ms) | 4.64 / 4.11 | 3.87 / 1.50 |
+| Route CPU median, runs 1 / 2 (ms) | 1.66 / 1.63 | 1.15 / 1.72 |
+| Draws, median | 47 | 38 |
+| Instances drawn, median | 1 443 | 754 |
+| Viewport grass buffers / world grass tiles | — | 25.6 MB / 0.26 MB |
+
+The kit's patches are thousands of retained, shadow-casting instances; the field
+is a compute pass over the tiles in view (4–11 tiles, 0.4–9.7 million
+candidate blades a frame) and its blades cast no shadows. So the field is
+about 0.5 ms cheaper where the kit drew many patches (the water and grass views)
+and 0.4–0.6 ms dearer at views with little kit grass in sight, where the
+placement still runs over every tile.
+The kit drew tufts on bare sand at low coverage; the field draws an even, thin
+sward there, which reads as stubble on the pale bank ground. Tufts at low
+coverage remain a tuning question for the field's species.
+
 ## Quality ladder
 
 asset-tooling #960's tiers. The native viewer's rung follows `--quality` unless
@@ -177,7 +235,11 @@ are kept outside the repository.
 ## render-engine capability gaps
 
 Measured against what the issue asked for; none blocks the meadow, and none was
-built here:
+built here. render-engine has since added each of them (wind render-engine#273,
+per-instance fade and tint #277, kept back-face normals #278, alpha to coverage
+#276) and the grass field (#298), which the native viewer now draws instead of the kit's grass
+([above](#the-grass-field-142-native-viewer)); the patch layer does not use them
+yet:
 
 - **Wind.** render-engine has no vertex animation for static meshes (only
   skinning). Wind needs a per-material vertex displacement (a sway from world

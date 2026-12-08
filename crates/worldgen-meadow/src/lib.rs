@@ -33,6 +33,7 @@
 //!   and flower clusters in the plains. Flowers bloom in their own slow noise,
 //!   so they gather in drifts rather than speckle the meadow.
 
+pub mod field;
 #[cfg(feature = "render")]
 pub mod render;
 
@@ -104,6 +105,12 @@ impl Species {
 
     pub fn from_index(index: u8) -> Option<Self> {
         Self::ALL.get(usize::from(index)).copied()
+    }
+
+    /// Whether it is one of the flower clusters, which a grass field (#142)
+    /// leaves to the kit.
+    pub fn is_flower(self) -> bool {
+        self >= Self::FlowersYellow
     }
 }
 

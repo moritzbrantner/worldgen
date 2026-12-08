@@ -313,3 +313,73 @@ fn the_model_matrix_roots_and_shears_a_patch() {
     };
     assert!(glam::Mat4::from_cols_array(&flat.world_from_local()).abs_diff_eq(turned, 1e-6));
 }
+
+#[test]
+fn grass_fields_follow_the_ecology_and_agree_on_shared_borders() {
+    use crate::field::{FieldSpecies, grass_field};
+    // A river along x = 0, crossing the border between chunks (0, 0) and
+    // (1, 0) nowhere, and one along z = 32 through both chunks' shared edge.
+    let water = |x: f32, z: f32| {
+        if x.abs() < 3.0 || (z - 32.0).abs() < 2.0 {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let surface = |x: f32, z: f32| (x * 0.11).sin() + (z * 0.07).cos();
+    let a = Lattice::new([0, 0], 32, surface, water);
+    let b = Lattice::new([0, 1], 32, surface, water);
+    let (fa, fb) = (
+        grass_field(&a.source()).unwrap(),
+        grass_field(&b.source()).unwrap(),
+    );
+    assert_eq!(fa, grass_field(&a.source()).unwrap());
+    assert_eq!((fa.samples, fa.origin, fa.size), (33, [-32.0, -32.0], 64.0));
+    assert_eq!(fa.heights[0], surface(-32.0, -32.0));
+    // Chunk b's first row is chunk a's last: the same heights and coverage.
+    let n = 33;
+    for column in 0..n {
+        assert_eq!(fa.heights[(n - 1) * n + column], fb.heights[column]);
+        assert_eq!(fa.coverage[(n - 1) * n + column], fb.coverage[column]);
+    }
+    let at = |field: &crate::field::GrassField, x: f32, z: f32| {
+        let step = field.size / (field.samples - 1) as f32;
+        let column = ((x - field.origin[0]) / step).round() as usize;
+        let row = ((z - field.origin[1]) / step).round() as usize;
+        field.coverage[row * field.samples as usize + column]
+    };
+    // Under water nothing; beside it bank grass; out on the plains (biome
+    // 0) plains grass and a little dry grass.
+    assert_eq!(at(&fa, 0.0, -10.0), [0; 4]);
+    assert!(at(&fa, 4.0, -10.0)[FieldSpecies::Bank as usize] > 100);
+    // Banks fade out within 6 m of the water.
+    assert_eq!(at(&fa, 10.0, -10.0)[FieldSpecies::Bank as usize], 0);
+    let plains = at(&fa, -20.0, -10.0);
+    assert!(plains[FieldSpecies::Plains as usize] > 60, "{plains:?}");
+    assert_eq!(plains[FieldSpecies::Short as usize], 0);
+    assert_eq!(plains[FieldSpecies::Bank as usize], 0);
+    // Beside the river on the shared edge, the bank grows on both sides.
+    assert!(at(&fa, -20.0, 30.0)[FieldSpecies::Bank as usize] > 100);
+    assert!(at(&fb, -20.0, 34.0)[FieldSpecies::Bank as usize] > 100);
+    // Coarse previews carry none.
+    assert!(grass_field(&Lattice::flat([0, 0], 8).source()).is_none());
+}
+
+#[test]
+fn grass_fields_keep_steep_ground_clear_and_split_biomes() {
+    use crate::field::{FieldSpecies, grass_field};
+    let mut forest = Lattice::flat([0, 0], 16);
+    forest.biomes.fill(1);
+    let field = grass_field(&forest.source()).unwrap();
+    assert!(
+        field
+            .coverage
+            .iter()
+            .all(|c| c[FieldSpecies::Plains as usize] < c[FieldSpecies::Short as usize])
+    );
+    let mut steep = Lattice::flat([0, 0], 16);
+    for normal in steep.normals.chunks_mut(3) {
+        normal.copy_from_slice(&[0.7, 0.71, 0.0]);
+    }
+    assert!(grass_field(&steep.source()).is_none());
+}

@@ -1,13 +1,11 @@
-//! Asset-tooling's modular `outpost-kit` (#126): the buildings that stand
-//! where the overhang arches stood. Read from the directory
+//! Asset-tooling's modular `outpost-kit` (#126), read from the directory
 //! `apps/web-three/scripts/fetch-outpost-kit.sh` fills: the descriptor's
-//! compositions (`house`, `farmhouse`, `smithy`, the plans
-//! `worldgen_core::BuildingPlan` names) and every module they place, each a
-//! glTF scene of one mesh whose primitives use the kit's PBR materials
-//! (base colour, normal and metallic-roughness maps, KTX2 / Basis Universal,
-//! transcoded to RGBA8 with their mip chains by `basisu`). Node transforms are
-//! baked into the meshes. The kit owns how a building looks; generation owns
-//! where it stands and its collision.
+//! compositions and every module they place, each a glTF scene of one mesh
+//! whose primitives use the kit's PBR materials (base colour, normal and
+//! metallic-roughness maps, KTX2 / Basis Universal, transcoded to RGBA8 with
+//! their mip chains by `basisu`). Node transforms are baked into the meshes.
+//! The kit becomes `worldgen-outpost`'s [`Kit`], which the browser's WebGPU
+//! lane reads from the page's fetch instead.
 
 use std::{
     collections::BTreeMap,
@@ -18,7 +16,10 @@ use std::{
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{material::TextureData, mesh::MeshData};
 use serde_json::Value;
-use worldgen_core::{BuildingPlacement, BuildingPlan};
+use worldgen_outpost::{
+    Compositions,
+    render::{Kit, KitMaterial, KitPrimitive},
+};
 
 use crate::meadow_kit::{floats, indices, transcode_as};
 
@@ -27,107 +28,9 @@ pub fn default_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits/outpost")
 }
 
-/// One material of the kit: textures by index into [`OutpostKit::textures`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct KitMaterial {
-    pub name: String,
-    pub base_color: Vec4,
-    pub base_color_texture: Option<usize>,
-    pub normal_texture: Option<usize>,
-    pub metallic_roughness_texture: Option<usize>,
-    pub metallic: f32,
-    pub roughness: f32,
-}
-
-/// One primitive of a module: its mesh in the module's frame and its
-/// material.
-#[derive(Debug)]
-pub struct KitPrimitive {
-    pub mesh: MeshData,
-    pub material: usize,
-}
-
-/// A composition item: which module (and variant) stands where in the
-/// plan's frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Item {
-    pub key: String,
-    pub variant: String,
-    pub transform: Mat4,
-}
-
-impl Item {
-    /// Roof modules take the building's roof variant; the rest keep theirs.
-    pub fn is_roof(&self) -> bool {
-        self.key.contains(".roof")
-    }
-}
-
-/// The loaded kit.
-#[derive(Debug)]
-pub struct OutpostKit {
-    /// Per module key and variant, its primitives.
-    pub modules: BTreeMap<(String, String), Vec<KitPrimitive>>,
-    pub materials: Vec<KitMaterial>,
-    pub textures: Vec<TextureData>,
-    /// Per plan, the composition's items.
-    pub compositions: BTreeMap<&'static str, Vec<Item>>,
-    /// The material the foundations under buildings on slopes are drawn in:
-    /// the kit's plinth stone.
-    pub stone: usize,
-}
-
-impl OutpostKit {
-    /// The modules a building places, each with its plan-to-world transform.
-    #[cfg(test)]
-    pub fn parts<'a>(
-        &'a self,
-        building: &BuildingPlacement,
-    ) -> impl Iterator<Item = (&'a [KitPrimitive], Mat4)> + 'a {
-        placed(&self.compositions, building, |key| {
-            self.modules.contains_key(key)
-        })
-        .map(|(key, transform)| (self.modules[&key].as_slice(), transform))
-    }
-}
-
-/// Every module of a building's composition as (module key and variant,
-/// world transform): roof modules take the building's roof variant where the
-/// kit has it; `has` says which modules the kit has.
-pub fn placed<'a>(
-    compositions: &'a BTreeMap<&'static str, Vec<Item>>,
-    building: &BuildingPlacement,
-    has: impl Fn(&(String, String)) -> bool + 'a,
-) -> impl Iterator<Item = ((String, String), Mat4)> + 'a {
-    let world_from_plan = building_transform(building);
-    let roof = building.roof.variant();
-    compositions[building.plan.composition()]
-        .iter()
-        .filter_map(move |item| {
-            let wanted = if item.is_roof() {
-                roof
-            } else {
-                item.variant.as_str()
-            };
-            let key = [wanted, item.variant.as_str()]
-                .into_iter()
-                .map(|variant| (item.key.clone(), variant.to_owned()))
-                .find(|key| has(key))?;
-            Some((key, world_from_plan * item.transform))
-        })
-}
-
-/// The plan's frame in the world: turned by its quarter, on its base.
-pub fn building_transform(building: &BuildingPlacement) -> Mat4 {
-    Mat4::from_rotation_translation(
-        Quat::from_rotation_y(building.yaw()),
-        Vec3::from_array(building.position),
-    )
-}
-
 /// The fetched kit, or `None` with a warning that says how to fetch it:
 /// the viewer then draws each building's collision massing.
-pub fn load_or_warn() -> Option<OutpostKit> {
+pub fn load_or_warn() -> Option<Kit> {
     load(&default_dir())
         .inspect_err(|error| {
             eprintln!(
@@ -138,66 +41,28 @@ pub fn load_or_warn() -> Option<OutpostKit> {
 }
 
 /// The kit, or why it cannot be read.
-pub fn load(dir: &Path) -> Result<OutpostKit, String> {
-    let descriptor: Value = read_json(&dir.join("descriptor.json"))?;
-    let mut compositions = BTreeMap::new();
-    for plan in BuildingPlan::ALL {
-        let items = descriptor["compositions"][plan.composition()]["items"]
-            .as_array()
-            .ok_or_else(|| format!("no composition {}", plan.composition()))?
-            .iter()
-            .map(|item| {
-                let number = |value: &Value| value.as_f64().unwrap_or(0.0) as f32;
-                let t = &item["translation"];
-                Ok(Item {
-                    key: item["key"].as_str().ok_or("item without key")?.to_owned(),
-                    variant: item["variant"].as_str().unwrap_or("default").to_owned(),
-                    transform: Mat4::from_rotation_translation(
-                        Quat::from_rotation_y(number(&item["yawDegrees"]).to_radians()),
-                        Vec3::new(number(&t[0]), number(&t[1]), number(&t[2])),
-                    ),
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        compositions.insert(plan.composition(), items);
-    }
-
+pub fn load(dir: &Path) -> Result<Kit, String> {
+    let compositions = Compositions::from_descriptor(&read_json(&dir.join("descriptor.json"))?)?;
     let mut loader = Loader::default();
     let mut modules = BTreeMap::new();
-    let roofs = ["default", "slate"];
-    for items in compositions.values() {
-        for item in items {
-            let variants: &[&str] = if item.is_roof() { &roofs } else { &[] };
-            for variant in variants.iter().copied().chain([item.variant.as_str()]) {
-                let key = (item.key.clone(), variant.to_owned());
-                if modules.contains_key(&key) {
-                    continue;
-                }
-                let path = dir
-                    .join("scenes")
-                    .join(&item.key)
-                    .join(format!("{variant}.gltf"));
-                if !path.exists() {
-                    continue;
-                }
-                let primitives = loader
-                    .module(&path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                modules.insert(key, primitives);
-            }
+    for key in compositions.modules() {
+        let path = dir
+            .join("scenes")
+            .join(&key.0)
+            .join(format!("{}.gltf", key.1));
+        if !path.exists() {
+            continue;
         }
+        let primitives = loader
+            .module(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        modules.insert(key, primitives);
     }
-    let stone = loader
-        .materials
-        .iter()
-        .position(|material| material.name == "outpost-stone")
-        .ok_or("no outpost-stone material")?;
-    Ok(OutpostKit {
+    Ok(Kit {
+        compositions,
         modules,
         materials: loader.materials,
         textures: loader.textures,
-        compositions,
-        stone,
     })
 }
 
@@ -407,7 +272,7 @@ fn node_transform(node: &Value) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use worldgen_core::RoofVariant;
+    use worldgen_core::{BuildingPlacement, BuildingPlan, RoofVariant};
 
     /// The fetched kit loads whole and a house assembles on its placement:
     /// every item resolves to a module, the roof follows the building's
@@ -432,11 +297,13 @@ mod tests {
                     ground_rise: 0.0,
                     foundation: 0.0,
                 };
-                let parts: Vec<_> = kit.parts(&building).collect();
-                assert_eq!(parts.len(), kit.compositions[plan.composition()].len());
+                let parts = kit
+                    .compositions
+                    .placed(&building, |key| kit.modules.contains_key(key));
+                assert_eq!(parts.len(), kit.compositions.items(plan).len());
                 let [width, depth] = plan.footprint();
-                for (primitives, transform) in parts {
-                    for primitive in primitives {
+                for (key, transform) in parts {
+                    for primitive in &kit.modules[&key] {
                         assert_eq!(
                             primitive.mesh.tangents.len(),
                             primitive.mesh.positions.len()

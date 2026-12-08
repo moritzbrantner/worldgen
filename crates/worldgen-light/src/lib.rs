@@ -312,12 +312,14 @@ impl SceneLight {
         let elevation = self.to_sun[1].clamp(-1.0, 1.0).asin();
         let transmittance = sun_transmittance(elevation);
         let share = luminance(transmittance);
-        // The horizon's luminance away from the sun, about the clear sky's
-        // mean (its diffuse illuminance over π), in the air's colour: blue by
-        // day, warmer as the light crosses more air. Without the atmosphere's
-        // ground the ring fades into it, as into the sky.
-        let at_horizon =
-            clear_sky_illuminance(elevation) / std::f32::consts::PI * exposure(self.ev100);
+        // The horizon's luminance away from the sun, about twice the clear
+        // sky's mean (its diffuse illuminance over π): a clear sky brightens
+        // towards the horizon. In the air's colour: blue by day, warmer as the
+        // light crosses more air. Without the atmosphere's ground the ring fades
+        // into it, as into the sky.
+        let at_horizon = HORIZON_BRIGHTENING * clear_sky_illuminance(elevation)
+            / std::f32::consts::PI
+            * exposure(self.ev100);
         let horizon = horizon_tint(transmittance).map(|c| c * at_horizon);
         Self {
             sun: self.sun.filter(|_| share > 0.0).map(|sun| Sunlight {
@@ -339,6 +341,9 @@ impl SceneLight {
     }
 }
 
+/// A clear horizon's luminance over the clear sky's mean.
+const HORIZON_BRIGHTENING: f32 = 2.0;
+
 /// The clear sky's diffuse light, luminance 1: sky blue.
 const CLEAR_SKY_COLOR: [f32; 3] = [0.83, 1.0, 1.4];
 
@@ -349,7 +354,7 @@ const OVERCAST_COLOR: [f32; 3] = [0.95, 1.0, 1.08];
 /// The clear horizon's colour, luminance 1: sky blue scattered light,
 /// reddened as the sun's light crosses more air.
 fn horizon_tint(transmittance: [f32; 3]) -> [f32; 3] {
-    const DAY: [f32; 3] = [0.72, 0.86, 1.15];
+    const DAY: [f32; 3] = [0.66, 0.88, 1.35];
     let warm = luminance(transmittance).clamp(0.0, 1.0);
     let rgb = std::array::from_fn(|i| DAY[i] * (0.35 + 0.65 * transmittance[i] / warm.max(1e-3)));
     let rgb: [f32; 3] = rgb;

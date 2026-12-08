@@ -2,7 +2,7 @@
 
 One fixed route for every visual slice of the render-engine migration (#123):
 river surfaces (#124), the placeholder structures (#126), ground and rocks
-(#127) and lighting (#128). Each slice captures and times the same views on
+(#127) and lighting (#128, [outdoor light](outdoor-light.md)). Each slice captures and times the same views on
 the same seed natively and in both browser lanes, before (baseline) and after
 (candidate), and commits the result (#129).
 

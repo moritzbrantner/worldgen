@@ -24,7 +24,7 @@ use render_engine::{
     },
     mesh::{MeshData, Shape},
     quality::{QualityProfile, ResolvedQuality},
-    renderer::{Renderer, Viewport},
+    renderer::{Renderer, Viewport, Warmup},
     scene::{Camera, Scene, ShadowFilter, Tonemapping},
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
@@ -125,6 +125,14 @@ pub struct Detail {
     pub tile_metres: f32,
     pub strength: f32,
     pub fade: [f32; 2],
+}
+
+/// The detail maps of the dressed layers (#127): `None` until they arrive.
+#[derive(Clone, Copy, Debug, Default)]
+struct Dressing {
+    terrain: Option<Detail>,
+    rock: Option<Detail>,
+    trunk: Option<Detail>,
 }
 
 /// World-mapped sampling of the detail map: the layers have no UVs, and the
@@ -537,6 +545,9 @@ pub struct ChunkScene {
     pub building_tier: Tier,
     /// The far terrain (#150), per part (#152): its mesh, instance and triangles.
     far: Vec<Option<(MeshId, InstanceId, u64)>>,
+    /// The detail maps the ground, rocks and trunks draw with (#127), once
+    /// they arrived.
+    dressing: Dressing,
 }
 
 impl ChunkScene {
@@ -553,6 +564,27 @@ impl ChunkScene {
             buildings: None,
             building_tier: Tier::High,
             far: Vec::new(),
+            dressing: Dressing::default(),
+        }
+    }
+
+    /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`:
+    /// the world's materials, water, and the dressed ground, rocks and trunks
+    /// (#127) declared ahead, so detail maps arriving mid-flight compile
+    /// nothing on the frame that first draws them.
+    pub fn warmup(&self) -> Warmup {
+        let Dressing {
+            terrain,
+            rock,
+            trunk,
+        } = self.dressing;
+        Warmup {
+            water: true,
+            ..Warmup::of(&self.world).materials(&[
+                terrain_material(terrain),
+                rock_material(rock),
+                trunk_material(trunk),
+            ])
         }
     }
 
@@ -569,13 +601,15 @@ impl ChunkScene {
                     fade,
                 })
         };
+        self.dressing = Dressing {
+            terrain: detail("ground-soil-litter"),
+            rock: detail("stone-rough"),
+            trunk: detail("bark-conifer"),
+        };
         let materials = [
-            (
-                Layer::Terrain,
-                terrain_material(detail("ground-soil-litter")),
-            ),
-            (Layer::Rock, rock_material(detail("stone-rough"))),
-            (Layer::Trunk, trunk_material(detail("bark-conifer"))),
+            (Layer::Terrain, terrain_material(self.dressing.terrain)),
+            (Layer::Rock, rock_material(self.dressing.rock)),
+            (Layer::Trunk, trunk_material(self.dressing.trunk)),
         ];
         for (layer, material) in materials {
             self.world

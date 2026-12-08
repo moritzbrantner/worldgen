@@ -36,7 +36,7 @@ import {
   UnsignedByteType,
   WebGLRenderer,
   type Material,
-  type PerspectiveCamera,
+  PerspectiveCamera,
   type Scene,
 } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
@@ -65,7 +65,7 @@ import {
   type ShowStats,
 } from "./lane";
 import { linearFromHex, type SceneLight } from "./sceneLighting";
-import type { DetailMap, SurfaceDetail, SurfaceDetailName } from "./surfaceDetail";
+import type { SurfaceDetail, SurfaceDetailName } from "./surfaceDetail";
 
 /** Water depth (m) at which the water's vertex alpha reaches 1 (`apps/web-render`'s). */
 export const WATER_FALLBACK_DEPTH = 3;
@@ -90,24 +90,30 @@ const DRESSING: Record<Dressed, SurfaceDetailName> = {
  * A dressed layer's material (#127), as `apps/wgpu-viewer/src/scene.rs`'s `terrain_material`,
  * `rock_material` and `trunk_material`: its detail normal map world-mapped (triplanar), the wet
  * banks from the terrain's vertex alpha (already darkened in its colours, so only a sheen) and damp
- * moss on the rocks' flat tops. `detail` is the map's texture with the set's fade, or null.
+ * moss on the rocks' flat tops. `detail` is the map's texture, tile size and strength with the set's
+ * fade, or null.
  */
 function dressedMaterial(
   layer: Dressed,
-  detail: { texture: DataTexture; map: DetailMap; fade: [number, number] } | null,
+  detail: {
+    texture: DataTexture;
+    tileMetres: number;
+    strength: number;
+    fade: [number, number];
+  } | null,
 ): LitMaterial {
   const mapped = detail
     ? {
         sampling: {
           mapping: "triplanar" as const,
-          metresPerTile: detail.map.tileMetres,
+          metresPerTile: detail.tileMetres,
           sharpness: 4,
           skipBelow: 0.05,
         },
         detailNormal: {
           texture: detail.texture,
           uvScale: 1,
-          strength: detail.map.strength,
+          strength: detail.strength,
           fadeStart: detail.fade[0],
           fadeEnd: detail.fade[1],
         },
@@ -135,6 +141,26 @@ function dressedMaterial(
         ...mapped,
       });
   }
+}
+
+/**
+ * The dressed layers as they draw once the detail maps arrive (#157), on a stand-in map for
+ * three-lighting's `prepareMaterials`: a program follows the dressing's features, not its map, so
+ * these compile what the real maps draw with. The ground is one mesh, rocks and trunks instanced.
+ * Kept while the lane lives: disposing them would release the programs.
+ */
+function declaredDressing(): { material: LitMaterial; instanced: boolean }[] {
+  const standIn = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  standIn.needsUpdate = true;
+  return (Object.keys(DRESSING) as Dressed[]).map((layer) => ({
+    material: dressedMaterial(layer, {
+      texture: standIn,
+      tileMetres: 1,
+      strength: 1,
+      fade: [8, 24],
+    }),
+    instanced: layer !== "terrain",
+  }));
 }
 
 /** One material per layer, as `apps/web-render/src/scene.rs` sets them on WebGPU. */
@@ -699,6 +725,9 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   const far = new Map<number, Mesh>();
   // The surface-detail maps the dressed layers sample (#127).
   const detailTextures: DataTexture[] = [];
+  // The dressing declared ahead (#157), prepared under each light, and the preparations in flight.
+  const declared = declaredDressing();
+  let preparing = 0;
   let buildingKit: OutpostKit | null = null;
   let buildings: BuildingLayer | null = null;
   const shown = new ShownChunks();
@@ -846,7 +875,12 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         const texture = kitTexture({ ...map, srgb: false });
         detailTextures.push(texture);
         const old = materials[layer];
-        const next = dressedMaterial(layer, { texture, map, fade: detail.fade });
+        const next = dressedMaterial(layer, {
+          texture,
+          tileMetres: map.tileMetres,
+          strength: map.strength,
+          fade: detail.fade,
+        });
         root.traverse((child) => {
           if ((child instanceof Mesh || child instanceof InstancedMesh) && child.material === old) {
             child.material = next;
@@ -920,6 +954,17 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         // render-engine's ambient occlusion and bloom (worldgen_light::render::Post).
         missingPost: ["no ambient occlusion (WebGL 2)", "no bloom (WebGL 2)"],
       };
+      // The dressed layers' programs compile and link in the background under this light before
+      // their maps arrive (#157); the frame that first draws the real maps compiles nothing.
+      if (detailTextures.length === 0) {
+        preparing += 1;
+        void lighting
+          .prepareMaterials(renderer, declared, last?.camera ?? new PerspectiveCamera())
+          .catch((error: unknown) => console.warn(`dressing not prepared: ${String(error)}`))
+          .finally(() => {
+            preparing -= 1;
+          });
+      }
     },
     frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState {
       if (gl.isContextLost()) return "recovering";
@@ -942,6 +987,9 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         triangles: renderer.info.render.triangles,
         shadowTriangles: null,
       };
+    },
+    pipelinesPending() {
+      return preparing;
     },
     report(): LaneReport {
       let triangles = 0;
@@ -1028,6 +1076,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       for (const geometry of Object.values(shared)) geometry.dispose();
       for (const material of Object.values(materials)) material.dispose();
       for (const texture of detailTextures) texture.dispose();
+      for (const { material } of declared) material.dispose();
       if (meadow) {
         for (const pair of meadow.geometries) for (const geometry of pair) geometry.dispose();
         for (const material of meadow.materials) material.dispose();

@@ -17,13 +17,7 @@ import {
   type RendererPreference,
 } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
-import {
-  surfaceDetailLog,
-  type FrameWork,
-  type LaneReport,
-  type RenderLane,
-  type StartedLane,
-} from "./lane";
+import { type FrameWork, type LaneReport, type RenderLane, type StartedLane } from "./lane";
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
@@ -174,9 +168,7 @@ function LaneFrame({
         if (buildings.current === lane) lane.setBuildings(kit);
       });
       void surfaceDetail().then((detail) => {
-        if (buildings.current !== lane) return;
-        lane.setSurfaceDetail(detail);
-        surfaceDetailLog.settled = true;
+        if (buildings.current === lane) lane.setSurfaceDetail(detail);
       });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {

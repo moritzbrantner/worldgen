@@ -7,7 +7,7 @@ use std::sync::Arc;
 use render_engine::{
     grass::GrassView,
     quality::{QualityProfile, ResolvedQuality},
-    renderer::{PrepareWork, Renderer, Viewport, renderer_limits},
+    renderer::{PrepareWork, Renderer, Viewport, Warmup, renderer_limits},
     scene::Scene,
     wind::Wind,
 };
@@ -112,6 +112,17 @@ impl Display {
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.viewport.resize(&self.renderer, width, height);
+    }
+
+    /// Compiles every pipeline the scene draws before the first frame (#157):
+    /// its materials, water, grass field and dressed layers, and the sky
+    /// where `sky`.
+    pub fn warm_up(&self, sky: bool) {
+        let warmup = Warmup {
+            sky: sky && self.quality.capabilities.sky,
+            ..self.chunks.warmup()
+        };
+        self.renderer.warm_up(&self.viewport, &warmup);
     }
 
     /// Draws the grass field (#142) at `view`, in a light breeze, or no

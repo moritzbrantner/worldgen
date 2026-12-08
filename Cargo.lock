@@ -3095,6 +3095,7 @@ name = "worldgen-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "glam 0.34.3",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",

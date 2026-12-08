@@ -323,6 +323,11 @@ type ShownChunk = {
   bytes: number;
   snapshot: ChunkSnapshot;
   meadow: ChunkMeadow | null;
+  /** The outpost kit the buildings are drawn from (#126), once it loaded. */
+  buildingLayer: BuildingLayer | null;
+  /** The buildings' groups per level of detail built so far (#146), and the one shown. */
+  buildingLevels: Map<number, Group>;
+  buildingLevel: number | null;
 };
 
 function chunkObjects(
@@ -368,7 +373,17 @@ function chunkObjects(
   for (const child of group.children) {
     if (child instanceof InstancedMesh) bytes += child.instanceMatrix.array.byteLength;
   }
-  return { group, own, triangles, bytes, snapshot, meadow: null };
+  return {
+    group,
+    own,
+    triangles,
+    bytes,
+    snapshot,
+    meadow: null,
+    buildingLayer: null,
+    buildingLevels: new Map(),
+    buildingLevel: null,
+  };
 }
 
 /** The outpost kit (#126) on three: every module primitive's geometry and every kit material once. */
@@ -380,6 +395,9 @@ type BuildingLayer = {
   materials: LitMaterial[];
   textures: DataTexture[];
   stone: LitMaterial;
+  /** The shingle the kit's coarser roofs are in, and the slate drawn in its place on slate buildings. */
+  shingle: LitMaterial | null;
+  slate: LitMaterial | null;
 };
 
 function kitTexture({ width, height, levels, srgb }: OutpostTexture): DataTexture {
@@ -432,44 +450,65 @@ async function buildingLayer(kit: OutpostKit): Promise<BuildingLayer> {
   );
   const stone = materials[kit.materials.findIndex((m) => m.name === "outpost-stone")];
   if (!stone) throw new Error("outpost kit without outpost-stone");
-  return { kit, compositions, modules, materials, textures, stone };
+  const named = (name: string) =>
+    materials[kit.materials.findIndex((m) => m.name === name)] ?? null;
+  return {
+    kit,
+    compositions,
+    modules,
+    materials,
+    textures,
+    stone,
+    shingle: named("outpost-shingle"),
+    slate: named("outpost-slate"),
+  };
 }
 
-/** Floats per composed part: the module's index, then its world matrix. */
-const PART_FLOATS = 17;
+/** Floats per composed part: the module's index, 1 for slate in place of shingle, its world matrix. */
+const PART_FLOATS = 18;
 
 /**
- * A chunk's buildings (#126): per module primitive one InstancedMesh of every part that places it,
- * and each foundation's sides in the kit's stone. `worldgen-outpost` composes them.
+ * A chunk's buildings at one level of detail (#126, #146): per module primitive one InstancedMesh
+ * of every part that places it, the coarser shingle roofs of slate buildings in slate.
+ * `worldgen-outpost` composes them.
  */
-function chunkBuildings(
-  snapshot: ChunkSnapshot,
-  layer: BuildingLayer,
-): { meshes: (Mesh | InstancedMesh)[]; own: BufferGeometry[] } {
-  const meshes: (Mesh | InstancedMesh)[] = [];
-  const own: BufferGeometry[] = [];
-  if (snapshot.buildings.length === 0) return { meshes, own };
-  const parts = layer.compositions.parts(snapshot.buildings);
-  const byModule = new Map<number, number[]>();
+function buildingLevel(snapshot: ChunkSnapshot, layer: BuildingLayer, level: number): Group {
+  const group = new Group();
+  group.name = "building";
+  const parts = layer.compositions.parts(snapshot.buildings, level);
+  const byModule = new Map<string, { module: number; slate: boolean; starts: number[] }>();
   for (let at = 0; at + PART_FLOATS <= parts.length; at += PART_FLOATS) {
     const module = parts[at] ?? 0;
-    let list = byModule.get(module);
-    if (!list) byModule.set(module, (list = []));
-    list.push(at + 1);
+    const slate = (parts[at + 1] ?? 0) > 0.5;
+    const key = `${module}:${slate}`;
+    let entry = byModule.get(key);
+    if (!entry) byModule.set(key, (entry = { module, slate, starts: [] }));
+    entry.starts.push(at + 2);
   }
   const matrix = new Matrix4();
-  for (const [module, starts] of byModule) {
+  for (const { module, slate, starts } of byModule.values()) {
     for (const { geometry, material } of layer.modules[module] ?? []) {
-      const mesh = new InstancedMesh(geometry, material, starts.length);
+      const drawn = slate && material === layer.shingle && layer.slate ? layer.slate : material;
+      const mesh = new InstancedMesh(geometry, drawn, starts.length);
       starts.forEach((start, index) => {
         mesh.setMatrixAt(index, matrix.fromArray(parts, start));
       });
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
       mesh.name = "building";
-      meshes.push(mesh);
+      group.add(mesh);
     }
   }
+  return group;
+}
+
+/** A kit without socles: each building's plain foundation sides in the kit's stone. */
+function chunkFoundations(
+  snapshot: ChunkSnapshot,
+  layer: BuildingLayer,
+): { meshes: Mesh[]; own: BufferGeometry[] } {
+  const meshes: Mesh[] = [];
+  const own: BufferGeometry[] = [];
   for (const building of snapshot.buildings) {
     const sides = layer.compositions.foundation(building) as {
       positions: number[][];
@@ -496,7 +535,10 @@ function chunkBuildings(
   return { meshes, own };
 }
 
-/** Draws `chunk`'s buildings from `layer` in place of their collision massing. */
+/**
+ * Draws `chunk`'s buildings from `layer` in place of their collision massing: the foundations
+ * now, the modules at their level of detail each frame ({@link showBuildingLevel}).
+ */
 function attachBuildings(chunk: ShownChunk, layer: BuildingLayer): void {
   for (const child of [...chunk.group.children]) {
     if (child.name === "overhang" && child instanceof Mesh) {
@@ -506,12 +548,45 @@ function attachBuildings(chunk: ShownChunk, layer: BuildingLayer): void {
       geometry.dispose();
     }
   }
-  const { meshes, own } = chunkBuildings(chunk.snapshot, layer);
+  for (const group of chunk.buildingLevels.values()) chunk.group.remove(group);
+  chunk.buildingLevels.clear();
+  chunk.buildingLevel = null;
+  chunk.buildingLayer = layer;
+  const { meshes, own } = chunkFoundations(chunk.snapshot, layer);
   for (const mesh of meshes) chunk.group.add(mesh);
   chunk.own.push(...own);
   for (const geometry of own) {
     chunk.triangles += (geometry.index?.count ?? 0) / 3;
   }
+}
+
+/**
+ * Shows `chunk`'s buildings at the level of detail (#146) the kit's rule picks from `eye` through
+ * a vertical field of view of `fovYDegrees`; each level's group is built once and kept.
+ */
+function showBuildingLevel(
+  chunk: ShownChunk,
+  eye: readonly [number, number, number],
+  fovYDegrees: number,
+  quality: string,
+): void {
+  const layer = chunk.buildingLayer;
+  const building = chunk.snapshot.buildings[0];
+  if (!layer || !building) return;
+  const tanHalfFov = Math.tan((fovYDegrees * Math.PI) / 360);
+  const level = layer.compositions.level(building, eye[0], eye[1], eye[2], tanHalfFov, quality);
+  if (level === chunk.buildingLevel) return;
+  const old =
+    chunk.buildingLevel === null ? undefined : chunk.buildingLevels.get(chunk.buildingLevel);
+  if (old) old.visible = false;
+  let group = chunk.buildingLevels.get(level);
+  if (!group) {
+    group = buildingLevel(chunk.snapshot, layer, level);
+    chunk.buildingLevels.set(level, group);
+    chunk.group.add(group);
+  }
+  group.visible = true;
+  chunk.buildingLevel = level;
 }
 
 /** The WEBGL_debug_renderer_info strings, where the browser gives them. */
@@ -630,9 +705,9 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
     if (chunk.meadow) disposeMeadow(chunk.meadow);
     root.remove(chunk.group);
     for (const geometry of chunk.own) geometry.dispose();
-    for (const child of chunk.group.children) {
+    chunk.group.traverse((child) => {
       if (child instanceof InstancedMesh) child.dispose();
-    }
+    });
     chunks.delete(id);
   };
 
@@ -734,7 +809,9 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
     frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState {
       if (gl.isContextLost()) return "recovering";
       const started = performance.now();
-      updateMeadow([camera.position.x, camera.position.y, camera.position.z]);
+      const eye = [camera.position.x, camera.position.y, camera.position.z] as const;
+      updateMeadow(eye);
+      for (const chunk of chunks.values()) showBuildingLevel(chunk, eye, camera.fov, QUALITY);
       renderer.info.reset();
       lighting.time = seconds;
       lighting.render(renderer, scene, camera);
@@ -756,11 +833,11 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       const instances: Record<string, number> = {};
       for (const chunk of chunks.values()) {
         triangles += chunk.triangles;
-        for (const child of chunk.group.children) {
+        chunk.group.traverseVisible((child) => {
           if (child instanceof InstancedMesh) {
             instances[child.name] = (instances[child.name] ?? 0) + child.count;
           }
-        }
+        });
       }
       return {
         backend: "webgl2",

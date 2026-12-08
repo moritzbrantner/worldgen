@@ -23,3 +23,4 @@ worldgen-meadow = { path = "../worldgen-meadow" }
 worldgen-outpost = { path = "../worldgen-outpost" }
 # The outdoor light presets (#128): the page hands their values to both lanes.
 worldgen-light = { path = "../worldgen-light" }
+glam = "0.34"

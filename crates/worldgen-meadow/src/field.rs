@@ -140,6 +140,11 @@ pub fn grass_cover(source: &Source) -> Vec<[u8; 4]> {
             let vertex = row * side + column;
             let [x, z] =
                 [0, 2].map(|k| source.positions.get(vertex * 3 + k).copied().unwrap_or(0.0));
+            // A building's ground grows nothing, banks included (#146).
+            if source.cleared(x, z) {
+                coverage.push([0; 4]);
+                continue;
+            }
             // The patches' stands: a slow noise thins the coverage between them.
             let stands = 1.0 - 0.55 * (1.0 - value_noise(x, z, 9.0, 11));
             // The patches' coverage is the share of ground their tufts stand on;

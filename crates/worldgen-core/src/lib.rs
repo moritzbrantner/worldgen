@@ -19,7 +19,7 @@ use surface::WaterMemo;
 mod valley;
 
 pub use acceptance::{
-    ACCEPTANCE_NEARBY_RADIUS, ACCEPTANCE_VIEWS, AcceptanceView, acceptance_views,
+    ACCEPTANCE_NEARBY_RADIUS, ACCEPTANCE_VIEWS, AcceptanceView, acceptance_views, building_views,
 };
 pub use amplify::{
     AMPLIFIED_FORMAT, AMPLIFIED_VERSION, AMPLIFY_REVISION, AmplifiedGrid, AmplifiedHeader,
@@ -30,7 +30,9 @@ pub use amplify::{
     SourceFinding, SourceInfo, TerrainProfile, WaterLevels,
 };
 pub use buildings::{
-    BuildingPlacement, BuildingPlan, RoofVariant, WALL_TOP, building_massing, generate_building,
+    ATTACHED_REACH, BuildingPlacement, BuildingPlan, CHIMNEY_DEPTH, CHIMNEY_HALF_WIDTH,
+    CHIMNEY_TOP, MAX_TREADS, RoofVariant, SOCLE_MIN, STEP_GOING, STEP_LANDING, STEP_RISE,
+    STEP_WIDTH, WALL_TOP, building_massing, generate_building, in_clearing,
 };
 pub use erosion::{
     CatchmentStage, D8, ERODED_FORMAT, ERODED_VERSION, EROSION_BOUNDARY, EROSION_CHANGED,
@@ -85,6 +87,11 @@ use seeds::SeedField;
 const DEFAULT_SIZE: f32 = 240.0;
 const DEFAULT_RESOLUTION: u32 = 128;
 const TREE_SPACING: f32 = 7.0;
+/// How far beyond a building's footprint, chimney and steps trees, shrubs
+/// and rocks keep clear of it (#146): a crown's reach, a bush's, a stone's.
+const TREE_CLEARANCE: f32 = 3.0;
+const SHRUB_CLEARANCE: f32 = 1.5;
+const ROCK_CLEARANCE: f32 = 1.2;
 
 /// An integer address for one terrain chunk in the world grid.
 ///
@@ -507,6 +514,10 @@ pub fn generate_instances(
     let base_cell_x = coord.x * cells;
     let base_cell_z = coord.z * cells;
     let mut water_memo = WaterMemo::default();
+    // The chunk's building keeps its ground clear (#146): no tree, shrub or
+    // rock stands in its walls, chimney or steps.
+    let building = generate_building(coord, config, surface);
+    let clear = |x: f32, z: f32, margin: f32| building.is_some_and(|b| b.clears(x, z, margin));
 
     for row in 0..cells {
         for column in 0..cells {
@@ -541,18 +552,27 @@ pub fn generate_instances(
             };
 
             if !near_water && slope < 0.95 && choice > tree_threshold {
+                if clear(x, z, TREE_CLEARANCE) {
+                    continue;
+                }
                 trees.push(WorldInstance {
                     position: [x, y, z],
                     rotation: turn * std::f32::consts::TAU,
                     scale: 0.58 + size * if biome == Biome::Forest { 1.2 } else { 0.72 },
                 });
             } else if !near_water && slope < 1.25 && choice > 0.34 {
+                if clear(x, z, SHRUB_CLEARANCE) {
+                    continue;
+                }
                 shrubs.push(WorldInstance {
                     position: [x, y, z],
                     rotation: turn * std::f32::consts::TAU,
                     scale: 0.24 + size * 0.48,
                 });
             } else if slope < 1.8 && choice < 0.24 {
+                if clear(x, z, ROCK_CLEARANCE) {
+                    continue;
+                }
                 rocks.push(WorldInstance {
                     position: [x, y + 0.18, z],
                     rotation: turn * std::f32::consts::TAU,

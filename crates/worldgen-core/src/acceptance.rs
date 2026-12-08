@@ -108,6 +108,99 @@ impl<'a> Scenery<'a> {
     }
 }
 
+/// Building close-ups (#146), for evidence beside the close views: the
+/// building on the steepest ground within `radius` chunks of the origin from
+/// its downhill side (`slope`) and at its chimney (`chimney`), the one with
+/// the most door steps (`steps`), and the steepest one from 40, 100 and
+/// 200 m (`lod-40`, `lod-100`, `lod-200`), where its levels of detail
+/// change. Empty where no building stands. Not in the structural fixture.
+pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<AcceptanceView> {
+    let surface = TerrainSurface::new(world);
+    let config = ChunkConfig::new(chunk_size, 16).expect("a chunk size");
+    let buildings: Vec<_> = (-radius..=radius)
+        .flat_map(|z| (-radius..=radius).map(move |x| ChunkCoord::new(x, z)))
+        .filter_map(|coord| generate_building(coord, config, &surface))
+        .collect();
+    let Some(steep) = buildings
+        .iter()
+        .max_by(|a, b| a.foundation.total_cmp(&b.foundation))
+    else {
+        return Vec::new();
+    };
+    let stepped = buildings
+        .iter()
+        .max_by(|a, b| a.door_drop.total_cmp(&b.door_drop))
+        .unwrap_or(steep);
+    let view = |name: &'static str, eye: [f32; 3], subject: [f32; 3]| AcceptanceView {
+        name,
+        subject,
+        pose: look(eye, subject),
+        nearby: [0; 3],
+    };
+    let ground_at = |building: &crate::BuildingPlacement, local: [f32; 2], height: f32| {
+        let [x, _, z] = building.to_world([local[0], 0.0, local[1]]);
+        clear_of_ground(&surface, x, z, height)
+    };
+    // Downhill: the side of the footprint whose ground lies lowest.
+    let [width, depth] = steep.plan.footprint();
+    let downhill = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+        .into_iter()
+        .min_by(|a: &[f32; 2], b: &[f32; 2]| {
+            let ground =
+                |d: &[f32; 2]| ground_at(steep, [d[0] * width * 0.5, d[1] * depth * 0.5], 0.0)[1];
+            ground(a).total_cmp(&ground(b))
+        })
+        .unwrap_or([0.0, 1.0]);
+    let reach = width.max(depth) * 0.5;
+    let base = steep.position;
+    let low = [base[0], base[1] - steep.foundation * 0.5, base[2]];
+    let mut views = vec![view(
+        "slope",
+        ground_at(
+            steep,
+            [
+                downhill[0] * (reach + 9.0) + downhill[1] * 5.0,
+                downhill[1] * (reach + 9.0) - downhill[0] * 5.0,
+            ],
+            EYE,
+        ),
+        low,
+    )];
+    let ([cx, cz], yaw) = steep.plan.chimney();
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let chimney = steep.to_world([cx, 1.5, cz]);
+    views.push(view(
+        "chimney",
+        ground_at(
+            steep,
+            [cx + 7.0 * sin + 3.0 * cos, cz + 7.0 * cos - 3.0 * sin],
+            EYE,
+        ),
+        chimney,
+    ));
+    let [door_x, door_z] = stepped.plan.door();
+    let door = stepped.to_world([door_x, -0.3, door_z]);
+    views.push(view(
+        "steps",
+        ground_at(stepped, [door_x + 2.0, door_z + 6.0], EYE),
+        door,
+    ));
+    let centre = [base[0], base[1] + 3.0, base[2]];
+    for (name, distance) in [("lod-40", 40.0), ("lod-100", 100.0), ("lod-200", 200.0)] {
+        let [x, _, z] = steep.to_world([
+            downhill[0] * distance + downhill[1] * distance * 0.4,
+            0.0,
+            downhill[1] * distance - downhill[0] * distance * 0.4,
+        ]);
+        views.push(view(
+            name,
+            clear_of_ground(&surface, x, z, 6.0 + distance * 0.12),
+            centre,
+        ));
+    }
+    views
+}
+
 /// A camera at `eye` looking at `target`.
 fn look(eye: [f32; 3], target: [f32; 3]) -> RoutePose {
     let [dx, dy, dz] = [0, 1, 2].map(|axis| target[axis] - eye[axis]);

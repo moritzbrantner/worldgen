@@ -81,7 +81,7 @@ impl Display {
         }
         let mut chunks = ChunkScene::new(&renderer);
         if let Some(kit) = crate::outpost_kit::load_or_warn() {
-            chunks.set_buildings(&kit);
+            chunks.set_buildings(&kit, worldgen_outpost::Tier::of_quality(profile.name()));
         }
         Self {
             window,

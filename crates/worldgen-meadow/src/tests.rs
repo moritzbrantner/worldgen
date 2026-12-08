@@ -59,6 +59,7 @@ impl Lattice {
             biomes: &self.biomes,
             moistures: &self.moistures,
             water_depths: &self.water_depths,
+            clearings: &[],
         }
     }
 }
@@ -382,4 +383,36 @@ fn grass_fields_keep_steep_ground_clear_and_split_biomes() {
         normal.copy_from_slice(&[0.7, 0.71, 0.0]);
     }
     assert!(grass_field(&steep.source()).is_none());
+}
+
+#[test]
+fn no_grass_grows_in_a_buildings_clearing() {
+    let lattice = Lattice::flat([1, -2], 32);
+    let open = place(&lattice.source());
+    // A turned clearing in the chunk's middle (chunk [1, -2] spans x 32..96,
+    // z -160..-96 at 64 m).
+    let clearings = [[64.0, -128.0, 8.0, 6.0, 0.6]];
+    let source = Source {
+        clearings: &clearings,
+        ..lattice.source()
+    };
+    let cleared = place(&source);
+    assert!(cleared.len() < open.len());
+    assert!(
+        cleared
+            .iter()
+            .all(|p| !source.cleared(p.position[0], p.position[2]))
+    );
+    assert!(
+        open.iter()
+            .any(|p| source.cleared(p.position[0], p.position[2]))
+    );
+    // The grass field's cover is bare there too.
+    let cover = crate::field::grass_cover(&source);
+    for (vertex, shares) in cover.iter().enumerate() {
+        let [x, z] = [0, 2].map(|k| lattice.positions[vertex * 3 + k]);
+        if source.cleared(x, z) {
+            assert_eq!(*shares, [0; 4], "{x} {z}");
+        }
+    }
 }

@@ -80,6 +80,7 @@ function processNext() {
         chunk.coord.z,
         chunk.config.size,
         chunk.config.resolution,
+        chunk.buildings,
       );
       send(
         {

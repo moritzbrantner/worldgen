@@ -30,8 +30,8 @@ use worldgen_meadow::{
     render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
 };
 use worldgen_outpost::{
-    BuildingPlacement,
-    render::{BuildingLayer, Kit as OutpostKit},
+    BuildingPlacement, Tier,
+    render::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
 };
 
 /// Terrain vertices are compact on this grid (the native viewer's), so
@@ -389,6 +389,10 @@ struct Shown {
     /// Its meadow patches (#125) and the instances the eye keeps.
     meadow: Option<MeadowChunk>,
     meadow_shown: ShownMeadow,
+    /// Its buildings (#126) and their instances at their levels of detail
+    /// (#146).
+    buildings: Vec<BuildingPlacement>,
+    buildings_shown: ShownBuildings,
 }
 
 /// A shown chunk's handles.
@@ -417,6 +421,8 @@ pub struct ChunkScene {
     /// The outpost kit (#126) once the page has handed it over; until then
     /// the buildings' collision massing is drawn.
     buildings: Option<BuildingLayer>,
+    /// The kit tier the buildings' levels of detail follow (#146).
+    pub building_tier: Tier,
 }
 
 impl ChunkScene {
@@ -431,6 +437,7 @@ impl ChunkScene {
             shared_bytes,
             meadow: None,
             buildings: None,
+            building_tier: Tier::High,
         }
     }
 
@@ -482,6 +489,30 @@ impl ChunkScene {
         work
     }
 
+    /// Shows each chunk's buildings at their levels of detail seen from `eye`
+    /// through a vertical field of view of `fov_y` radians, as the native
+    /// viewer's scene does (#146); returns the instance edits.
+    pub fn update_buildings(&mut self, eye: Vec3, fov_y: f32) -> u32 {
+        let Some(layer) = &self.buildings else {
+            return 0;
+        };
+        let view = LodView {
+            eye,
+            tan_half_fov: (fov_y * 0.5).tan(),
+            tier: self.building_tier,
+        };
+        let mut edits = 0;
+        for shown in self.chunks.values_mut() {
+            if !shown.buildings.is_empty() {
+                edits +=
+                    shown
+                        .buildings_shown
+                        .update(&mut self.world, layer, &shown.buildings, &view);
+            }
+        }
+        edits
+    }
+
     pub fn world(&self) -> &World {
         &self.world
     }
@@ -530,12 +561,10 @@ impl ChunkScene {
             instances.push((layer, self.world.add_instance(drawn)));
         }
         if let Some(buildings) = &self.buildings {
+            // The modules follow the camera ([`Self::update_buildings`], #146); a
+            // kit without socles draws a plain stone foundation, which the chunk owns.
             for building in &payload.buildings {
-                let (parts, foundation) = buildings.instances(building);
-                for part in parts {
-                    instances.push((Layer::Building, self.world.add_instance(part)));
-                }
-                if let Some(foundation) = foundation {
+                if let Some(foundation) = buildings.foundation(building) {
                     let mesh = self.world.add_mesh(&foundation);
                     meshes.push((Layer::Building, mesh));
                     let drawn = Instance {
@@ -564,6 +593,8 @@ impl ChunkScene {
                 bytes: stats.bytes,
                 meadow: payload.meadow.clone(),
                 meadow_shown: ShownMeadow::default(),
+                buildings: payload.buildings.clone(),
+                buildings_shown: ShownBuildings::default(),
             },
         );
         stats
@@ -575,6 +606,7 @@ impl ChunkScene {
             return false;
         };
         shown.meadow_shown.clear(&mut self.world);
+        shown.buildings_shown.clear(&mut self.world);
         for (_, instance) in shown.instances {
             self.world.remove_instance(instance);
         }

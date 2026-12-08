@@ -286,7 +286,7 @@ export function outpostKitUrl(): URL {
 const PLANS = ["house", "farmhouse", "smithy"] as const;
 
 /** Floats per packed building (`worldgen_outpost::BUILDING_FLOATS`). */
-export const BUILDING_FLOATS = 8;
+export const BUILDING_FLOATS = 9;
 
 /** A chunk's buildings packed as `worldgen_outpost::pack` packs them, for the WebGPU lane. */
 export function packBuildings(
@@ -297,6 +297,7 @@ export function packBuildings(
     roof: string;
     foundation: number;
     groundRise: number;
+    doorDrop?: number;
   }[],
 ): Float32Array {
   const packed = new Float32Array(buildings.length * BUILDING_FLOATS);
@@ -310,6 +311,7 @@ export function packBuildings(
         building.roof === "slate" ? 1 : 0,
         building.foundation,
         building.groundRise,
+        building.doorDrop ?? 0,
       ],
       index * BUILDING_FLOATS,
     );

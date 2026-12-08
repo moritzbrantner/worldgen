@@ -38,10 +38,11 @@ impl Heights<'_> {
         bottom + (top - bottom) * tr
     }
 
-    /// The central-difference gradient (dh/dx, dh/dz) at a sample.
-    fn gradient(&self, c: usize, r: usize) -> (f64, f64) {
-        let (c0, c1) = (c.saturating_sub(1), (c + 1).min(self.columns - 1));
-        let (r0, r1) = (r.saturating_sub(1), (r + 1).min(self.rows - 1));
+    /// The central-difference gradient (dh/dx, dh/dz) at a sample over `span` samples to
+    /// each side.
+    fn gradient(&self, c: usize, r: usize, span: usize) -> (f64, f64) {
+        let (c0, c1) = (c.saturating_sub(span), (c + span).min(self.columns - 1));
+        let (r0, r1) = (r.saturating_sub(span), (r + span).min(self.rows - 1));
         (
             (self.at(c1, r) - self.at(c0, r)) / ((c1 - c0).max(1) as f64 * self.step),
             (self.at(c, r1) - self.at(c, r0)) / ((r1 - r0).max(1) as f64 * self.step),
@@ -60,8 +61,10 @@ pub(crate) fn sun_direction(towards: [f64; 3]) -> [f64; 3] {
 /// Direct-sun exposure of every sample, relative to flat open ground (1): the cosine between
 /// the surface normal and the sun over the flat ground's, 0 where the surface faces away, and 0
 /// where the terrain within `reach` metres towards the sun rises above the sun's ray (a march in
-/// lattice steps), softened over one sample.
-pub(crate) fn sun_field(h: &Heights, towards: [f64; 3], reach: f64) -> Vec<f32> {
+/// lattice steps). The surface's aspect is read at the landform scale: its gradient over `scale`
+/// metres to each side, and the field blurred over as many samples.
+pub(crate) fn sun_field(h: &Heights, towards: [f64; 3], reach: f64, scale: f64) -> Vec<f32> {
+    let span = ((scale / h.step).round() as usize).max(1);
     let s = sun_direction(towards);
     let flat = s[1].max(1e-6);
     let horizontal = (s[0] * s[0] + s[2] * s[2]).sqrt();
@@ -84,7 +87,7 @@ pub(crate) fn sun_field(h: &Heights, towards: [f64; 3], reach: f64) -> Vec<f32> 
     let mut raw = vec![0.0f64; h.columns * h.rows];
     for r in 0..h.rows {
         for c in 0..h.columns {
-            let (gx, gz) = h.gradient(c, r);
+            let (gx, gz) = h.gradient(c, r, span);
             let n_len = (gx * gx + 1.0 + gz * gz).sqrt();
             let cosine = (-gx * s[0] + s[1] - gz * s[2]) / n_len;
             let mut exposure = (cosine / flat).max(0.0);
@@ -109,18 +112,21 @@ pub(crate) fn sun_field(h: &Heights, towards: [f64; 3], reach: f64) -> Vec<f32> 
             raw[r * h.columns + c] = exposure;
         }
     }
-    blur(&raw, h.columns, h.rows, 1)
+    blur(&raw, h.columns, h.rows, span)
 }
 
 /// A soil depth and fertility proxy of every sample, 0 (bare rock) to 1 (deep, fertile): deeper
 /// in hollows and on gentle, moist ground, thinner on ridges and steep slopes.
 ///
 /// `soil = 0.5 + 6 m · curvature − 0.6 · min(slope, 1.5) + 0.35 · (moisture − 0.5)`, clamped,
-/// where the curvature is the height's Laplacian over a stencil four samples wide (positive in
-/// hollows, 1/m), box-blurred over three samples.
-pub(crate) fn soil_field(h: &Heights, slope: &[f32], moisture: &[f32]) -> Vec<f32> {
-    let span = 4usize;
+/// where the curvature is the heights' Laplacian with a stencil `scale` metres to each side
+/// (positive in hollows, 1/m), box-blurred over three quarters of `scale`, and the slope is
+/// read over a third of `scale`: the landform's hollows, ridges and steeps, not the roughness
+/// of single samples.
+pub(crate) fn soil_field(h: &Heights, moisture: &[f32], scale: f64) -> Vec<f32> {
+    let span = ((scale / h.step).round() as usize).max(1);
     let mut curvature = vec![0.0f64; h.columns * h.rows];
+    let mut slope = vec![0.0f64; h.columns * h.rows];
     for r in 0..h.rows {
         for c in 0..h.columns {
             let (c0, c1) = (c.saturating_sub(span), (c + span).min(h.columns - 1));
@@ -131,15 +137,16 @@ pub(crate) fn soil_field(h: &Heights, slope: &[f32], moisture: &[f32]) -> Vec<f3
             let along_x = (h.at(c0, r) + h.at(c1, r) - 2.0 * centre) / (dx * dx);
             let along_z = (h.at(c, r0) + h.at(c, r1) - 2.0 * centre) / (dz * dz);
             curvature[r * h.columns + c] = along_x + along_z;
+            let (gx, gz) = h.gradient(c, r, (span / 3).max(1));
+            slope[r * h.columns + c] = (gx * gx + gz * gz).sqrt();
         }
     }
-    let curvature = blur(&curvature, h.columns, h.rows, 3);
+    let curvature = blur(&curvature, h.columns, h.rows, (span * 3 / 4).max(1));
     curvature
         .iter()
         .zip(slope.iter().zip(moisture))
         .map(|(&k, (&s, &m))| {
-            let soil = 0.5 + 6.0 * f64::from(k) - 0.6 * f64::from(s).min(1.5)
-                + 0.35 * (f64::from(m) - 0.5);
+            let soil = 0.5 + 6.0 * f64::from(k) - 0.6 * s.min(1.5) + 0.35 * (f64::from(m) - 0.5);
             soil.clamp(0.0, 1.0) as f32
         })
         .collect()
@@ -243,8 +250,8 @@ mod tests {
             rows: 10,
             step: 1.0,
         };
-        let facing = sun_field(&h, [-1.0, 0.6, 0.0], 0.0);
-        let away = sun_field(&h, [1.0, 0.6, 0.0], 0.0);
+        let facing = sun_field(&h, [-1.0, 0.6, 0.0], 0.0, 1.0);
+        let away = sun_field(&h, [1.0, 0.6, 0.0], 0.0, 1.0);
         assert!(facing[5 * 40 + 20] > 1.2 && away[5 * 40 + 20] < 0.8);
         // A wall on the sun's side shades the ground behind it.
         let mm = plane(
@@ -256,7 +263,7 @@ mod tests {
             millimetres: &mm,
             ..h
         };
-        let sun = sun_field(&h, [1.0, 0.5, 0.0], 30.0);
+        let sun = sun_field(&h, [1.0, 0.5, 0.0], 30.0, 1.0);
         assert!(sun[5 * 40 + 15] < 0.05, "{}", sun[5 * 40 + 15]);
         assert!((sun[5 * 40 + 30] - 1.0).abs() < 1e-6);
     }
@@ -269,7 +276,6 @@ mod tests {
             0.01 * (x * x + z * z)
         });
         let dome: Vec<i32> = bowl.iter().map(|v| -v).collect();
-        let flat = vec![0.0f32; columns * rows];
         let damp = vec![0.5f32; columns * rows];
         let soil = |mm: &[i32]| {
             let h = Heights {
@@ -278,7 +284,7 @@ mod tests {
                 rows,
                 step: 1.0,
             };
-            soil_field(&h, &flat, &damp)[20 * columns + 20]
+            soil_field(&h, &damp, 4.0)[20 * columns + 20]
         };
         assert!(
             soil(&bowl) > 0.6 && soil(&dome) < 0.4,

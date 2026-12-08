@@ -389,6 +389,10 @@ pub struct ScatterSettings {
     /// How far towards the sun the terrain may shade a sample, metres.
     #[serde(skip_serializing_if = "is_default_sun_reach")]
     pub sun_reach: f64,
+    /// The landform scale the soil field reads hollows and ridges at, metres:
+    /// its curvature stencil reaches this far to each side.
+    #[serde(skip_serializing_if = "is_default_soil_scale")]
+    pub soil_scale: f64,
     pub layers: Vec<LayerSettings>,
     pub grass: GrassSettings,
 }
@@ -396,6 +400,11 @@ pub struct ScatterSettings {
 /// An afternoon sun at about 48° over the ground, from +x and −z.
 pub const DEFAULT_SUN: [f64; 3] = [0.45, 0.75, -0.48];
 pub const DEFAULT_SUN_REACH: f64 = 96.0;
+pub const DEFAULT_SOIL_SCALE: f64 = 12.0;
+
+fn is_default_soil_scale(scale: &f64) -> bool {
+    *scale == DEFAULT_SOIL_SCALE
+}
 
 fn is_default_sun(sun: &[f64; 3]) -> bool {
     *sun == DEFAULT_SUN
@@ -607,6 +616,7 @@ impl Default for ScatterSettings {
             moisture_blur: 3,
             sun: DEFAULT_SUN,
             sun_reach: DEFAULT_SUN_REACH,
+            soil_scale: DEFAULT_SOIL_SCALE,
             layers: vec![tree, boulder, shrub, debris],
             grass: GrassSettings {
                 slope: band(None, Some([0.6, 1.0])),
@@ -1896,8 +1906,13 @@ impl ScatterWorkbench {
             rows: l.rows as usize,
             step: l.step as f64 / 100.0,
         };
-        self.sun = crate::ecology::sun_field(&heights, self.settings.sun, self.settings.sun_reach);
-        self.soil = crate::ecology::soil_field(&heights, &self.slope, &self.moisture);
+        self.sun = crate::ecology::sun_field(
+            &heights,
+            self.settings.sun,
+            self.settings.sun_reach,
+            self.settings.soil_scale / 3.0,
+        );
+        self.soil = crate::ecology::soil_field(&heights, &self.moisture, self.settings.soil_scale);
     }
 
     /// Each layer's summed species density at every ground sample. Dart
@@ -3135,6 +3150,12 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
             settings.sun_reach
         ));
     }
+    if !(settings.soil_scale.is_finite() && settings.soil_scale > 0.0) {
+        return error(format!(
+            "soilScale {} must be positive",
+            settings.soil_scale
+        ));
+    }
     if let Some(canopy) = &grass.canopy {
         if canopy.layers.is_empty() {
             return error("grass.canopy names no layer".into());
@@ -3275,6 +3296,10 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
             guides(hash, &species.guides);
             hash.bytes(&[species.collision.map_or(0, |c| c as u8 + 1)]);
         }
+    }
+    if !is_default_soil_scale(&settings.soil_scale) {
+        hash.str("soilScale");
+        f(hash, settings.soil_scale);
     }
     if !is_default_sun(&settings.sun) || !is_default_sun_reach(&settings.sun_reach) {
         hash.str("sun");

@@ -90,8 +90,10 @@ them (otherwise nothing is computed and every output keeps its bits):
   exceed 1.
 - **Soil**: a depth and fertility proxy, 0 (bare rock) to 1 (deep):
   `0.5 + 6 m · curvature − 0.6 · min(slope, 1.5) + 0.35 · (moisture − 0.5)`,
-  clamped, where the curvature is the heights' Laplacian over a stencil four
-  samples wide (positive in hollows), box-blurred over three samples.
+  clamped, where the curvature is the heights' Laplacian with a stencil
+  `soilScale` metres to each side (default 12; positive in hollows),
+  box-blurred over three quarters of it: the landform, not single samples'
+  roughness.
 
 Species then also respond to `sun` and `soil` bands:
 

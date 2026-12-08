@@ -48,15 +48,15 @@ pub use review::{
 };
 pub use route::{RIVER_ROUTE_FPS, RIVER_ROUTE_SECONDS, RIVER_ROUTE_STILLS, RoutePose, river_route};
 pub use scatter::{
-    Band, CanopySettings, Collision, ConflictKind as ScatterConflictKind, Corridor, DEFAULT_SUN,
-    DEFAULT_SUN_REACH, GrassCoverage, GrassSettings, GrassSpeciesCoverage, GrassSpeciesSettings,
-    GroundSource, GuideBridge, GuideEdit, GuideHydrology, GuideLayer, GuidePoint, GuideProtection,
-    GuideRule, GuideRuleLayer, GuideSite, LayerDiff, LayerSeeds, LayerSettings, Placement,
-    PlacementKind, PlacementOrigin, PointKind, SCATTER_FORMAT, SCATTER_REVISION,
-    SCATTER_SETTINGS_VERSION, SCATTER_VERSION, ScatterCandidate, ScatterChecks, ScatterConflict,
-    ScatterError, ScatterGround, ScatterGuideSource, ScatterGuides, ScatterHeader, ScatterRect,
-    ScatterSettings, ScatterSource, ScatterWorkbench, SpeciesSettings, placement_diff,
-    sort_placements,
+    Band, CanopySettings, Collision, ConflictKind as ScatterConflictKind, Corridor,
+    DEFAULT_SOIL_SCALE, DEFAULT_SUN, DEFAULT_SUN_REACH, GrassCoverage, GrassSettings,
+    GrassSpeciesCoverage, GrassSpeciesSettings, GroundSource, GuideBridge, GuideEdit,
+    GuideHydrology, GuideLayer, GuidePoint, GuideProtection, GuideRule, GuideRuleLayer, GuideSite,
+    LayerDiff, LayerSeeds, LayerSettings, Placement, PlacementKind, PlacementOrigin, PointKind,
+    SCATTER_FORMAT, SCATTER_REVISION, SCATTER_SETTINGS_VERSION, SCATTER_VERSION, ScatterCandidate,
+    ScatterChecks, ScatterConflict, ScatterError, ScatterGround, ScatterGuideSource, ScatterGuides,
+    ScatterHeader, ScatterRect, ScatterSettings, ScatterSource, ScatterWorkbench, SpeciesSettings,
+    placement_diff, sort_placements,
 };
 pub use seeds::{
     ARTIFACT_REVISION, ArtifactKey, Bounds, ChangedRegion, Fingerprint, Layer, ResolvedNode,

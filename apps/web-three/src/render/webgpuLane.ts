@@ -13,6 +13,7 @@ import {
 } from "./lane";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
+import { packBuildings, type OutpostKit } from "./outpostKit";
 import type { SceneLighting } from "./sceneLighting";
 
 /** A chunk without meadow patches. */
@@ -75,6 +76,7 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
   let uploadedBytes = 0;
   let disposed = false;
   let meadowKit: MeadowKit | null = null;
+  let outpostKit: OutpostKit | null = null;
 
   return {
     backend: "webgpu",
@@ -103,6 +105,7 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
           packInstances(snapshot.shrubs),
           packInstances(snapshot.rocks),
           snapshot.meadow ?? NO_MEADOW,
+          packBuildings(snapshot.buildings),
         );
         if (uploadLog.enabled) {
           const bytes = renderer.uploadBytes();
@@ -120,6 +123,49 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
         uploadMs: performance.now() - started,
         uploadBytes: uploadedBytes - bytesBefore,
       };
+    },
+    setBuildings(kit: OutpostKit | null) {
+      // The kit goes over once; render-engine-web keeps it for a new device and adds the shown
+      // chunks again with their buildings (#126).
+      if (!kit || kit === outpostKit) return;
+      outpostKit = kit;
+      renderer.setOutpostDescriptor(kit.descriptor);
+      for (const texture of kit.textures) {
+        const texels = new Uint8Array(texture.levels.reduce((sum, level) => sum + level.length, 0));
+        let at = 0;
+        for (const level of texture.levels) {
+          texels.set(level, at);
+          at += level.length;
+        }
+        renderer.addOutpostTexture(texture.width, texture.height, texture.srgb, texels);
+      }
+      for (const material of kit.materials) {
+        renderer.addOutpostMaterial(
+          material.name,
+          new Float32Array(material.baseColor),
+          material.baseColorTexture ?? -1,
+          material.normalTexture ?? -1,
+          material.metallicRoughnessTexture ?? -1,
+          material.metallic,
+          material.roughness,
+        );
+      }
+      for (const [module, primitives] of kit.modules) {
+        const [key = "", variant = "default"] = module.split("|");
+        for (const primitive of primitives) {
+          renderer.addOutpostPrimitive(
+            key,
+            variant,
+            primitive.material,
+            primitive.positions,
+            primitive.normals,
+            primitive.uvs,
+            primitive.tangents,
+            primitive.indices,
+          );
+        }
+      }
+      renderer.finishOutpostKit();
     },
     setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null) {
       // The kit goes over once; render-engine-web keeps it for a new device.

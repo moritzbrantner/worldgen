@@ -26,8 +26,24 @@ use worldgen_meadow::{
     Quality as MeadowQuality, Species,
     render::{Kit, MeadowWork},
 };
+use worldgen_outpost::{
+    Compositions,
+    render::{Kit as OutpostKit, KitMaterial, KitPrimitive},
+};
 
 use crate::scene::{ChunkPayload, ChunkScene, Layer, Lighting, View, frame_scene};
+
+/// The outpost kit (#126) as the page hands it over, piece by piece, then
+/// whole; kept on the CPU like the chunks, so a new device gets it again.
+#[derive(Default)]
+struct OutpostSource {
+    compositions: Option<Compositions>,
+    textures: Vec<TextureData>,
+    materials: Vec<KitMaterial>,
+    modules: BTreeMap<(String, String), Vec<KitPrimitive>>,
+    /// The whole kit, once [`WorldRenderer::finish_outpost_kit`] ran.
+    kit: Option<OutpostKit>,
+}
 
 /// What [`WorldRenderer::frame`] reports.
 #[wasm_bindgen]
@@ -89,6 +105,7 @@ impl MeadowSource {
 struct Page {
     payloads: BTreeMap<u32, ChunkPayload>,
     meadow: MeadowSource,
+    outpost: OutpostSource,
     view: View,
     lighting: Lighting,
     time: f32,
@@ -143,6 +160,11 @@ impl App for Page {
             quality,
         };
         self.apply_meadow(&mut state);
+        if let Some(kit) = &self.outpost.kit
+            && let Err(error) = state.scene.set_buildings(kit)
+        {
+            self.failed = Some(format!("outpost kit: {error}"));
+        }
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
             self.upload(&mut state, id);
@@ -248,6 +270,7 @@ impl WorldRenderer {
         let page = Page {
             payloads: BTreeMap::new(),
             meadow: MeadowSource::default(),
+            outpost: OutpostSource::default(),
             view: View {
                 eye: Vec3::new(0.0, 40.0, 0.0),
                 forward: Vec3::NEG_Z,
@@ -271,7 +294,8 @@ impl WorldRenderer {
     /// Shows a chunk under `id`, replacing what `id` showed: the page's
     /// terrain mesh, the snapshot's water (with its #124 attributes) and overhang, its trees, shrubs
     /// and rocks packed `x, y, z, rotation, scale`, and its meadow patches
-    /// packed by `worldgen-meadow` (#125). Returns the upload's milliseconds
+    /// packed by `worldgen-meadow` (#125), and its building packed
+    /// `worldgen_outpost::BUILDING_FLOATS` floats (#126). Returns the upload's milliseconds
     /// (0 between a device loss and the next device).
     #[wasm_bindgen(js_name = addChunk)]
     #[allow(clippy::too_many_arguments)]
@@ -292,6 +316,7 @@ impl WorldRenderer {
         shrubs: Vec<f32>,
         rocks: Vec<f32>,
         meadow: &[f32],
+        buildings: &[f32],
     ) -> f64 {
         let payload = ChunkPayload::from_arrays(
             positions,
@@ -308,6 +333,7 @@ impl WorldRenderer {
             shrubs,
             rocks,
             meadow,
+            buildings,
         );
         self.running.with(|page, live| {
             page.payloads.insert(id, payload);
@@ -387,21 +413,161 @@ impl WorldRenderer {
         Ok(())
     }
 
+    /// The outpost kit's descriptor (#126): its compositions, as JSON.
+    #[wasm_bindgen(js_name = setOutpostDescriptor)]
+    pub fn set_outpost_descriptor(&self, json: &str) -> Result<(), JsValue> {
+        let descriptor: serde_json::Value = serde_json::from_str(json).map_err(js_error)?;
+        let compositions = Compositions::from_descriptor(&descriptor).map_err(js_error)?;
+        self.running
+            .with(|page, _| page.outpost.compositions = Some(compositions));
+        Ok(())
+    }
+
+    /// The next texture of the outpost kit: its RGBA8 mip chain, level 0
+    /// first, levels concatenated; sRGB for colour, linear for data maps.
+    /// Returns its index.
+    #[wasm_bindgen(js_name = addOutpostTexture)]
+    pub fn add_outpost_texture(
+        &self,
+        width: u32,
+        height: u32,
+        srgb: bool,
+        texels: &[u8],
+    ) -> Result<u32, JsValue> {
+        let levels = mip_levels(width, height, texels).ok_or_else(|| js_error("short levels"))?;
+        let format = if srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        Ok(self.running.with(|page, _| {
+            page.outpost.textures.push(TextureData {
+                width,
+                height,
+                format,
+                levels,
+                sampler: Sampler::default(),
+            });
+            page.outpost.textures.len() as u32 - 1
+        }))
+    }
+
+    /// The next material of the outpost kit; textures by the indices
+    /// [`Self::add_outpost_texture`] returned, -1 for none. Returns its index.
+    #[wasm_bindgen(js_name = addOutpostMaterial)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_outpost_material(
+        &self,
+        name: &str,
+        base_color: &[f32],
+        base_color_texture: i32,
+        normal_texture: i32,
+        metallic_roughness_texture: i32,
+        metallic: f32,
+        roughness: f32,
+    ) -> u32 {
+        let index = |i: i32| usize::try_from(i).ok();
+        let color = |c: usize| base_color.get(c).copied().unwrap_or(1.0);
+        let material = KitMaterial {
+            name: name.to_owned(),
+            base_color: Vec4::new(color(0), color(1), color(2), color(3)),
+            base_color_texture: index(base_color_texture),
+            normal_texture: index(normal_texture),
+            metallic_roughness_texture: index(metallic_roughness_texture),
+            metallic,
+            roughness,
+        };
+        self.running.with(|page, _| {
+            page.outpost.materials.push(material);
+            page.outpost.materials.len() as u32 - 1
+        })
+    }
+
+    /// One primitive of an outpost kit module (`key`, `variant`), in the
+    /// module's frame, with tangents.
+    #[wasm_bindgen(js_name = addOutpostPrimitive)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_outpost_primitive(
+        &self,
+        key: &str,
+        variant: &str,
+        material: u32,
+        positions: &[f32],
+        normals: &[f32],
+        uvs: &[f32],
+        tangents: &[f32],
+        indices: Vec<u32>,
+    ) {
+        let vec3 = |values: &[f32]| {
+            values
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|v| Vec3::from_array(*v))
+                .collect()
+        };
+        let mesh = MeshData {
+            positions: vec3(positions),
+            normals: vec3(normals),
+            uvs: uvs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|v| Vec2::from_array(*v))
+                .collect(),
+            tangents: tangents
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|v| Vec4::from_array(*v))
+                .collect(),
+            indices,
+            ..MeshData::default()
+        };
+        self.running.with(|page, _| {
+            page.outpost
+                .modules
+                .entry((key.to_owned(), variant.to_owned()))
+                .or_default()
+                .push(KitPrimitive {
+                    mesh,
+                    material: material as usize,
+                });
+        });
+    }
+
+    /// Draws the buildings from the outpost kit handed over so far, and adds
+    /// the chunks shown before again so they draw them too.
+    #[wasm_bindgen(js_name = finishOutpostKit)]
+    pub fn finish_outpost_kit(&self) -> Result<(), JsValue> {
+        self.running.with(|page, live| {
+            let source = std::mem::take(&mut page.outpost);
+            let kit = OutpostKit {
+                compositions: source
+                    .compositions
+                    .ok_or_else(|| js_error("no outpost descriptor"))?,
+                modules: source.modules,
+                materials: source.materials,
+                textures: source.textures,
+            };
+            if let Some((_, state)) = live {
+                state.scene.set_buildings(&kit).map_err(js_error)?;
+                let ids: Vec<u32> = page.payloads.keys().copied().collect();
+                for id in ids {
+                    page.upload(state, id);
+                }
+            }
+            page.outpost.kit = Some(kit);
+            Ok(())
+        })
+    }
+
     /// The meadow kit's atlas: its sRGB RGBA8 mip chain, level 0 first,
     /// levels concatenated.
     #[wasm_bindgen(js_name = setMeadowAtlas)]
     pub fn set_meadow_atlas(&self, width: u32, height: u32, texels: &[u8]) -> Result<(), JsValue> {
-        let mut levels = Vec::new();
-        let (mut w, mut h, mut at) = (width, height, 0usize);
-        while at < texels.len() {
-            let size = (w * h * 4) as usize;
-            let level = texels
-                .get(at..at + size)
-                .ok_or_else(|| js_error("meadow atlas levels are short"))?;
-            levels.push(level.to_vec());
-            at += size;
-            (w, h) = ((w / 2).max(1), (h / 2).max(1));
-        }
+        let levels = mip_levels(width, height, texels)
+            .ok_or_else(|| js_error("meadow atlas levels are short"))?;
         self.running.with(|page, _| {
             page.meadow.atlas = Some(TextureData {
                 width,
@@ -677,4 +843,18 @@ impl WorldRenderer {
     pub fn stop(&self) {
         self.running.stop();
     }
+}
+
+/// RGBA8 mip levels, level 0 first, from their concatenation; `None` when
+/// the texels end inside a level.
+fn mip_levels(width: u32, height: u32, texels: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut levels = Vec::new();
+    let (mut w, mut h, mut at) = (width, height, 0usize);
+    while at < texels.len() {
+        let size = (w * h * 4) as usize;
+        levels.push(texels.get(at..at + size)?.to_vec());
+        at += size;
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+    }
+    Some(levels)
 }

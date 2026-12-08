@@ -4,6 +4,7 @@ import type { ChunkSnapshot, WorldInstance } from "../world/types";
 import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
+import type { OutpostKit } from "./outpostKit";
 import type { SceneLighting } from "./sceneLighting";
 
 /**
@@ -25,6 +26,8 @@ export interface RenderLane {
    * then shows, per tile, the patches the camera's distance keeps.
    */
   setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null): void;
+  /** The outpost kit's buildings (#126); `null` draws their collision massing. */
+  setBuildings(kit: OutpostKit | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */

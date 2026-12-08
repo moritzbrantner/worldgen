@@ -135,6 +135,10 @@ Add `?physics=probe` to run the same streamed near-field chunks through `physics
 
 Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continentalness` to visualize the authoritative fields emitted from Rust for the active chunks.
 
+## Far terrain
+
+Beyond the streamed ring (about 288 m), the native viewer and both browser lanes draw simplified far terrain out to 10.24 km (#150): `worldgen-core`'s `FarTerrain`, a world-aligned clipmap of the same surface in six levels from 32 m to 1 km steps, about 4 600 triangles, with a coarse biome tint and no scenery or collision. Its finest level fills every cell no shown chunk covers and meets the shown chunks on their own edge vertices, so there is no seam. Natively its own thread builds it; in the browser the generation worker does. `--no-far` and `?far=off` draw the ring alone. See [docs/far-terrain.md](docs/far-terrain.md).
+
 ## Final terrain surface
 
 `worldgen-core`'s `TerrainSurface` is the one sampler of the final, carved ground: chunk vertices, normals, slope, water depth and ground-rooted scenery all read it, at any world-space point and independent of mesh resolution. See [docs/terrain-surface.md](docs/terrain-surface.md) for the contract and the corrections it made.

@@ -45,7 +45,9 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   shrubs and rocks cast into the two nearest sun cascades only. On WebGPU each
   chunk's meshes and instances are retained `World` handles
   (`apps/web-render/src/scene.rs`). On WebGL 2 each chunk is a group of meshes
-  and `InstancedMesh`es.
+  and `InstancedMesh`es. Beyond the shown chunks, the [far terrain](far-terrain.md)
+  (#150) is one more mesh in a material of its own, which the generation worker
+  builds; `?far=off` draws the ring alone.
 - **Meadow** ([grass lab](grass-lab.md), #125). The generation worker places
   each chunk's `greyhaven-meadow` kit patches (`worldgen-meadow` through
   `worldgen-wasm`) and the snapshot carries them. On WebGPU, `apps/web-render`

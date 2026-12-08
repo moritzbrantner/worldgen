@@ -7,7 +7,7 @@ import {
   startBackend,
 } from "../src/render/backend";
 import { INSTANCE_FLOATS, packInstances, ShownChunks } from "../src/render/lane";
-import { linearFromHex, sceneLighting, timeOfDay } from "../src/render/sceneLighting";
+import { clockHour, linearFromHex } from "../src/render/sceneLighting";
 import type { StreamedChunk } from "../src/world/activeChunks";
 import type { ChunkSnapshot } from "../src/world/types";
 
@@ -133,15 +133,11 @@ describe("shown chunks", () => {
 });
 
 describe("scene lighting", () => {
-  test("both lanes get one composition from the time of day", () => {
-    expect(timeOfDay("")).toBe(0.35);
-    expect(timeOfDay("?time=1.25")).toBe(0.25);
-    const noon = sceneLighting(0.25);
-    expect(noon.toSun[1]).toBeGreaterThan(0.7);
-    expect(Math.hypot(...noon.toSun)).toBeCloseTo(1, 6);
-    // Never below 0.12 of its height: the world stays lit.
-    expect(sceneLighting(0.75).toSun[1]).toBeGreaterThan(0.1);
-    expect(sceneLighting(0.75).sunIlluminance).toBeLessThan(noon.sunIlluminance);
+  test("the page's clock is ?hour= or ?time=, else the preset's own hour", () => {
+    expect(clockHour("")).toBeNaN();
+    expect(clockHour("?hour=17.5")).toBe(17.5);
+    expect(clockHour("?time=1.25")).toBe(6);
+    expect(clockHour("?hour=x&time=0.5")).toBe(12);
     expect(linearFromHex(0xffffff)).toEqual([1, 1, 1]);
     expect(linearFromHex(0x000000)).toEqual([0, 0, 0]);
   });

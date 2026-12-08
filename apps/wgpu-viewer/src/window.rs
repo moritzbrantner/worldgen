@@ -28,7 +28,14 @@ pub struct Display {
 }
 
 impl Display {
-    pub fn new(instance: &wgpu::Instance, window: Arc<Window>, profile: QualityProfile) -> Self {
+    /// `outdoor` sets the outdoor light's post effects (#128); the valley
+    /// benchmark draws without them.
+    pub fn new(
+        instance: &wgpu::Instance,
+        window: Arc<Window>,
+        profile: QualityProfile,
+        outdoor: bool,
+    ) -> Self {
         let surface = instance
             .create_surface(Arc::clone(&window))
             .expect("create wgpu surface");
@@ -67,6 +74,11 @@ impl Display {
         let quality = profile.resolve(&renderer.capabilities());
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
         crate::scene::apply_water(&renderer, &mut viewport, &quality);
+        if outdoor {
+            for missing in worldgen_light::render::apply_post(&renderer, &mut viewport, &quality) {
+                eprintln!("worldgen: {missing}");
+            }
+        }
         let mut chunks = ChunkScene::new(&renderer);
         if let Some(kit) = crate::outpost_kit::load_or_warn() {
             chunks.set_buildings(&kit);

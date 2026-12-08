@@ -17,6 +17,8 @@ render-engine = { git = "https://github.com/moritzbrantner/render-engine", branc
 worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
 # The buildings (#126), the native viewer's building layer, shared.
 worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
+# The outdoor light presets (#128): the native viewer's, bound to render-engine alike.
+worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 
 # The page's adapter is the browser's only: on other targets only the scene composition builds,
 # so its tests run natively.
@@ -29,3 +31,5 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 serde_json.workspace = true
 web-sys = { version = "0.3", features = ["console", "HtmlCanvasElement"] }
+# The page's light before it sets one: the world's ring.
+worldgen-runtime = { path = "../../crates/worldgen-runtime" }

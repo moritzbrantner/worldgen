@@ -55,10 +55,14 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   geometry and tints, and which is in the scene only while it shows patches.
   The page loads the kit once (`src/render/meadowKit.ts`, Basis atlas through
   three's `KTX2Loader`) and hands it to the lane with the settings' quality.
-- **Light** (`src/render/sceneLighting.ts`). The page composes it once and
-  gives both lanes the same values: the `?time=` sun (never lower than 0.12, as
-  before), its illuminance, ambient light, the haze colour the linear fog
-  (90–330 m) fades into, EV100 14.5 and shadows to 200 m. Tone mapping is Tony
+- **Light** (`src/render/sceneLighting.ts`, #128). The page asks
+  `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
+  preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both
+  lanes the same values, the native viewer's: sun, atmosphere or overcast sky,
+  metered EV100, the ring's edge fade and shadows to 200 m. The WebGPU lane binds
+  them through `worldgen_light::render`, as natively, with SSAO and a restrained
+  bloom; the WebGL 2 lane through three-lighting's `Lighting` (`sky`, `sun`,
+  `fog`), without SSAO and bloom, which it does not have. Tone mapping is Tony
   McMapface, and the quality profile is `high`.
 
 ## Fallback and recovery

@@ -477,3 +477,28 @@ pub fn outpost_modules(descriptor: &str) -> Result<Vec<String>, JsValue> {
         .map(|(key, variant)| format!("{key}|{variant}"))
         .collect())
 }
+
+/// The outdoor light (#128) of the preset named `preset` (`daylight`,
+/// `golden-hour` or `overcast`) at `hour`, or at the preset's own hour when
+/// `hour` is not finite, over the world's streaming ring: the values both
+/// browser lanes bind to their renderer (`worldgen_light::SceneLight`), with
+/// `withoutAtmosphere`, its values for a device without render-engine's sky.
+#[wasm_bindgen]
+pub fn scene_light(preset: &str, hour: f64) -> Result<JsValue, JsValue> {
+    let preset = worldgen_light::Preset::from_name(preset)
+        .ok_or_else(|| JsValue::from_str(&format!("unknown light preset {preset}")))?;
+    let hour = if hour.is_finite() {
+        hour as f32
+    } else {
+        preset.default_hour()
+    };
+    let light = worldgen_light::scene_light(preset, hour, worldgen_runtime::WORLD_FAR);
+    let json = |light: worldgen_light::SceneLight| {
+        serde_json::to_value(light).map_err(|error| JsValue::from_str(&error.to_string()))
+    };
+    let mut value = json(light)?;
+    value["withoutAtmosphere"] = json(light.without_atmosphere())?;
+    value
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}

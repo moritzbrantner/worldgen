@@ -297,6 +297,7 @@ export function App() {
           riverRoute={riverRoute}
           physicsProbe={physicsProbe}
           grass={grass}
+          light={settingsState.effective.light}
           onDiagnostics={handleDiagnostics}
           onFrame={diagnosticsEnabled ? handleFrame : undefined}
         />

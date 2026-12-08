@@ -44,6 +44,7 @@ describe("worldgen settings", () => {
     const settings = await open();
     expect(settings.getSnapshot().effective).toEqual({
       rendererBackend: "auto",
+      light: "daylight",
       diagnostics: false,
       grass: DEFAULT_GRASS,
       seedSpec: "",
@@ -93,6 +94,7 @@ describe("worldgen settings", () => {
     const snapshot = overridden.getSnapshot();
     expect(snapshot.effective).toEqual({
       rendererBackend: "auto",
+      light: "daylight",
       diagnostics: true,
       grass: GRASS_OFF,
       seedSpec: "",
@@ -117,6 +119,7 @@ describe("worldgen settings", () => {
     const settings = await open("?renderer=webgl&grass=off&diagnostics=1");
     expect(settings.getSnapshot().effective).toEqual({
       rendererBackend: "webgl2",
+      light: "daylight",
       diagnostics: true,
       grass: GRASS_OFF,
       seedSpec: "",
@@ -135,6 +138,7 @@ describe("worldgen settings", () => {
     const reloaded = await open("", storage);
     expect(reloaded.getSnapshot().effective).toEqual({
       rendererBackend: "webgl2",
+      light: "daylight",
       diagnostics: false,
       grass: DEFAULT_GRASS,
       seedSpec: "",
@@ -150,6 +154,7 @@ describe("worldgen settings", () => {
     settings.reset([SETTING_IDS.diagnostics, SETTING_IDS.grassEnabled]);
     expect(settings.getSnapshot().effective).toMatchObject({
       rendererBackend: "webgl2",
+      light: "daylight",
       diagnostics: false,
       // URL switches survive resets.
       grass: GRASS_OFF,
@@ -229,6 +234,13 @@ describe("worldgen settings", () => {
     expect(fallbackEffective("?grass=0").grass.enabled).toBe(false);
     expect(fallbackEffective("?grass=on").grass).toEqual(DEFAULT_GRASS);
     expect(urlOverlays("?grass=diagnostic").ignored).toEqual(["grass=diagnostic"]);
+  });
+
+  test("?light= pins the outdoor light preset (#128)", () => {
+    expect(fallbackEffective("").light).toBe("daylight");
+    expect(fallbackEffective("?light=golden-hour").light).toBe("golden-hour");
+    expect(fallbackEffective("?light=overcast").light).toBe("overcast");
+    expect(urlOverlays("?light=dusk").ignored).toEqual(["light=dusk"]);
   });
 });
 

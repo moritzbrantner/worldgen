@@ -15,11 +15,13 @@ import {
   SETTING_PRESENTATION,
   GRASS_PRESET_ALIASES,
   GRASS_QUALITIES,
+  LIGHT_PRESETS,
   type RendererPreference,
   type SettingId,
 } from "./definitions";
 
 import type { MeadowQuality } from "../world/meadow";
+import type { LightPreset } from "../render/lightPresets";
 
 export const DEVICE_STORAGE_KEY = "worldgen.settings.device";
 
@@ -31,6 +33,8 @@ export type PersistenceMode = "local" | "memory" | "benchmark";
 /** The validated values the application maps to renderer and world behavior. */
 export type EffectiveSettings = {
   rendererBackend: RendererPreference;
+  /** The outdoor light (#128). */
+  light: LightPreset;
   diagnostics: boolean;
   /** Grass Lab's meadow (#78, #125): drawn or not, and at which rung of its ladder. */
   grass: {
@@ -81,6 +85,16 @@ export function urlOverlays(search: string): { overlays: UrlOverlay[]; ignored: 
       overlays.push({ id: SETTING_IDS.rendererBackend, value: choiceValue(renderer) });
     } else {
       ignored.push(`renderer=${renderer}`);
+    }
+  }
+
+  // ?light=daylight|golden-hour|overcast: captures pin the outdoor light (#128).
+  const light = query.get("light");
+  if (light !== null) {
+    if ((LIGHT_PRESETS as readonly string[]).includes(light)) {
+      overlays.push({ id: SETTING_IDS.lightPreset, value: choiceValue(light) });
+    } else {
+      ignored.push(`light=${light}`);
     }
   }
 
@@ -153,6 +167,7 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
   const renderer = values[SETTING_IDS.rendererBackend];
   const diagnostics = values[SETTING_IDS.diagnostics];
   const quality = values[SETTING_IDS.grassQuality];
+  const light = values[SETTING_IDS.lightPreset];
   const bool = (id: SettingId, fallback: boolean) => {
     const value = values[id];
     return value?.type === "bool" ? value.value : fallback;
@@ -164,6 +179,10 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
       (RENDERER_BACKENDS as readonly string[]).includes(renderer.value)
         ? (renderer.value as RendererPreference)
         : "auto",
+    light:
+      light?.type === "choice" && (LIGHT_PRESETS as readonly string[]).includes(light.value)
+        ? (light.value as LightPreset)
+        : "daylight",
     diagnostics: diagnostics?.type === "bool" ? diagnostics.value : false,
     grass: {
       enabled: bool(SETTING_IDS.grassEnabled, true),

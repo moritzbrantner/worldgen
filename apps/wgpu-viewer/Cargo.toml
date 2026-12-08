@@ -22,6 +22,8 @@ worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render
 # The meadow kit's KTX2 (Basis Universal) atlas, as the MMORPG's native client reads it.
 basisu = "0.1"
 worldgen-runtime = { path = "../../crates/worldgen-runtime" }
+# The outdoor light presets (#128), shared with the browser.
+worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 # `--cut` and `--cut-source` (#76): the valley through render-engine's virtual geometry
 # cut. Followed by branch.
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }

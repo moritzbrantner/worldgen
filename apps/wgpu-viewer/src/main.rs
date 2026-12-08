@@ -50,9 +50,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--hour H]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--hour H] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -83,9 +83,10 @@ struct App {
     instance: Option<wgpu::Instance>,
     display: Option<Display>,
     streamer: ChunkStreamer,
-    /// The render-engine quality profile and the day clock's hour.
+    /// The render-engine quality profile and the outdoor light (#128): its
+    /// preset at the day clock's hour.
     quality: QualityProfile,
-    hour: f32,
+    light: worldgen_light::SceneLight,
     /// The meadow's quality (#125) and its kit, when grass is drawn.
     grass: Option<MeadowQuality>,
     /// What draws the grass (#142): render-engine's field or the kit.
@@ -94,7 +95,6 @@ struct App {
     started: Instant,
     /// Restricts drawing to the valley scene (valley modes).
     valley: bool,
-    far: f32,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -107,7 +107,7 @@ impl App {
         seed: String,
         valley: Option<(ValleyDensityTier, Mode)>,
         quality: QualityProfile,
-        hour: f32,
+        light: (worldgen_light::Preset, f32),
         grass: Option<MeadowQuality>,
         grass_source: GrassSource,
         meadow_kit: &std::path::Path,
@@ -177,13 +177,12 @@ impl App {
             display: None,
             streamer,
             quality,
-            hour,
+            light: worldgen_light::scene_light(light.0, light.1, far),
             grass,
             grass_source,
             meadow_kit,
             started: Instant::now(),
             valley: valley.is_some(),
-            far,
             camera,
             pressed: HashSet::new(),
             looking: false,
@@ -264,8 +263,7 @@ impl App {
             scene::world_scene(
                 eye,
                 forward,
-                self.far,
-                self.hour,
+                &self.light,
                 self.started.elapsed().as_secs_f32(),
                 &display.quality,
             )
@@ -320,7 +318,7 @@ impl ApplicationHandler for App {
         let window = event_loop
             .create_window(Window::default_attributes().with_title("worldgen"))
             .expect("create window");
-        let mut display = Display::new(instance, Arc::new(window), self.quality);
+        let mut display = Display::new(instance, Arc::new(window), self.quality, !self.valley);
         if !self.valley {
             if self.grass_source == GrassSource::Field {
                 display.chunks.set_grass_field(self.grass);
@@ -426,7 +424,9 @@ fn main() {
     let mut pool_model_out = None;
     let mut size = (1280, 720);
     let mut quality = QualityProfile::High;
-    let mut hour = scene::DEFAULT_HOUR;
+    let mut light = worldgen_light::Preset::default();
+    let mut hour = None;
+    let mut no_atmosphere = false;
     // The meadow follows the quality profile unless `--grass` says otherwise.
     let mut grass: Option<Option<MeadowQuality>> = None;
     let mut grass_source = GrassSource::default();
@@ -492,12 +492,20 @@ fn main() {
                     .unwrap_or_else(|| usage(&format!("unknown grass source {name}")));
             }
             "--meadow-kit" => meadow_kit = PathBuf::from(value("--meadow-kit")),
+            "--light" => {
+                let name = value("--light");
+                light = worldgen_light::Preset::from_name(&name)
+                    .unwrap_or_else(|| usage(&format!("unknown light preset {name}")));
+            }
+            "--no-atmosphere" => no_atmosphere = true,
             "--hour" => {
-                hour = value("--hour")
-                    .parse()
-                    .ok()
-                    .filter(|hour: &f32| hour.is_finite())
-                    .unwrap_or_else(|| usage("--hour needs a number of hours"));
+                hour = Some(
+                    value("--hour")
+                        .parse()
+                        .ok()
+                        .filter(|hour: &f32| hour.is_finite())
+                        .unwrap_or_else(|| usage("--hour needs a number of hours")),
+                );
             }
             "--size" => {
                 let text = value("--size");
@@ -514,6 +522,8 @@ fn main() {
     }
 
     let grass = grass.unwrap_or(MeadowQuality::from_name(quality.name()));
+    // The clock is the viewer's; each preset has its own hour unless `--hour` sets one.
+    let hour = hour.unwrap_or_else(|| light.default_hour());
 
     if let Some(out) = pool_model_out {
         let tiers = tier.map_or_else(|| ValleyDensityTier::ALL.to_vec(), |tier| vec![tier]);
@@ -541,7 +551,9 @@ fn main() {
             capture,
             compare,
             quality,
+            light,
             hour,
+            no_atmosphere,
             grass,
             grass_source,
             meadow_kit,
@@ -566,7 +578,7 @@ fn main() {
         seed,
         tier.map(|tier| (tier, mode)),
         quality,
-        hour,
+        (light, hour),
         grass,
         grass_source,
         &meadow_kit,

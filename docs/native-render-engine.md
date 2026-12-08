@@ -68,13 +68,14 @@ cluster hierarchies.
 
 ## Lighting (`world_scene`)
 
-The ordinary world is a ring of 7 × 7 chunks of 64 m. The day clock
-(`--hour`, default 10.5) places the sun, which casts shadows out to 200 m.
-render-engine's quality profile (`--quality low|medium|high`, default high)
-is applied to every frame and to the water's effects. A physically based
-sky would show its planet's ground below the horizon beyond so small a
-ring. So the viewer keeps a haze clear colour, and fog over the ring's last
-45 % fades into it, as the old pipeline did. The valley benchmark keeps its
+The ordinary world draws one of the [outdoor light presets](outdoor-light.md)
+(#128, `--light daylight|golden-hour|overcast`, default daylight) at the day
+clock (`--hour`, by default the preset's own): render-engine's atmosphere or an
+overcast sky, the sun's shadows out to 200 m, a metered exposure and the ring's
+edge fading into what lies beyond it, with SSAO and a restrained bloom on medium
+and high. render-engine's quality profile (`--quality low|medium|high`, default
+high) is applied to every frame and to the water's effects. `--no-atmosphere`
+draws a device's fallback without render-engine's sky, for evidence. The valley benchmark keeps its
 plain scene (one sun, no shadows or fog), so its image comparisons can still
 find holes.
 

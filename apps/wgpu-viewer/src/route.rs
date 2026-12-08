@@ -117,9 +117,14 @@ pub struct RouteOptions {
     pub policy: PoolPolicy,
     pub capture: bool,
     pub compare: Option<PathBuf>,
-    /// The river route's render-engine quality profile and hour of the day.
+    /// The river route's render-engine quality profile, and its outdoor light
+    /// (#128): a preset at an hour of the day.
     pub quality: QualityProfile,
+    pub light: worldgen_light::Preset,
     pub hour: f32,
+    /// Draws the clear presets without render-engine's atmosphere, as a device
+    /// without it does (`SceneLight::without_atmosphere`): the fallback's evidence.
+    pub no_atmosphere: bool,
     /// The river route's meadow quality (#125); `None` draws no grass.
     pub grass: Option<MeadowQuality>,
     /// What draws the river route's grass (#142).
@@ -139,8 +144,7 @@ impl RouteOptions {
 }
 
 /// The ordinary world's far plane and fog distance: the active ring.
-pub const WORLD_FAR: f32 =
-    (worldgen_runtime::ACTIVE_RADIUS as f32 + 1.5) * worldgen_runtime::CHUNK_SIZE;
+pub const WORLD_FAR: f32 = worldgen_runtime::WORLD_FAR;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Pose {
@@ -491,6 +495,17 @@ pub fn run(options: &RouteOptions) -> Value {
     viewport.set_wind(chunks.grass_view().map(|_| Wind::default()));
     let quality = options.quality.resolve(&renderer.capabilities());
     crate::scene::apply_water(renderer, &mut viewport, &quality);
+    let light = worldgen_light::scene_light(options.light, options.hour, far);
+    let light = if options.no_atmosphere {
+        light.without_atmosphere()
+    } else {
+        light
+    };
+    let missing_post = if river {
+        worldgen_light::render::apply_post(renderer, &mut viewport, &quality)
+    } else {
+        Vec::new()
+    };
     let target = Offscreen::new(device, options.width, options.height);
     // The passes that draw the scene's geometry: shadows, the lit parts and water.
     let mut timer = GpuTimer::new(device, queue, |label| {
@@ -498,14 +513,7 @@ pub fn run(options: &RouteOptions) -> Value {
     });
     let frame_scene = |pose: &Pose, time: f32| {
         if river {
-            world_scene(
-                pose.position,
-                pose.forward(),
-                far,
-                options.hour,
-                time,
-                &quality,
-            )
+            world_scene(pose.position, pose.forward(), &light, time, &quality)
         } else {
             plain_scene(pose.position, pose.forward())
         }
@@ -872,8 +880,14 @@ pub fn run(options: &RouteOptions) -> Value {
         "renderer": "render-engine (one World, retained instances per chunk)",
         "scene": if river {
             json!({
-                "lighting": "day clock sun with shadows, haze sky the fog at the ring's edge fades into",
+                "lighting": "outdoor light preset (#128): sun, sky or overcast, metered exposure, the ring's edge fading into the horizon",
+                "light": options.light.name(),
                 "hour": options.hour,
+                "ev100": light.ev100,
+                "horizontalLux": light.horizontal_illuminance,
+                "atmosphere": light.sky.is_some() && quality.capabilities.sky,
+                "post": format!("{:?}", worldgen_light::render::Post::of(options.quality)),
+                "missingPost": missing_post,
                 "quality": options.quality.name(),
                 "degradations": format!("{:?}", quality.degradations),
             })

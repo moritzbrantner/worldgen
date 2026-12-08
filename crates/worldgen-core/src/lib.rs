@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 mod acceptance;
 mod amplify;
+mod buildings;
 mod ecology;
 mod erosion;
 mod imported;
@@ -27,6 +28,9 @@ pub use amplify::{
     CONSTRAINT_WEIGHTED, Claim, ConflictKind, ConflictReport, ConstraintConflict, ContinuityReport,
     ContinuityStats, FindingKind, HeightOverride, ProfileOverride, SampleLattice, SampleRect,
     SourceFinding, SourceInfo, TerrainProfile, WaterLevels,
+};
+pub use buildings::{
+    BuildingPlacement, BuildingPlan, RoofVariant, WALL_TOP, building_massing, generate_building,
 };
 pub use erosion::{
     CatchmentStage, D8, ERODED_FORMAT, ERODED_VERSION, EROSION_BOUNDARY, EROSION_CHANGED,
@@ -209,6 +213,9 @@ pub struct ChunkSnapshot {
     pub water_attributes: Vec<f32>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
+    /// The chunk's building, if it has one (#126): the renderers assemble
+    /// the kit's composition there; `cave_*` is its collision.
+    pub buildings: Vec<BuildingPlacement>,
     pub trees: Vec<WorldInstance>,
     pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
@@ -400,6 +407,9 @@ fn generate_surface_chunk(
 
     let (trees, shrubs, rocks) = generate_instances(coord, config, surface);
     let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, surface);
+    let buildings = generate_building(coord, config, surface)
+        .into_iter()
+        .collect();
 
     Ok(ChunkSnapshot {
         coord,
@@ -418,95 +428,25 @@ fn generate_surface_chunk(
         water_attributes,
         cave_positions,
         cave_indices,
+        buildings,
         trees,
         shrubs,
         rocks,
     })
 }
 
-/// The overhang (cave) stage of [`generate_chunk`]: its `cave_positions` and
-/// `cave_indices`. Public so consumers and benchmarks can measure or stage
-/// it (#38); `generate_chunk` composes the same functions.
+/// The collision trimesh stage of [`generate_chunk`]: its `cave_positions` and
+/// `cave_indices`, the massing of the chunk's building ([`generate_building`],
+/// #126; overhang arches before). Public so consumers and benchmarks can
+/// measure or stage it (#38); `generate_chunk` composes the same functions.
 pub fn generate_overhang_mesh(
     coord: ChunkCoord,
     config: ChunkConfig,
     surface: &TerrainSurface,
 ) -> (Vec<f32>, Vec<u32>) {
-    // The valley's overhangs live in its separate visual detail mesh.
-    if surface.source() == SurfaceSource::GeologicalValley {
-        return (Vec::new(), Vec::new());
-    }
-    // Placement is shared world context; the ground under it is local terrain.
-    let seed = surface.field.shared(Layer::Terrain);
-    let [present, u, v, _] = cell_units(coord.x, coord.z, seed, 0xca7e_0001);
-    if present < 0.78 {
-        return (Vec::new(), Vec::new());
-    }
-    let [origin_x, origin_z] = chunk_origin(coord, config.size);
-    let x = origin_x + config.size * (0.32 + u * 0.36);
-    let z = origin_z + config.size * (0.32 + v * 0.36);
-    let ground = surface.height(x, z);
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-    let opening = 7.0;
-    let support = 2.2;
-    let height = 5.5;
-    let depth = 10.0;
-    for (centre, size) in [
-        (
-            [x - opening * 0.5 - support * 0.5, ground + height * 0.5, z],
-            [support, height, depth],
-        ),
-        (
-            [x + opening * 0.5 + support * 0.5, ground + height * 0.5, z],
-            [support, height, depth],
-        ),
-        (
-            [x, ground + height + support * 0.5, z],
-            [opening + support * 2.0, support, depth],
-        ),
-    ] {
-        add_box(&mut positions, &mut indices, centre, size);
-    }
-    (positions, indices)
-}
-
-fn add_box(
-    positions: &mut Vec<f32>,
-    indices: &mut Vec<u32>,
-    [x, y, z]: [f32; 3],
-    [sx, sy, sz]: [f32; 3],
-) {
-    let base = (positions.len() / 3) as u32;
-    for (dx, dy, dz) in [
-        (-1., -1., -1.),
-        (1., -1., -1.),
-        (1., 1., -1.),
-        (-1., 1., -1.),
-        (-1., -1., 1.),
-        (1., -1., 1.),
-        (1., 1., 1.),
-        (-1., 1., 1.),
-    ] {
-        positions.extend_from_slice(&[x + dx * sx * 0.5, y + dy * sy * 0.5, z + dz * sz * 0.5]);
-    }
-    for face in [
-        [0, 1, 2, 3],
-        [5, 4, 7, 6],
-        [4, 0, 3, 7],
-        [1, 5, 6, 2],
-        [3, 2, 6, 7],
-        [4, 5, 1, 0],
-    ] {
-        indices.extend_from_slice(&[
-            base + face[0],
-            base + face[1],
-            base + face[2],
-            base + face[0],
-            base + face[2],
-            base + face[3],
-        ]);
-    }
+    generate_building(coord, config, surface)
+        .map(|building| building_massing(&building))
+        .unwrap_or_default()
 }
 
 /// Compatibility path for the original finite demo. It renders the origin

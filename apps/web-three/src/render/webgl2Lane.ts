@@ -77,7 +77,8 @@ function layerMaterials(): Record<Layer, Material> {
   return {
     // Terrain colours are the chunk's vertex colours.
     terrain: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
-    overhang: lit(0x4b4a45, 0.98, true),
+    // The buildings' collision massing (#126), until this lane draws the outpost kit.
+    overhang: lit(0xb8ae9c, 0.9, true),
     // The river and lakes (#124): `apps/web-render`'s `water_material`. The mesh carries the flow
     // plane as uv in metres (u downstream), the local current and foam allowed as colour r and g.
     water: new WaterMaterial({

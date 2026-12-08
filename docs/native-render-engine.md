@@ -38,7 +38,7 @@ water, trunk, crown, shrub and rock. Water uses render-engine's
 `WaterMaterial` with its flow, waves, foam, caustics and, above the low
 profile, local reflections. The mesh reaches the true waterline and carries the
 flow plane as UVs, the local current and foam as vertex colour and the depth
-as alpha ([river surfaces](river-surfaces.md), #124). Trees,
+as alpha ([river surfaces](river-surfaces.md), #124). Trees, The buildings standing where the overhang arches stood are the outpost kit's modules, one instance per module primitive, with stone foundations on slopes ([buildings](buildings.md), #126). Trees,
 shrubs and rocks are instances of four meshes the whole world shares. They
 use the shapes and placements of the browser's scenery. Small scenery casts
 only into the two nearest sun cascades.

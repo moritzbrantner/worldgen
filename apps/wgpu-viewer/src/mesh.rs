@@ -32,6 +32,8 @@ pub struct ChunkPayload {
     pub trees: Vec<WorldInstance>,
     pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
+    /// Its building, if it has one (#126), drawn from the outpost kit.
+    pub buildings: Vec<worldgen_core::BuildingPlacement>,
     /// Grass Lab's meadow patches (#125); `None` for chunks too coarse to
     /// carry one.
     pub meadow: Option<MeadowChunk>,
@@ -72,6 +74,7 @@ impl ChunkPayload {
             trees: chunk.trees,
             shrubs: chunk.shrubs,
             rocks: chunk.rocks,
+            buildings: chunk.buildings,
         }
     }
 

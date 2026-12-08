@@ -209,6 +209,7 @@ struct ChunkHeader<'a> {
     trees: &'a [worldgen_core::WorldInstance],
     shrubs: &'a [worldgen_core::WorldInstance],
     rocks: &'a [worldgen_core::WorldInstance],
+    buildings: &'a [worldgen_core::BuildingPlacement],
 }
 
 /// A chunk as the browser's `ChunkSnapshot` (#29): every per-vertex and index
@@ -223,6 +224,7 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
         trees: &chunk.trees,
         shrubs: &chunk.shrubs,
         rocks: &chunk.rocks,
+        buildings: &chunk.buildings,
     })
     .map_err(js_error)?;
     let floats = [

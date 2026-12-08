@@ -30,6 +30,7 @@ function snapshot(x: number, z: number, resolution: number): ChunkSnapshot {
     trees: [],
     shrubs: [],
     rocks: [],
+    buildings: [],
   };
 }
 

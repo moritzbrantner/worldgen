@@ -43,8 +43,11 @@ use worldgen_runtime::{ChunkKey, PlannedChunk};
 
 use crate::{
     mesh::{ChunkPayload, POSITION_QUANTUM, WATER_FALLBACK_DEPTH},
+    outpost_kit::OutpostKit,
     props,
 };
+use render_engine::mesh::MeshData;
+use worldgen_core::BuildingPlacement;
 
 /// The valley benchmark's clear colour (linear), which its hole detection
 /// takes for "no terrain".
@@ -64,10 +67,14 @@ pub enum Layer {
     Crown,
     Shrub,
     Rock,
+    /// The outpost kit's buildings (#126): many materials, so not in
+    /// [`Layer::ALL`].
+    Building,
 }
 
 impl Layer {
     #[cfg(test)]
+    /// The layers with one material each.
     pub const ALL: [Self; 7] = [
         Self::Terrain,
         Self::Overhang,
@@ -83,6 +90,72 @@ impl Layer {
 struct Layers {
     materials: BTreeMap<Layer, MaterialId>,
     shared: BTreeMap<Layer, MeshId>,
+}
+
+/// The outpost kit in the world (#126): every module's primitives as meshes
+/// and materials, and the compositions that place them.
+struct BuildingLayer {
+    modules: BTreeMap<(String, String), Vec<(MeshId, MaterialId)>>,
+    compositions: BTreeMap<&'static str, Vec<crate::outpost_kit::Item>>,
+    stone: MaterialId,
+}
+
+impl BuildingLayer {
+    fn new(world: &mut World, kit: &OutpostKit) -> Self {
+        let textures: Vec<_> = kit.textures.iter().map(|t| world.add_texture(t)).collect();
+        let materials: Vec<MaterialId> = kit
+            .materials
+            .iter()
+            .map(|m| {
+                world.add_material(&StandardMaterial {
+                    base_color: m.base_color,
+                    base_color_texture: m.base_color_texture.map(|i| textures[i]),
+                    normal_map_texture: m.normal_texture.map(|i| textures[i]),
+                    metallic_roughness_texture: m.metallic_roughness_texture.map(|i| textures[i]),
+                    metallic: m.metallic,
+                    perceptual_roughness: m.roughness,
+                    ..StandardMaterial::default()
+                })
+            })
+            .collect();
+        let modules = kit
+            .modules
+            .iter()
+            .map(|(key, primitives)| {
+                let meshes = primitives
+                    .iter()
+                    .map(|p| (world.add_mesh(&p.mesh), materials[p.material]))
+                    .collect();
+                (key.clone(), meshes)
+            })
+            .collect();
+        Self {
+            modules,
+            compositions: kit.compositions.clone(),
+            stone: materials[kit.stone],
+        }
+    }
+
+    /// A building's module instances, and its foundation's mesh where the
+    /// ground falls away under it.
+    fn instances(&self, building: &BuildingPlacement) -> (Vec<Instance>, Option<MeshData>) {
+        let mut instances = Vec::new();
+        for (key, transform) in crate::outpost_kit::placed(&self.compositions, building, |key| {
+            self.modules.contains_key(key)
+        }) {
+            for &(mesh, material) in &self.modules[&key] {
+                instances.push(Instance {
+                    mesh,
+                    material,
+                    world_from_local: transform,
+                    skin: None,
+                    shadow: ShadowCasting::ALL,
+                });
+            }
+        }
+        let foundation = (building.foundation > 0.02).then(|| props::foundation(building));
+        (instances, foundation)
+    }
 }
 
 /// A linear colour from an sRGB hex value.
@@ -142,10 +215,12 @@ impl Layers {
             // Terrain colours are the chunk's vertex colours.
             (Layer::Terrain, world.add_material(&lit(Vec4::ONE, 0.92))),
             (
+                // A building's collision massing (#126), drawn in plain plaster
+                // only where the outpost kit is not fetched.
                 Layer::Overhang,
                 world.add_material(&StandardMaterial {
                     double_sided: true,
-                    ..lit(srgb(0x4b4a45), 0.98)
+                    ..lit(srgb(0xb8ae9c), 0.9)
                 }),
             ),
             (Layer::Water, world.add_water_material(&water_material())),
@@ -271,6 +346,9 @@ pub struct ChunkScene {
     shared_bytes: u64,
     /// The meadow kit's meshes and materials (#125), when grass is drawn.
     meadow: Option<MeadowLayer>,
+    /// The outpost kit (#126), when it was fetched; without it, the
+    /// buildings' collision massing is drawn.
+    buildings: Option<BuildingLayer>,
 }
 
 impl ChunkScene {
@@ -284,7 +362,14 @@ impl ChunkScene {
             chunks: BTreeMap::new(),
             shared_bytes,
             meadow: None,
+            buildings: None,
         }
+    }
+
+    /// Draws the buildings from `kit` (#126). Set it before chunks are
+    /// accepted: chunks accepted earlier keep what they drew.
+    pub fn set_buildings(&mut self, kit: &OutpostKit) {
+        self.buildings = Some(BuildingLayer::new(&mut self.world, kit));
     }
 
     /// Draws the meadow from `kit` at `quality` (#125), or no grass for
@@ -344,10 +429,12 @@ impl ChunkScene {
                 .unwrap_or_else(|_| self.world.add_mesh(&payload.terrain));
             meshes.push((Layer::Terrain, terrain));
         }
-        for (layer, mesh) in [
-            (Layer::Overhang, &payload.overhang),
-            (Layer::Water, &payload.water),
-        ] {
+        let overhang = if self.buildings.is_some() {
+            &None
+        } else {
+            &payload.overhang
+        };
+        for (layer, mesh) in [(Layer::Overhang, overhang), (Layer::Water, &payload.water)] {
             if let Some(mesh) = mesh {
                 meshes.push((layer, self.world.add_mesh(mesh)));
             }
@@ -369,6 +456,26 @@ impl ChunkScene {
                 instance(layer, self.layers.shared[&layer], transform),
             )
         }));
+        if let Some(buildings) = &self.buildings {
+            for building in &payload.buildings {
+                let (parts, foundation) = buildings.instances(building);
+                instances.extend(parts.into_iter().map(|part| (Layer::Building, part)));
+                if let Some(foundation) = foundation {
+                    let mesh = self.world.add_mesh(&foundation);
+                    meshes.push((Layer::Building, mesh));
+                    instances.push((
+                        Layer::Building,
+                        Instance {
+                            mesh,
+                            material: buildings.stone,
+                            world_from_local: Mat4::IDENTITY,
+                            skin: None,
+                            shadow: ShadowCasting::ALL,
+                        },
+                    ));
+                }
+            }
+        }
         self.chunks.insert(
             key,
             Resident {

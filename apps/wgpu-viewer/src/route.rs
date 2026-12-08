@@ -465,6 +465,11 @@ pub fn run(options: &RouteOptions) -> Value {
     let renderer = headless.renderer();
     let (device, queue) = (renderer.device(), renderer.queue());
     let mut chunks = ChunkScene::new(renderer);
+    // The ordinary world's buildings (#126).
+    let outpost_kit = river.then(crate::outpost_kit::load_or_warn).flatten();
+    if let Some(kit) = &outpost_kit {
+        chunks.set_buildings(kit);
+    }
     let meadow_kit = river
         .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
         .flatten();

@@ -6,11 +6,9 @@
 //!
 //! The river route ([`crate::river_route`]) flies along the river; these
 //! views stand still at eye height after it: a shoreline, a meadow, a rock,
-//! a "house" and an eye-level vista down the valley. The ordinary world
-//! generates no buildings: its only built-looking structures are the
-//! overhang arches ([`crate::generate_overhang_mesh`]), two pillars under a
-//! lintel, so the house view looks at the nearest of those until #126
-//! decides what replaces them. Each is a pure function of the
+//! a house and an eye-level vista down the valley. The house view looks at
+//! the building nearest the river ([`crate::generate_building`], #126; an
+//! overhang arch before). Each is a pure function of the
 //! seed and the streaming chunk size. A view also counts the scenery around
 //! its camera, so a generation change that moves or empties a view shows up
 //! in the structural fixture (`fixtures/acceptance-green-hills.json`) without
@@ -21,8 +19,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, generate_instances,
-    generate_overhang_mesh,
+    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, generate_building,
+    generate_instances,
     route::{RoutePose, river_axis},
 };
 
@@ -102,22 +100,11 @@ impl<'a> Scenery<'a> {
             .map(|instances| instances.len() as u32)
     }
 
-    /// The overhang arch of a chunk, if it has one: the middle of its
-    /// footprint, on the ground it stands on.
+    /// The building of a chunk, if it has one (#126): the middle of its
+    /// footprint, on its base.
     fn arch(&self, cx: i32, cz: i32) -> Option<[f32; 3]> {
-        let (positions, _) =
-            generate_overhang_mesh(ChunkCoord::new(cx, cz), self.config, self.surface);
-        let (corners, _) = positions.as_chunks::<3>();
-        let fold = |axis: usize, pick: fn(f32, f32) -> f32, start: f32| {
-            corners.iter().map(|p| p[axis]).fold(start, pick)
-        };
-        (!positions.is_empty()).then(|| {
-            [
-                (fold(0, f32::min, f32::MAX) + fold(0, f32::max, f32::MIN)) * 0.5,
-                fold(1, f32::min, f32::MAX),
-                (fold(2, f32::min, f32::MAX) + fold(2, f32::max, f32::MIN)) * 0.5,
-            ]
-        })
+        generate_building(ChunkCoord::new(cx, cz), self.config, self.surface)
+            .map(|building| building.position)
     }
 }
 
@@ -297,7 +284,41 @@ pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceVi
     let (house_subject, house_pose) = match house {
         Some([x, ground, z]) => {
             let subject = [x, ground + 3.0, z];
-            let eye = clear_of_ground(&surface, x + 7.0, z - 16.5, EYE);
+            // 18 m away, three-quarters on: the first of eight directions
+            // (from the south-east, turning) on dry ground clear of the
+            // water's level, with an open line of sight over dry land.
+            let start = 7.0_f32.atan2(-16.5);
+            let eyes: Vec<[f32; 3]> = (0..8)
+                .map(|step| {
+                    let angle = start + step as f32 * std::f32::consts::FRAC_PI_4;
+                    clear_of_ground(
+                        &surface,
+                        x + 18.0 * angle.sin(),
+                        z + 18.0 * angle.cos(),
+                        EYE,
+                    )
+                })
+                .collect();
+            let open = |&[ex, ey, ez]: &[f32; 3]| {
+                let ground = surface.height(ex, ez);
+                !surface.water(ex, ez).is_wet()
+                    && ground > surface.shore(ex, ez).level + 0.3
+                    && ey - ground < EYE + 0.5
+                    && sees(&surface, [ex, ey, ez], subject)
+            };
+            let over_land = |&[ex, _, ez]: &[f32; 3]| {
+                (1..16).all(|k| {
+                    let t = k as f32 / 16.0;
+                    !surface.water(ex + (x - ex) * t, ez + (z - ez) * t).is_wet()
+                })
+            };
+            // Over dry land where there is a way; across the water otherwise.
+            let eye = eyes
+                .iter()
+                .copied()
+                .find(|eye| open(eye) && over_land(eye))
+                .or_else(|| eyes.iter().copied().find(open))
+                .unwrap_or_else(|| clear_of_ground(&surface, x + 7.0, z - 16.5, EYE));
             (subject, look(eye, subject))
         }
         None => (rock_subject, rock_pose),

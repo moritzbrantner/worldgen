@@ -35,6 +35,7 @@ function chunk(resolution: number): ChunkSnapshot {
     trees: [],
     shrubs: [],
     rocks: [],
+    buildings: [],
   };
 }
 

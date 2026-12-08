@@ -129,26 +129,29 @@ both lanes change together.
 
 ![River route, high: the kit's patches (left) and the grass field (right) at the grass, low and landscape stills](images/grass-field-river-route.jpg)
 
-River route on high (`--route OUT --river --capture --grass-source kit|field`),
-RTX 3060 Ti, 1280 × 720, 2026-12-08, other builds on the machine (indicative).
-GPU: the scene's geometry passes (shadows, lit, water, and the field's placement),
-median of the 1 800 route frames and of 120 frames at each acceptance view; CPU:
-the main thread's frame.
+River route on high, paced at 60 fps (`--route OUT --river --grass-source kit|field`), two
+alternating runs each, RTX 3060 Ti, 1280 × 720, 2026-12-08, other builds and agents on the
+machine (indicative). GPU: the scene's geometry passes (shadows, lit, water, and the field's
+placement), median of 120 frames at each acceptance view (the same to 0.05 ms in both runs)
+and of the 1 800 route frames (which moved by up to 2.4 ms between runs); CPU: the main
+thread's frame.
 
 | | Kit grass | Grass field |
 | --- | ---: | ---: |
-| Route GPU median / p95 (ms) | 5.07 / 9.56 | 2.10 / 5.68 |
-| Route CPU median / p95 (ms) | 4.45 / 30.4 | 1.67 / 11.8 |
+| View `water` / `grass` GPU (ms) | 2.34 / 2.35 | 1.84 / 1.88 |
+| View `rock` / `house` / `landscape` GPU (ms) | 1.72 / 1.25 / 1.50 | 2.12 / 1.86 / 1.99 |
+| Route GPU median, runs 1 / 2 (ms) | 4.64 / 4.11 | 3.87 / 1.50 |
+| Route CPU median, runs 1 / 2 (ms) | 1.66 / 1.63 | 1.15 / 1.72 |
 | Draws, median | 47 | 38 |
 | Instances drawn, median | 1 443 | 754 |
-| View `water` / `grass` GPU (ms) | 2.32 / 2.30 | 1.77 / 1.90 |
-| View `rock` / `house` / `landscape` GPU (ms) | 1.68 / 1.25 / 1.53 | 2.13 / 1.80 / 2.02 |
+| Viewport grass buffers / world grass tiles | — | 25.6 MB / 0.26 MB |
 
 The kit's patches are thousands of retained, shadow-casting instances; the field
 is a compute pass over the tiles in view (4–11 tiles, 0.4–9.7 million
 candidate blades a frame) and its blades cast no shadows. So the field is
-cheaper wherever the kit drew many patches, and 0.45–0.55 ms dearer at views
-with little kit grass in sight, where the placement still runs over every tile.
+about 0.5 ms cheaper where the kit drew many patches (the water and grass views)
+and 0.4–0.6 ms dearer at views with little kit grass in sight, where the
+placement still runs over every tile.
 The kit drew tufts on bare sand at low coverage; the field draws an even, thin
 sward there, which reads as stubble on the pale bank ground. Tufts at low
 coverage remain a tuning question for the field's species.

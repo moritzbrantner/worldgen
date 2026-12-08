@@ -30,12 +30,17 @@ use std::{
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
-    material::{FlowSpace, StandardMaterial, WaterMaterial, WaterReflections},
+    material::{
+        Channel, DetailNormal, FlowSpace, Mapping, Moss, Sampling, StandardMaterial, SurfaceMask,
+        WaterMaterial, WaterReflections, Wetness,
+    },
     mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
     scene::{Ambient, Camera, Scene, ShadowFilter, ShadowMapSizes, Sun, Tonemapping},
-    world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
+    world::{
+        GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World,
+    },
 };
 use worldgen_core::{
     BuildingPlacement, ChunkCoord, FarKey, FarTerrain, FarTerrainMesh, ShownChunk, WorldInstance,
@@ -176,6 +181,93 @@ pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &Resol
     viewport.set_water_reflections(renderer, reflections);
 }
 
+/// A layer's detail normal map from asset-tooling's surface-detail set
+/// (#127): its texture in the `World`, the metres one repeat covers, the
+/// descriptor's strength and fade.
+#[derive(Clone, Copy, Debug)]
+pub struct Detail {
+    pub texture: TextureId,
+    pub tile_metres: f32,
+    pub strength: f32,
+    pub fade: [f32; 2],
+}
+
+/// World-mapped sampling of the detail map: the layers have no UVs, and the
+/// ground's mapping runs on across chunks and instances. Triplanar, so slopes,
+/// boulders and trunks do not smear; flat ground reads one projection.
+fn world_mapped(detail: Option<Detail>) -> (Option<Sampling>, Option<DetailNormal>) {
+    let Some(detail) = detail else {
+        return (None, None);
+    };
+    let sampling = Sampling {
+        mapping: Mapping::Triplanar {
+            metres_per_tile: detail.tile_metres,
+            sharpness: 4.0,
+            skip_below: 0.05,
+        },
+        ..Sampling::default()
+    };
+    let normal = DetailNormal {
+        texture: detail.texture,
+        uv_scale: 1.0,
+        strength: detail.strength,
+        fade_start: detail.fade[0],
+        fade_end: detail.fade[1],
+    };
+    (Some(sampling), Some(normal))
+}
+
+/// The ground (#127; `apps/web-render` and the WebGL 2 lane take the same
+/// values): the chunk's vertex colours, soil and litter detail, and wet
+/// banks from the vertex alpha (`ChunkSnapshot::wetness`). Wet ground is
+/// already darkened in the colours, so wetness only smooths it to a sheen.
+pub fn terrain_material(detail: Option<Detail>) -> StandardMaterial {
+    let (sampling, detail_normal) = world_mapped(detail);
+    StandardMaterial {
+        base_color: Vec4::ONE,
+        perceptual_roughness: 0.92,
+        sampling,
+        detail_normal,
+        wetness: Some(Wetness {
+            darkening: 0.0,
+            perceptual_roughness: 0.3,
+            mask: SurfaceMask::VertexColor(Channel::A),
+            ..Wetness::SOAKED
+        }),
+        ..StandardMaterial::default()
+    }
+}
+
+/// The rocks (#127): rough split stone, with damp moss on their flat tops.
+pub fn rock_material(detail: Option<Detail>) -> StandardMaterial {
+    let (sampling, detail_normal) = world_mapped(detail);
+    StandardMaterial {
+        base_color: srgb(0x77756f),
+        perceptual_roughness: 0.98,
+        sampling,
+        detail_normal,
+        moss: Some(Moss {
+            amount: 0.5,
+            facing: 0.82,
+            softness: 0.1,
+            ..Moss::FOREST
+        }),
+        ..StandardMaterial::default()
+    }
+}
+
+/// The trunks (#127): conifer bark, its plates stacking along the trunk.
+pub fn trunk_material(detail: Option<Detail>) -> StandardMaterial {
+    let (sampling, detail_normal) = world_mapped(detail);
+    StandardMaterial {
+        base_color: srgb(0x5a3b22),
+        perceptual_roughness: 1.0,
+        sampling,
+        detail_normal,
+        ..StandardMaterial::default()
+    }
+}
+
 impl Layers {
     fn new(world: &mut World) -> Self {
         let lit = |base_color: Vec4, roughness: f32| StandardMaterial {
@@ -185,7 +277,7 @@ impl Layers {
         };
         let materials = BTreeMap::from([
             // Terrain colours are the chunk's vertex colours.
-            (Layer::Terrain, world.add_material(&lit(Vec4::ONE, 0.92))),
+            (Layer::Terrain, world.add_material(&terrain_material(None))),
             // The far terrain's are its coarse biome tint (#150).
             (Layer::Far, world.add_material(&lit(Vec4::ONE, 0.92))),
             (
@@ -198,10 +290,10 @@ impl Layers {
                 }),
             ),
             (Layer::Water, world.add_water_material(&water_material())),
-            (Layer::Trunk, world.add_material(&lit(srgb(0x5a3b22), 1.0))),
+            (Layer::Trunk, world.add_material(&trunk_material(None))),
             (Layer::Crown, world.add_material(&lit(srgb(0x245b2c), 0.94))),
             (Layer::Shrub, world.add_material(&lit(srgb(0x3e6f2e), 1.0))),
-            (Layer::Rock, world.add_material(&lit(srgb(0x77756f), 0.98))),
+            (Layer::Rock, world.add_material(&rock_material(None))),
         ]);
         let shared = BTreeMap::from([
             (
@@ -607,6 +699,32 @@ impl ChunkScene {
     /// The far terrain's builds and mesh, when it is drawn.
     pub fn far_stats(&self) -> Option<FarStats> {
         self.far.as_ref().map(|far| far.stats)
+    }
+
+    /// Draws the ground, rocks and trunks with `set`'s detail normal maps
+    /// (#127). Materials change in place, so chunks drawn before take them too.
+    pub fn set_surface_detail(&mut self, set: &crate::surface_detail::SurfaceDetail) {
+        let mut detail = |name: &str| {
+            let map = &set.maps[name];
+            Some(Detail {
+                texture: self.world.add_texture(&map.texture),
+                tile_metres: map.tile_metres,
+                strength: map.strength,
+                fade: set.fade,
+            })
+        };
+        let materials = [
+            (
+                Layer::Terrain,
+                terrain_material(detail("ground-soil-litter")),
+            ),
+            (Layer::Rock, rock_material(detail("stone-rough"))),
+            (Layer::Trunk, trunk_material(detail("bark-conifer"))),
+        ];
+        for (layer, material) in materials {
+            self.world
+                .set_material(self.layers.materials[&layer], &material);
+        }
     }
 
     /// Draws the buildings from `kit` (#126). Set it before chunks are

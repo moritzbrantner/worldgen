@@ -83,6 +83,10 @@ impl Display {
         if let Some(kit) = crate::outpost_kit::load_or_warn() {
             chunks.set_buildings(&kit, worldgen_outpost::Tier::of_quality(profile.name()));
         }
+        // The ground, rocks and trunks' detail normals (#127).
+        if let Some(set) = outdoor.then(crate::surface_detail::load_or_warn).flatten() {
+            chunks.set_surface_detail(&set);
+        }
         Self {
             window,
             surface,

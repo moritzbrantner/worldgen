@@ -122,10 +122,7 @@ pub fn meadow_patches(
     resolution: u32,
     buildings: JsValue,
 ) -> Vec<f32> {
-    // The chunk's buildings keep their ground clear of grass (#146).
-    let buildings: Vec<worldgen_core::BuildingPlacement> =
-        serde_wasm_bindgen::from_value(buildings).unwrap_or_default();
-    let clearings: Vec<[f32; 5]> = buildings.iter().map(|b| b.clearing(0.0)).collect();
+    let clearings = clearings(buildings);
     let source = worldgen_meadow::Source {
         coord: [x, z],
         size,
@@ -138,6 +135,63 @@ pub fn meadow_patches(
         clearings: &clearings,
     };
     worldgen_meadow::pack(&worldgen_meadow::place(&source))
+}
+
+/// The ground a chunk's buildings keep clear of grass (#146).
+fn clearings(buildings: JsValue) -> Vec<[f32; 5]> {
+    let buildings: Vec<worldgen_core::BuildingPlacement> =
+        serde_wasm_bindgen::from_value(buildings).unwrap_or_default();
+    buildings.iter().map(|b| b.clearing(0.0)).collect()
+}
+
+/// The meadow's grass as a grass field (#142, #156) for one chunk snapshot,
+/// from [`meadow_grass`].
+#[wasm_bindgen(getter_with_clone)]
+pub struct MeadowGrass {
+    /// Each grass species' coverage at every lattice vertex, four bytes a
+    /// vertex in `worldgen_meadow::field::FieldSpecies` order, at any level of
+    /// detail (`grass_cover`): what the ground under the field is tinted by.
+    pub cover: Vec<u8>,
+    /// Whether the chunk grows a grass field (`grows_field`): its tile is the
+    /// chunk's own lattice with `cover` as coverage.
+    pub field: bool,
+}
+
+/// The grass field's cover of one chunk snapshot and whether it grows a
+/// field (#156). The ecology stays in `worldgen-meadow`; the page's
+/// generation worker calls this with the snapshot's own arrays, as it calls
+/// [`meadow_patches`].
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn meadow_grass(
+    positions: &[f32],
+    normals: &[f32],
+    biomes: &[u8],
+    moistures: &[f32],
+    water_depths: &[f32],
+    x: i32,
+    z: i32,
+    size: f32,
+    resolution: u32,
+    buildings: JsValue,
+) -> MeadowGrass {
+    let clearings = clearings(buildings);
+    let source = worldgen_meadow::Source {
+        coord: [x, z],
+        size,
+        resolution,
+        positions,
+        normals,
+        biomes,
+        moistures,
+        water_depths,
+        clearings: &clearings,
+    };
+    let cover = worldgen_meadow::field::grass_cover(&source);
+    MeadowGrass {
+        field: worldgen_meadow::field::grows_field(&source, &cover),
+        cover: cover.into_flattened(),
+    }
 }
 
 /// Stateful logical streaming policy. Platform execution, rendering, physics,

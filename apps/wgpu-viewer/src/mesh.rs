@@ -64,9 +64,16 @@ impl ChunkPayload {
         let meadow = source
             .carries_meadow()
             .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
-        let grass = worldgen_meadow::field::grass_field(&source)
-            .map(|field| worldgen_meadow::render::field_tile(&field));
         let grass_cover = worldgen_meadow::field::grass_cover(&source);
+        let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
+            worldgen_meadow::render::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
+                source.coord,
+                source.size,
+                source.resolution,
+                source.positions,
+                grass_cover.clone(),
+            ))
+        });
         Self {
             meadow,
             grass,

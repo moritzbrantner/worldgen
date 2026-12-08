@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
+    grass::{GrassTile, GrassView},
     material::{
         Channel, DetailNormal, FlowSpace, Mapping, Moss, Sampling, StandardMaterial, SurfaceMask,
         TextureData, WaterMaterial, WaterReflections, Wetness,
@@ -26,11 +27,14 @@ use render_engine::{
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport, Warmup},
     scene::{Camera, Scene, ShadowFilter, Tonemapping},
-    world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
+    world::{
+        GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World,
+    },
 };
 use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
-    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
+    field::GrassField,
+    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_tile, field_view},
 };
 use worldgen_outpost::{
     BuildingPlacement, Tier,
@@ -299,6 +303,9 @@ pub struct ChunkPayload {
     pub rocks: Vec<f32>,
     /// Grass Lab's meadow patches (#125), from the generation worker.
     pub meadow: Option<MeadowChunk>,
+    /// Its grass field tile (#142, #156), from the generation worker's cover
+    /// ([`Self::with_grass`]); `None` where it grows no field.
+    pub grass: Option<GrassTile>,
     /// Its building, if it has one (#126), drawn from the outpost kit.
     pub buildings: Vec<BuildingPlacement>,
 }
@@ -335,8 +342,32 @@ impl ChunkPayload {
             shrubs,
             rocks,
             meadow: (!meadow.is_empty()).then(|| MeadowChunk::from_packed(meadow)),
+            grass: None,
             buildings: worldgen_outpost::unpack(buildings),
         }
+    }
+
+    /// Grows the chunk's grass field (#156): `cover` (`worldgen_meadow`'s
+    /// `grass_cover`, four bytes a vertex, as the generation worker hands it
+    /// over) on the lattice of the chunk at `coord`, `size` metres across at
+    /// `resolution`, whose vertices are the first of `positions`, as
+    /// `worldgen_meadow::field::grass_field` builds it natively. An empty
+    /// `cover` grows none.
+    pub fn with_grass(
+        mut self,
+        positions: &[f32],
+        cover: &[u8],
+        coord: [i32; 2],
+        size: f32,
+        resolution: u32,
+    ) -> Self {
+        self.grass = (!cover.is_empty()).then(|| {
+            let coverage = cover.as_chunks::<4>().0.to_vec();
+            field_tile(&GrassField::on_lattice(
+                coord, size, resolution, positions, coverage,
+            ))
+        });
+        self
     }
 
     pub fn meshes(&self) -> impl Iterator<Item = (Layer, &MeshData)> {
@@ -509,6 +540,9 @@ struct Shown {
     /// Its meadow patches (#125) and the instances the eye keeps.
     meadow: Option<MeadowChunk>,
     meadow_shown: ShownMeadow,
+    /// Its grass field tile (#156) and, while the field is on, its handle.
+    grass: Option<GrassTile>,
+    grass_shown: Option<GrassTileId>,
     /// Its buildings (#126) and their instances at their levels of detail
     /// (#146).
     buildings: Vec<BuildingPlacement>,
@@ -538,6 +572,8 @@ pub struct ChunkScene {
     shared_bytes: u64,
     /// The meadow kit's meshes and materials (#125), when grass is drawn.
     meadow: Option<MeadowLayer>,
+    /// The grass field's quality (#156), when it draws the grass.
+    field: Option<MeadowQuality>,
     /// The outpost kit (#126) once the page has handed it over; until then
     /// the buildings' collision massing is drawn.
     buildings: Option<BuildingLayer>,
@@ -561,6 +597,7 @@ impl ChunkScene {
             chunks: BTreeMap::new(),
             shared_bytes,
             meadow: None,
+            field: None,
             buildings: None,
             building_tier: Tier::High,
             far: Vec::new(),
@@ -578,13 +615,17 @@ impl ChunkScene {
             rock,
             trunk,
         } = self.dressing;
+        let warmup = Warmup::of(&self.world).materials(&[
+            terrain_material(terrain),
+            rock_material(rock),
+            trunk_material(trunk),
+        ]);
         Warmup {
             water: true,
-            ..Warmup::of(&self.world).materials(&[
-                terrain_material(terrain),
-                rock_material(rock),
-                trunk_material(trunk),
-            ])
+            // The grass field's placement and blades (#156), declared while it is
+            // on, before the first tile arrives.
+            grass: warmup.grass || self.field.is_some(),
+            ..warmup
         }
     }
 
@@ -633,7 +674,8 @@ impl ChunkScene {
     }
 
     /// Draws the meadow from `kit` at `quality` (#125), or no grass for
-    /// `None`, as the native viewer's scene does.
+    /// `None`, as the native viewer's scene does: only its flowers while the
+    /// grass field draws the grass ([`Self::set_grass_field`]).
     pub fn set_meadow(&mut self, meadow: Option<(&Kit, MeadowQuality)>) {
         for shown in self.chunks.values_mut() {
             shown.meadow_shown.clear(&mut self.world);
@@ -641,7 +683,53 @@ impl ChunkScene {
         if let Some(layer) = self.meadow.take() {
             layer.remove(&mut self.world);
         }
-        self.meadow = meadow.map(|(kit, quality)| MeadowLayer::new(&mut self.world, kit, quality));
+        self.meadow = meadow.map(|(kit, quality)| {
+            let mut layer = MeadowLayer::new(&mut self.world, kit, quality);
+            layer.set_grass(self.field.is_none());
+            layer
+        });
+    }
+
+    /// Draws the meadow's grass as render-engine's grass field at `quality`
+    /// (#156), the kit keeping only its flowers, or leaves the grass to the
+    /// kit for `None`, as the native viewer's scene does (#142). The viewport
+    /// draws the field at [`Self::grass_view`]. The page tints the terrain it
+    /// hands over under the grass.
+    pub fn set_grass_field(&mut self, quality: Option<MeadowQuality>) {
+        self.field = quality;
+        if quality.is_some() {
+            self.world.set_grass_species(&field_species());
+        }
+        for shown in self.chunks.values_mut() {
+            shown.meadow_shown.clear(&mut self.world);
+            if let Some(tile) = shown.grass_shown.take() {
+                self.world.remove_grass_tile(tile);
+            }
+            if let (Some(_), Some(tile)) = (quality, &shown.grass) {
+                shown.grass_shown = Some(self.world.add_grass_tile(tile));
+            }
+        }
+        if let Some(layer) = &mut self.meadow {
+            layer.set_grass(quality.is_none());
+        }
+    }
+
+    /// The grass view the viewport draws the field with, when it is on.
+    pub fn grass_view(&self) -> Option<GrassView> {
+        self.field.map(field_view)
+    }
+
+    /// The grass field's quality, when it draws the grass.
+    pub fn grass_field(&self) -> Option<MeadowQuality> {
+        self.field
+    }
+
+    /// Grass tiles shown.
+    pub fn grass_tiles(&self) -> usize {
+        self.chunks
+            .values()
+            .filter(|shown| shown.grass_shown.is_some())
+            .count()
     }
 
     pub fn meadow_quality(&self) -> Option<MeadowQuality> {
@@ -815,6 +903,10 @@ impl ChunkScene {
             meshes: meshes.len() as u32,
             instances: instances.len() as u32,
         };
+        let grass_shown = match (self.field, &payload.grass) {
+            (Some(_), Some(tile)) => Some(self.world.add_grass_tile(tile)),
+            _ => None,
+        };
         self.chunks.insert(
             id,
             Shown {
@@ -824,6 +916,8 @@ impl ChunkScene {
                 bytes: stats.bytes,
                 meadow: payload.meadow.clone(),
                 meadow_shown: ShownMeadow::default(),
+                grass: payload.grass.clone(),
+                grass_shown,
                 buildings: payload.buildings.clone(),
                 buildings_shown: ShownBuildings::default(),
             },
@@ -838,6 +932,9 @@ impl ChunkScene {
         };
         shown.meadow_shown.clear(&mut self.world);
         shown.buildings_shown.clear(&mut self.world);
+        if let Some(tile) = shown.grass_shown {
+            self.world.remove_grass_tile(tile);
+        }
         for (_, instance) in shown.instances {
             self.world.remove_instance(instance);
         }
@@ -1135,5 +1232,54 @@ mod tests {
         assert!(scene.remove(1));
         assert_eq!(scene.triangles_and_bytes().0, 0);
         assert!(scene.instances().is_empty());
+    }
+
+    /// A chunk with a cover grows its field on its own lattice; tiles live
+    /// while the chunk is shown and the field is on (#156), as natively.
+    #[test]
+    fn grass_tiles_follow_the_shown_chunks_with_the_field_on() {
+        let with_grass = |x: f32, coord: [i32; 2]| {
+            let mut positions = Vec::new();
+            for z in 0..3 {
+                for column in 0..3 {
+                    positions.extend([x + column as f32, 0.5, z as f32]);
+                }
+            }
+            payload(x).with_grass(&positions, &[200, 0, 0, 40].repeat(9), coord, 2.0, 2)
+        };
+        let chunk = with_grass(0.0, [0, 0]);
+        let tile = chunk.grass.as_ref().unwrap();
+        assert_eq!(
+            (tile.origin, tile.size, tile.samples),
+            (Vec2::splat(-1.0), 2.0, 3)
+        );
+        assert_eq!(tile.split, render_engine::grass::TileSplit::AntiDiagonal);
+        assert_eq!((tile.heights[4], tile.coverage[4]), (0.5, [200, 0, 0, 40]));
+        assert!(
+            payload(0.0)
+                .with_grass(&[], &[], [0, 0], 2.0, 2)
+                .grass
+                .is_none()
+        );
+
+        let Ok(gpu) = Headless::new() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let mut scene = ChunkScene::new(gpu.renderer());
+        scene.add(1, &chunk);
+        scene.add(2, &with_grass(64.0, [32, 0]));
+        scene.add(3, &payload(128.0));
+        // The kit draws the grass: no tiles, no view.
+        assert_eq!((scene.grass_tiles(), scene.grass_view()), (0, None));
+        scene.set_grass_field(Some(MeadowQuality::Medium));
+        assert_eq!(scene.grass_tiles(), 2);
+        assert_eq!(scene.grass_view(), Some(GrassView::MEDIUM));
+        assert!(scene.remove(2));
+        assert_eq!(scene.grass_tiles(), 1);
+        scene.add(2, &with_grass(64.0, [32, 0]));
+        assert_eq!(scene.grass_tiles(), 2);
+        scene.set_grass_field(None);
+        assert_eq!((scene.grass_tiles(), scene.grass_view()), (0, None));
     }
 }

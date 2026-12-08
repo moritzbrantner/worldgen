@@ -61,6 +61,14 @@ export type ChunkSnapshot = {
    * to carry a meadow. Presentation only.
    */
   meadow?: Float32Array;
+  /**
+   * The grass field's cover (#156, `worldgen-wasm`'s `meadow_grass`): each of its four species'
+   * coverage at every lattice vertex, four bytes a vertex, at any level of detail. It tints the
+   * ground under the field. Presentation only.
+   */
+  grassCover?: Uint8Array;
+  /** Whether the chunk grows a grass field (#156): its lattice with `grassCover` as coverage. */
+  grassField?: boolean;
 };
 
 export type RuntimeChunkKey = {

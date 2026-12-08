@@ -15,6 +15,10 @@ frames one per animation frame, then settles at each still (`low`, `downstream`,
 `overview`) and at the scene acceptance views (`water`, `grass`, `rock`, `house`, `landscape`, #129), times 120 frames of it (`RenderLane.measure`: GPU timestamps on WebGPU, read-back
 synced wall time on WebGL 2) and holds it for this script's capture.
 
+`--grass-source kit` draws the meadow kit's grass patches instead of the grass field (#156). On
+WebGL 2 each still waits until the field's blades are placed, and `frames.csv` records its squares
+in view and those still being placed per flight frame (`grassSquares`, `grassPending`).
+
 Writes per lane `<lane>/report.json`, `<lane>/frames.csv` and `<lane>/<still>.png`, and a
 `summary.json` of both. Whole-GPU memory comes from `nvidia-smi` where present: the peak while the
 lane runs minus the reading before Chromium started. Evidence, not a CI gate.
@@ -102,7 +106,7 @@ class MemoryPeak:
         self._thread.join()
 
 
-def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
+def run_lane(playwright, url, lane, out, grass=None, light=None, far=True, grass_source=None):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
     browser = playwright.chromium.launch(args=GPU_ARGS)
@@ -114,6 +118,8 @@ def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
     query = f"route=river&routeHold=1&renderer={lane}"
     if grass:
         query += f"&grass={grass}"
+    if grass_source:
+        query += f"&grassSource={grass_source}"
     if light:
         query += f"&light={light}"
     if not far:
@@ -206,6 +212,12 @@ def main():
         help="pins the meadow (#125) with ?grass=; the page's default otherwise",
     )
     parser.add_argument(
+        "--grass-source",
+        choices=["field", "kit"],
+        help="what draws the grass (#156) with ?grassSource=: render-engine's grass field "
+        "(the page's default) or the meadow kit's patches",
+    )
+    parser.add_argument(
         "--light",
         choices=["daylight", "golden-hour", "overcast"],
         help="pins the outdoor light preset (#128) with ?light=; the page's default otherwise",
@@ -221,7 +233,14 @@ def main():
     with sync_playwright() as playwright:
         for lane in args.lanes:
             report = run_lane(
-                playwright, args.url, lane, args.out / lane, args.grass, args.light, not args.no_far
+                playwright,
+                args.url,
+                lane,
+                args.out / lane,
+                args.grass,
+                args.light,
+                not args.no_far,
+                args.grass_source,
             )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))

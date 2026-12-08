@@ -64,6 +64,34 @@ pub struct GrassField {
 }
 
 impl GrassField {
+    /// The field on a chunk's lattice: the chunk at `coord`, `size` metres
+    /// across, with `(resolution + 1)²` vertices at `positions` (x, y, z,
+    /// row-major along +Z) and `coverage` ([`grass_cover`]'s) at each. The
+    /// browser's WebGPU lane builds it from the snapshot's arrays, as
+    /// [`grass_field`] does from the [`Source`].
+    pub fn on_lattice(
+        coord: [i32; 2],
+        size: f32,
+        resolution: u32,
+        positions: &[f32],
+        coverage: Vec<[u8; 4]>,
+    ) -> Self {
+        let side = resolution as usize + 1;
+        let heights = (0..side * side)
+            .map(|vertex| positions.get(vertex * 3 + 1).copied().unwrap_or(0.0))
+            .collect();
+        Self {
+            origin: [
+                coord[0] as f32 * size - size * 0.5,
+                coord[1] as f32 * size - size * 0.5,
+            ],
+            size,
+            samples: side as u32,
+            heights,
+            coverage,
+        }
+    }
+
     /// Whether any vertex grows grass.
     pub fn is_empty(&self) -> bool {
         self.coverage.iter().all(|c| c.iter().all(|&v| v == 0))
@@ -82,21 +110,22 @@ pub fn grass_field(source: &Source) -> Option<GrassField> {
     if !source.carries_meadow() {
         return None;
     }
-    let side = source.resolution as usize + 1;
-    let heights = (0..side * side)
-        .map(|vertex| source.positions.get(vertex * 3 + 1).copied().unwrap_or(0.0))
-        .collect();
-    let field = GrassField {
-        origin: [
-            source.coord[0] as f32 * source.size - source.size * 0.5,
-            source.coord[1] as f32 * source.size - source.size * 0.5,
-        ],
-        size: source.size,
-        samples: side as u32,
-        heights,
-        coverage: grass_cover(source),
-    };
-    (!field.is_empty()).then_some(field)
+    let cover = grass_cover(source);
+    grows_field(source, &cover).then(|| {
+        GrassField::on_lattice(
+            source.coord,
+            source.size,
+            source.resolution,
+            source.positions,
+            cover,
+        )
+    })
+}
+
+/// Whether a chunk whose [`grass_cover`] is `cover` grows a grass field
+/// ([`grass_field`]): fine enough to carry a meadow, with grass somewhere.
+pub fn grows_field(source: &Source, cover: &[[u8; 4]]) -> bool {
+    source.carries_meadow() && cover.iter().any(|c| c.iter().any(|&v| v > 0))
 }
 
 /// Each [`FieldSpecies`]' coverage at every vertex of a chunk's lattice, at

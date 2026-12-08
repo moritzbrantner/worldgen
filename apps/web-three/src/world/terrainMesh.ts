@@ -36,9 +36,15 @@ function debugColor(world: ChunkSnapshot, debug: string, index: number): number[
 /**
  * The drawn terrain of a chunk: its vertices and a skirt down each edge
  * (#29). Built straight into typed arrays sized for the skirts, copying the
- * snapshot's buffers once, instead of through JS arrays of numbers.
+ * snapshot's buffers once, instead of through JS arrays of numbers. `tint`
+ * changes the lattice's RGBA colours before the skirts take theirs: the
+ * ground under the grass field (#156, `GroundTint`).
  */
-export function terrainMesh(world: ChunkSnapshot, debug: string | null): TerrainMesh {
+export function terrainMesh(
+  world: ChunkSnapshot,
+  debug: string | null,
+  tint?: (colors: Float32Array) => void,
+): TerrainMesh {
   const resolution = world.config.resolution;
   const side = resolution + 1;
   const vertexCount = world.positions.length / 3;
@@ -53,6 +59,7 @@ export function terrainMesh(world: ChunkSnapshot, debug: string | null): Terrain
     colors.set(world.colors.subarray(index * 3, index * 3 + 3), index * 4);
     colors[index * 4 + 3] = debug ? 0 : (world.wetness[index] ?? 0);
   }
+  tint?.(colors);
   indices.set(world.indices);
   if (debug) {
     for (let index = 0; index < world.biomes.length; index += 1) {

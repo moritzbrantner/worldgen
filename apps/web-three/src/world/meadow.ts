@@ -33,6 +33,13 @@ export const SPECIES = [
   "greyhaven-meadow.kit.flowers-red",
   "greyhaven-meadow.kit.flowers-mixed",
 ] as const;
+/**
+ * Whether a species of {@link SPECIES} is flowers (`Species::is_flower`): the kit keeps drawing them
+ * beside the grass field (#156).
+ */
+export function isFlower(species: number): boolean {
+  return SPECIES[species]?.startsWith("greyhaven-meadow.kit.flowers-") ?? false;
+}
 /** The kit's LOD variants, full detail first. */
 export const VARIANTS = ["default", "lod1"] as const;
 /** Linear tints per biome (`worldgen_meadow::TINTS`). */

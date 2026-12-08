@@ -1,7 +1,8 @@
+import { grassSupport } from "@moritzbrantner/three-lighting/backend";
 import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "three";
-import { terrainMesh } from "../world/terrainMesh";
 import type { StreamedChunk } from "../world/activeChunks";
 import type { FarTerrainPart } from "../world/types";
+import { GroundTint, type GrassSource } from "./grassField";
 import {
   packInstances,
   ShownChunks,
@@ -9,9 +10,11 @@ import {
   uploadLog,
   type LaneReport,
   type LaneState,
+  type MeadowChoice,
   type RenderLane,
   type ShowStats,
 } from "./lane";
+import type { ChunkSnapshot } from "../world/types";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
 import { packBuildings, type OutpostKit } from "./outpostKit";
@@ -20,6 +23,15 @@ import type { SurfaceDetail } from "./surfaceDetail";
 
 /** A chunk without meadow patches. */
 const NO_MEADOW = new Float32Array();
+/** A chunk without a grass field. */
+const NO_GRASS = new Uint8Array();
+
+/** The grass field's quality for `meadow`: render-engine draws it on WebGPU (#156). */
+function fieldQuality({ quality, source }: MeadowChoice): MeadowQuality | null {
+  return quality !== null && source === "field" && grassSupport("webgpu").supported
+    ? quality
+    : null;
+}
 
 type RenderModule = typeof import("../generated/worldgen_web_render/worldgen_web_render.js");
 type WorldRenderer =
@@ -67,11 +79,18 @@ function standIn(canvas: HTMLCanvasElement, renderer: WorldRenderer) {
 /**
  * render-engine on WebGPU (#123): `apps/web-render`'s `WorldRenderer` on the page's canvas. Rejects
  * when the browser has no usable adapter, device or canvas surface, so `selectBackend` falls
- * through to WebGL 2.
+ * through to WebGL 2. It draws the grass field from the start where `meadow` asks for it.
  */
-export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<RenderLane> {
+export async function startWebGpuLane(
+  canvas: HTMLCanvasElement,
+  meadow: MeadowChoice,
+): Promise<RenderLane> {
   const module = await loadRenderModule();
   const renderer = await module.WorldRenderer.start(canvas);
+  // The grass field (#156) and the ground under it.
+  let field = fieldQuality(meadow);
+  renderer.setGrassField(field ?? "off");
+  const ground = new GroundTint(field !== null);
   const shown = new ShownChunks();
   const debug = terrainDebug(window.location.search);
   const forward = new Vector3();
@@ -80,6 +99,50 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
   let meadowKit: MeadowKit | null = null;
   let outpostKit: OutpostKit | null = null;
 
+  /** Hands a chunk over under `id`, replacing what `id` showed. */
+  const add = (id: number, snapshot: ChunkSnapshot) => {
+    const terrain = ground.terrain(id, snapshot, debug);
+    renderer.addChunk(
+      id,
+      terrain.positions,
+      terrain.normals,
+      terrain.colors,
+      terrain.indices,
+      snapshot.waterPositions,
+      snapshot.waterDepths,
+      snapshot.waterAttributes,
+      snapshot.waterIndices,
+      snapshot.cavePositions,
+      snapshot.caveIndices,
+      packInstances(snapshot.trees),
+      packInstances(snapshot.shrubs),
+      packInstances(snapshot.rocks),
+      snapshot.meadow ?? NO_MEADOW,
+      packBuildings(snapshot.buildings),
+      (snapshot.grassField && snapshot.grassCover) || NO_GRASS,
+      snapshot.coord.x,
+      snapshot.coord.z,
+      snapshot.config.size,
+      snapshot.config.resolution,
+    );
+  };
+
+  /** Draws far terrain parts as they are to be drawn; the main thread's milliseconds. */
+  const drawFar = (parts: readonly FarTerrainPart[]): number => {
+    let ms = 0;
+    for (const part of parts) {
+      ms += renderer.setFarPart(
+        part.index,
+        part.positions,
+        part.normals,
+        part.colors,
+        part.indices,
+        part.quantum,
+      );
+    }
+    return ms;
+  };
+
   return {
     backend: "webgpu",
     gl: standIn(canvas, renderer),
@@ -87,28 +150,13 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
       const started = performance.now();
       const { added, removed } = shown.diff(chunks);
       const bytesBefore = uploadedBytes;
-      for (const id of removed) renderer.removeChunk(id);
+      for (const id of removed) {
+        renderer.removeChunk(id);
+        ground.forget(id);
+      }
       for (const [id, snapshot] of added) {
         const chunkStarted = performance.now();
-        const terrain = terrainMesh(snapshot, debug);
-        renderer.addChunk(
-          id,
-          terrain.positions,
-          terrain.normals,
-          terrain.colors,
-          terrain.indices,
-          snapshot.waterPositions,
-          snapshot.waterDepths,
-          snapshot.waterAttributes,
-          snapshot.waterIndices,
-          snapshot.cavePositions,
-          snapshot.caveIndices,
-          packInstances(snapshot.trees),
-          packInstances(snapshot.shrubs),
-          packInstances(snapshot.rocks),
-          snapshot.meadow ?? NO_MEADOW,
-          packBuildings(snapshot.buildings),
-        );
+        add(id, snapshot);
         if (uploadLog.enabled) {
           const bytes = renderer.uploadBytes();
           uploadLog.entries.push({
@@ -127,19 +175,12 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
       };
     },
     setFarTerrain(parts: readonly FarTerrainPart[] | null): number {
-      if (!parts) return renderer.clearFarTerrain();
-      let ms = 0;
-      for (const part of parts) {
-        ms += renderer.setFarPart(
-          part.index,
-          part.positions,
-          part.normals,
-          part.colors,
-          part.indices,
-          part.quantum,
-        );
+      if (!parts) {
+        ground.clearFar();
+        return renderer.clearFarTerrain();
       }
-      return ms;
+      // Where it meets a chunk, the colour that chunk drew (#150), tinted under the grass.
+      return drawFar(ground.far(parts));
     },
     setSurfaceDetail(detail: SurfaceDetail | null) {
       if (!detail) return;
@@ -205,7 +246,18 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
       }
       renderer.finishOutpostKit();
     },
-    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null) {
+    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource) {
+      // The grass field (#156): render-engine keeps each chunk's tile and shows them while on.
+      const next = fieldQuality({ quality, source });
+      if (next !== field) {
+        field = next;
+        renderer.setGrassField(field ?? "off");
+      }
+      // The ground under the grass: the shown chunks and the far terrain again.
+      if (ground.set(field !== null)) {
+        for (const [id, snapshot] of shown.entries()) add(id, snapshot);
+        drawFar(ground.allFar());
+      }
       // The kit goes over once; render-engine-web keeps it for a new device.
       if (kit && kit !== meadowKit) {
         meadowKit = kit;
@@ -273,6 +325,7 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
       if (disposed) return;
       disposed = true;
       shown.clear();
+      ground.clear();
       renderer.stop();
     },
   };

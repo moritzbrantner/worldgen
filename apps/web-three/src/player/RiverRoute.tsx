@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
 import { uploadLog, type FrameWork } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
-import { riverRoute } from "../world/loadWorld";
+import { acceptanceViews, riverRoute } from "../world/loadWorld";
 import type { RuntimeDiagnostics, WorldSource } from "../world/types";
 
 /** Floats per pose: x, y, z, yaw, pitch (`worldgen_core::river_route`). */
@@ -17,6 +17,31 @@ export const RIVER_STILLS: readonly (readonly [string, number])[] = [
   ["rise", 1440],
   ["overview", 1740],
 ];
+/** The scene acceptance route's close views (#129), after the stills (`worldgen_core::ACCEPTANCE_VIEWS`). */
+export const ACCEPTANCE_VIEWS: readonly string[] = ["water", "grass", "rock", "house", "landscape"];
+/** Every still: the route's, then the acceptance views. */
+const STILL_COUNT = RIVER_STILLS.length + ACCEPTANCE_VIEWS.length;
+
+/** A still's name and the route frame it shows (`null` for an acceptance view). */
+export function stillAt(index: number): [string, number | null] {
+  const still = RIVER_STILLS[index];
+  if (still) return [still[0], still[1]];
+  return [ACCEPTANCE_VIEWS[index - RIVER_STILLS.length] ?? "", null];
+}
+
+/** The stills' poses, packed like the route's: its poses at the still frames, then the views. */
+export function stillPosesOf(route: Float32Array, views: Float32Array): Float32Array {
+  const packed = new Float32Array(STILL_COUNT * POSE_FLOATS);
+  RIVER_STILLS.forEach(([, frame], index) => {
+    packed.set(route.subarray(frame * POSE_FLOATS, (frame + 1) * POSE_FLOATS), index * POSE_FLOATS);
+  });
+  packed.set(
+    views.subarray(0, ACCEPTANCE_VIEWS.length * POSE_FLOATS),
+    RIVER_STILLS.length * POSE_FLOATS,
+  );
+  return packed;
+}
+
 /** Timed frames at each still. */
 const STILL_FRAMES = 120;
 /** Longest wait for the streaming to settle, at the start and at each still (ms). */
@@ -49,7 +74,8 @@ type FrameSample = {
 
 type Still = {
   name: string;
-  frame: number;
+  /** The route frame it shows; `null` for an acceptance view. */
+  frame: number | null;
   settledMs: number;
   measure: Record<string, unknown> | null;
   /** The lane's meadow at the still (#125): its quality and the patches it showed. */
@@ -76,7 +102,14 @@ declare global {
 
 type Phase =
   | { kind: "loading" }
-  | { kind: "settling"; pose: number; since: number; settled: number; next: Phase }
+  | {
+      kind: "settling";
+      from: Float32Array;
+      pose: number;
+      since: number;
+      settled: number;
+      next: Phase;
+    }
   | { kind: "flying"; frame: number }
   | { kind: "measuring" }
   | { kind: "holding" }
@@ -124,6 +157,8 @@ export function RiverRoute({
   const dpr = useThree((state) => state.viewport.dpr);
   const holder = useLane();
   const poses = useRef<Float32Array | null>(null);
+  /** The stills' poses: the route's at each still frame, then the acceptance views'. */
+  const stillPoses = useRef<Float32Array>(new Float32Array());
   const phase = useRef<Phase>({ kind: "loading" });
   const samples = useRef<FrameSample[]>([]);
   /** Every animation frame's interval during the flight: what the frame rate would be uncapped. */
@@ -148,12 +183,14 @@ export function RiverRoute({
       return;
     }
     let cancelled = false;
-    void riverRoute(source.seed).then(
-      (route) => {
+    void Promise.all([riverRoute(source.seed), acceptanceViews(source.seed)]).then(
+      ([route, views]) => {
         if (cancelled) return;
         poses.current = route;
+        stillPoses.current = stillPosesOf(route, views);
         phase.current = {
           kind: "settling",
+          from: route,
           pose: 0,
           since: performance.now(),
           settled: 0,
@@ -180,7 +217,7 @@ export function RiverRoute({
     switch (current.kind) {
       case "settling": {
         status.phase = current.next.kind === "flying" ? "settling" : "still";
-        onPosition(place(camera, route, current.pose));
+        onPosition(place(camera, current.from, current.pose));
         const { missingChunks, inFlightChunks } = streaming();
         current.settled = missingChunks === 0 && inFlightChunks === 0 ? current.settled + 1 : 0;
         const waited = performance.now() - current.since;
@@ -194,7 +231,7 @@ export function RiverRoute({
         }
         // A still: time it, then hold it for its capture.
         const index = current.next.kind === "stills" ? current.next.index : 0;
-        const [name, frame] = RIVER_STILLS[index] ?? ["", 0];
+        const [name, frame] = stillAt(index);
         phase.current = { kind: "measuring" };
         void lane.measure(STILL_FRAMES).then(
           (measure) => {
@@ -256,8 +293,7 @@ export function RiverRoute({
         return;
       }
       case "stills": {
-        const still = RIVER_STILLS[current.index];
-        if (!still) {
+        if (current.index >= STILL_COUNT) {
           phase.current = { kind: "done" };
           status.phase = "done";
           status.report = report();
@@ -265,7 +301,8 @@ export function RiverRoute({
         }
         phase.current = {
           kind: "settling",
-          pose: still[1],
+          from: stillPoses.current,
+          pose: current.index,
           since: performance.now(),
           settled: 0,
           next: { kind: "stills", index: current.index },

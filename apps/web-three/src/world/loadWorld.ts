@@ -92,3 +92,9 @@ export async function riverRoute(seed: string): Promise<Float32Array> {
   const module = await loadWasm();
   return module.river_route(seed);
 }
+
+/** The scene acceptance views' poses for a text seed (#129): `[x, y, z, yaw, pitch]` per view. */
+export async function acceptanceViews(seed: string): Promise<Float32Array> {
+  const module = await loadWasm();
+  return module.acceptance_views(seed);
+}

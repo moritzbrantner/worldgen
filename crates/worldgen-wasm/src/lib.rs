@@ -86,6 +86,24 @@ pub fn river_route(seed: &str) -> Vec<f32> {
         .collect()
 }
 
+/// The scene acceptance route's close views for a text seed (#129), as
+/// `[x, y, z, yaw, pitch]` per view in `worldgen_core::ACCEPTANCE_VIEWS`
+/// order, placed in the runtime's streaming chunks.
+#[wasm_bindgen]
+pub fn acceptance_views(seed: &str) -> Vec<f32> {
+    console_error_panic_hook::set_once();
+    worldgen_core::acceptance_views(
+        worldgen_core::WorldConfig::from_seed_text(seed),
+        worldgen_runtime::CHUNK_SIZE,
+    )
+    .iter()
+    .flat_map(|view| {
+        let [x, y, z] = view.pose.position;
+        [x, y, z, view.pose.yaw, view.pose.pitch]
+    })
+    .collect()
+}
+
 /// Grass Lab's meadow patches of one chunk snapshot (#125), packed
 /// `worldgen_meadow::PATCH_FLOATS` floats a patch; empty for a chunk too
 /// coarse to carry a meadow. The placement stays in `worldgen-meadow`; the

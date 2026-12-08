@@ -11,8 +11,8 @@
 //! has its own material, so later material work changes a layer without
 //! touching the chunk lifecycle.
 //!
-//! The frame's lighting comes from the page ([`Lighting`]), which gives the
-//! WebGL 2 lane the same values, so both lanes draw one composition.
+//! The frame's light is the outdoor light (#128, `worldgen_light`), which the
+//! page hands to both lanes, so both draw one composition ([`frame_scene`]).
 
 use std::collections::BTreeMap;
 
@@ -22,10 +22,7 @@ use render_engine::{
     mesh::{MeshData, Shape},
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
-    scene::{
-        Ambient, Camera, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun, SunShadows,
-        Tonemapping,
-    },
+    scene::{Camera, Scene, ShadowFilter, Tonemapping},
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
 use worldgen_meadow::{
@@ -172,7 +169,13 @@ pub fn water_material() -> WaterMaterial {
 /// local reflections of the banks and trees unless the profile is low.
 pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &ResolvedQuality) {
     quality.apply_water(viewport);
-    let reflections = (quality.profile != QualityProfile::Low).then(WaterReflections::default);
+    // Every plane draws: render-engine's hidden-water skip (`skip_hidden`, #307) begins
+    // occlusion queries in a main-pass part without a query set on WebGPU, which invalidates
+    // the frame's command buffer (a black frame).
+    let reflections = (quality.profile != QualityProfile::Low).then(|| WaterReflections {
+        skip_hidden: false,
+        ..WaterReflections::default()
+    });
     viewport.set_water_reflections(renderer, reflections);
 }
 
@@ -612,41 +615,6 @@ impl ChunkScene {
     }
 }
 
-/// The frame's light as the page composes it for both lanes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lighting {
-    /// Towards the sun; `None` at night.
-    pub to_sun: Option<Vec3>,
-    /// Lux.
-    pub sun_illuminance: f32,
-    pub ambient_color: Vec3,
-    /// cd/m².
-    pub ambient_brightness: f32,
-    /// Linear clear colour, which the fog fades into.
-    pub sky: Vec3,
-    pub fog_start: f32,
-    pub fog_end: f32,
-    pub ev100: f32,
-    /// How far the sun casts shadows (m).
-    pub shadow_distance: f32,
-}
-
-impl Default for Lighting {
-    fn default() -> Self {
-        Self {
-            to_sun: Some(Vec3::new(0.4, 0.7, 0.3).normalize()),
-            sun_illuminance: 80_000.0,
-            ambient_color: Vec3::new(0.6, 0.7, 1.0),
-            ambient_brightness: 3_000.0,
-            sky: Vec3::new(0.42, 0.62, 0.86),
-            fog_start: 160.0,
-            fog_end: 330.0,
-            ev100: 14.5,
-            shadow_distance: 200.0,
-        }
-    }
-}
-
 /// The camera of a frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -657,52 +625,24 @@ pub struct View {
     pub near: f32,
 }
 
-/// The frame's scene: the camera, the page's light and the quality profile.
-/// `time` drives the water.
-pub fn frame_scene(view: View, lighting: &Lighting, time: f32, quality: &ResolvedQuality) -> Scene {
-    let mut scene = Scene {
-        camera: Camera {
-            eye: view.eye,
-            target: view.eye + view.forward,
-            fov_y: view.fov_y,
-            near: view.near,
-            ev100: lighting.ev100,
-            shadow_filter: ShadowFilter::Gaussian,
-            tonemapping: Tonemapping::TonyMcMapface,
-        },
-        clear_color: lighting.sky,
-        sun: lighting.to_sun.map(|to_sun| Sun {
-            direction: -to_sun,
-            color: Vec3::ONE,
-            illuminance: lighting.sun_illuminance,
-            shadows: Some(SunShadows {
-                max_distance: lighting.shadow_distance,
-                ..SunShadows::DEFAULT
-            }),
-        }),
-        moon: None,
-        sky: None,
-        point_lights: Vec::new(),
-        spot_lights: Vec::new(),
-        shadow_maps: ShadowMapSizes::default(),
-        ambient: Ambient {
-            color: lighting.ambient_color,
-            brightness: lighting.ambient_brightness,
-        },
-        environment: None,
-        fog: Some(Fog {
-            color: lighting.sky.extend(1.0),
-            falloff: FogFalloff::Linear {
-                start: lighting.fog_start,
-                end: lighting.fog_end,
-            },
-            ..Fog::default()
-        }),
-        overlay: Vec::new(),
-        time,
+/// The frame's scene: the camera under the page's outdoor light (#128) within
+/// the quality profile. `time` drives the water.
+pub fn frame_scene(
+    view: View,
+    light: &worldgen_light::SceneLight,
+    time: f32,
+    quality: &ResolvedQuality,
+) -> Scene {
+    let camera = Camera {
+        eye: view.eye,
+        target: view.eye + view.forward,
+        fov_y: view.fov_y,
+        near: view.near,
+        ev100: light.ev100,
+        shadow_filter: ShadowFilter::Gaussian,
+        tonemapping: Tonemapping::TonyMcMapface,
     };
-    quality.apply(&mut scene);
-    scene
+    worldgen_light::render::scene(light, camera, time, quality)
 }
 
 /// A tapered cylinder of `sides` faces with caps, centred on its middle,

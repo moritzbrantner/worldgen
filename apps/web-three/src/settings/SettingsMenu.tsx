@@ -45,6 +45,7 @@ const SECTIONS: { category: string; ids: readonly SettingId[]; reset: string }[]
 
 const URL_SWITCH: Record<SettingId, string> = {
   [SETTING_IDS.rendererBackend]: "?renderer=",
+  [SETTING_IDS.lightPreset]: "?light=",
   [SETTING_IDS.diagnostics]: "?diagnostics= / ?physics=probe",
   [SETTING_IDS.grassEnabled]: "?grass=",
   [SETTING_IDS.grassQuality]: "?grass=",

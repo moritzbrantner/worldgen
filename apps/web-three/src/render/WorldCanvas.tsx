@@ -20,7 +20,7 @@ import type { MeadowQuality } from "../world/meadow";
 import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./lane";
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
-import { sceneLighting, timeOfDay } from "./sceneLighting";
+import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
 import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
 import { startWebGpuLane } from "./webgpuLane";
 
@@ -53,6 +53,8 @@ type WorldCanvasProps = {
   riverRoute: boolean;
   physicsProbe: boolean;
   grass: GrassSettings;
+  /** The outdoor light (#128); the page's clock is `?hour=` or `?time=`. */
+  light: LightPreset;
   onDiagnostics?: (diagnostics: WorldDiagnostics) => void;
   onFrame?: (frameMs: number, work: FrameWork, report: LaneReport) => void;
 };
@@ -111,24 +113,29 @@ function LaneFrame({
   onFrame,
   onFailure,
   grass,
+  light,
 }: {
   onFrame?: WorldCanvasProps["onFrame"];
   onFailure: (reason: string) => void;
   grass: GrassSettings;
+  light: LightPreset;
 }) {
   const holder = useLane();
   const failed = useRef(false);
   const sinceReport = useRef(0);
   const smoothed = useRef(0);
-  const lit = useRef<RenderLane | null>(null);
+  const lit = useRef<{ lane: RenderLane; light: LightPreset } | null>(null);
   const meadow = useRef<{ lane: RenderLane; grass: GrassSettings } | null>(null);
   const buildings = useRef<RenderLane | null>(null);
   useFrame((state, delta) => {
     const lane = holder.lane;
     if (!lane) return;
-    if (lit.current !== lane) {
-      lit.current = lane;
-      lane.setLighting(sceneLighting(timeOfDay(window.location.search)));
+    if (lit.current?.lane !== lane || lit.current.light !== light) {
+      const asked = { lane, light };
+      lit.current = asked;
+      void sceneLight(light, clockHour(window.location.search)).then((values) => {
+        if (lit.current === asked) lane.setLighting(values);
+      });
     }
     if (buildings.current !== lane) {
       buildings.current = lane;
@@ -197,6 +204,7 @@ export const WorldCanvas = memo(function WorldCanvas({
   riverRoute,
   physicsProbe,
   grass,
+  light,
   onDiagnostics,
   onFrame,
 }: WorldCanvasProps) {
@@ -255,6 +263,7 @@ export const WorldCanvas = memo(function WorldCanvas({
         </Suspense>
         <LaneFrame
           grass={grass}
+          light={light}
           onFrame={onFrame}
           onFailure={(reason) => {
             const lane = holder.lane;

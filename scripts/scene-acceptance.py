@@ -121,6 +121,9 @@ def main():
         "resolution": native["resolution"],
         "preset": {
             "quality": native["scene"]["quality"],
+            "light": native["scene"].get("light"),
+            "atmosphere": native["scene"].get("atmosphere"),
+            "ev100": native["scene"].get("ev100"),
             "hour": native["scene"]["hour"],
             "grass": native["meadow"].get("grass"),
             "degradations": native["scene"]["degradations"],
@@ -199,7 +202,7 @@ def main():
     lines = [
         f"Scene acceptance ({args.label}, {manifest['date']}): seed `{manifest['seed']}`, "
         f"{manifest['resolution'][0]} × {manifest['resolution'][1]}, quality {manifest['preset']['quality']}, "
-        f"hour {manifest['preset']['hour']}, {manifest['hardware']['gpu']} ({manifest['hardware']['driver']}).",
+        f"light {manifest['preset'].get('light') or 'day clock'}, hour {manifest['preset']['hour']}, {manifest['hardware']['gpu']} ({manifest['hardware']['driver']}).",
         "",
         "| GPU ms at the view | " + " | ".join(VIEWS) + " |",
         "| --- |" + " --- |" * len(VIEWS),

@@ -4,6 +4,7 @@ import {
   Lighting,
   LitMaterial,
   loadToneMappingLuts,
+  SunDisk,
   WaterMaterial,
 } from "@moritzbrantner/three-lighting";
 import {
@@ -63,7 +64,7 @@ import {
   type RenderLane,
   type ShowStats,
 } from "./lane";
-import { linearFromHex, type SceneLighting } from "./sceneLighting";
+import { linearFromHex, type SceneLight } from "./sceneLighting";
 
 /** Water depth (m) at which the water's vertex alpha reaches 1 (`apps/web-render`'s). */
 export const WATER_FALLBACK_DEPTH = 3;
@@ -570,6 +571,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   /** The last frame's scene and camera, which `measure` draws again. */
   let last: { scene: Scene; camera: PerspectiveCamera; seconds: number } | null = null;
   let disposed = false;
+  /** The outdoor light drawn (#128), for the report. */
+  let shownLight: Record<string, unknown> | null = null;
   // Grass Lab's meadow (#125): the kit's resources, the quality drawn and the last frame's patches.
   let meadow: MeadowLayer | null = null;
   let meadowQuality: MeadowQuality | null = null;
@@ -688,22 +691,45 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       for (const chunk of chunks.values()) chunk.meadow?.views.fill(null);
       if (!meadowQuality) dropMeadows();
     },
-    setLighting(next: SceneLighting) {
-      const [x, y, z] = next.toSun;
-      lighting.sun = {
-        direction: [-x, -y, -z],
-        color: [1, 1, 1],
-        illuminance: next.sunIlluminance,
-        shadows: { ...DEFAULT_SUN_SHADOWS, maxDistance: next.shadowDistance },
-      };
-      lighting.ambient = { color: next.ambientColor, brightness: next.ambientBrightness };
-      lighting.clearColor = next.sky;
+    setLighting(next: SceneLight) {
+      // The WebGPU lane's values (`worldgen_light`); a context without float targets draws the
+      // clear presets without the atmosphere, as render-engine does without its sky.
+      const light = next.sky && !quality.capabilities.sky ? (next.withoutAtmosphere ?? next) : next;
+      const [x, y, z] = light.toSun;
+      lighting.sun = light.sun
+        ? {
+            direction: [-x, -y, -z],
+            color: light.sun.color,
+            illuminance: light.sun.illuminance,
+            shadows: { ...DEFAULT_SUN_SHADOWS, maxDistance: light.shadowDistance },
+          }
+        : null;
+      lighting.sky = light.sky
+        ? {
+            groundAlbedo: light.sky.groundAlbedo,
+            sunDisk: SunDisk.EARTH,
+            moonDisk: SunDisk.OFF,
+            environmentIntensity: light.sky.environmentIntensity,
+          }
+        : null;
+      lighting.ambient = { color: light.ambient.color, brightness: light.ambient.brightness };
+      lighting.clearColor = light.clearColor;
       lighting.fog = {
-        color: [...next.sky, 1],
-        falloff: FogFalloff.linear(next.fogStart, next.fogEnd),
+        color: [...light.edgeFade.color, 1],
+        falloff: FogFalloff.linear(light.edgeFade.start, light.edgeFade.end),
       };
-      lighting.ev100 = next.ev100;
+      lighting.ev100 = light.ev100;
+      // The sky's smooth gradients band in 8 bits without it.
+      lighting.debandDither = true;
       applyQuality(lighting, quality);
+      shownLight = {
+        preset: light.preset,
+        hour: light.hour,
+        ev100: light.ev100,
+        atmosphere: light.sky !== null,
+        // render-engine's ambient occlusion and bloom (worldgen_light::render::Post).
+        missingPost: ["no ambient occlusion (WebGL 2)", "no bloom (WebGL 2)"],
+      };
     },
     frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState {
       if (gl.isContextLost()) return "recovering";
@@ -756,6 +782,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
           layers: Object.keys(materials),
           quality: quality.profile,
           degradations: quality.degradations,
+          light: shownLight,
         },
         device,
         lost: gl.isContextLost() ? "context lost" : null,

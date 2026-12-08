@@ -3033,6 +3033,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-light"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "render-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "worldgen-meadow"
 version = "0.1.0"
 dependencies = [
@@ -3091,6 +3101,7 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "worldgen-core",
+ "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
  "worldgen-runtime",
@@ -3108,8 +3119,10 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
+ "worldgen-runtime",
 ]
 
 [[package]]
@@ -3127,6 +3140,7 @@ dependencies = [
  "wgpu",
  "winit",
  "worldgen-core",
+ "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
  "worldgen-runtime",

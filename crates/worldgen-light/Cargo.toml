@@ -1,0 +1,21 @@
+[package]
+name = "worldgen-light"
+description = "The outdoor light presets (#128) both viewers draw: sun path, sky, exposure and the ring's edge fade as plain values; their render-engine binding behind `render`"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+glam = { version = "0.34", optional = true }
+# Followed by branch, like the viewers.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+# The values bound to render-engine's `Scene` and `Viewport`, for the native viewer and the browser's
+# WebGPU lane. Off for the generation adapter (`worldgen-wasm`), which only hands the values over.
+render = ["dep:render-engine", "dep:glam"]

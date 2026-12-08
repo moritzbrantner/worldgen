@@ -31,7 +31,8 @@ use worldgen_outpost::{
     render::{Kit as OutpostKit, KitMaterial, KitPrimitive},
 };
 
-use crate::scene::{ChunkPayload, ChunkScene, Layer, Lighting, View, frame_scene};
+use crate::scene::{ChunkPayload, ChunkScene, Layer, View, frame_scene};
+use worldgen_light::SceneLight;
 
 /// The outpost kit (#126) as the page hands it over, piece by piece, then
 /// whole; kept on the CPU like the chunks, so a new device gets it again.
@@ -107,7 +108,8 @@ struct Page {
     meadow: MeadowSource,
     outpost: OutpostSource,
     view: View,
-    lighting: Lighting,
+    /// The outdoor light (#128) the page set.
+    light: SceneLight,
     time: f32,
     profile: QualityProfile,
     stats: Stats,
@@ -121,6 +123,8 @@ struct State {
     scene: ChunkScene,
     viewport: Viewport,
     quality: ResolvedQuality,
+    /// The post effects of the outdoor light the device cannot run.
+    missing_post: Vec<String>,
 }
 
 impl Page {
@@ -154,10 +158,13 @@ impl App for Page {
         let quality = self.profile.resolve(&gpu.renderer.capabilities());
         let mut viewport = Viewport::new(&gpu.renderer, width.max(1), height.max(1));
         crate::scene::apply_water(&gpu.renderer, &mut viewport, &quality);
+        let missing_post =
+            worldgen_light::render::apply_post(&gpu.renderer, &mut viewport, &quality);
         let mut state = State {
             scene: ChunkScene::new(&gpu.renderer),
             viewport,
             quality,
+            missing_post,
         };
         self.apply_meadow(&mut state);
         if let Some(kit) = &self.outpost.kit
@@ -184,7 +191,7 @@ impl App for Page {
                 .viewport
                 .resize(&gpu.renderer, info.width.max(1), info.height.max(1));
         }
-        let scene = frame_scene(self.view, &self.lighting, self.time, &state.quality);
+        let scene = frame_scene(self.view, &self.light, self.time, &state.quality);
         let started = now();
         self.stats.meadow = state.scene.update_meadow(self.view.eye);
         gpu.renderer
@@ -277,7 +284,11 @@ impl WorldRenderer {
                 fov_y: 72f32.to_radians(),
                 near: 0.1,
             },
-            lighting: Lighting::default(),
+            light: worldgen_light::scene_light(
+                worldgen_light::Preset::Daylight,
+                worldgen_light::DAYLIGHT_HOUR,
+                worldgen_runtime::WORLD_FAR,
+            ),
             time: 0.0,
             profile: QualityProfile::High,
             stats: Stats::default(),
@@ -600,43 +611,14 @@ impl WorldRenderer {
         Ok(())
     }
 
-    /// The frame's light (the WebGL 2 lane takes the same values): the
-    /// direction towards the sun (zero at night) and its lux, the ambient
-    /// colour and cd/m², the linear sky colour the fog fades into between
-    /// `fog_start` and `fog_end`, the exposure and the shadow distance.
+    /// The frame's outdoor light (#128): `worldgen_light::SceneLight` as JSON,
+    /// the values the WebGL 2 lane takes too (`worldgen-wasm`'s `scene_light`).
     #[wasm_bindgen(js_name = setLighting)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_lighting(
-        &self,
-        to_sun_x: f32,
-        to_sun_y: f32,
-        to_sun_z: f32,
-        sun_illuminance: f32,
-        ambient_r: f32,
-        ambient_g: f32,
-        ambient_b: f32,
-        ambient_brightness: f32,
-        sky_r: f32,
-        sky_g: f32,
-        sky_b: f32,
-        fog_start: f32,
-        fog_end: f32,
-        ev100: f32,
-        shadow_distance: f32,
-    ) {
-        let to_sun = Vec3::new(to_sun_x, to_sun_y, to_sun_z);
-        let lighting = Lighting {
-            to_sun: (to_sun.length_squared() > 0.0).then(|| to_sun.normalize()),
-            sun_illuminance,
-            ambient_color: Vec3::new(ambient_r, ambient_g, ambient_b),
-            ambient_brightness,
-            sky: Vec3::new(sky_r, sky_g, sky_b),
-            fog_start,
-            fog_end,
-            ev100,
-            shadow_distance,
-        };
-        self.running.with(|page, _| page.lighting = lighting);
+    pub fn set_lighting(&self, json: &str) -> Result<(), JsValue> {
+        let light: SceneLight = serde_json::from_str(json)
+            .map_err(|error| js_error(format!("bad scene light: {error}")))?;
+        self.running.with(|page, _| page.light = light);
+        Ok(())
     }
 
     /// render-engine's quality profile: `low`, `medium` or `high`.
@@ -649,6 +631,11 @@ impl WorldRenderer {
             if let Some((gpu, state)) = live {
                 state.quality = profile.resolve(&gpu.renderer.capabilities());
                 crate::scene::apply_water(&gpu.renderer, &mut state.viewport, &state.quality);
+                state.missing_post = worldgen_light::render::apply_post(
+                    &gpu.renderer,
+                    &mut state.viewport,
+                    &state.quality,
+                );
             }
         });
         Ok(())
@@ -749,6 +736,14 @@ impl WorldRenderer {
                     "layers": Layer::ALL.iter().map(|layer| layer.name()).collect::<Vec<_>>(),
                     "quality": state.quality.profile.name(),
                     "degradations": state.quality.degradations.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>(),
+                    "light": {
+                        "preset": page.light.preset.name(),
+                        "hour": page.light.hour,
+                        "ev100": page.light.ev100,
+                        "atmosphere": page.light.sky.is_some() && state.quality.capabilities.sky,
+                        "post": format!("{:?}", worldgen_light::render::Post::of(state.quality.profile)),
+                        "missingPost": state.missing_post,
+                    },
                 })
             });
             let stats = &page.stats;
@@ -790,11 +785,10 @@ impl WorldRenderer {
     pub fn measure(&self, frames: u32) -> js_sys::Promise {
         let running = self.running.clone();
         wasm_bindgen_futures::future_to_promise(async move {
-            let (view, lighting, time) =
-                running.with(|page, _| (page.view, page.lighting, page.time));
+            let (view, light, time) = running.with(|page, _| (page.view, page.light, page.time));
             let timed = running
                 .suspend(async |gpu: &Gpu, state: &mut State| {
-                    let scene = frame_scene(view, &lighting, time, &state.quality);
+                    let scene = frame_scene(view, &light, time, &state.quality);
                     timing::frame_times(
                         gpu,
                         &mut state.viewport,

@@ -16,8 +16,8 @@
 //! grass while shown ([`ChunkScene::set_grass_field`]), the kit keeping its
 //! flowers.
 //!
-//! The frame's lighting is also the viewer's: the sun from a day clock, the
-//! haze sky the ring's edge fogs into and the quality profile
+//! The frame's lighting is the outdoor light's (#128, `worldgen_light`): a
+//! preset at the viewer's day clock, within the quality profile
 //! ([`world_scene`]); the valley benchmark keeps a plain sky colour so its
 //! image comparisons can find holes ([`plain_scene`]).
 
@@ -32,10 +32,7 @@ use render_engine::{
     material::{FlowSpace, StandardMaterial, WaterMaterial, WaterReflections},
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
-    scene::{
-        Ambient, Camera, DayCycle, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun,
-        SunShadows, Tonemapping,
-    },
+    scene::{Ambient, Camera, Scene, ShadowFilter, ShadowMapSizes, Sun, Tonemapping},
     world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
 use worldgen_core::WorldInstance;
@@ -54,8 +51,6 @@ use crate::{
 /// The valley benchmark's clear colour (linear), which its hole detection
 /// takes for "no terrain".
 pub const SKY: [f32; 3] = [0.42, 0.62, 0.86];
-/// The day clock's default hour: mid-morning, the sun high in the south-east.
-pub const DEFAULT_HOUR: f32 = 10.5;
 pub const FOV_Y_DEGREES: f32 = 60.0;
 pub const NEAR: f32 = 0.5;
 
@@ -161,7 +156,13 @@ pub fn water_material() -> WaterMaterial {
 /// local reflections of the banks and trees unless the profile is low.
 pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &ResolvedQuality) {
     quality.apply_water(viewport);
-    let reflections = (quality.profile != QualityProfile::Low).then(WaterReflections::default);
+    // Every plane draws: render-engine's hidden-water skip (`skip_hidden`, #307) begins
+    // occlusion queries in a main-pass part without a query set on WebGPU, which invalidates
+    // the frame's command buffer (a black frame).
+    let reflections = (quality.profile != QualityProfile::Low).then(|| WaterReflections {
+        skip_hidden: false,
+        ..WaterReflections::default()
+    });
     viewport.set_water_reflections(renderer, reflections);
 }
 
@@ -645,66 +646,27 @@ impl ChunkScene {
     }
 }
 
-/// The ordinary world's frame: the day clock's sun with shadows, a haze sky
-/// that the fog over the streaming ring's edge at `far` fades into, and the
-/// quality profile. `time` drives the water.
-///
-/// The ring is 7 chunks of 64 m across, so a physically based atmosphere
-/// would show its planet's ground below the horizon beyond it; the viewer
-/// owns the sky and keeps the fogged clear colour the ring fades into.
+/// The ordinary world's frame under the outdoor light (#128,
+/// `worldgen_light`): its sun, sky or overcast, exposure and the fade of the
+/// streaming ring's edge, within the quality profile. `time` drives the
+/// water.
 pub fn world_scene(
     eye: Vec3,
     forward: Vec3,
-    far: f32,
-    hour: f32,
+    light: &worldgen_light::SceneLight,
     time: f32,
     quality: &ResolvedQuality,
 ) -> Scene {
-    let to_sun = DayCycle::default().to_sun(hour);
-    let mut scene = Scene {
-        camera: Camera {
-            eye,
-            target: eye + forward,
-            fov_y: FOV_Y_DEGREES.to_radians(),
-            near: NEAR,
-            ev100: 14.5,
-            shadow_filter: ShadowFilter::Gaussian,
-            tonemapping: Tonemapping::TonyMcMapface,
-        },
-        clear_color: Vec3::from_array(SKY),
-        // Daylight: the sun is up between 06:00 and 18:00.
-        sun: (to_sun.y > 0.0).then(|| Sun {
-            direction: -to_sun,
-            color: Vec3::ONE,
-            illuminance: 80_000.0 * to_sun.y.min(0.5).sqrt() / 0.5f32.sqrt(),
-            shadows: Some(SunShadows {
-                max_distance: far.min(200.0),
-                ..SunShadows::DEFAULT
-            }),
-        }),
-        moon: None,
-        sky: None,
-        point_lights: Vec::new(),
-        spot_lights: Vec::new(),
-        shadow_maps: ShadowMapSizes::default(),
-        ambient: Ambient {
-            color: Vec3::new(0.6, 0.7, 1.0),
-            brightness: 3_000.0,
-        },
-        environment: None,
-        fog: Some(Fog {
-            color: Vec3::from_array(SKY).extend(1.0),
-            falloff: FogFalloff::Linear {
-                start: far * 0.55,
-                end: far,
-            },
-            ..Fog::default()
-        }),
-        overlay: Vec::new(),
-        time,
+    let camera = Camera {
+        eye,
+        target: eye + forward,
+        fov_y: FOV_Y_DEGREES.to_radians(),
+        near: NEAR,
+        ev100: light.ev100,
+        shadow_filter: ShadowFilter::Gaussian,
+        tonemapping: Tonemapping::TonyMcMapface,
     };
-    quality.apply(&mut scene);
-    scene
+    worldgen_light::render::scene(light, camera, time, quality)
 }
 
 /// The valley benchmark's frame (#76): one sun without shadows, no sky or

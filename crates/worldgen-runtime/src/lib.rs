@@ -10,6 +10,10 @@ use worldgen_core::{Bounds, ChunkConfig, ChunkCoord};
 pub const CHUNK_SIZE: f32 = 64.0;
 pub const ACTIVE_RADIUS: i32 = 3;
 pub const CACHE_LIMIT: usize = 96;
+/// How far the world's streaming ring reaches from the camera: its active
+/// radius and one and a half chunks. The native viewer's far plane and the
+/// outdoor light's edge fade (#128, `worldgen-light`) in every viewer end here.
+pub const WORLD_FAR: f32 = (ACTIVE_RADIUS as f32 + 1.5) * CHUNK_SIZE;
 
 /// One distance band of a [`StreamingProfile`]: chunks at most `max_distance`
 /// chunks (Chebyshev) from the centre are planned at `resolution`.

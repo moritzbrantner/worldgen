@@ -4,6 +4,7 @@ import type {
   SettingValue,
 } from "@moritzbrantner/settings-browser";
 import { MEADOW_QUALITIES, type MeadowQuality } from "../world/meadow";
+import { LIGHT_PRESETS } from "../render/lightPresets";
 
 /**
  * Worldgen-owned setting definitions. Validation, provenance, overlays and
@@ -12,6 +13,7 @@ import { MEADOW_QUALITIES, type MeadowQuality } from "../world/meadow";
  */
 export const SETTING_IDS = {
   rendererBackend: "graphics.renderer_backend",
+  lightPreset: "graphics.light_preset",
   diagnostics: "developer.diagnostics_overlay",
   grassEnabled: "grass.enabled",
   grassQuality: "grass.quality",
@@ -41,7 +43,11 @@ export const GRASS_PRESET_ALIASES: Record<string, MeadowQuality> = {
   baseline: "medium",
   quality: "high",
 };
-export const GRAPHICS_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.rendererBackend];
+export const GRAPHICS_SETTING_IDS: readonly SettingId[] = [
+  SETTING_IDS.rendererBackend,
+  SETTING_IDS.lightPreset,
+];
+export { LIGHT_PRESETS };
 export const WORLD_SETTING_IDS: readonly SettingId[] = [SETTING_IDS.seedSpec];
 
 /** Length limit of a saved seed spec id (`src/seeds/seedSpecs.ts`). */
@@ -56,6 +62,14 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     scope: "device",
     // The renderer is created once per canvas, so a change restarts it.
     apply_mode: "restart",
+  },
+  // The outdoor light (#128): session-only, applied at once; the page keeps its own clock.
+  {
+    id: SETTING_IDS.lightPreset,
+    kind: { type: "choice", options: [...LIGHT_PRESETS] },
+    default: { type: "choice", value: "daylight" },
+    scope: "session",
+    apply_mode: "immediate",
   },
   {
     id: SETTING_IDS.diagnostics,
@@ -106,6 +120,17 @@ export const SETTING_PRESENTATION: readonly PresentationEntry[] = [
       category_key: CATEGORY_GRAPHICS,
       group_key: "settings.group.renderer",
       order: 0,
+      discoverability: "primary",
+    },
+  },
+  {
+    id: SETTING_IDS.lightPreset,
+    metadata: {
+      label_key: "settings.light_preset.label",
+      description_key: "settings.light_preset.description",
+      category_key: CATEGORY_GRAPHICS,
+      group_key: "settings.group.light",
+      order: 1,
       discoverability: "primary",
     },
   },
@@ -171,6 +196,13 @@ const STRINGS: Record<string, string> = {
   "settings.renderer_backend.choice.auto": "Automatic (WebGPU, WebGL 2 fallback)",
   "settings.renderer_backend.choice.webgpu": "WebGPU only",
   "settings.renderer_backend.choice.webgl2": "WebGL 2",
+  "settings.group.light": "Light",
+  "settings.light_preset.label": "Outdoor light",
+  "settings.light_preset.description":
+    "Physically based sun, sky and exposure. Clear presets draw render-engine's atmosphere; overcast is an even cloud deck without direct sun.",
+  "settings.light_preset.choice.daylight": "Daylight: clear morning, sun high",
+  "settings.light_preset.choice.golden-hour": "Golden hour: clear afternoon, sun 6° up",
+  "settings.light_preset.choice.overcast": "Overcast: thick even cloud, no direct sun",
   "settings.diagnostics.label": "Diagnostics overlay",
   "settings.diagnostics.description":
     "Frame time, streaming counts and renderer details. This session only.",

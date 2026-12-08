@@ -14,7 +14,7 @@ import {
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
 import { packBuildings, type OutpostKit } from "./outpostKit";
-import type { SceneLighting } from "./sceneLighting";
+import type { SceneLight } from "./sceneLighting";
 
 /** A chunk without meadow patches. */
 const NO_MEADOW = new Float32Array();
@@ -195,25 +195,9 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
       }
       renderer.setMeadowQuality(kit && quality ? quality : "off");
     },
-    setLighting(lighting: SceneLighting) {
-      const { toSun, ambientColor, sky } = lighting;
-      renderer.setLighting(
-        toSun[0],
-        toSun[1],
-        toSun[2],
-        lighting.sunIlluminance,
-        ambientColor[0],
-        ambientColor[1],
-        ambientColor[2],
-        lighting.ambientBrightness,
-        sky[0],
-        sky[1],
-        sky[2],
-        lighting.fogStart,
-        lighting.fogEnd,
-        lighting.ev100,
-        lighting.shadowDistance,
-      );
+    setLighting(light: SceneLight) {
+      // The same values as the WebGL 2 lane, bound by `worldgen_light::render` in the wasm.
+      renderer.setLighting(JSON.stringify(light));
     },
     frame(_scene, camera: PerspectiveCamera, seconds: number): LaneState {
       camera.getWorldDirection(forward);

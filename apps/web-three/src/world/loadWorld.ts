@@ -76,8 +76,9 @@ export function loadFarTerrain(
   source: WorldSource,
   center: { x: number; z: number },
   shown: Int32Array,
+  fresh: boolean,
 ): Promise<import("./chunkGenerator").FarTerrainResult | null> {
-  return chunks.buildFar(source, center, shown);
+  return chunks.buildFar(source, center, shown, fresh);
 }
 
 /** Whether the far terrain is drawn (#150): on unless `?far=off`, which draws the ring alone. */

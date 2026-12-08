@@ -69,6 +69,12 @@ struct Stats {
     upload_bytes: u64,
     last_upload_ms: f64,
     max_upload_ms: f64,
+    /// The far terrain's hand-overs (#152): how many, and the total milliseconds
+    /// of building its mesh data and of handing it to the `World`, and the most.
+    far_uploads: u64,
+    far_convert_ms: f64,
+    far_set_ms: f64,
+    far_max_set_ms: f64,
     /// The last frame's meadow patches and instance edits (#125).
     meadow: MeadowWork,
 }
@@ -117,8 +123,8 @@ struct Page {
     failed: Option<String>,
     /// The adapter, device features and capabilities, as JSON.
     device: serde_json::Value,
-    /// The far terrain (#150), kept for a new device like the chunks.
-    far: Option<MeshData>,
+    /// The far terrain (#150) per part with its grid (#152), kept for a new device like the chunks.
+    far: Vec<Option<(MeshData, f32)>>,
 }
 
 struct State {
@@ -175,7 +181,12 @@ impl App for Page {
         {
             self.failed = Some(format!("outpost kit: {error}"));
         }
-        state.scene.set_far(self.far.as_ref());
+        for (index, part) in self.far.iter().enumerate() {
+            let (mesh, quantum) = part
+                .as_ref()
+                .map_or((None, 1.0), |(mesh, q)| (Some(mesh), *q));
+            state.scene.set_far_part(index, mesh, quantum);
+        }
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
             self.upload(&mut state, id);
@@ -300,7 +311,7 @@ impl WorldRenderer {
             lost: None,
             failed: None,
             device: serde_json::Value::Null,
-            far: None,
+            far: Vec::new(),
         };
         let running = render_engine_web::start(canvas, Options::default(), page)
             .await
@@ -364,31 +375,63 @@ impl WorldRenderer {
         })
     }
 
-    /// Draws the simplified far terrain beyond the shown chunks (#150) from
-    /// `worldgen-wasm`'s `FarTerrainBuilder` arrays, replacing the one drawn;
-    /// empty `indices` draw none. Returns the upload's milliseconds.
-    #[wasm_bindgen(js_name = setFarTerrain)]
-    pub fn set_far_terrain(
+    /// Draws part `index` of the simplified far terrain beyond the shown
+    /// chunks (#150, #152) from `worldgen-wasm`'s `FarTerrainBuilder` arrays,
+    /// in compact vertices on a grid of `quantum` metres, replacing what that
+    /// part drew; empty `indices` draw nothing there. Returns the main thread's
+    /// milliseconds.
+    #[wasm_bindgen(js_name = setFarPart)]
+    pub fn set_far_part(
         &self,
+        index: u32,
         positions: &[f32],
         normals: &[f32],
         colors: &[f32],
         indices: Vec<u32>,
+        quantum: f32,
     ) -> f64 {
+        let entered = now();
+        let index = index as usize;
         let mesh = (!indices.is_empty())
             .then(|| crate::scene::channels(positions, normals, colors, indices));
+        let converted = now();
         self.running.with(|page, live| {
-            page.far = mesh;
+            if page.far.len() <= index {
+                page.far.resize(index + 1, None);
+            }
+            page.far[index] = mesh.map(|mesh| (mesh, quantum));
+            page.stats.far_uploads += 1;
+            page.stats.far_convert_ms += converted - entered;
             match live {
                 Some((_, state)) => {
                     let started = now();
-                    let bytes = state.scene.set_far(page.far.as_ref());
+                    let part = page.far[index].as_ref();
+                    let bytes =
+                        state
+                            .scene
+                            .set_far_part(index, part.map(|(mesh, _)| mesh), quantum);
                     page.stats.upload_bytes += bytes;
-                    now() - started
+                    let ms = now() - started;
+                    page.stats.far_set_ms += ms;
+                    page.stats.far_max_set_ms = page.stats.far_max_set_ms.max(ms);
+                    now() - entered
                 }
                 None => 0.0,
             }
         })
+    }
+
+    /// Draws no far terrain. Returns the main thread's milliseconds.
+    #[wasm_bindgen(js_name = clearFarTerrain)]
+    pub fn clear_far_terrain(&self) -> f64 {
+        let entered = now();
+        self.running.with(|page, live| {
+            page.far.clear();
+            if let Some((_, state)) = live {
+                state.scene.clear_far();
+            }
+        });
+        now() - entered
     }
 
     /// Stops showing a chunk and drops its meshes and instances.
@@ -797,6 +840,12 @@ impl WorldRenderer {
                 "uploadBytes": stats.upload_bytes,
                 "lastUploadMs": stats.last_upload_ms,
                 "maxUploadMs": stats.max_upload_ms,
+                "farUploads": {
+                    "count": stats.far_uploads,
+                    "convertMs": stats.far_convert_ms,
+                    "setMs": stats.far_set_ms,
+                    "maxSetMs": stats.far_max_set_ms,
+                },
                 "shownChunks": page.payloads.len(),
                 "meadow": {
                     "quality": meadow_quality,

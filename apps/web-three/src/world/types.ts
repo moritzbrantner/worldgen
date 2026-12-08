@@ -175,14 +175,24 @@ export type WorldSource =
 export type WorldRegeneration = { serial: number; areas: WorldBounds[] };
 
 /**
- * The simplified far terrain beyond the shown chunks (#150, `worldgen-wasm`'s `FarTerrainBuilder`):
- * one mesh in world space, its triangles counter-clockwise seen from above.
+ * One part of the simplified far terrain beyond the shown chunks (#150, #152): a quadrant of its
+ * finest level or a whole coarser level, in world space, triangles counter-clockwise seen from
+ * above. `quantum` is the grid its compact vertices take (`FarPart::compact_quantum`).
  */
-export type FarTerrainMesh = {
+export type FarTerrainPart = {
+  index: number;
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
+  quantum: number;
+};
+
+/** A far terrain build (`worldgen-wasm`'s `FarTerrainBuilder`): only the parts that changed. */
+export type FarTerrainMesh = {
+  parts: FarTerrainPart[];
+  partCount: number;
+  triangles: number;
   /** Surface samples the build took; the rest came from earlier builds. */
   sampled: number;
 };

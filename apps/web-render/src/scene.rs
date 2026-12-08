@@ -430,8 +430,8 @@ pub struct ChunkScene {
     buildings: Option<BuildingLayer>,
     /// The kit tier the buildings' levels of detail follow (#146).
     pub building_tier: Tier,
-    /// The far terrain (#150): its mesh, instance and triangles.
-    far: Option<(MeshId, InstanceId, u64)>,
+    /// The far terrain (#150), per part (#152): its mesh, instance and triangles.
+    far: Vec<Option<(MeshId, InstanceId, u64)>>,
 }
 
 impl ChunkScene {
@@ -447,7 +447,7 @@ impl ChunkScene {
             meadow: None,
             buildings: None,
             building_tier: Tier::High,
-            far: None,
+            far: Vec::new(),
         }
     }
 
@@ -523,33 +523,59 @@ impl ChunkScene {
         edits
     }
 
-    /// Draws `mesh` as the far terrain beyond the shown chunks (#150),
-    /// replacing the one drawn; `None` draws none. Returns the bytes uploaded.
-    pub fn set_far(&mut self, mesh: Option<&MeshData>) -> u64 {
-        if let Some((mesh, instance, _)) = self.far.take() {
-            self.world.remove_instance(instance);
-            self.world.remove_mesh(mesh);
+    /// Draws `mesh` as part `index` of the far terrain beyond the shown chunks
+    /// (#150, #152), in compact vertices on a grid of `quantum` metres,
+    /// replacing what that part drew; `None` draws nothing there. Returns the
+    /// bytes uploaded.
+    pub fn set_far_part(&mut self, index: usize, mesh: Option<&MeshData>, quantum: f32) -> u64 {
+        if self.far.len() <= index {
+            self.far.resize(index + 1, None);
         }
         let Some(data) = mesh else {
+            if let Some((mesh, instance, _)) = self.far[index].take() {
+                self.world.remove_instance(instance);
+                self.world.remove_mesh(mesh);
+            }
             return 0;
         };
         let before = self.world.work().upload_bytes;
-        let mesh = self.world.add_mesh(data);
-        let instance = self.world.add_instance(Instance {
+        let mesh = self
+            .world
+            .add_compact_mesh(data, quantum)
+            .unwrap_or_else(|_| self.world.add_mesh(data));
+        let instance = Instance {
             mesh,
             material: self.layers.materials[&Layer::Far],
             world_from_local: Mat4::IDENTITY,
             skin: None,
             shadow: casting(Layer::Far),
             appearance: Default::default(),
-        });
-        self.far = Some((mesh, instance, data.indices.len() as u64 / 3));
+        };
+        let triangles = data.indices.len() as u64 / 3;
+        let instance = match self.far[index] {
+            // The part's instance stays; only its mesh is new.
+            Some((old, instance_id, _)) => {
+                self.world.set_instance(instance_id, instance);
+                self.world.remove_mesh(old);
+                instance_id
+            }
+            None => self.world.add_instance(instance),
+        };
+        self.far[index] = Some((mesh, instance, triangles));
         self.world.work().upload_bytes - before
+    }
+
+    /// Draws no far terrain.
+    pub fn clear_far(&mut self) {
+        for index in 0..self.far.len() {
+            self.set_far_part(index, None, 1.0);
+        }
     }
 
     /// The far terrain's triangles, when it is drawn.
     pub fn far_triangles(&self) -> Option<u64> {
-        self.far.map(|(_, _, triangles)| triangles)
+        let parts = self.far.iter().flatten();
+        (parts.clone().count() > 0).then(|| parts.map(|(_, _, triangles)| triangles).sum())
     }
 
     pub fn world(&self) -> &World {

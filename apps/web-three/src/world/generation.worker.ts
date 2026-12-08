@@ -33,6 +33,8 @@ type FarRequest = {
   x: number;
   z: number;
   shown: Int32Array;
+  /** Builds even when nothing changed since the last build: the page drew none since. */
+  fresh: boolean;
 };
 type Request = GenerateRequest | ResetRequest | CancelRequest | ReprioritizeRequest | FarRequest;
 
@@ -54,14 +56,22 @@ function buildFar(request: FarRequest) {
           : FarTerrainBuilder.fromSpec(source.spec),
     };
   }
+  if (request.fresh) farBuilder.builder.forget();
   const startedAt = performance.now();
-  const mesh = farBuilder.builder.build(request.x, request.z, request.shown) as FarTerrainMesh;
-  send({ type: "far", id: request.id, buildMs: performance.now() - startedAt, mesh }, [
-    mesh.positions.buffer,
-    mesh.normals.buffer,
-    mesh.colors.buffer,
-    mesh.indices.buffer,
+  const mesh = farBuilder.builder.build(
+    request.x,
+    request.z,
+    request.shown,
+  ) as FarTerrainMesh | null;
+  const buildMs = performance.now() - startedAt;
+  // `null`: nothing the mesh depends on changed since the last build (#152).
+  const transfer = (mesh?.parts ?? []).flatMap((part) => [
+    part.positions.buffer,
+    part.normals.buffer,
+    part.colors.buffer,
+    part.indices.buffer,
   ]);
+  send({ type: "far", id: request.id, buildMs, mesh }, transfer);
 }
 
 const requests: GenerateRequest[] = [];

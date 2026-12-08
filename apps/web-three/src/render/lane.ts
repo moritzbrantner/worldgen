@@ -1,6 +1,6 @@
 import type { PerspectiveCamera, Scene } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
-import type { ChunkSnapshot, FarTerrainMesh, WorldInstance } from "../world/types";
+import type { ChunkSnapshot, FarTerrainPart, WorldInstance } from "../world/types";
 import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
@@ -22,10 +22,11 @@ export interface RenderLane {
   show(chunks: readonly StreamedChunk[]): ShowStats;
   setLighting(light: SceneLight): void;
   /**
-   * Draws the simplified far terrain beyond the shown chunks (#150), replacing the one drawn;
-   * `null` draws none. Returns the main thread's milliseconds to hand it to the renderer.
+   * Draws the simplified far terrain beyond the shown chunks (#150): each of `parts` replaces the
+   * part of its index (#152, only the parts that changed); `null` draws none. Returns the main
+   * thread's milliseconds to hand them to the renderer.
    */
-  setFarTerrain(mesh: FarTerrainMesh | null): number;
+  setFarTerrain(parts: readonly FarTerrainPart[] | null): number;
   /**
    * Draws Grass Lab's meadow (#125) from `kit` at `quality`, or no grass for `null`. Each frame
    * then shows, per tile, the patches the camera's distance keeps.
@@ -125,6 +126,10 @@ export const uploadLog = {
  */
 export const farTerrainLog = {
   pending: false,
+  // Builds the worker skipped: nothing the mesh depends on had changed (#152).
+  skipped: 0,
+  // Parts handed to the lane: only those that changed (#152).
+  parts: 0,
   buildMs: [] as number[],
   uploadMs: [] as number[],
   sampled: 0,

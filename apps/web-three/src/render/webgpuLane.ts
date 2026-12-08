@@ -1,7 +1,7 @@
 import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "three";
 import { terrainMesh } from "../world/terrainMesh";
 import type { StreamedChunk } from "../world/activeChunks";
-import type { FarTerrainMesh } from "../world/types";
+import type { FarTerrainPart } from "../world/types";
 import {
   packInstances,
   ShownChunks,
@@ -125,15 +125,20 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
         uploadBytes: uploadedBytes - bytesBefore,
       };
     },
-    setFarTerrain(mesh: FarTerrainMesh | null): number {
-      if (!mesh)
-        return renderer.setFarTerrain(
-          new Float32Array(),
-          new Float32Array(),
-          new Float32Array(),
-          new Uint32Array(),
+    setFarTerrain(parts: readonly FarTerrainPart[] | null): number {
+      if (!parts) return renderer.clearFarTerrain();
+      let ms = 0;
+      for (const part of parts) {
+        ms += renderer.setFarPart(
+          part.index,
+          part.positions,
+          part.normals,
+          part.colors,
+          part.indices,
+          part.quantum,
         );
-      return renderer.setFarTerrain(mesh.positions, mesh.normals, mesh.colors, mesh.indices);
+      }
+      return ms;
     },
     setBuildings(kit: OutpostKit | null) {
       // The kit goes over once; render-engine-web keeps it for a new device and adds the shown

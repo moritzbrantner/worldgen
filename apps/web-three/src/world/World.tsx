@@ -28,7 +28,7 @@ import {
 } from "./loadWorld";
 import type {
   ChunkSnapshot,
-  FarTerrainMesh,
+  FarTerrainPart,
   PhysicsProbeDiagnostics,
   RuntimeDiagnostics,
   WorldDiagnostics,
@@ -120,7 +120,7 @@ export function World({
   // last built, which a lane that starts late draws too.
   const farEnabled = useMemo(() => farTerrainEnabled(window.location.search), []);
   const farAsked = useRef("");
-  const farMesh = useRef<FarTerrainMesh | null>(null);
+  const farParts = useRef(new Map<number, FarTerrainPart>());
 
   /** Asks the worker for the far terrain around the centre chunk with a hole for `shown`. */
   const requestFar = useCallback(
@@ -139,16 +139,22 @@ export function World({
       if (key === farAsked.current) return;
       farAsked.current = key;
       farTerrainLog.pending = true;
-      void loadFarTerrain(source, { x, z }, packed).then(
+      // Without a mesh drawn, the worker builds even an unchanged one.
+      void loadFarTerrain(source, { x, z }, packed, farParts.current.size === 0).then(
         (result) => {
           if (!result || farAsked.current !== key) return;
           farTerrainLog.pending = false;
-          farMesh.current = result.mesh;
+          if (!result.mesh) {
+            farTerrainLog.skipped += 1;
+            return;
+          }
+          for (const part of result.mesh.parts) farParts.current.set(part.index, part);
           farTerrainLog.buildMs.push(result.buildMs);
           farTerrainLog.sampled += result.mesh.sampled;
-          farTerrainLog.triangles = result.mesh.indices.length / 3;
+          farTerrainLog.triangles = result.mesh.triangles;
+          farTerrainLog.parts += result.mesh.parts.length;
           const lane = holder.lane;
-          if (lane) farTerrainLog.uploadMs.push(lane.setFarTerrain(result.mesh));
+          if (lane) farTerrainLog.uploadMs.push(lane.setFarTerrain(result.mesh.parts));
         },
         () => {
           if (farAsked.current === key) farTerrainLog.pending = false;
@@ -169,7 +175,7 @@ export function World({
       if (stats.added > 0 || stats.removed > 0) {
         upload.current = { ms: stats.uploadMs, bytes: stats.uploadBytes };
       }
-      if (newLane && farMesh.current) lane.setFarTerrain(farMesh.current);
+      if (newLane && farParts.current.size > 0) lane.setFarTerrain([...farParts.current.values()]);
       requestFar(shown);
     },
     [holder, requestFar],
@@ -314,7 +320,7 @@ export function World({
     setChunks([]);
     // The old world's far terrain goes with it.
     farAsked.current = "";
-    farMesh.current = null;
+    farParts.current.clear();
     farTerrainLog.pending = false;
     holder.lane?.setFarTerrain(null);
     showChunks([]);

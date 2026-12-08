@@ -77,6 +77,11 @@ then rises to look back down on the valley. Stills: `low` (frame 180),
 `downstream` (720), `rise` (1440) and `overview` (1740). Timed and capture
 runs work as on the [valley route](valley-route.md). The report adds the
 process's device memory from `nvidia-smi` and render-engine's work counters.
+After the flight the route settles at the five
+[scene acceptance](scene-acceptance.md) views (`water`, `grass`, `rock`,
+`house`, `landscape`, #129), times 120 frames at each and, in a capture run,
+writes each as a still. The report's `acceptance` section holds their poses,
+GPU and CPU times, draws, instances and triangles.
 
 **Same-seed check.** The report's `sameSeed` regenerates every chunk the
 world's runtime plans along the route: 426 chunks, of which 85 are

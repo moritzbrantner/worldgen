@@ -122,8 +122,9 @@ one.
 frame *i* at *i*/60 s, never skipped). It first waits for the start's chunks.
 The world streams around the camera as it would around the player. Afterwards
 the page settles at each still (`low` 180, `downstream` 720, `rise` 1440,
-`overview` 1740), times 120 frames there, and under `?routeHold=1` waits for a
-capture. `apps/web-three/scripts/river-route.py` runs it once per lane in
+`overview` 1740) and then at the five [scene acceptance](scene-acceptance.md)
+views (`water`, `grass`, `rock`, `house`, `landscape`, #129), times 120 frames
+at each, and under `?routeHold=1` waits for a capture. `apps/web-three/scripts/river-route.py` runs it once per lane in
 Chromium at 1920 × 1080, device pixel ratio 1. The frame rate is uncapped
 (`--disable-gpu-vsync --disable-frame-rate-limit`), so the animation frames
 between route frames show the headroom. It writes `report.json`,

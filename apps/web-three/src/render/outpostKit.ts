@@ -41,7 +41,7 @@ export type OutpostKit = {
   textures: OutpostTexture[];
 };
 
-type Gltf = {
+export type Gltf = {
   buffers: { uri: string }[];
   bufferViews: { buffer: number; byteOffset?: number; byteStride?: number }[];
   accessors: {
@@ -83,7 +83,7 @@ type Gltf = {
 const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 const SIZES: Record<number, number> = { 5121: 1, 5123: 2, 5125: 4, 5126: 4 };
 
-function read(gltf: Gltf, buffers: ArrayBuffer[], index: number): number[] {
+export function read(gltf: Gltf, buffers: ArrayBuffer[], index: number): number[] {
   const accessor = gltf.accessors[index];
   if (!accessor) throw new Error(`accessor ${index} missing`);
   const view = gltf.bufferViews[accessor.bufferView];
@@ -122,7 +122,7 @@ export async function fetchOk(url: URL): Promise<Response> {
   return response;
 }
 
-function nodeMatrix(node: Gltf["nodes"][number]): Matrix4 {
+export function nodeMatrix(node: Gltf["nodes"][number]): Matrix4 {
   if (node.matrix?.length === 16) return new Matrix4().fromArray(node.matrix);
   const [tx = 0, ty = 0, tz = 0] = node.translation ?? [];
   const [rx = 0, ry = 0, rz = 0, rw = 1] = node.rotation ?? [];

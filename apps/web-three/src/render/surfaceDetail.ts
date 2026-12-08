@@ -8,8 +8,13 @@
 
 import { fetchOk, transcode } from "./outpostKit";
 
-/** The maps the layers use: the ground, the rocks and the trunks. */
-export const SURFACE_DETAIL_MAPS = ["ground-soil-litter", "stone-rough", "bark-conifer"] as const;
+/** The maps the layers use: the ground, the rocks, the trunks and the broadleaves' bark (#155). */
+export const SURFACE_DETAIL_MAPS = [
+  "ground-soil-litter",
+  "stone-rough",
+  "bark-conifer",
+  "bark-broadleaf",
+] as const;
 export type SurfaceDetailName = (typeof SURFACE_DETAIL_MAPS)[number];
 
 export type DetailMap = {

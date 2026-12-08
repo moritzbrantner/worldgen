@@ -15,6 +15,9 @@ frames one per animation frame, then settles at each still (`low`, `downstream`,
 `overview`) and at the scene acceptance views (`water`, `grass`, `rock`, `house`, `landscape`, #129), times 120 frames of it (`RenderLane.measure`: GPU timestamps on WebGPU, read-back
 synced wall time on WebGL 2) and holds it for this script's capture.
 
+`--no-forest` draws the trees and shrubs as the primitive shapes instead of the Greyhaven kits
+(#155, `?forest=off`).
+
 `--grass-source kit` draws the meadow kit's grass patches instead of the grass field (#156). On
 WebGL 2 each still waits until the field's blades are placed, and `frames.csv` records its squares
 in view and those still being placed per flight frame (`grassSquares`, `grassPending`).
@@ -106,7 +109,9 @@ class MemoryPeak:
         self._thread.join()
 
 
-def run_lane(playwright, url, lane, out, grass=None, light=None, far=True, grass_source=None):
+def run_lane(
+    playwright, url, lane, out, grass=None, light=None, far=True, grass_source=None, forest=True
+):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
     browser = playwright.chromium.launch(args=GPU_ARGS)
@@ -124,6 +129,8 @@ def run_lane(playwright, url, lane, out, grass=None, light=None, far=True, grass
         query += f"&light={light}"
     if not far:
         query += "&far=off"
+    if not forest:
+        query += "&forest=off"
     with MemoryPeak() as memory:
         navigated = time.monotonic()
         startup_ms = None
@@ -193,7 +200,12 @@ def summary(report):
         "longFrames": report["longFrames"],
         "uploads": report["uploads"],
         "stills": [
-            {"name": still["name"], **(still.get("measure") or {}), "meadow": still.get("meadow")}
+            {
+                "name": still["name"],
+                **(still.get("measure") or {}),
+                "meadow": still.get("meadow"),
+                "forest": still.get("forest"),
+            }
             for still in report["stills"]
         ],
         "gpuMemoryMiB": report["gpuMemoryMiB"],
@@ -227,6 +239,11 @@ def main():
         action="store_true",
         help="draws the streamed ring alone, without the far terrain (#150), with ?far=off",
     )
+    parser.add_argument(
+        "--no-forest",
+        action="store_true",
+        help="draws the trees and shrubs as primitives, not the Greyhaven kits (#155), with ?forest=off",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
@@ -241,6 +258,7 @@ def main():
                 args.light,
                 not args.no_far,
                 args.grass_source,
+                not args.no_forest,
             )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))

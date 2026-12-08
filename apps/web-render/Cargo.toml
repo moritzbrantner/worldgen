@@ -17,6 +17,8 @@ render-engine = { git = "https://github.com/moritzbrantner/render-engine", branc
 worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
 # The buildings (#126), the native viewer's building layer, shared.
 worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
+# The forests (#155), the native viewer's forest layer, shared.
+worldgen-forest = { path = "../../crates/worldgen-forest", features = ["render"] }
 # The outdoor light presets (#128): the native viewer's, bound to render-engine alike.
 worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 

@@ -87,6 +87,8 @@ type Still = {
   measure: Record<string, unknown> | null;
   /** The lane's meadow at the still (#125): its quality and the patches it showed. */
   meadow?: unknown;
+  /** The trees and shrubs drawn (#155): from the kits or the primitives, plants per level. */
+  forest?: unknown;
 };
 
 /** What `window.__worldgenRoute` shows the evidence script (`scripts/river-route.py`). */
@@ -249,37 +251,45 @@ export function RiverRoute({
         const index = current.next.kind === "stills" ? current.next.index : 0;
         const [name, frame] = stillAt(index);
         phase.current = { kind: "measuring" };
-        void lane.measure(STILL_FRAMES).then(
-          (measure) => {
-            stills.current.push({
-              name,
-              frame,
-              settledMs: waited,
-              measure,
-              meadow: lane.report().meadow ?? null,
-            });
-            const next = (): void => {
-              status.still = null;
+        // The grass field's workers have placed what the view needs (WebGL 2, render-engine#338).
+        void lane
+          .settled()
+          .then(() => lane.measure(STILL_FRAMES))
+          .then(
+            (measure) => {
+              stills.current.push({
+                name,
+                frame,
+                settledMs: waited,
+                measure,
+                meadow: lane.report().meadow ?? null,
+                forest:
+                  lane.report().forest ??
+                  (lane.report().scene as { forest?: unknown } | undefined)?.forest ??
+                  null,
+              });
+              const next = (): void => {
+                status.still = null;
+                phase.current = { kind: "stills", index: index + 1 };
+              };
+              if (hold) {
+                status.still = name;
+                status.resume = next;
+                phase.current = { kind: "holding" };
+              } else {
+                next();
+              }
+            },
+            (error: unknown) => {
+              stills.current.push({
+                name,
+                frame,
+                settledMs: waited,
+                measure: { error: String(error) },
+              });
               phase.current = { kind: "stills", index: index + 1 };
-            };
-            if (hold) {
-              status.still = name;
-              status.resume = next;
-              phase.current = { kind: "holding" };
-            } else {
-              next();
-            }
-          },
-          (error: unknown) => {
-            stills.current.push({
-              name,
-              frame,
-              settledMs: waited,
-              measure: { error: String(error) },
-            });
-            phase.current = { kind: "stills", index: index + 1 };
-          },
-        );
+            },
+          );
         return;
       }
       case "flying": {

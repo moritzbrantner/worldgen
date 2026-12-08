@@ -1,0 +1,24 @@
+[package]
+name = "worldgen-forest"
+description = "The forests (#155): worldgen-core's trees and shrubs drawn from asset-tooling's Greyhaven tree, pine and nature kits (species to kit entries, individuals, levels of detail and their cross-fades); presentation only, collision stays in worldgen-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# The forests drawn through render-engine (`render`): the native viewer's and the browser's
+# WebGPU lane's shared forest layer, with render-engine's foliage treatment. Planting alone (the
+# default) has no renderer types, so `worldgen-wasm` can plant a chunk in the page's generation
+# worker for the WebGL 2 lane.
+render = ["dep:render-engine"]
+
+[dependencies]
+glam = "0.34"
+worldgen-core = { path = "../worldgen-core" }
+# Followed by branch, like the viewer's.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }
+
+[dev-dependencies]
+# The fixture the page's WebGL 2 lane is checked against (#155).
+serde_json.workspace = true

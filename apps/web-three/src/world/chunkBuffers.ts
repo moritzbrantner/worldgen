@@ -29,5 +29,7 @@ export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
   }
   if (chunk.meadow) buffers.add(chunk.meadow.buffer as ArrayBuffer);
   if (chunk.grassCover) buffers.add(chunk.grassCover.buffer as ArrayBuffer);
+  if (chunk.plants) buffers.add(chunk.plants.buffer as ArrayBuffer);
+  if (chunk.canopy) buffers.add(chunk.canopy.buffer as ArrayBuffer);
   return [...buffers];
 }

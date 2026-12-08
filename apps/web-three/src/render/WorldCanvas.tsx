@@ -26,6 +26,8 @@ import {
   type StartedLane,
 } from "./lane";
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
+import { forestEnabled } from "./forest";
+import { forestKitsUrl, loadForestKit, type ForestKit } from "./forestKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
 import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
@@ -125,6 +127,25 @@ function outpostKit(): Promise<OutpostKit | null> {
   return outpostLoading;
 }
 
+let forestLoading: Promise<ForestKit | null> | undefined;
+
+/**
+ * The Greyhaven tree, pine and nature kits (#155), fetched once per page; `?forest=off` keeps the
+ * primitives. A kit not fetched (or a broken file) leaves its plants primitive and the console
+ * says why.
+ */
+function forestKit(): Promise<ForestKit | null> {
+  forestLoading ??= forestEnabled(window.location.search)
+    ? loadForestKit(forestKitsUrl()).catch((error: unknown) => {
+        console.warn(
+          `forests: primitives (${String(error)}); run apps/web-three/scripts/fetch-forest-kits.sh`,
+        );
+        return null;
+      })
+    : Promise.resolve(null);
+  return forestLoading;
+}
+
 let surfaceDetailLoading: Promise<SurfaceDetail | null> | undefined;
 
 /**
@@ -188,6 +209,9 @@ function LaneFrame({
       buildings.current = lane;
       void outpostKit().then((kit) => {
         if (buildings.current === lane) lane.setBuildings(kit);
+      });
+      void forestKit().then((kit) => {
+        if (buildings.current === lane) lane.setForest(kit);
       });
       void surfaceDetail().then((detail) => {
         if (buildings.current === lane) lane.setSurfaceDetail(detail);

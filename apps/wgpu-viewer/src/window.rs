@@ -71,6 +71,10 @@ impl Display {
         surface.configure(&device, &config);
 
         let renderer = Renderer::new(&device, &queue, config.format);
+        // Material pipelines compile in the background (render-engine #339): the window
+        // draws from its first frame, each kind of draw once its variant is ready, the
+        // forests' kit materials (#155) among them. The route keeps compiling them ahead.
+        renderer.set_async_pipelines(true);
         let quality = profile.resolve(&renderer.capabilities());
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
         crate::scene::apply_water(&renderer, &mut viewport, &quality);
@@ -114,9 +118,10 @@ impl Display {
         self.viewport.resize(&self.renderer, width, height);
     }
 
-    /// Compiles every pipeline the scene draws before the first frame (#157):
-    /// its materials, water, grass field and dressed layers, and the sky
-    /// where `sky`.
+    /// Starts compiling every pipeline the scene draws (#157): its materials,
+    /// water, grass field, dressed layers and the forests' foliage (#155), and
+    /// the sky where `sky`; in the background, so the first frame does not
+    /// wait for them.
     pub fn warm_up(&self, sky: bool) {
         let warmup = Warmup {
             sky: sky && self.quality.capabilities.sky,
@@ -129,7 +134,21 @@ impl Display {
     /// field for `None`.
     pub fn set_grass(&mut self, view: Option<GrassView>) {
         self.viewport.set_grass(view);
-        self.viewport.set_wind(view.map(|_| Wind::default()));
+        let wind = view.is_some() || self.chunks.has_forest();
+        self.viewport.set_wind(wind.then(Wind::default));
+    }
+
+    /// Draws the trees and shrubs from the Greyhaven kits (#155) at the
+    /// profile's levels of detail, their foliage in the breeze. Set it before
+    /// the first chunk arrives.
+    pub fn set_forest(
+        &mut self,
+        kit: &worldgen_forest::render::ForestKit,
+        profile: QualityProfile,
+    ) {
+        self.chunks
+            .set_forest(kit, worldgen_forest::lod_scale(profile.name()));
+        self.viewport.set_wind(Some(Wind::default()));
     }
 
     /// Draws the shown chunks under `scene` and returns render-engine's

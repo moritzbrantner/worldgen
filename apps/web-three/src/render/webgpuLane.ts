@@ -17,6 +17,7 @@ import {
 import type { ChunkSnapshot } from "../world/types";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
+import type { ForestKit } from "./forestKit";
 import { packBuildings, type OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
 import type { SurfaceDetail } from "./surfaceDetail";
@@ -25,6 +26,8 @@ import type { SurfaceDetail } from "./surfaceDetail";
 const NO_MEADOW = new Float32Array();
 /** A chunk without a grass field. */
 const NO_GRASS = new Uint8Array();
+/** A chunk without plants (#155). */
+const NO_PLANTS = new Float32Array();
 
 /** The grass field's quality for `meadow`: render-engine draws it on WebGPU (#156). */
 function fieldQuality({ quality, source }: MeadowChoice): MeadowQuality | null {
@@ -98,6 +101,7 @@ export async function startWebGpuLane(
   let disposed = false;
   let meadowKit: MeadowKit | null = null;
   let outpostKit: OutpostKit | null = null;
+  let forestKit: ForestKit | null = null;
 
   /** Hands a chunk over under `id`, replacing what `id` showed. */
   const add = (id: number, snapshot: ChunkSnapshot) => {
@@ -119,6 +123,7 @@ export async function startWebGpuLane(
       packInstances(snapshot.rocks),
       snapshot.meadow ?? NO_MEADOW,
       packBuildings(snapshot.buildings),
+      snapshot.plants ?? NO_PLANTS,
       (snapshot.grassField && snapshot.grassCover) || NO_GRASS,
       snapshot.coord.x,
       snapshot.coord.z,
@@ -246,6 +251,53 @@ export async function startWebGpuLane(
       }
       renderer.finishOutpostKit();
     },
+    setForest(kit: ForestKit | null) {
+      // The kits go over once; render-engine-web keeps them for a new device and adds the shown
+      // chunks again with their plants (#155).
+      if (!kit || kit === forestKit || kit.models.length === 0) return;
+      forestKit = kit;
+      for (const texture of kit.textures) {
+        const texels = new Uint8Array(texture.levels.reduce((sum, level) => sum + level.length, 0));
+        let at = 0;
+        for (const level of texture.levels) {
+          texels.set(level, at);
+          at += level.length;
+        }
+        renderer.addForestTexture(texture.width, texture.height, texels);
+      }
+      for (const material of kit.materials) {
+        renderer.addForestMaterial(
+          new Float32Array(material.baseColor),
+          material.baseColorTexture ?? -1,
+          material.metallic,
+          material.roughness,
+          material.alphaCutoff ?? -1,
+          material.doubleSided,
+        );
+      }
+      for (const model of kit.models) {
+        renderer.setForestSwitch(model.entry, model.individual, new Float32Array(model.switch));
+        model.levels.forEach((parts, level) => {
+          for (const part of parts) {
+            renderer.addForestPart(
+              model.entry,
+              model.individual,
+              level,
+              part.material,
+              part.positions,
+              part.normals,
+              part.uvs,
+              part.colors,
+              part.wind,
+              part.indices,
+            );
+          }
+        });
+      }
+      renderer.finishForestKit();
+      // Leaf litter under the kits' trees (#155): the shown chunks' ground again.
+      if (ground.setLitter(true)) for (const [id, snapshot] of shown.entries()) add(id, snapshot);
+    },
     setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource) {
       // The grass field (#156): render-engine keeps each chunk's tile and shows them while on.
       const next = fieldQuality({ quality, source });
@@ -308,6 +360,9 @@ export async function startWebGpuLane(
     frameWork() {
       const [draws = 0, triangles = 0, shadowTriangles = 0] = renderer.frameWork();
       return { cpuMs: renderer.frameCpuMs(), draws, triangles, shadowTriangles };
+    },
+    settled() {
+      return Promise.resolve();
     },
     pipelinesPending() {
       return renderer.pipelinesCompiling();

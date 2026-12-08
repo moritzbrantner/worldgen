@@ -46,6 +46,9 @@ import type { StreamedChunk } from "../world/activeChunks";
 import { loadWasm } from "../world/loadWorld";
 import type { OutpostCompositions } from "../generated/worldgen_wasm/worldgen_wasm.js";
 import type { OutpostKit, OutpostTexture } from "./outpostKit";
+import { lodScale } from "./forest";
+import type { ForestKit } from "./forestKit";
+import { declaredForest, ForestLayer, type Bark, type ForestChunk } from "./forestLayer";
 import {
   isFlower,
   LADDERS,
@@ -82,6 +85,13 @@ const WATER_ATTRIBUTES = 4;
 type Layer = "terrain" | "overhang" | "water" | "trunk" | "crown" | "shrub" | "rock" | "far";
 
 const QUALITY: QualityProfile = "high";
+/**
+ * The forests' levels of detail on WebGL 2 (#155): the medium profile's switch distances. The
+ * fallback has no masked depth prepass, and on the river route's flight at the high profile's
+ * distances its frames took 9.7 ms (p50, 33.8 p95) against 2.5 with the primitives; at these, 6.0
+ * (21.3 p95).
+ */
+const FOREST_QUALITY: QualityProfile = "medium";
 
 /** The layers the surface detail dresses (#127). */
 type Dressed = "terrain" | "rock" | "trunk";
@@ -429,13 +439,48 @@ type ShownChunk = {
   /** The buildings' groups per level of detail built so far (#146), and the one shown. */
   buildingLevels: Map<number, Group>;
   buildingLevel: number | null;
+  /** Its plants the forest layer draws (#155), in place of their primitives. */
+  forest: ForestChunk | null;
 };
+
+/**
+ * A chunk's trees and shrubs as primitives, but for those `forest` draws from the kits (#155),
+ * whose plants it returns.
+ */
+function chunkScenery(
+  snapshot: ChunkSnapshot,
+  materials: Record<Layer, Material>,
+  shared: ReturnType<typeof sharedGeometry>,
+  forest: ForestLayer | null,
+): { meshes: InstancedMesh[]; forest: ForestChunk | null } {
+  const plants = forest && snapshot.plants ? forest.chunk(snapshot.plants) : null;
+  const drawn = (source: number) =>
+    new Set(plants?.plants.filter((p) => p.source === source).map((p) => p.index) ?? []);
+  const [trees, shrubs] = [drawn(0), drawn(1)];
+  const keep = (instances: WorldInstance[], skip: Set<number>) =>
+    skip.size === 0 ? instances : instances.filter((_, index) => !skip.has(index));
+  const scenery: [Layer, InstancedMesh | null][] = [
+    ["trunk", instanced(shared.trunk, materials.trunk, keep(snapshot.trees, trees), upright(1.05))],
+    ["crown", instanced(shared.crown, materials.crown, keep(snapshot.trees, trees), upright(2.5))],
+    ["shrub", instanced(shared.shrub, materials.shrub, keep(snapshot.shrubs, shrubs), upright(0))],
+  ];
+  const meshes: InstancedMesh[] = [];
+  for (const [layer, mesh] of scenery) {
+    if (!mesh) continue;
+    mesh.name = layer;
+    // Small scenery stays out of the far cascades, whose texels are larger than it.
+    if (layer === "shrub") mesh.userData.shadowCascades = 2;
+    meshes.push(mesh);
+  }
+  return { meshes, forest: plants && plants.plants.length > 0 ? plants : null };
+}
 
 function chunkObjects(
   snapshot: ChunkSnapshot,
   terrainMesh: TerrainMesh,
   materials: Record<Layer, Material>,
   shared: ReturnType<typeof sharedGeometry>,
+  forestLayer: ForestLayer | null,
 ): ShownChunk {
   const group = new Group();
   const own: BufferGeometry[] = [];
@@ -453,19 +498,15 @@ function chunkObjects(
   add(terrain, materials.terrain, "terrain");
   add(overhangGeometry(snapshot), materials.overhang, "overhang");
   add(waterGeometry(snapshot), materials.water, "water");
-  const scenery: [Layer, InstancedMesh | null][] = [
-    ["trunk", instanced(shared.trunk, materials.trunk, snapshot.trees, upright(1.05))],
-    ["crown", instanced(shared.crown, materials.crown, snapshot.trees, upright(2.5))],
-    ["shrub", instanced(shared.shrub, materials.shrub, snapshot.shrubs, upright(0))],
-    ["rock", instanced(shared.rock, materials.rock, snapshot.rocks, rockPlacement)],
-  ];
-  for (const [layer, mesh] of scenery) {
-    if (!mesh) continue;
-    mesh.name = layer;
+  const rocks = instanced(shared.rock, materials.rock, snapshot.rocks, rockPlacement);
+  if (rocks) {
+    rocks.name = "rock";
     // Small scenery stays out of the far cascades, whose texels are larger than it.
-    if (layer === "shrub" || layer === "rock") mesh.userData.shadowCascades = 2;
-    group.add(mesh);
+    rocks.userData.shadowCascades = 2;
+    group.add(rocks);
   }
+  const scenery = chunkScenery(snapshot, materials, shared, forestLayer);
+  for (const mesh of scenery.meshes) group.add(mesh);
   group.userData.coord = snapshot.coord;
   let bytes = 0;
   for (const geometry of own) {
@@ -487,6 +528,7 @@ function chunkObjects(
     buildingLayer: null,
     buildingLevels: new Map(),
     buildingLevel: null,
+    forest: scenery.forest,
   };
 }
 
@@ -756,6 +798,14 @@ export async function startWebGl2Lane(
   let preparing = 0;
   let buildingKit: OutpostKit | null = null;
   let buildings: BuildingLayer | null = null;
+  // The forests (#155): the kits handed over, their layer and the bark detail maps.
+  let forestKit: ForestKit | null = null;
+  let forest: ForestLayer | null = null;
+  const bark: Bark = { broadleaf: null, conifer: null };
+  // The forests' materials declared ahead (#157), on a stand-in bark map.
+  const barkStandIn = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  barkStandIn.needsUpdate = true;
+  declared.push(...declaredForest(barkStandIn));
   const shown = new ShownChunks();
   const debug = terrainDebug(window.location.search);
   const device = { ...contextInfo(gl), capabilities: quality.capabilities };
@@ -803,7 +853,8 @@ export async function startWebGl2Lane(
       grass.removeFromParent();
       for (const chunk of chunks.values()) removeGrass(chunk);
     }
-    lighting.wind = field ? { ...DEFAULT_WIND } : null;
+    // The grass and the forests' foliage in a light breeze (#155).
+    lighting.wind = field || forest ? { ...DEFAULT_WIND } : null;
   };
 
   const dropMeadows = () => {
@@ -858,6 +909,7 @@ export async function startWebGl2Lane(
     if (!chunk) return;
     if (chunk.meadow) disposeMeadow(chunk.meadow);
     removeGrass(chunk);
+    if (chunk.forest) forest?.forget();
     ground.forget(id);
     root.remove(chunk.group);
     for (const geometry of chunk.own) geometry.dispose();
@@ -913,6 +965,7 @@ export async function startWebGl2Lane(
           ground.terrain(id, snapshot, debug),
           materials,
           shared,
+          forest,
         );
         if (buildings) attachBuildings(chunk, buildings);
         addGrass(chunk);
@@ -961,7 +1014,46 @@ export async function startWebGl2Lane(
         });
         materials[layer] = next;
         old.dispose();
+        if (layer === "trunk") bark.conifer = texture;
       }
+      // The broadleaves' bark (#155); the conifers' is the trunks'.
+      const broadleaf = kitTexture({ ...detail.maps["bark-broadleaf"], srgb: false });
+      detailTextures.push(broadleaf);
+      bark.broadleaf = broadleaf;
+      forest?.setBark(bark);
+    },
+    setForest(kit: ForestKit | null) {
+      if (!kit || kit === forestKit || kit.models.length === 0) return;
+      forestKit = kit;
+      forest?.dispose();
+      forest = new ForestLayer(
+        kit,
+        kit.textures.map((texture) => kitTexture(texture)),
+        bark,
+        lodScale(FOREST_QUALITY),
+      );
+      root.add(forest.group);
+      // The shown chunks' trees and shrubs whose kit arrived become its plants.
+      for (const chunk of chunks.values()) {
+        for (const child of [...chunk.group.children]) {
+          if (child instanceof InstancedMesh && ["trunk", "crown", "shrub"].includes(child.name)) {
+            chunk.group.remove(child);
+            child.dispose();
+          }
+        }
+        const scenery = chunkScenery(chunk.snapshot, materials, shared, forest);
+        for (const mesh of scenery.meshes) chunk.group.add(mesh);
+        chunk.forest = scenery.forest;
+      }
+      // Leaf litter under the kits' trees (#155): the shown chunks' ground colours again.
+      if (ground.setLitter(true)) {
+        for (const [id, chunk] of chunks) {
+          const colors = chunk.terrain.getAttribute("color");
+          (colors.array as Float32Array).set(ground.terrain(id, chunk.snapshot, debug).colors);
+          colors.needsUpdate = true;
+        }
+      }
+      showField();
     },
     setBuildings(kit: OutpostKit | null) {
       if (!kit || buildingKit === kit) return;
@@ -1060,6 +1152,13 @@ export async function startWebGl2Lane(
       const eye = [camera.position.x, camera.position.y, camera.position.z] as const;
       updateMeadow(eye);
       for (const chunk of chunks.values()) showBuildingLevel(chunk, eye, camera.fov, QUALITY);
+      // The forests' plants at their levels of detail, cross-faded (#155).
+      forest?.update(
+        (function* () {
+          for (const chunk of chunks.values()) if (chunk.forest) yield chunk.forest;
+        })(),
+        eye,
+      );
       // The field's squares in view, the blades they still need (within its budget) and its draws.
       if (field) grass.update(camera, gl.drawingBufferHeight);
       grassFieldLog.pending = field ? grass.work.pending : 0;
@@ -1082,6 +1181,9 @@ export async function startWebGl2Lane(
     },
     pipelinesPending() {
       return preparing;
+    },
+    settled() {
+      return field ? grass.settled() : Promise.resolve();
     },
     report(): LaneReport {
       let triangles = 0;
@@ -1119,6 +1221,10 @@ export async function startWebGl2Lane(
           // The grass field (#156): its quality and the last update's squares, blades and time.
           field: field ? { quality: field, ...grass.work } : null,
         },
+        // The trees and shrubs (#155): from the kits or the primitives.
+        forest: forest
+          ? { source: "kits", models: forest.models, bytes: forest.bytes, ...forest.work }
+          : { source: "primitives" },
         scene: {
           chunks: chunks.size,
           triangles,
@@ -1174,6 +1280,8 @@ export async function startWebGl2Lane(
       for (const material of Object.values(materials)) material.dispose();
       for (const texture of detailTextures) texture.dispose();
       for (const { material } of declared) material.dispose();
+      forest?.dispose();
+      barkStandIn.dispose();
       grass.dispose();
       ground.clear();
       if (meadow) {

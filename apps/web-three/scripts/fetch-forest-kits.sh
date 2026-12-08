@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Fetches asset-tooling's Greyhaven tree, pine and nature kits (their rolling releases, followed by
+# branch) for the forests (#155): broadleaves grown by space colonisation with twig-cluster crowns
+# (asset-tooling#1015, #1020), whorled conifers with sprig sprays (#1016), three individuals per
+# species with `_WIND` weights, and the nature kit's bushes. The page serves them from
+# public/kits/<release>, and the native viewer reads the same directories. Without a kit, its
+# trees or bushes stay the primitive shapes.
+#
+#   apps/web-three/scripts/fetch-forest-kits.sh                   # all three
+#   apps/web-three/scripts/fetch-forest-kits.sh greyhaven-pines   # only the named ones
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+releases=("$@")
+[ ${#releases[@]} -gt 0 ] || releases=(greyhaven-trees greyhaven-pines greyhaven-nature)
+
+for release in "${releases[@]}"; do
+  case "$release" in
+    greyhaven-trees) tar=greyhaven-trees.kit.tar ;;
+    greyhaven-pines) tar=greyhaven-pines.kit.tar ;;
+    greyhaven-nature) tar=greyhaven.nature.tar ;;
+    *)
+      echo "unknown kit $release" >&2
+      exit 2
+      ;;
+  esac
+  out="$here/public/kits/$release"
+  base="https://github.com/moritzbrantner/asset-tooling/releases/download/$release"
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/kit.tar" "$base/$tar"
+  curl -fsSL -o "$tmp/kit.tar.sha256" "$base/$tar.sha256"
+  expected="$(cut -d' ' -f1 "$tmp/kit.tar.sha256")"
+  actual="$(sha256sum "$tmp/kit.tar" | cut -d' ' -f1)"
+  if [ "$expected" != "$actual" ]; then
+    echo "$tar: sha256 $actual, release says $expected" >&2
+    rm -rf "$tmp"
+    exit 1
+  fi
+  rm -rf "$out"
+  mkdir -p "$out"
+  tar -xf "$tmp/kit.tar" -C "$out"
+  # The tree kits' descriptor: individuals, wind weights and each level's switch distance.
+  curl -fsSL -o "$out/descriptor.json" "$base/descriptor.json" 2>/dev/null || rm -f "$out/descriptor.json"
+  rm -rf "$tmp"
+  echo "$release ($actual, $(du -k "$out" | tail -1 | cut -f1) KiB) in $out"
+done

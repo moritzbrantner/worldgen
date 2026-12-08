@@ -8,6 +8,7 @@
 //! also through render-engine's virtual geometry cut (`--cut PIXELS`, `cut.rs`).
 
 mod cut;
+mod forest_kit;
 mod gpu_timer;
 mod meadow_kit;
 mod mesh;
@@ -54,9 +55,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -102,6 +103,9 @@ struct App {
     /// The simplified far terrain (#150), for the ordinary world unless
     /// `--no-far`.
     far: Option<FarTerrain>,
+    /// Draws the trees and shrubs from the Greyhaven kits (#155) unless
+    /// `--no-forest`.
+    forest: bool,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -120,6 +124,7 @@ impl App {
         grass_source: GrassSource,
         meadow_kit: &std::path::Path,
         far: bool,
+        forest: bool,
     ) -> Self {
         let meadow_kit = valley
             .is_none()
@@ -196,6 +201,7 @@ impl App {
             started: Instant::now(),
             valley: valley.is_some(),
             far: far_terrain,
+            forest,
             camera,
             pressed: HashSet::new(),
             looking: false,
@@ -274,6 +280,7 @@ impl App {
         let (eye, forward) = (self.camera.position, self.camera.forward());
         let meadow = display.chunks.update_meadow(eye);
         display.chunks.update_buildings(eye);
+        display.chunks.update_forest(eye);
         let scene = if valley {
             scene::plain_scene(eye, forward)
         } else {
@@ -337,6 +344,12 @@ impl ApplicationHandler for App {
             .expect("create window");
         let mut display = Display::new(instance, Arc::new(window), self.quality, !self.valley);
         if !self.valley {
+            // Before the grass: its wind blows through the foliage too.
+            if self.forest
+                && let Some(kit) = forest_kit::load_or_warn()
+            {
+                display.set_forest(&kit, self.quality);
+            }
             if self.grass_source == GrassSource::Field {
                 display.chunks.set_grass_field(self.grass);
                 let view = display.chunks.grass_view();
@@ -451,6 +464,8 @@ fn main() {
     let mut no_atmosphere = false;
     // The simplified far terrain beyond the streamed chunks (#150).
     let mut far = true;
+    // The trees and shrubs from the Greyhaven kits where fetched (#155).
+    let mut forest = true;
     // The meadow follows the quality profile unless `--grass` says otherwise.
     let mut grass: Option<Option<MeadowQuality>> = None;
     let mut grass_source = GrassSource::default();
@@ -524,6 +539,7 @@ fn main() {
             }
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
+            "--no-forest" => forest = false,
             "--hour" => {
                 hour = Some(
                     value("--hour")
@@ -585,6 +601,7 @@ fn main() {
             grass_source,
             meadow_kit,
             building_shots,
+            forest,
         });
         println!(
             "{}",
@@ -611,6 +628,7 @@ fn main() {
         grass_source,
         &meadow_kit,
         far,
+        forest,
     );
     event_loop.run_app(&mut app).expect("run event loop");
 }

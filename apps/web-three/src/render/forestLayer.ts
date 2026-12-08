@@ -1,0 +1,471 @@
+import {
+  FOLIAGE_CARD_FADE,
+  FOLIAGE_TRANSLUCENCY,
+  LitMaterial,
+  type LitMaterialParameters,
+} from "@moritzbrantner/three-lighting";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  Group,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  type DataTexture,
+} from "three";
+import {
+  FOLIAGE,
+  FOREST_ENTRIES,
+  levelDraws,
+  levelsAt,
+  unpackPlants,
+  type ForestKitName,
+  type LevelState,
+  type PackedPlant,
+} from "./forest";
+import type { ForestKit, ForestMaterial } from "./forestKit";
+
+/**
+ * The forests on WebGL 2 (#155): the Greyhaven kits' models on three-lighting's `LitMaterial` with
+ * render-engine's foliage treatment (alpha-to-coverage cards with translucency, the edge-on card
+ * fade and both faces lit alike; wind from the kits' `_wind`; bark detail normals and moss), as
+ * `worldgen-forest`'s layer draws them on WebGPU and natively. One `InstancedMesh` per model level
+ * part for the whole lane: each frame where a plant's level or cross-fade step changed, every shown
+ * plant's instances are written again, with its tint (`setColorAt`) and its dithered fade
+ * (`instanceFade`).
+ */
+
+/** The broadleaves' and the conifers' bark detail maps (asset-tooling's surface-detail set). */
+export type Bark = { broadleaf: DataTexture | null; conifer: DataTexture | null };
+
+/** One part of a model level: its geometry and material, and the instanced mesh drawing it. */
+type Part = {
+  geometry: BufferGeometry;
+  material: LitMaterial;
+  kitMaterial: number;
+  mesh: InstancedMesh;
+  fade: InstancedBufferAttribute;
+  count: number;
+  /** How it casts: `worldgen_forest::render`'s rule (`shadowFor`). */
+  shadow: Shadow;
+};
+
+/** three-lighting's per-object shadow settings: cascades cast into, and per cascade the geometry. */
+type Shadow = { cascades?: number; geometry?: BufferGeometry[] };
+
+/** The first sun cascade a tree casts into through its last level's shell (`FAR_SHADOW_CASCADE`). */
+const FAR_SHADOW_CASCADE = 2;
+
+/**
+ * `worldgen_forest::render`'s shadow rule: a part casts itself into the near cascades and, from
+ * {@link FAR_SHADOW_CASCADE} on, through the same part of the last level (the trunk and crown
+ * shell), or not at all where that level has none (the cards); bushes only into the near ones.
+ */
+function shadowFor(levels: Part[][], level: number, part: Part, bush: boolean): Shadow {
+  if (bush) return { cascades: FAR_SHADOW_CASCADE };
+  const last = levels.length - 1;
+  if (level === last) return {};
+  const shell = levels[last]?.find((p) => p.kitMaterial === part.kitMaterial);
+  if (!shell) return { cascades: FAR_SHADOW_CASCADE };
+  const own = Array.from({ length: FAR_SHADOW_CASCADE }, () => part.geometry);
+  return { geometry: [...own, shell.geometry] };
+}
+
+type Model = { levels: Part[][]; switch: number[]; bush: boolean };
+
+/** A shown chunk's plants the layer draws, and the level state each was shown at. */
+export type ForestChunk = { packed: Float32Array; plants: PackedPlant[]; states: LevelState[] };
+
+/** One material's inputs, so the bark detail can arrive after the kits. */
+type MaterialInputs = {
+  kit: ForestMaterial;
+  height: number;
+  attribute: boolean;
+  detailed: boolean;
+  kitName: ForestKitName;
+};
+
+function barkOf(bark: Bark, kit: ForestKitName): DataTexture | null {
+  if (kit === "greyhaven-trees") return bark.broadleaf;
+  if (kit === "greyhaven-pines") return bark.conifer;
+  return null;
+}
+
+/** The kit material with the foliage treatment (`worldgen_forest::render::foliage_material`). */
+function foliageParameters(
+  { kit, height, attribute, detailed, kitName }: MaterialInputs,
+  texture: DataTexture | null,
+  bark: Bark,
+): LitMaterialParameters {
+  const wind = {
+    sway: FOLIAGE.swayPerMetre * height,
+    height,
+    branch: FOLIAGE.branch,
+    flutter: attribute ? FOLIAGE.flutter : 0,
+    weights: attribute ? ("attribute" as const) : ("height" as const),
+  };
+  const base: LitMaterialParameters = {
+    baseColor: [kit.baseColor[0], kit.baseColor[1], kit.baseColor[2]],
+    baseColorTexture: texture,
+    metallic: kit.metallic,
+    perceptualRoughness: kit.roughness,
+    instanceFade: true,
+  };
+  if (kit.alphaCutoff !== null) {
+    return {
+      ...base,
+      alphaMode: "alphaToCoverage",
+      doubleSided: true,
+      backFaceNormals: "keep",
+      translucency: FOLIAGE_TRANSLUCENCY,
+      cardFade: FOLIAGE_CARD_FADE,
+      wind: { ...wind, flutter: FOLIAGE.flutter },
+    };
+  }
+  const detail = detailed ? barkOf(bark, kitName) : null;
+  return {
+    ...base,
+    doubleSided: kit.doubleSided,
+    wind,
+    detailNormal: detail
+      ? {
+          texture: detail,
+          uvScale: FOLIAGE.barkDetailRepeats,
+          strength: FOLIAGE.barkDetailStrength,
+          fadeStart: FOLIAGE.barkDetailFade[0],
+          fadeEnd: FOLIAGE.barkDetailFade[1],
+        }
+      : null,
+    moss: detail ? { ...FOLIAGE.barkMoss } : null,
+  };
+}
+
+/**
+ * The materials the forests draw with, for three-lighting's `prepareMaterials` before the kits
+ * arrive (#157): leaf cards and bark, with `_wind` weights, on a stand-in bark map.
+ */
+export function declaredForest(
+  standIn: DataTexture,
+): { material: LitMaterial; instanced: boolean }[] {
+  const kit = (alphaCutoff: number | null): ForestMaterial => ({
+    baseColor: [1, 1, 1, 1],
+    baseColorTexture: null,
+    metallic: 0,
+    roughness: 1,
+    alphaCutoff,
+    doubleSided: alphaCutoff !== null,
+  });
+  const bark = { broadleaf: standIn, conifer: standIn };
+  return [kit(0.5), kit(null)].map((m) => ({
+    material: new LitMaterial(
+      foliageParameters(
+        { kit: m, height: 10, attribute: true, detailed: true, kitName: "greyhaven-trees" },
+        standIn,
+        bark,
+      ),
+    ),
+    instanced: true,
+  }));
+}
+
+const INITIAL_CAPACITY = 16;
+
+function instancedPart(
+  geometry: BufferGeometry,
+  material: LitMaterial,
+  capacity: number,
+  shadow: Shadow,
+) {
+  const fade = new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1);
+  geometry.setAttribute("instanceFade", fade);
+  const mesh = new InstancedMesh(geometry, material, capacity);
+  mesh.name = "forest";
+  mesh.count = 0;
+  // The layer spans the whole ring: its meshes are not culled as one.
+  mesh.frustumCulled = false;
+  if (shadow.cascades !== undefined) mesh.userData.shadowCascades = shadow.cascades;
+  if (shadow.geometry) mesh.userData.shadowGeometry = shadow.geometry;
+  mesh.setColorAt(0, new Color(1, 1, 1));
+  return { mesh, fade };
+}
+
+export class ForestLayer {
+  readonly group = new Group();
+  readonly bytes: number;
+  #models = new Map<string, Model>();
+  #materials: { material: LitMaterial; inputs: MaterialInputs; texture: DataTexture | null }[] = [];
+  #textures: DataTexture[];
+  #bark: Bark;
+  #lodScale: number;
+  #dirty = true;
+  #color = new Color();
+  /** The last update's plants per level, cross-fading plants and instances. */
+  readonly work = { levels: [0, 0, 0], crossFading: 0, instances: 0, rebuilt: 0 };
+
+  constructor(kit: ForestKit, textures: DataTexture[], bark: Bark, lodScale: number) {
+    this.group.name = "forest";
+    this.#textures = textures;
+    this.#bark = bark;
+    this.#lodScale = lodScale;
+    const materialIndex = new Map<string, number>();
+    let bytes = 0;
+    for (const model of kit.models) {
+      const entry = FOREST_ENTRIES[model.entry];
+      const finest = model.levels[0];
+      if (!entry || !finest) continue;
+      let height = 0.5;
+      for (const part of finest) {
+        for (let at = 1; at < part.positions.length; at += 3)
+          height = Math.max(height, part.positions[at] ?? 0);
+      }
+      const attribute = finest.some((part) => part.wind.length > 0);
+      const bush = entry.kit === "greyhaven-nature";
+      const count = model.levels.length;
+      const levels = model.levels.map((parts, level) =>
+        parts.flatMap((part) => {
+          const kitMaterial = kit.materials[part.material];
+          if (!kitMaterial) return [];
+          // The last level is a hull and the trunk, beyond the detail's fade.
+          const detailed = level + 1 < Math.max(count, 2);
+          const key = `${part.material}|${Math.round(height * 100)}|${attribute}|${detailed}`;
+          let index = materialIndex.get(key);
+          if (index === undefined) {
+            const inputs: MaterialInputs = {
+              kit: kitMaterial,
+              height,
+              attribute,
+              detailed,
+              kitName: entry.kit,
+            };
+            const texture =
+              kitMaterial.baseColorTexture === null
+                ? null
+                : (textures[kitMaterial.baseColorTexture] ?? null);
+            index =
+              this.#materials.push({
+                material: new LitMaterial(foliageParameters(inputs, texture, bark)),
+                inputs,
+                texture,
+              }) - 1;
+            materialIndex.set(key, index);
+          }
+          const material = this.#materials[index]?.material;
+          if (!material) return [];
+          const geometry = new BufferGeometry();
+          geometry.setAttribute("position", new BufferAttribute(part.positions, 3));
+          geometry.setAttribute("normal", new BufferAttribute(part.normals, 3));
+          geometry.setAttribute("uv", new BufferAttribute(part.uvs, 2));
+          if (part.colors.length > 0)
+            geometry.setAttribute("color", new BufferAttribute(part.colors, 4));
+          if (part.wind.length > 0)
+            geometry.setAttribute("_wind", new BufferAttribute(part.wind, 4, true));
+          geometry.setIndex(new BufferAttribute(part.indices, 1));
+          geometry.computeBoundingSphere();
+          for (const attributeData of Object.values(geometry.attributes))
+            bytes += attributeData.array.byteLength;
+          bytes += part.indices.byteLength;
+          const { mesh, fade } = instancedPart(geometry, material, INITIAL_CAPACITY, {});
+          this.group.add(mesh);
+          return [
+            {
+              geometry,
+              material,
+              kitMaterial: part.material,
+              mesh,
+              fade,
+              count: 0,
+              shadow: {} as Shadow,
+            },
+          ];
+        }),
+      );
+      levels.forEach((parts, level) => {
+        for (const part of parts) {
+          part.shadow = shadowFor(levels, level, part, bush);
+          if (part.shadow.cascades !== undefined)
+            part.mesh.userData.shadowCascades = part.shadow.cascades;
+          if (part.shadow.geometry) part.mesh.userData.shadowGeometry = part.shadow.geometry;
+        }
+      });
+      this.#models.set(`${model.entry}:${model.individual}`, {
+        levels,
+        switch: model.switch,
+        bush,
+      });
+    }
+    this.bytes = bytes;
+  }
+
+  /** The model a plant draws: its own individual, else its entry's first, else none. */
+  #model(plant: PackedPlant): Model | undefined {
+    return (
+      this.#models.get(`${plant.entry}:${plant.individual}`) ?? this.#models.get(`${plant.entry}:1`)
+    );
+  }
+
+  /** Whether the layer draws `plant` (its kit was read). */
+  draws(plant: PackedPlant): boolean {
+    return this.#model(plant) !== undefined;
+  }
+
+  /** The plants of a chunk's packed `plants` the layer draws, ready for {@link update}. */
+  chunk(packed: Float32Array): ForestChunk {
+    const plants = unpackPlants(packed).filter((plant) => this.draws(plant));
+    this.#dirty = true;
+    return { packed, plants, states: plants.map(() => ({ level: -1, step: 0 })) };
+  }
+
+  /** A chunk stopped showing: its plants go at the next update. */
+  forget(): void {
+    this.#dirty = true;
+  }
+
+  get models(): number {
+    return this.#models.size;
+  }
+
+  setLodScale(lodScale: number): void {
+    this.#lodScale = lodScale;
+  }
+
+  /** Draws the bark with `bark`'s detail normals (they may arrive after the kits). */
+  setBark(bark: Bark): void {
+    this.#bark = bark;
+    for (const entry of this.#materials) {
+      if (entry.inputs.kit.alphaCutoff !== null) continue;
+      const next = new LitMaterial(foliageParameters(entry.inputs, entry.texture, bark));
+      for (const model of this.#models.values()) {
+        for (const part of model.levels.flat()) {
+          if (part.material === entry.material) {
+            part.material = next;
+            part.mesh.material = next;
+          }
+        }
+      }
+      entry.material.dispose();
+      entry.material = next;
+    }
+  }
+
+  /**
+   * Shows `chunks`' plants at their levels seen from `eye`, cross-faded across each switch; writes
+   * the instances again only when a plant's level or fade step changed (or a chunk came or went).
+   */
+  update(chunks: Iterable<ForestChunk>, eye: readonly [number, number, number]): void {
+    let changed = this.#dirty;
+    const shown: ForestChunk[] = [];
+    for (const chunk of chunks) {
+      shown.push(chunk);
+      chunk.plants.forEach((plant, i) => {
+        const model = this.#model(plant);
+        if (!model) return;
+        const at = plant.at + 8;
+        const dx = (chunk.packed[at + 12] ?? 0) - eye[0];
+        const dy = (chunk.packed[at + 13] ?? 0) - eye[1];
+        const dz = (chunk.packed[at + 14] ?? 0) - eye[2];
+        const distance = Math.hypot(dx, dy, dz) / Math.max(plant.scale * this.#lodScale, 1e-3);
+        const state = levelsAt(model.switch, model.levels.length, distance);
+        const last = chunk.states[i];
+        if (!last || last.level !== state.level || last.step !== state.step) {
+          chunk.states[i] = state;
+          changed = true;
+        }
+      });
+    }
+    if (!changed) return;
+    this.#dirty = false;
+    this.work.rebuilt += 1;
+    const levels = [0, 0, 0];
+    let crossFading = 0;
+    for (const model of this.#models.values())
+      for (const part of model.levels.flat()) part.count = 0;
+    // First count, to grow the meshes that need it.
+    for (const chunk of shown) {
+      chunk.plants.forEach((plant, i) => {
+        const model = this.#model(plant);
+        const state = chunk.states[i];
+        if (!model || !state) return;
+        for (const [level] of levelDraws(state)) {
+          for (const part of model.levels[level] ?? []) part.count += 1;
+        }
+      });
+    }
+    for (const model of this.#models.values()) {
+      for (const part of model.levels.flat()) {
+        if (part.count > part.mesh.instanceMatrix.count) this.#grow(part);
+        part.mesh.count = 0;
+      }
+    }
+    let instances = 0;
+    for (const chunk of shown) {
+      const packed = chunk.packed;
+      chunk.plants.forEach((plant, i) => {
+        const model = this.#model(plant);
+        const state = chunk.states[i];
+        if (!model || !state) return;
+        levels[Math.min(state.level, 2)] = (levels[Math.min(state.level, 2)] ?? 0) + 1;
+        if (state.step > 0) crossFading += 1;
+        this.#color.setRGB(
+          packed[plant.at + 5] ?? 1,
+          packed[plant.at + 6] ?? 1,
+          packed[plant.at + 7] ?? 1,
+        );
+        for (const [level, fade] of levelDraws(state)) {
+          for (const part of model.levels[level] ?? []) {
+            const index = part.mesh.count++;
+            const matrices = part.mesh.instanceMatrix.array as Float32Array;
+            for (let k = 0; k < 16; k += 1)
+              matrices[index * 16 + k] = packed[plant.at + 8 + k] ?? 0;
+            part.mesh.setColorAt(index, this.#color);
+            part.fade.setX(index, fade);
+            instances += 1;
+          }
+        }
+      });
+    }
+    for (const model of this.#models.values()) {
+      for (const part of model.levels.flat()) {
+        part.mesh.visible = part.mesh.count > 0;
+        if (part.mesh.count === 0) continue;
+        part.mesh.instanceMatrix.clearUpdateRanges();
+        part.mesh.instanceMatrix.addUpdateRange(0, part.mesh.count * 16);
+        part.mesh.instanceMatrix.needsUpdate = true;
+        if (part.mesh.instanceColor) {
+          part.mesh.instanceColor.clearUpdateRanges();
+          part.mesh.instanceColor.addUpdateRange(0, part.mesh.count * 3);
+          part.mesh.instanceColor.needsUpdate = true;
+        }
+        part.fade.clearUpdateRanges();
+        part.fade.addUpdateRange(0, part.mesh.count);
+        part.fade.needsUpdate = true;
+      }
+    }
+    this.work.levels = levels;
+    this.work.crossFading = crossFading;
+    this.work.instances = instances;
+  }
+
+  /** Replaces `part`'s mesh by one with room for twice its instances. */
+  #grow(part: Part): void {
+    let capacity = part.mesh.instanceMatrix.count;
+    while (capacity < part.count) capacity *= 2;
+    this.group.remove(part.mesh);
+    part.mesh.dispose();
+    const { mesh, fade } = instancedPart(part.geometry, part.material, capacity, part.shadow);
+    part.mesh = mesh;
+    part.fade = fade;
+    this.group.add(mesh);
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    for (const model of this.#models.values()) {
+      for (const part of model.levels.flat()) {
+        part.mesh.dispose();
+        part.geometry.dispose();
+      }
+    }
+    for (const { material } of this.#materials) material.dispose();
+    for (const texture of this.#textures) texture.dispose();
+  }
+}

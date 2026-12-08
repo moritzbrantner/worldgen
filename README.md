@@ -143,6 +143,8 @@ Beyond the streamed ring (about 288 m), the native viewer and both browser lanes
 
 The ground, the rocks and the trunks take asset-tooling's tiling detail normals (soil and litter, rough stone, conifer bark) world-mapped and triplanar, the banks a wet sheen from a per-vertex wetness `worldgen-core` gives each chunk, and the rocks damp moss on their tops: render-engine's surface effects, natively and in both browser lanes (#127). Fetch the maps with `apps/web-three/scripts/fetch-surface-detail.sh`; without them nothing else changes. See [docs/ground-dressing.md](docs/ground-dressing.md).
 
+The trees and shrubs are asset-tooling's Greyhaven tree, pine and nature kits with render-engine's foliage treatment, natively and in both browser lanes (#155): a species per tree from the ground's ecology (`worldgen_core::tree_species`: conifers on thin, steep, cold or dry ground, broadleaves on deeper soil), one of three individuals and a tint per placement, the kits' levels of detail with dithered cross-fades, alpha-to-coverage leaf cards with translucency and the edge-on fade, wind from the kits' `_WIND` weights, and bark detail normals with moss. Fetch the kits with `apps/web-three/scripts/fetch-forest-kits.sh`; without them the trees and shrubs stay primitive shapes. `--no-forest` and `?forest=off` keep the primitives. See [docs/forests.md](docs/forests.md).
+
 ## Final terrain surface
 
 `worldgen-core`'s `TerrainSurface` is the one sampler of the final, carved ground: chunk vertices, normals, slope, water depth and ground-rooted scenery all read it, at any world-space point and independent of mesh resolution. See [docs/terrain-surface.md](docs/terrain-surface.md) for the contract and the corrections it made.

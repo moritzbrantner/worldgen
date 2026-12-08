@@ -41,7 +41,12 @@ flow plane as UVs, the local current and foam as vertex colour and the depth
 as alpha ([river surfaces](river-surfaces.md), #124). Trees, The buildings standing where the overhang arches stood are the outpost kit's modules, one instance per module primitive, with stone foundations on slopes ([buildings](buildings.md), #126). Trees,
 shrubs and rocks are instances of four meshes the whole world shares. They
 use the shapes and placements of the browser's scenery. Small scenery casts
-only into the two nearest sun cascades.
+only into the two nearest sun cascades. Where the Greyhaven tree, pine and
+nature kits are fetched, the trees and shrubs are their models instead, by
+species, individual and level of detail with dithered cross-fades and
+render-engine's foliage treatment (`worldgen-forest`'s `render` layer,
+`ChunkScene::update_forest` each frame; [forests](forests.md), #155);
+`--no-forest` keeps the primitives.
 
 The meadow ([grass lab](grass-lab.md), #125) is the kit's patches, placed on
 the generation threads with the rest of a chunk's payload

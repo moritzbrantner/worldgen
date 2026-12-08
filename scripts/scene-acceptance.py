@@ -55,6 +55,12 @@ def pins():
             "release": "asset-tooling greyhaven-meadow (rolling)",
             "bundleSha256": kit_ref and kit_ref.get("sha256"),
         },
+        # The forests' kits (#155), where fetched.
+        "forestKits": {
+            release: json.loads(ref.read_text()).get("sha256") if ref.exists() else None
+            for release in ("greyhaven-trees", "greyhaven-pines", "greyhaven-nature")
+            for ref in [ROOT / "apps/web-three/public/kits" / release / "export.ref.json"]
+        },
     }
 
 

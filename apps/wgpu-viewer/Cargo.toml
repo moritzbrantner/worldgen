@@ -19,6 +19,8 @@ worldgen-core = { path = "../../crates/worldgen-core" }
 worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
 # The buildings (#126): the outpost kit composed on worldgen-core's placements.
 worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
+# The forests (#155): the Greyhaven tree, pine and nature kits with render-engine's foliage treatment.
+worldgen-forest = { path = "../../crates/worldgen-forest", features = ["render"] }
 # The meadow kit's KTX2 (Basis Universal) atlas, as the MMORPG's native client reads it.
 basisu = "0.1"
 worldgen-runtime = { path = "../../crates/worldgen-runtime" }

@@ -16,7 +16,9 @@ const READBACKS: usize = 8;
 pub struct GpuTimer {
     query_set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
-    slots: Vec<(wgpu::Buffer, Option<(u32, u32)>)>,
+    /// Per slot: its buffer and, while pending, its frame, query count and
+    /// pass labels.
+    slots: Vec<(wgpu::Buffer, Option<(u32, u32, Vec<String>)>)>,
     done: (mpsc::Sender<usize>, mpsc::Receiver<usize>),
     next: usize,
     period_ms: f64,
@@ -26,6 +28,9 @@ pub struct GpuTimer {
     geometry: Vec<bool>,
     /// (frame, all passes, geometry passes) in ms.
     pub times: Vec<(u32, f64, f64)>,
+    /// Per frame, its ms per pass label (passes of one label summed): where
+    /// the frame goes (#155).
+    pub passes: Vec<(u32, Vec<(String, f64)>)>,
 }
 
 impl GpuTimer {
@@ -74,6 +79,7 @@ impl GpuTimer {
             is_geometry,
             geometry: Vec::new(),
             times: Vec::new(),
+            passes: Vec::new(),
         })
     }
 
@@ -113,7 +119,12 @@ impl GpuTimer {
             0,
             u64::from(queries) * 8,
         );
-        self.slots[self.next].1 = Some((frame, queries));
+        let labels = viewport
+            .pass_labels()
+            .iter()
+            .map(|label| label.to_string())
+            .collect();
+        self.slots[self.next].1 = Some((frame, queries, labels));
     }
 
     /// Maps the slot just resolved, once its frame is submitted.
@@ -133,10 +144,11 @@ impl GpuTimer {
     pub fn collect(&mut self) {
         while let Ok(slot) = self.done.1.try_recv() {
             let (buffer, pending) = &mut self.slots[slot];
-            let Some((frame, queries)) = pending.take() else {
+            let Some((frame, queries, labels)) = pending.take() else {
                 continue;
             };
             let (mut total, mut geometry) = (0.0, 0.0);
+            let mut passes: Vec<(String, f64)> = Vec::new();
             {
                 let bytes = buffer
                     .get_mapped_range(..u64::from(queries) * 8)
@@ -148,10 +160,16 @@ impl GpuTimer {
                     if self.geometry.get(pass).copied().unwrap_or(false) {
                         geometry += ms;
                     }
+                    let label = labels.get(pass).map_or("?", String::as_str);
+                    match passes.iter_mut().find(|(l, _)| l == label) {
+                        Some((_, sum)) => *sum += ms,
+                        None => passes.push((label.to_owned(), ms)),
+                    }
                 }
             }
             buffer.unmap();
             self.times.push((frame, total, geometry));
+            self.passes.push((frame, passes));
         }
     }
 

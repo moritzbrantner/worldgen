@@ -3,6 +3,7 @@ use std::{error::Error, fmt};
 use serde::{Deserialize, Serialize};
 
 mod amplify;
+mod ecology;
 mod erosion;
 mod imported;
 mod review;
@@ -10,6 +11,8 @@ mod route;
 mod scatter;
 mod seeds;
 mod surface;
+#[cfg(feature = "synthetic")]
+pub mod synthetic;
 use surface::WaterMemo;
 mod valley;
 
@@ -41,7 +44,8 @@ pub use review::{
 };
 pub use route::{RIVER_ROUTE_FPS, RIVER_ROUTE_SECONDS, RIVER_ROUTE_STILLS, RoutePose, river_route};
 pub use scatter::{
-    Band, Collision, ConflictKind as ScatterConflictKind, Corridor, GrassCoverage, GrassSettings,
+    Band, CanopySettings, Collision, ConflictKind as ScatterConflictKind, Corridor, DEFAULT_SUN,
+    DEFAULT_SUN_REACH, GrassCoverage, GrassSettings, GrassSpeciesCoverage, GrassSpeciesSettings,
     GroundSource, GuideBridge, GuideEdit, GuideHydrology, GuideLayer, GuidePoint, GuideProtection,
     GuideRule, GuideRuleLayer, GuideSite, LayerDiff, LayerSeeds, LayerSettings, Placement,
     PlacementKind, PlacementOrigin, PointKind, SCATTER_FORMAT, SCATTER_REVISION,

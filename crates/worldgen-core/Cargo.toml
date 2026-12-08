@@ -5,11 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# The synthetic geography fixtures (`synthetic`) as library API, for tests, demos and
+# consumers such as render-engine's vegetation benchmark.
+synthetic = ["dep:serde_json"]
+
 [dependencies]
 serde.workspace = true
+serde_json = { workspace = true, optional = true }
 hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 point-process-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 
 [dev-dependencies]
 serde_json.workspace = true
+worldgen-core = { path = ".", features = ["synthetic"] }

@@ -22,8 +22,7 @@
 //! anywhere else: candidates are reviewed, not adopted. Timings are a
 //! development diagnostic, not a budget.
 
-#[path = "support/synthetic.rs"]
-mod synthetic;
+use worldgen_core::synthetic;
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},

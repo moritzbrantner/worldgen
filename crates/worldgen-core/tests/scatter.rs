@@ -4,8 +4,7 @@
 //! `WORLDGEN_GEOGRAPHY_FIXTURE` to a real fixture's `fixture.json` (Delving
 //! Heights) to check the same invariants on it.
 
-#[path = "../examples/support/synthetic.rs"]
-mod synthetic;
+use worldgen_core::synthetic;
 
 use serde_json::Value;
 use synthetic::Synthetic;
@@ -15,6 +14,7 @@ use worldgen_core::{
     ScatterConflictKind, ScatterError, ScatterGround, ScatterGuideSource, ScatterGuides,
     ScatterRect, ScatterSettings, ScatterWorkbench, placement_diff, sort_placements,
 };
+use worldgen_core::{Band, CanopySettings, GrassSpeciesSettings};
 
 struct Setup {
     terrain: AmplifiedTerrain,
@@ -405,4 +405,161 @@ fn the_real_fixture_holds_every_invariant() {
     }
     sort_placements(&mut union, workbench.settings());
     assert_eq!(union, candidate.placements);
+}
+
+// --- vegetation ecology (#137) ----------------------------------------------
+
+/// The dense settings with every ecology feature on: trees on deeper soil,
+/// shrubs in sunnier ground, crowns shading the grass, and the grass split
+/// into a sun-loving meadow and a shade-tolerant woodland floor.
+fn ecology() -> ScatterSettings {
+    let mut settings = dense();
+    for layer in &mut settings.layers {
+        for species in &mut layer.species {
+            match layer.id.as_str() {
+                "tree" => species.soil = Band::new(Some([0.15, 0.4]), None),
+                "shrub" => species.sun = Band::new(Some([0.2, 0.6]), None),
+                _ => {}
+            }
+        }
+    }
+    settings.grass.canopy = Some(CanopySettings {
+        layers: vec!["tree".into()],
+        radius: 3.5,
+        shade: 0.8,
+        edge: 0.6,
+    });
+    settings.grass.species = vec![
+        GrassSpeciesSettings {
+            sun: Band::new(Some([0.35, 0.8]), None),
+            ..GrassSpeciesSettings::new("meadow")
+        },
+        GrassSpeciesSettings {
+            weight: 0.6,
+            sun: Band::new(None, Some([0.3, 0.9])),
+            ..GrassSpeciesSettings::new("woodland")
+        },
+    ];
+    settings
+}
+
+#[test]
+fn ecology_off_by_default_changes_no_json_and_no_output() {
+    let json = serde_json::to_value(ScatterSettings::default()).unwrap();
+    assert!(json.get("sun").is_none() && json.get("sunReach").is_none());
+    for key in ["sun", "soil", "canopy", "species"] {
+        assert!(json["grass"].get(key).is_none(), "grass.{key}");
+    }
+    for layer in json["layers"].as_array().unwrap() {
+        for species in layer["species"].as_array().unwrap() {
+            assert!(species.get("sun").is_none() && species.get("soil").is_none());
+        }
+    }
+    // Unused fields compute nothing: another sun changes no placement or grass byte.
+    let setup = valley();
+    let a = workbench(&setup, dense(), Vec::new());
+    let mut other = dense();
+    other.sun = [-0.3, 0.9, 0.2];
+    let b = workbench(&setup, other, Vec::new());
+    assert!(a.sun_field().is_empty() && a.soil_field().is_empty());
+    assert_eq!(a.candidate().digest(), b.candidate().digest());
+    assert!(a.grass_species().is_empty());
+}
+
+#[test]
+fn ecology_tiles_in_any_order_give_the_whole_window_and_repeat() {
+    let setup = valley();
+    let a = workbench(&setup, ecology(), Vec::new());
+    let whole = a.generate(a.window_rect(), u8::MAX);
+    for tile in [1_000, 2_300, 6_400] {
+        let mut union = Vec::new();
+        for rect in tiles(a.window_rect(), tile).into_iter().rev() {
+            union.extend(a.generate(rect, u8::MAX));
+        }
+        sort_placements(&mut union, a.settings());
+        assert_eq!(union, whole, "tile {tile}");
+    }
+    let b = workbench(&setup, ecology(), Vec::new());
+    assert_eq!(a.candidate().digest(), b.candidate().digest());
+    assert_eq!(a.grass_species(), b.grass_species());
+    assert!(a.check(&whole).holds(), "{:#?}", a.check(&whole));
+    // The ecology changes the scatter: a different fingerprint and placements.
+    assert_ne!(
+        a.fingerprint(),
+        workbench(&setup, dense(), Vec::new()).fingerprint()
+    );
+}
+
+#[test]
+fn crowns_thin_the_grass_and_shade_turns_meadow_into_woodland_floor() {
+    let setup = valley();
+    let mut open = ecology();
+    open.grass.canopy = None;
+    let shaded = workbench(&setup, ecology(), Vec::new());
+    let open = workbench(&setup, open, Vec::new());
+    let canopy = shaded.canopy_field();
+    let (with, without) = (shaded.grass(), open.grass());
+    let mut under = 0;
+    for (i, (&w, &o)) in with.coverage.iter().zip(&without.coverage).enumerate() {
+        let shade = f64::from(canopy[i]);
+        let bound = (f64::from(o) * (1.0 - shade)).round() + 1.0;
+        assert!(
+            f64::from(w) <= bound,
+            "sample {i}: {w} > {o} × (1 − {shade})"
+        );
+        if shade > 0.5 {
+            under += 1;
+        }
+    }
+    assert!(under > 100, "{under} samples under crowns");
+    // The species share the coverage, and the woodland floor takes over under crowns.
+    let species = shaded.grass_species();
+    let (meadow, woodland) = (&species[0].coverage.coverage, &species[1].coverage.coverage);
+    let (mut shade_woodland, mut open_meadow, mut shade_n, mut open_n) = (0.0, 0.0, 0, 0);
+    for i in 0..with.coverage.len() {
+        let total = u32::from(meadow[i]) + u32::from(woodland[i]);
+        assert!(
+            total.abs_diff(u32::from(with.coverage[i])) <= 1,
+            "sample {i}"
+        );
+        if total == 0 {
+            continue;
+        }
+        let woodland_share = f64::from(woodland[i]) / f64::from(total);
+        if canopy[i] > 0.6 {
+            shade_woodland += woodland_share;
+            shade_n += 1;
+        } else if canopy[i] == 0.0 {
+            open_meadow += 1.0 - woodland_share;
+            open_n += 1;
+        }
+    }
+    assert!(shade_n > 0 && open_n > 0);
+    assert!(
+        shade_woodland / f64::from(shade_n) > 0.6,
+        "woodland under crowns"
+    );
+    assert!(open_meadow / f64::from(open_n) > 0.5, "meadow in the open");
+}
+
+#[test]
+fn the_sun_field_follows_the_slopes_aspect() {
+    let setup = setup_from(synthetic::fixture(Synthetic::Steep), None);
+    let mut settings = ecology();
+    settings.grass.canopy = None;
+    // The steep fixture falls towards +x: a sun in the +x sky lights it more.
+    settings.sun = [1.0, 0.8, 0.0];
+    let towards = workbench(&setup, settings.clone(), Vec::new());
+    settings.sun = [-1.0, 0.8, 0.0];
+    let away = workbench(&setup, settings, Vec::new());
+    let mean = |w: &ScatterWorkbench| {
+        w.sun_field().iter().map(|&v| f64::from(v)).sum::<f64>() / w.sun_field().len() as f64
+    };
+    assert!(
+        mean(&towards) > 1.05 && mean(&away) < 0.95,
+        "{} {}",
+        mean(&towards),
+        mean(&away)
+    );
+    assert!(towards.soil_field().iter().all(|s| (0.0..=1.0).contains(s)));
 }

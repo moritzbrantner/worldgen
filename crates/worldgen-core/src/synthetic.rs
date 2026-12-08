@@ -1,8 +1,10 @@
-//! Synthetic geography fixtures in the MMORPG geography-fixture format, for
-//! the erosion workbench's demo (`erode_fixture --synthetic`) and tests.
+//! Synthetic geography fixtures in the MMORPG geography-fixture format (feature
+//! `synthetic`, #137): the erosion and scatter workbenches' demos and tests use
+//! them, and consumers run the real amplify → erode → scatter chain on them
+//! (`docs/scatter.md`, "Synthetic fixtures as API").
 
+use crate::{GeographyFixture, ImportedGeography};
 use serde_json::{Value, json};
-use worldgen_core::{GeographyFixture, ImportedGeography};
 
 pub const STEP: i64 = 400;
 pub const ORIGIN: [i64; 2] = [-4_000, 2_000];

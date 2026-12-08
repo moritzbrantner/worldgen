@@ -3038,6 +3038,7 @@ dependencies = [
  "point-process-kernels",
  "serde",
  "serde_json",
+ "worldgen-core",
 ]
 
 [[package]]

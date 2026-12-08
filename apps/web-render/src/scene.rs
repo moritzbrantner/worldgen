@@ -541,6 +541,7 @@ impl ChunkScene {
                         world_from_local: Mat4::IDENTITY,
                         skin: None,
                         shadow: ShadowCasting::ALL,
+                        appearance: Default::default(),
                     };
                     instances.push((Layer::Building, self.world.add_instance(drawn)));
                 }

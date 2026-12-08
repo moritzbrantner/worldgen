@@ -117,6 +117,7 @@ impl BuildingLayer {
                     world_from_local: transform,
                     skin: None,
                     shadow: ShadowCasting::ALL,
+                    appearance: Default::default(),
                 });
             }
         }

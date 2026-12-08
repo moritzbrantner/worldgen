@@ -492,6 +492,7 @@ impl ChunkScene {
                             world_from_local: Mat4::IDENTITY,
                             skin: None,
                             shadow: ShadowCasting::ALL,
+                            appearance: Default::default(),
                         },
                     ));
                 }

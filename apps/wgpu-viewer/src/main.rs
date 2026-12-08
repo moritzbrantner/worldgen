@@ -42,17 +42,20 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
-use worldgen_core::{ChunkConfig, ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk};
+use worldgen_core::{
+    ChunkConfig, ChunkCoord, FarTerrain, TerrainSurface, ValleyDensityTier, WorldConfig,
+    generate_chunk,
+};
 use worldgen_meadow::Quality as MeadowQuality;
-use worldgen_runtime::{CHUNK_SIZE, StreamingProfile};
+use worldgen_runtime::{CHUNK_SIZE, FAR_RING, StreamingProfile, WORLD_HORIZON};
 
 const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -95,6 +98,9 @@ struct App {
     started: Instant,
     /// Restricts drawing to the valley scene (valley modes).
     valley: bool,
+    /// The simplified far terrain (#150), for the ordinary world unless
+    /// `--no-far`.
+    far: Option<FarTerrain>,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -103,6 +109,7 @@ struct App {
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         seed: String,
         valley: Option<(ValleyDensityTier, Mode)>,
@@ -111,12 +118,13 @@ impl App {
         grass: Option<MeadowQuality>,
         grass_source: GrassSource,
         meadow_kit: &std::path::Path,
+        far: bool,
     ) -> Self {
         let meadow_kit = valley
             .is_none()
             .then(|| meadow_kit::for_quality(grass, meadow_kit))
             .flatten();
-        let (streamer, camera, far, title) = match valley {
+        let (streamer, camera, reach, title, far_terrain) = match valley {
             None => {
                 let world = WorldConfig::from_seed_text(&seed);
                 let streamer = ChunkStreamer::new(
@@ -130,7 +138,10 @@ impl App {
                     yaw: std::f32::consts::FRAC_PI_4,
                     pitch: -0.25,
                 };
-                (streamer, camera, route::WORLD_FAR, seed)
+                let far_terrain =
+                    far.then(|| FarTerrain::new(TerrainSurface::new(world), FAR_RING, CHUNK_SIZE));
+                let reach = if far { WORLD_HORIZON } else { route::WORLD_FAR };
+                (streamer, camera, reach, seed, far_terrain)
             }
             Some((tier, mode)) => {
                 let world = WorldConfig::from_seed_text(&seed);
@@ -168,7 +179,7 @@ impl App {
                     "reference"
                 };
                 let title = format!("{seed} | valley {} {mode}", tier.name());
-                (streamer, camera, route::VALLEY_FAR, title)
+                (streamer, camera, route::VALLEY_FAR, title, None)
             }
         };
         Self {
@@ -177,12 +188,13 @@ impl App {
             display: None,
             streamer,
             quality,
-            light: worldgen_light::scene_light(light.0, light.1, far),
+            light: worldgen_light::scene_light(light.0, light.1, reach),
             grass,
             grass_source,
             meadow_kit,
             started: Instant::now(),
             valley: valley.is_some(),
+            far: far_terrain,
             camera,
             pressed: HashSet::new(),
             looking: false,
@@ -255,6 +267,9 @@ impl App {
                 .filter(|planned| !valley || streaming::in_valley_scene(planned.coord)),
         );
         display.chunks.show(&selection.keys);
+        display
+            .chunks
+            .update_far(self.streamer.center(), &selection.keys, false);
         let (eye, forward) = (self.camera.position, self.camera.forward());
         let meadow = display.chunks.update_meadow(eye);
         display.chunks.update_buildings(eye);
@@ -331,6 +346,9 @@ impl ApplicationHandler for App {
                     .chunks
                     .set_meadow(self.grass.map(|quality| (kit, quality)));
             }
+        }
+        if let Some(far) = &self.far {
+            display.chunks.set_far_terrain(far.clone());
         }
         self.display = Some(display);
         self.last_frame = Instant::now();
@@ -429,6 +447,8 @@ fn main() {
     let mut light = worldgen_light::Preset::default();
     let mut hour = None;
     let mut no_atmosphere = false;
+    // The simplified far terrain beyond the streamed chunks (#150).
+    let mut far = true;
     // The meadow follows the quality profile unless `--grass` says otherwise.
     let mut grass: Option<Option<MeadowQuality>> = None;
     let mut grass_source = GrassSource::default();
@@ -501,6 +521,7 @@ fn main() {
                     .unwrap_or_else(|| usage(&format!("unknown light preset {name}")));
             }
             "--no-atmosphere" => no_atmosphere = true,
+            "--no-far" => far = false,
             "--hour" => {
                 hour = Some(
                     value("--hour")
@@ -557,6 +578,7 @@ fn main() {
             light,
             hour,
             no_atmosphere,
+            far,
             grass,
             grass_source,
             meadow_kit,
@@ -586,6 +608,7 @@ fn main() {
         grass,
         grass_source,
         &meadow_kit,
+        far,
     );
     event_loop.run_app(&mut app).expect("run event loop");
 }

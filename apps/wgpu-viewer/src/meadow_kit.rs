@@ -68,7 +68,12 @@ pub fn load(dir: &Path) -> Result<Kit, String> {
 }
 
 /// The atlas's mip chain as sRGB RGBA8.
-fn transcode(bytes: &[u8]) -> Option<TextureData> {
+pub(crate) fn transcode(bytes: &[u8]) -> Option<TextureData> {
+    transcode_as(bytes, wgpu::TextureFormat::Rgba8UnormSrgb)
+}
+
+/// A KTX2 (Basis Universal) texture's mip chain as RGBA8 in `format`.
+pub(crate) fn transcode_as(bytes: &[u8], format: wgpu::TextureFormat) -> Option<TextureData> {
     let transcoder = basisu::Transcoder::new(bytes).ok()?;
     let (width, height) = transcoder.base_dimensions();
     let levels = (0..transcoder.level_count())
@@ -85,7 +90,7 @@ fn transcode(bytes: &[u8]) -> Option<TextureData> {
     Some(TextureData {
         width,
         height,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         levels,
         // The kit's sampler: repeat, trilinear.
         sampler: Sampler::default(),
@@ -164,7 +169,7 @@ fn read_piece(path: &Path) -> Result<(MeshData, PathBuf), String> {
 
 /// An accessor's bytes: the element count, components per element, its
 /// component type and, per element, the slice it starts at.
-fn elements<'a>(
+pub(crate) fn elements<'a>(
     gltf: &Value,
     buffers: &'a [Vec<u8>],
     accessor: usize,
@@ -209,7 +214,11 @@ fn elements<'a>(
 }
 
 /// A float accessor, or a normalized integer one, as floats.
-fn floats(gltf: &Value, buffers: &[Vec<u8>], accessor: usize) -> Result<Vec<f32>, String> {
+pub(crate) fn floats(
+    gltf: &Value,
+    buffers: &[Vec<u8>],
+    accessor: usize,
+) -> Result<Vec<f32>, String> {
     let (elements, components, component_type) = elements(gltf, buffers, accessor)?;
     let mut out = Vec::with_capacity(elements.len() * components);
     for element in elements {
@@ -227,7 +236,11 @@ fn floats(gltf: &Value, buffers: &[Vec<u8>], accessor: usize) -> Result<Vec<f32>
     Ok(out)
 }
 
-fn indices(gltf: &Value, buffers: &[Vec<u8>], accessor: usize) -> Result<Vec<u32>, String> {
+pub(crate) fn indices(
+    gltf: &Value,
+    buffers: &[Vec<u8>],
+    accessor: usize,
+) -> Result<Vec<u32>, String> {
     let (elements, _, component_type) = elements(gltf, buffers, accessor)?;
     elements
         .into_iter()

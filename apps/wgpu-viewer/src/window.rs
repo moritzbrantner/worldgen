@@ -65,7 +65,10 @@ impl Display {
         let quality = profile.resolve(&renderer.capabilities());
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
         crate::scene::apply_water(&renderer, &mut viewport, &quality);
-        let chunks = ChunkScene::new(&renderer);
+        let mut chunks = ChunkScene::new(&renderer);
+        if let Some(kit) = crate::outpost_kit::load_or_warn() {
+            chunks.set_buildings(&kit);
+        }
         Self {
             window,
             surface,

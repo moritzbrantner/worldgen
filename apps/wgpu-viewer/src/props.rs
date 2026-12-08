@@ -2,7 +2,7 @@
 //! low-poly shapes the browser draws (`apps/web-three/src/world/Scenery.tsx`),
 //! centred on their origin, positions and normals only.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use render_engine::mesh::{MeshData, Shape};
 
 /// A capped frustum of `bottom` and `top` radius, `height` tall, around y.
@@ -106,6 +106,42 @@ pub fn rock(radius: f32) -> MeshData {
         mesh.normals.extend([normal; 3]);
         mesh.indices.extend([base, base + 1, base + 2]);
     }
+    mesh
+}
+
+/// The stone foundation under a building on a slope (#126): its footprint
+/// and 0.1 m all round, from 0.2 m under the lowest ground up to 0.1 m above
+/// the base, under the kit's plinth. World space, with UVs in metres / 2 so
+/// the kit's stone keeps its scale.
+pub fn foundation(building: &worldgen_core::BuildingPlacement) -> MeshData {
+    let [width, depth] = building.plan.footprint();
+    let (hx, hz) = (width * 0.5 + 0.1, depth * 0.5 + 0.1);
+    let (bottom, top) = (-building.foundation - 0.2, 0.1);
+    let corner = |x: f32, y: f32, z: f32| Vec3::from_array(building.to_world([x, y, z]));
+    let mut mesh = MeshData::default();
+    // Four sides (no top or bottom: the plinth and the ground hide them).
+    for (a, b, normal) in [
+        ([-hx, hz], [hx, hz], [0.0, 1.0]),
+        ([hx, hz], [hx, -hz], [1.0, 0.0]),
+        ([hx, -hz], [-hx, -hz], [0.0, -1.0]),
+        ([-hx, -hz], [-hx, hz], [-1.0, 0.0]),
+    ] {
+        let base = mesh.positions.len() as u32;
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let n = Vec3::from_array(building.to_world([normal[0], 0.0, normal[1]]))
+            - Vec3::from_array(building.position);
+        for (along, y) in [(0.0, bottom), (1.0, bottom), (1.0, top), (0.0, top)] {
+            let x = a[0] + (b[0] - a[0]) * along;
+            let z = a[1] + (b[1] - a[1]) * along;
+            mesh.positions.push(corner(x, y, z));
+            mesh.normals.push(n.normalize());
+            mesh.uvs.push(Vec2::new(along * length, y) * 0.5);
+        }
+        mesh.indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    mesh.generate_tangents()
+        .expect("a foundation's sides have tangents");
     mesh
 }
 

@@ -11,6 +11,7 @@ mod cut;
 mod gpu_timer;
 mod meadow_kit;
 mod mesh;
+mod outpost_kit;
 mod pool_model;
 mod props;
 mod quality;

@@ -286,7 +286,9 @@ impl ShownMeadow {
 pub fn field_species() -> [GrassSpecies; 4] {
     let plains = GrassSpecies::MEADOW;
     let short = GrassSpecies {
-        tip_color: Vec3::new(0.085, 0.19, 0.04),
+        height: [0.09, 0.24],
+        clump_size: 0.4,
+        tip_color: Vec3::new(0.115, 0.235, 0.045),
         ..GrassSpecies::SHORT
     };
     let dry = GrassSpecies {
@@ -301,8 +303,8 @@ pub fn field_species() -> [GrassSpecies; 4] {
         lean: 0.25,
         clump_size: 0.55,
         clumping: 0.7,
-        root_color: Vec3::new(0.018, 0.045, 0.014),
-        tip_color: Vec3::new(0.085, 0.22, 0.05),
+        root_color: Vec3::new(0.024, 0.06, 0.018),
+        tip_color: Vec3::new(0.12, 0.29, 0.065),
         dryness: 0.08,
         stiffness: 0.9,
         ..GrassSpecies::MEADOW
@@ -327,13 +329,31 @@ pub fn field_tile(field: &GrassField) -> GrassTile {
 }
 
 /// How far the ground under full grass turns to the grass's ground colour.
-const GROUND_TINT: f32 = 0.8;
+const GROUND_TINT: f32 = 0.9;
+/// How much darker the ground under full grass is: the shade at the blades'
+/// feet (#163).
+const GROUND_SHADE: f32 = 0.4;
+/// How far the ground's own brightness may lift or lower the grass's colour
+/// under it (#163): the soil's value, not its hue.
+const GROUND_VALUE: [f32; 2] = [0.75, 1.15];
+
+/// Linear RGB's luminance (Rec. 709).
+fn luminance(c: Vec3) -> f32 {
+    c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
 
 /// Tints terrain vertex colours (linear) towards the grass field's ground
 /// colour (render-engine's `GrassSpecies::ground_color`, the blades seen
 /// from above) by the grass's cover at each vertex ([`grass_cover`]'s, one
 /// per vertex), so the blades stand on ground of their own colour and hand
 /// over to the terrain beyond the field's reach without a line (#142).
+///
+/// Under grass the ground takes the grass's hue most of the way already at
+/// half cover (the blades' litter between them), keeps its own brightness
+/// only as value around the grass's (pale sand a little lighter, dark humus
+/// darker), and darkens where the grass is dense, the shade at the blades'
+/// feet (#163). Bare ground, paths and wet banks without grass keep their
+/// colour, and the alpha (the wetness) is untouched.
 ///
 /// [`grass_cover`]: crate::field::grass_cover
 pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
@@ -350,7 +370,13 @@ pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
             .map(|(ground, weight)| *ground * weight)
             .sum::<Vec3>()
             / total;
-        let tinted = color.truncate().lerp(ground, GROUND_TINT * total.min(1.0));
+        let dense = total.min(1.0);
+        let base = color.truncate();
+        let value = (luminance(base) / luminance(ground).max(1e-4))
+            .sqrt()
+            .clamp(GROUND_VALUE[0], GROUND_VALUE[1]);
+        let share = GROUND_TINT * (1.0 - (1.0 - dense) * (1.0 - dense));
+        let tinted = base.lerp(ground * value, share) * (1.0 - GROUND_SHADE * dense);
         *color = tinted.extend(color.w);
     }
 }
@@ -410,20 +436,31 @@ mod tests {
         }))
     }
 
-    /// Bare ground keeps its colour; under full plains grass it turns most of
-    /// the way to the plains grass's ground colour.
+    /// Bare ground keeps its colour; under full plains grass it takes the
+    /// grass's ground colour (lifted a little by the pale sand's value) and
+    /// the shade at the blades' feet; at half cover most of the hue already
+    /// (#163). The wetness alpha stays.
     #[test]
     fn the_ground_under_grass_takes_its_colour() {
-        let sand = Vec4::new(0.6, 0.55, 0.4, 1.0);
+        let sand = Vec4::new(0.6, 0.55, 0.4, 0.3);
         let mut colors = [sand; 3];
         tint_ground(&mut colors, &[[0; 4], [255, 0, 0, 0], [128, 0, 0, 0]]);
         assert_eq!(colors[0], sand);
         let ground = field_species()[0].ground_color();
-        let full = sand.truncate().lerp(ground, GROUND_TINT);
+        let full =
+            sand.truncate().lerp(ground * GROUND_VALUE[1], GROUND_TINT) * (1.0 - GROUND_SHADE);
         assert!((colors[1].truncate() - full).length() < 1e-6);
-        let half = (colors[2].truncate() - sand.truncate()).length();
-        assert!(half > 0.0 && half < (full - sand.truncate()).length());
-        assert_eq!(colors[1].w, 1.0);
+        // Half cover: well on the way to the grass's hue, and darker than sand.
+        let hue = |c: Vec3| c / c.element_sum();
+        let towards = (hue(colors[2].truncate()) - hue(sand.truncate())).length()
+            / (hue(ground) - hue(sand.truncate())).length();
+        assert!(towards > 0.3 && towards < 0.9, "{towards}");
+        assert!(luminance(colors[2].truncate()) < luminance(sand.truncate()));
+        assert_eq!(colors[1].w, 0.3);
+        // Dark humus under grass stays darker than sand under the same grass.
+        let mut humus = [Vec4::new(0.045, 0.034, 0.024, 1.0)];
+        tint_ground(&mut humus, &[[255, 0, 0, 0]]);
+        assert!(luminance(humus[0].truncate()) < luminance(colors[1].truncate()));
     }
 
     /// The grass field as the page's WebGL 2 lane mirrors it (#156,
@@ -454,6 +491,7 @@ mod tests {
                     "rootOcclusion": round(s.root_occlusion),
                     "stiffness": round(s.stiffness),
                     "edgeNoise": round(s.edge_noise),
+                    "broadBlades": round(s.broad_blades),
                 })
             })
             .collect();
@@ -471,6 +509,8 @@ mod tests {
             "species": species,
             "groundColors": field_species().map(|s| rgb(s.ground_color())),
             "groundTint": round(GROUND_TINT),
+            "groundShade": round(GROUND_SHADE),
+            "groundValue": GROUND_VALUE.map(round),
             "tint": {
                 "color": sand.to_array().map(round),
                 "covers": covers,

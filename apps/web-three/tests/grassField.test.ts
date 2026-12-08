@@ -6,7 +6,9 @@ import {
   fieldTile,
   fieldView,
   grassSource,
+  GROUND_SHADE,
   GROUND_TINT,
+  GROUND_VALUE,
   GroundTint,
   tintGround,
 } from "../src/render/grassField";
@@ -24,6 +26,8 @@ const fixture = JSON.parse(
   species: Record<string, number | number[]>[];
   groundColors: number[][];
   groundTint: number;
+  groundShade: number;
+  groundValue: number[];
   tint: { color: number[]; covers: number[][]; tinted: number[][] };
 };
 
@@ -92,6 +96,8 @@ describe("the grass field in the page (#156)", () => {
       close(grassGroundColor(species), fixture.groundColors[index] ?? [], 5);
     });
     expect(GROUND_TINT).toBe(fixture.groundTint);
+    expect(GROUND_SHADE).toBe(fixture.groundShade);
+    expect([...GROUND_VALUE]).toEqual(fixture.groundValue);
     const { color, covers, tinted } = fixture.tint;
     const colors = new Float32Array(covers.flatMap(() => color));
     tintGround(colors, Uint8Array.from(covers.flat()));

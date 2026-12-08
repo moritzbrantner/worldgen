@@ -45,7 +45,7 @@ export function grassSource(search: string): GrassSource {
 export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
   GrassSpecies.MEADOW,
   // The forest floor's darker.
-  { ...GrassSpecies.SHORT, tipColor: [0.085, 0.19, 0.04] },
+  { ...GrassSpecies.SHORT, height: [0.09, 0.24], clumpSize: 0.4, tipColor: [0.115, 0.235, 0.045] },
   { ...GrassSpecies.TALL_DRY, height: [0.35, 0.85] },
   // The banks' taller and lusher.
   {
@@ -57,8 +57,8 @@ export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
     lean: 0.25,
     clumpSize: 0.55,
     clumping: 0.7,
-    rootColor: [0.018, 0.045, 0.014],
-    tipColor: [0.085, 0.22, 0.05],
+    rootColor: [0.024, 0.06, 0.018],
+    tipColor: [0.12, 0.29, 0.065],
     dryness: 0.08,
     stiffness: 0.9,
   },
@@ -99,7 +99,13 @@ export function fieldTile(snapshot: ChunkSnapshot, cover: Uint8Array): GrassTile
 }
 
 /** How far the ground under full grass turns to the grass's ground colour. */
-export const GROUND_TINT = 0.8;
+export const GROUND_TINT = 0.9;
+/** How much darker the ground under full grass is: the shade at the blades' feet (#163). */
+export const GROUND_SHADE = 0.4;
+/** How far the ground's own brightness may lift or lower the grass's colour under it (#163). */
+export const GROUND_VALUE: readonly [number, number] = [0.75, 1.15];
+
+const luminance = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
 /** Each species' ground colour (render-engine's `GrassSpecies::ground_color`). */
 const GROUNDS = FIELD_SPECIES.map((species) => grassGroundColor(species));
@@ -108,7 +114,9 @@ const GROUNDS = FIELD_SPECIES.map((species) => grassGroundColor(species));
  * Tints RGBA terrain colours (linear, `stride` floats a vertex) towards the field's ground colour by
  * the grass's cover at each vertex (four bytes a vertex, one per species), as
  * `worldgen_meadow::render::tint_ground` does: the blades stand on ground of their own colour and
- * hand over to the terrain beyond the field's reach without a line.
+ * hand over to the terrain beyond the field's reach without a line. Under grass the ground takes the
+ * grass's hue most of the way already at half cover, keeps its own brightness only as value around
+ * the grass's, and darkens where the grass is dense (#163).
  */
 export function tintGround(colors: Float32Array, cover: Uint8Array, stride = 4): void {
   const vertices = Math.min(Math.floor(cover.length / 4), Math.floor(colors.length / stride));
@@ -127,11 +135,22 @@ export function tintGround(colors: Float32Array, cover: Uint8Array, stride = 4):
       b += ground[2] * weight;
     }
     if (total <= 0) continue;
-    const t = GROUND_TINT * Math.min(total, 1);
+    const dense = Math.min(total, 1);
     const at = vertex * stride;
-    colors[at] = lerp(colors[at] ?? 0, r / total, t);
-    colors[at + 1] = lerp(colors[at + 1] ?? 0, g / total, t);
-    colors[at + 2] = lerp(colors[at + 2] ?? 0, b / total, t);
+    const [r0, g0, b0] = [colors[at] ?? 0, colors[at + 1] ?? 0, colors[at + 2] ?? 0];
+    const [gr, gg, gb] = [r / total, g / total, b / total];
+    const value = Math.min(
+      Math.max(
+        Math.sqrt(luminance(r0, g0, b0) / Math.max(luminance(gr, gg, gb), 1e-4)),
+        GROUND_VALUE[0],
+      ),
+      GROUND_VALUE[1],
+    );
+    const t = GROUND_TINT * (1 - (1 - dense) * (1 - dense));
+    const shade = 1 - GROUND_SHADE * dense;
+    colors[at] = lerp(r0, gr * value, t) * shade;
+    colors[at + 1] = lerp(g0, gg * value, t) * shade;
+    colors[at + 2] = lerp(b0, gb * value, t) * shade;
   }
 }
 

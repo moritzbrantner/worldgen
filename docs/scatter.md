@@ -75,6 +75,44 @@ The context also samples each layer's summed density at every ground sample
 for every candidate of its halo, and reads it bilinearly from that field.
 The species of a kept candidate comes from the exact densities at its root.
 
+### Sun, soil and canopy (#137)
+
+Two more fields join the shared context when any band or grass species reads
+them (otherwise nothing is computed and every output keeps its bits):
+
+- **Sun**: direct-sun exposure relative to open flat ground, for the sun
+  direction `sun` (a vector towards the sun with a positive y, default
+  `[0.45, 0.75, −0.48]`; a vector rather than angles, so no trigonometry):
+  the cosine between the surface normal and the sun over the flat ground's,
+  0 where the ground faces away, and 0 where the terrain within `sunReach`
+  metres (default 96) towards the sun rises above the sun's ray (a march in
+  lattice steps, bilinear heights), blurred over one sample. Sun-facing slopes
+  exceed 1.
+- **Soil**: a depth and fertility proxy, 0 (bare rock) to 1 (deep):
+  `0.5 + 6 m · curvature − 0.6 · min(slope, 1.5) + 0.35 · (moisture − 0.5)`,
+  clamped, where the curvature is the heights' Laplacian over a stencil four
+  samples wide (positive in hollows), box-blurred over three samples.
+
+Species then also respond to `sun` and `soil` bands:
+
+```text
+… · sun(e) · soil(q)
+```
+
+The grass competes with the trees for light (`grass.canopy`): every final
+placement of the named solid layers is a crown of `radius × scale` metres that
+takes `shade` of the light at its centre, fading out over its outer `edge`
+share; overlapping crowns multiply (`1 − Π (1 − shade · w)`). The coverage is
+multiplied by the light left, and the grass's own `sun` band sees the sun
+under the crowns. `grass.species` splits the coverage between grass species:
+at every sample each takes its `weight` times its responses (elevation, slope,
+moisture, water distance, the shaded sun and soil) over their sum
+(`ScatterWorkbench::grass_species`), so a sun-loving meadow grass gives way
+to a shade-tolerant woodland floor under the crowns and at forest edges. Both
+are pointwise over the whole window's placements and fields, so every tile
+sees the same bytes. The new settings are left out of the JSON and the
+fingerprint while unset, so no existing digest changes.
+
 ## Generation
 
 Each layer throws darts with rust-kernels' `priority_dart_throwing`
@@ -404,3 +442,24 @@ not a budget.
 - Collision for generated solids. It belongs to the MMORPG's collision
   authority on adoption.
 - Live Greyhaven changes and automatic adoption.
+- Canopy shade for later solid or cosmetic layers (an understory preferring
+  partial shade): today only the grass sees the crowns; a layer's `sun` band
+  reads the open terrain's exposure.
+
+## Synthetic fixtures as API
+
+`worldgen_core::synthetic` (feature `synthetic`) builds the synthetic valley,
+flat, steep and locked fixtures the tests and demos use, so consumers can run
+the real chain on them; render-engine's vegetation benchmark does:
+
+```rust
+use worldgen_core::{synthetic::{self, Synthetic}, *};
+let fixture = synthetic::fixture(Synthetic::Valley);
+let geography = synthetic::import(fixture.clone());
+let guides = ScatterGuides::from_fixture(serde_json::from_value(fixture)?)?;
+let terrain = AmplifiedTerrain::new(geography, AmplifySettings::default(), AuthoredConstraints::default())?;
+let grid = terrain.generate(terrain.full_rect());
+let eroded = ErosionWorkbench::new(&terrain, &grid, ErosionSettings::default())?.bake(InputSurface::Amplified)?;
+let scatter = ScatterWorkbench::new(&terrain, ScatterGround::from_eroded(&eroded), guides, settings, vec![])?;
+let (placements, grass) = (scatter.generate(scatter.window_rect(), u8::MAX), scatter.grass_species());
+```

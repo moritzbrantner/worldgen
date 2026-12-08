@@ -119,6 +119,12 @@ impl Band {
         Self { rise, fall }
     }
 
+    /// Whether the band responds 1 everywhere (no rise, no fall): such bands are left out of the
+    /// settings' JSON and fingerprint, so adding a band field changes no existing digest.
+    pub fn is_unbounded(&self) -> bool {
+        self.rise.is_none() && self.fall.is_none()
+    }
+
     pub fn response(&self, value: f64) -> f64 {
         let mut weight = 1.0;
         if let Some([a, b]) = self.rise {
@@ -168,6 +174,15 @@ pub struct SpeciesSettings {
     /// Metres to the nearest authored water.
     #[serde(default)]
     pub water_distance: Band,
+    /// Direct-sun exposure relative to open flat ground (1; more on slopes facing
+    /// the sun, 0 facing away or in the terrain's shadow), `ScatterSettings::sun`
+    /// (#137).
+    #[serde(default, skip_serializing_if = "Band::is_unbounded")]
+    pub sun: Band,
+    /// Soil depth and fertility, 0 (bare rock) to 1 (deep): hollows, gentle and
+    /// moist ground hold more (#137).
+    #[serde(default, skip_serializing_if = "Band::is_unbounded")]
+    pub soil: Band,
     /// Density multipliers of authored design guides, by fixture rule name
     /// (`forest`, `rockfield`). A rule named here guides density instead of
     /// thinning by the blend weight.
@@ -268,6 +283,84 @@ pub struct GrassSettings {
     pub contrast: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
+    /// Direct-sun exposure under the canopy's shade (#137); see `SpeciesSettings::sun`.
+    #[serde(default, skip_serializing_if = "Band::is_unbounded")]
+    pub sun: Band,
+    #[serde(default, skip_serializing_if = "Band::is_unbounded")]
+    pub soil: Band,
+    /// Competition for light with placed crowns (#137): none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canopy: Option<CanopySettings>,
+    /// How the coverage splits between grass species, each by its own
+    /// responses (`ScatterWorkbench::grass_species`, #137).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub species: Vec<GrassSpeciesSettings>,
+}
+
+/// Crowns of placed solids that shade the ground under them (#137): the grass
+/// thins under them and the grass species see the shaded sun.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CanopySettings {
+    /// The solid layers whose placements cast the shade.
+    pub layers: Vec<String>,
+    /// Crown radius in metres at horizontal scale 1.
+    pub radius: f64,
+    /// The share of light a crown takes at its centre, 0 to 1.
+    pub shade: f64,
+    /// The share of the radius over which the shade fades out towards the
+    /// crown's edge, 0 (a hard edge) to 1.
+    pub edge: f64,
+}
+
+/// One grass species' share of the coverage (#137): its weight times its
+/// responses, against the other species' at the same sample.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GrassSpeciesSettings {
+    pub id: String,
+    #[serde(default = "unit_weight")]
+    pub weight: f64,
+    #[serde(default)]
+    pub elevation: Band,
+    #[serde(default)]
+    pub slope: Band,
+    #[serde(default)]
+    pub moisture: Band,
+    #[serde(default)]
+    pub water_distance: Band,
+    /// Direct-sun exposure under the canopy's shade.
+    #[serde(default)]
+    pub sun: Band,
+    #[serde(default)]
+    pub soil: Band,
+}
+
+fn unit_weight() -> f64 {
+    1.0
+}
+
+impl GrassSpeciesSettings {
+    /// A species of weight 1 that responds to nothing until its bands are set.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            weight: 1.0,
+            elevation: Band::default(),
+            slope: Band::default(),
+            moisture: Band::default(),
+            water_distance: Band::default(),
+            sun: Band::default(),
+            soil: Band::default(),
+        }
+    }
+}
+
+/// One grass species' coverage (`ScatterWorkbench::grass_species`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrassSpeciesCoverage {
+    pub id: String,
+    pub coverage: GrassCoverage,
 }
 
 /// Everything the scatter reads besides the ground and the guides.
@@ -288,8 +381,28 @@ pub struct ScatterSettings {
     pub moisture_reach: f64,
     /// Box blur radius of the moisture field, lattice samples.
     pub moisture_blur: u32,
+    /// The direction towards the sun the `sun` field is lit by (#137): any
+    /// vector with a positive y, normalised. A vector, not angles, so the field
+    /// needs no trigonometry.
+    #[serde(skip_serializing_if = "is_default_sun")]
+    pub sun: [f64; 3],
+    /// How far towards the sun the terrain may shade a sample, metres.
+    #[serde(skip_serializing_if = "is_default_sun_reach")]
+    pub sun_reach: f64,
     pub layers: Vec<LayerSettings>,
     pub grass: GrassSettings,
+}
+
+/// An afternoon sun at about 48° over the ground, from +x and −z.
+pub const DEFAULT_SUN: [f64; 3] = [0.45, 0.75, -0.48];
+pub const DEFAULT_SUN_REACH: f64 = 96.0;
+
+fn is_default_sun(sun: &[f64; 3]) -> bool {
+    *sun == DEFAULT_SUN
+}
+
+fn is_default_sun_reach(reach: &f64) -> bool {
+    *reach == DEFAULT_SUN_REACH
 }
 
 fn band(rise: Option<[f64; 2]>, fall: Option<[f64; 2]>) -> Band {
@@ -335,6 +448,8 @@ impl Default for ScatterSettings {
                     moisture: band(None, Some([0.85, 1.0])),
                     water_distance: band(Some([2.0, 6.0]), None),
                     guides: guides(&[("forest", 14.0), ("rockfield", 0.6)]),
+                    sun: Band::default(),
+                    soil: Band::default(),
                     scale: [0.75, 1.25],
                     stretch: [1.2, 1.6],
                     footprint: 0.5,
@@ -350,6 +465,8 @@ impl Default for ScatterSettings {
                     moisture: band(Some([0.1, 0.35]), None),
                     water_distance: band(Some([1.5, 4.0]), None),
                     guides: guides(&[("forest", 14.0), ("rockfield", 0.4)]),
+                    sun: Band::default(),
+                    soil: Band::default(),
                     scale: [0.7, 1.2],
                     stretch: [1.2, 1.6],
                     footprint: 0.6,
@@ -385,6 +502,8 @@ impl Default for ScatterSettings {
                 moisture: Band::default(),
                 water_distance: band(Some([1.0, 3.0]), None),
                 guides: guides(&[("rockfield", 20.0), ("forest", 0.5)]),
+                sun: Band::default(),
+                soil: Band::default(),
                 scale: [2.0, 5.0],
                 stretch: [0.7, 1.1],
                 footprint: 0.5,
@@ -419,6 +538,8 @@ impl Default for ScatterSettings {
                 moisture: band(Some([0.05, 0.3]), None),
                 water_distance: band(Some([0.5, 1.5]), None),
                 guides: guides(&[("forest", 6.0), ("rockfield", 1.0)]),
+                sun: Band::default(),
+                soil: Band::default(),
                 scale: [0.6, 1.3],
                 stretch: [1.0, 1.0],
                 footprint: 0.4,
@@ -450,6 +571,8 @@ impl Default for ScatterSettings {
                     moisture: Band::default(),
                     water_distance: band(Some([0.5, 1.5]), None),
                     guides: guides(&[("rockfield", 8.0)]),
+                    sun: Band::default(),
+                    soil: Band::default(),
                     scale: [0.15, 0.45],
                     stretch: [0.6, 1.0],
                     footprint: 0.5,
@@ -465,6 +588,8 @@ impl Default for ScatterSettings {
                     moisture: Band::default(),
                     water_distance: band(None, Some([1.5, 5.0])),
                     guides: BTreeMap::new(),
+                    sun: Band::default(),
+                    soil: Band::default(),
                     scale: [0.5, 1.0],
                     stretch: [0.6, 1.0],
                     footprint: 0.4,
@@ -480,6 +605,8 @@ impl Default for ScatterSettings {
             moisture_area: 20_000.0,
             moisture_reach: 12.0,
             moisture_blur: 3,
+            sun: DEFAULT_SUN,
+            sun_reach: DEFAULT_SUN_REACH,
             layers: vec![tree, boulder, shrub, debris],
             grass: GrassSettings {
                 slope: band(None, Some([0.6, 1.0])),
@@ -489,6 +616,10 @@ impl Default for ScatterSettings {
                 patch: 12.0,
                 contrast: 0.5,
                 seed: None,
+                sun: Band::default(),
+                soil: Band::default(),
+                canopy: None,
+                species: Vec::new(),
             },
         }
     }
@@ -1293,6 +1424,10 @@ pub struct ScatterWorkbench {
     slope: Vec<f32>,
     moisture: Vec<f32>,
     water_distance: Vec<f32>,
+    /// Direct-sun exposure and soil per ground sample (#137); empty unless a
+    /// band or the grass species read them.
+    sun: Vec<f32>,
+    soil: Vec<f32>,
     /// Blend survival weight per source sample and obeyed protection layer.
     weight: [Vec<f32>; 2],
     /// Density-guide multiplier fields per source sample.
@@ -1455,6 +1590,8 @@ impl ScatterWorkbench {
             slope: Vec::new(),
             moisture: Vec::new(),
             water_distance: Vec::new(),
+            sun: Vec::new(),
+            soil: Vec::new(),
             weight: [Vec::new(), Vec::new()],
             guide_fields: Vec::new(),
             density_fields: Vec::new(),
@@ -1466,6 +1603,7 @@ impl ScatterWorkbench {
         };
         workbench.compute_area_bounds();
         workbench.compute_fields();
+        workbench.compute_ecology_fields();
         workbench.index_corridors();
         workbench.compute_guide_fields();
         workbench.compute_density_fields();
@@ -1509,6 +1647,36 @@ impl ScatterWorkbench {
     /// Moisture, 0–1, per ground sample.
     pub fn moisture_field(&self) -> &[f32] {
         &self.moisture
+    }
+
+    /// Direct-sun exposure per ground sample relative to open flat ground (#137;
+    /// `ScatterSettings::sun`), without the canopy. Empty unless a band or the
+    /// grass species read it.
+    pub fn sun_field(&self) -> &[f32] {
+        &self.sun
+    }
+
+    /// Soil depth and fertility, 0–1, per ground sample (#137). Empty unless a
+    /// band or the grass species read it.
+    pub fn soil_field(&self) -> &[f32] {
+        &self.soil
+    }
+
+    /// The canopy's shade per ground sample, 0–1 (#137): empty without
+    /// `GrassSettings::canopy`.
+    pub fn canopy_field(&self) -> Vec<f32> {
+        self.canopy_shade()
+    }
+
+    /// Sun and soil at a point, bilinear; 1 and 1 where they are not computed.
+    fn ecology_at(&self, x: i64, z: i64) -> (f64, f64) {
+        if self.sun.is_empty() {
+            return (1.0, 1.0);
+        }
+        (
+            self.bilinear(&self.sun, x, z),
+            self.bilinear(&self.soil, x, z),
+        )
     }
 
     /// Metres to the nearest authored water per ground sample.
@@ -1699,6 +1867,37 @@ impl ScatterWorkbench {
         self.slope = slope;
         self.water_distance = distance;
         self.moisture = moisture.into_iter().map(|m| m as f32).collect();
+    }
+
+    /// Whether any band or the grass species read the sun and soil fields.
+    fn uses_ecology_fields(&self) -> bool {
+        let grass = &self.settings.grass;
+        !grass.species.is_empty()
+            || !grass.sun.is_unbounded()
+            || !grass.soil.is_unbounded()
+            || self.settings.layers.iter().any(|layer| {
+                layer
+                    .species
+                    .iter()
+                    .any(|s| !s.sun.is_unbounded() || !s.soil.is_unbounded())
+            })
+    }
+
+    /// The sun and soil fields (#137), once over the window like slope and
+    /// moisture, when something reads them.
+    fn compute_ecology_fields(&mut self) {
+        if !self.uses_ecology_fields() {
+            return;
+        }
+        let l = self.ground.lattice;
+        let heights = crate::ecology::Heights {
+            millimetres: &self.ground.heights,
+            columns: l.columns as usize,
+            rows: l.rows as usize,
+            step: l.step as f64 / 100.0,
+        };
+        self.sun = crate::ecology::sun_field(&heights, self.settings.sun, self.settings.sun_reach);
+        self.soil = crate::ecology::soil_field(&heights, &self.slope, &self.moisture);
     }
 
     /// Each layer's summed species density at every ground sample. Dart
@@ -2068,6 +2267,7 @@ impl ScatterWorkbench {
         let slope = self.bilinear(&self.slope, x, z);
         let moisture = self.bilinear(&self.moisture, x, z);
         let water = self.bilinear(&self.water_distance, x, z);
+        let (sun, soil) = self.ecology_at(x, z);
         settings
             .species
             .iter()
@@ -2076,12 +2276,20 @@ impl ScatterWorkbench {
                 let guide = info.guide_field.map_or(1.0, |field| {
                     self.source_bilinear(&self.guide_fields[field], x, z)
                 });
-                species.density
+                let mut density = species.density
                     * species.elevation.response(elevation)
                     * species.slope.response(slope)
                     * species.moisture.response(moisture)
                     * species.water_distance.response(water)
-                    * guide
+                    * guide;
+                // Only bounded bands multiply, so settings without them keep their bits.
+                if !species.sun.is_unbounded() {
+                    density *= species.sun.response(sun);
+                }
+                if !species.soil.is_unbounded() {
+                    density *= species.soil.response(soil);
+                }
+                density
             })
     }
 
@@ -2436,8 +2644,68 @@ impl ScatterWorkbench {
     /// The runtime grass coverage over the whole ground lattice. Pointwise
     /// over the shared context, so any tile of it is the same bytes.
     pub fn grass(&self) -> GrassCoverage {
+        let (values, _) = self.grass_values();
+        GrassCoverage {
+            lattice: self.ground.lattice,
+            coverage: values.iter().map(|v| quantize(*v)).collect(),
+        }
+    }
+
+    /// The grass coverage split between `GrassSettings::species` (#137): at
+    /// every sample each species takes its weight times its responses (its
+    /// `sun` the exposure under the canopy) over the sum of all of them. Empty
+    /// without grass species. Pointwise like `grass`, so tile-invariant.
+    pub fn grass_species(&self) -> Vec<GrassSpeciesCoverage> {
+        let species = &self.settings.grass.species;
+        if species.is_empty() {
+            return Vec::new();
+        }
+        let l = self.ground.lattice;
+        let (values, canopy) = self.grass_values();
+        let mut out: Vec<Vec<u8>> = vec![Vec::with_capacity(l.len()); species.len()];
+        let mut responses = vec![0.0f64; species.len()];
+        for (i, &total) in values.iter().enumerate() {
+            let elevation = f64::from(self.ground.heights[i]) / 1000.0;
+            let shade = canopy.get(i).map_or(0.0, |s| f64::from(*s));
+            let sun = f64::from(self.sun[i]) * (1.0 - shade);
+            let mut sum = 0.0;
+            for (k, s) in species.iter().enumerate() {
+                responses[k] = s.weight
+                    * s.elevation.response(elevation)
+                    * s.slope.response(f64::from(self.slope[i]))
+                    * s.moisture.response(f64::from(self.moisture[i]))
+                    * s.water_distance.response(f64::from(self.water_distance[i]))
+                    * s.sun.response(sun)
+                    * s.soil.response(f64::from(self.soil[i]));
+                sum += responses[k];
+            }
+            for (k, column) in out.iter_mut().enumerate() {
+                column.push(if sum > 0.0 {
+                    quantize(total * responses[k] / sum)
+                } else {
+                    0
+                });
+            }
+        }
+        species
+            .iter()
+            .zip(out)
+            .map(|(s, coverage)| GrassSpeciesCoverage {
+                id: s.id.clone(),
+                coverage: GrassCoverage {
+                    lattice: l,
+                    coverage,
+                },
+            })
+            .collect()
+    }
+
+    /// The grass coverage before quantization, and the canopy shade per sample
+    /// (empty without `GrassSettings::canopy`).
+    fn grass_values(&self) -> (Vec<f64>, Vec<f32>) {
         let l = self.ground.lattice;
         let grass = &self.settings.grass;
+        let canopy = self.canopy_shade();
         let seed = grass.seed.unwrap_or_else(|| {
             derive_seed(
                 derive_seed(self.base_seed, "layer", "scatter"),
@@ -2457,7 +2725,7 @@ impl ScatterWorkbench {
                         self.guides.protection(*g)[self.nearest_source(x, z)] == Protection::Exact
                     })
                 {
-                    coverage.push(0);
+                    coverage.push(0.0);
                     continue;
                 }
                 let weight = obeyed
@@ -2469,7 +2737,7 @@ impl ScatterWorkbench {
                     .map_or(1.0, |f| self.source_bilinear(&self.guide_fields[f], x, z));
                 let noise = value_noise(seed, x as f64 / wavelength, z as f64 / wavelength);
                 let patch = 1.0 - grass.contrast * (1.0 - noise);
-                let value = grass.slope.response(f64::from(self.slope[i]))
+                let mut value = grass.slope.response(f64::from(self.slope[i]))
                     * grass.moisture.response(f64::from(self.moisture[i]))
                     * grass
                         .water_distance
@@ -2477,13 +2745,49 @@ impl ScatterWorkbench {
                     * guide
                     * weight
                     * patch;
-                coverage.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
+                // #137: each term only when set, so the default keeps its bits.
+                let shade = canopy.get(i).map_or(0.0, |s| f64::from(*s));
+                if !canopy.is_empty() {
+                    value *= 1.0 - shade;
+                }
+                if !grass.sun.is_unbounded() {
+                    value *= grass.sun.response(f64::from(self.sun[i]) * (1.0 - shade));
+                }
+                if !grass.soil.is_unbounded() {
+                    value *= grass.soil.response(f64::from(self.soil[i]));
+                }
+                coverage.push(value.clamp(0.0, 1.0));
             }
         }
-        GrassCoverage {
-            lattice: l,
-            coverage,
-        }
+        (coverage, canopy)
+    }
+
+    /// The canopy's shade per ground sample (#137): the crowns of the
+    /// `GrassSettings::canopy` layers' final placements over the window.
+    fn canopy_shade(&self) -> Vec<f32> {
+        let Some(canopy) = &self.settings.grass.canopy else {
+            return Vec::new();
+        };
+        let crowns: Vec<crate::ecology::Crown> = self
+            .generate(self.window_rect(), u8::MAX)
+            .into_iter()
+            .filter(|p| canopy.layers.contains(&p.layer))
+            .map(|p| crate::ecology::Crown {
+                x: p.position[0],
+                z: p.position[2],
+                radius: canopy.radius * f64::from(p.scale[0]) / 1000.0,
+            })
+            .collect();
+        let l = self.ground.lattice;
+        crate::ecology::canopy_field(
+            [l.x(0), l.z(0)],
+            i64::from(l.step),
+            l.columns as usize,
+            l.rows as usize,
+            &crowns,
+            canopy.shade,
+            canopy.edge,
+        )
     }
 
     /// The whole-window candidate with its checks.
@@ -2687,6 +2991,8 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
         ("grass.slope", grass.slope),
         ("grass.moisture", grass.moisture),
         ("grass.waterDistance", grass.water_distance),
+        ("grass.sun", grass.sun),
+        ("grass.soil", grass.soil),
     ] {
         band.validate(name).map_err(ScatterError::Settings)?;
     }
@@ -2746,6 +3052,8 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
                 ("slope", species.slope),
                 ("moisture", species.moisture),
                 ("waterDistance", species.water_distance),
+                ("sun", species.sun),
+                ("soil", species.soil),
             ] {
                 band.validate(&format!("{label}.{band_name}"))
                     .map_err(ScatterError::Settings)?;
@@ -2812,6 +3120,61 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
             exact: layer.protection.clone(),
             species: info,
         });
+    }
+    // #137: the sun, the canopy and the grass species.
+    let [sx, sy, sz] = settings.sun;
+    if !(sx.is_finite() && sy.is_finite() && sz.is_finite() && sy > 0.0) {
+        return error(format!(
+            "sun {:?} must be finite with a positive y",
+            settings.sun
+        ));
+    }
+    if !(settings.sun_reach.is_finite() && settings.sun_reach >= 0.0) {
+        return error(format!(
+            "sunReach {} must be finite and not negative",
+            settings.sun_reach
+        ));
+    }
+    if let Some(canopy) = &grass.canopy {
+        if canopy.layers.is_empty() {
+            return error("grass.canopy names no layer".into());
+        }
+        for name in &canopy.layers {
+            let known = settings
+                .layers
+                .iter()
+                .any(|l| &l.id == name && l.kind == PlacementKind::Solid);
+            if !known {
+                return error(format!("grass.canopy layer {name:?} is not a solid layer"));
+            }
+        }
+        if !(canopy.radius.is_finite() && canopy.radius > 0.0)
+            || !(0.0..=1.0).contains(&canopy.shade)
+            || !(0.0..=1.0).contains(&canopy.edge)
+        {
+            return error("grass.canopy: radius must be positive, shade and edge in [0, 1]".into());
+        }
+    }
+    let mut grass_ids = BTreeSet::new();
+    for s in &grass.species {
+        let label = format!("grass.species.{}", s.id);
+        if !valid_id(&s.id) || !grass_ids.insert(s.id.as_str()) {
+            return error(format!("{label:?} is invalid or repeated"));
+        }
+        if !(s.weight.is_finite() && s.weight >= 0.0) {
+            return error(format!("{label}.weight is {}", s.weight));
+        }
+        for (name, band) in [
+            ("elevation", s.elevation),
+            ("slope", s.slope),
+            ("moisture", s.moisture),
+            ("waterDistance", s.water_distance),
+            ("sun", s.sun),
+            ("soil", s.soil),
+        ] {
+            band.validate(&format!("{label}.{name}"))
+                .map_err(ScatterError::Settings)?;
+        }
     }
     Ok(layers)
 }
@@ -2902,9 +3265,23 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
             ] {
                 band(hash, b);
             }
+            // #137: only when set, so existing fingerprints keep their bits.
+            for (name, b) in [("sun", &species.sun), ("soil", &species.soil)] {
+                if !b.is_unbounded() {
+                    hash.str(name);
+                    band(hash, b);
+                }
+            }
             guides(hash, &species.guides);
             hash.bytes(&[species.collision.map_or(0, |c| c as u8 + 1)]);
         }
+    }
+    if !is_default_sun(&settings.sun) || !is_default_sun_reach(&settings.sun_reach) {
+        hash.str("sun");
+        for value in settings.sun {
+            f(hash, value);
+        }
+        f(hash, settings.sun_reach);
     }
     let grass = &settings.grass;
     for b in [&grass.slope, &grass.moisture, &grass.water_distance] {
@@ -2915,6 +3292,40 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
     f(hash, grass.contrast);
     hash.u32(grass.seed.map_or(0, |_| 1));
     hash.u64(grass.seed.unwrap_or(0));
+    for (name, b) in [("sun", &grass.sun), ("soil", &grass.soil)] {
+        if !b.is_unbounded() {
+            hash.str(name);
+            band(hash, b);
+        }
+    }
+    if let Some(canopy) = &grass.canopy {
+        hash.str("canopy");
+        hash.u32(canopy.layers.len() as u32);
+        for layer in &canopy.layers {
+            hash.str(layer);
+        }
+        for value in [canopy.radius, canopy.shade, canopy.edge] {
+            f(hash, value);
+        }
+    }
+    if !grass.species.is_empty() {
+        hash.str("species");
+        hash.u32(grass.species.len() as u32);
+        for s in &grass.species {
+            hash.str(&s.id);
+            f(hash, s.weight);
+            for b in [
+                &s.elevation,
+                &s.slope,
+                &s.moisture,
+                &s.water_distance,
+                &s.sun,
+                &s.soil,
+            ] {
+                band(hash, b);
+            }
+        }
+    }
 }
 
 /// Bilinear interpolation of a row-major grid at fractional `(fx, fz)`,
@@ -2996,4 +3407,9 @@ fn corridor_distance_sq(points: &[[i64; 2]], x: i64, z: i64) -> f64 {
 /// Smooth value noise in [0, 1) on the integer lattice of `key`.
 fn value_noise(key: u64, x: f64, z: f64) -> f64 {
     value2(&Lattice::new(key), x, z) * 0.5 + 0.5
+}
+
+/// A coverage value 0–1 as UNORM8.
+fn quantize(value: f64) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }

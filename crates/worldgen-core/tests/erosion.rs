@@ -2,8 +2,7 @@
 //! protected and valley fixtures. Set `WORLDGEN_GEOGRAPHY_FIXTURE` to a real
 //! fixture's `fixture.json` (Delving Heights) to run the same invariants on it.
 
-#[path = "../examples/support/synthetic.rs"]
-mod synthetic;
+use worldgen_core::synthetic;
 
 use synthetic::Synthetic;
 use worldgen_core::{

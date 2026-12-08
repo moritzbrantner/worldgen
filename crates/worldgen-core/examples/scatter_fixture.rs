@@ -23,8 +23,7 @@
 
 #[path = "support/png.rs"]
 mod png;
-#[path = "support/synthetic.rs"]
-mod synthetic;
+use worldgen_core::synthetic;
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},

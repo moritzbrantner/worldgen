@@ -53,28 +53,40 @@ need a foundation under 1 m.
 
 ## Drawing
 
-**Native** (`apps/wgpu-viewer`, `outpost_kit.rs`):
+`worldgen-outpost` composes every building for every renderer. It reads the
+descriptor's compositions and places each module on a building: plan
+transform × composition item, with the roof modules swapped to the
+building's variant. It also builds the stone foundation's sides (world-space
+UVs, metres / 2). Behind its `render` feature, a building layer uploads the
+kit's modules once (one mesh and one material per module primitive) and gives
+each building its instances and foundation mesh. The native viewer and the
+browser's WebGPU lane share that layer, as they share the meadow's. The kit
+comes from `apps/web-three/public/kits/outpost`, which
+`apps/web-three/scripts/fetch-outpost-kit.sh` fills. The Pages build fetches
+it too.
 
-- The viewer loads the kit from
-  `apps/web-three/public/kits/outpost`, which
-  `apps/web-three/scripts/fetch-outpost-kit.sh` fills. It reads:
-  - the descriptor's compositions;
-  - every module and roof variant they place, with node transforms baked in;
-  - the kit's materials, with base colour, normal and metallic-roughness maps
-    (KTX2, transcoded by `basisu`, shared across modules by resource).
-- Each module primitive is one mesh and one material, uploaded once. A
-  building is one instance per module primitive: plan transform ×
-  composition item, with the roof modules swapped to the building's variant.
-- The foundation is a per-building box of the kit's stone, in world-space UVs.
-- The instances follow the chunk's lifecycle like the trees.
-- Without the kit, the viewer warns and draws the collision massing in plain
-  plaster instead.
+- **Native** (`apps/wgpu-viewer/src/outpost_kit.rs`). The viewer reads every
+  module and roof variant the compositions place, with node transforms baked
+  in, and the kit's materials (KTX2 base colour, normal and
+  metallic-roughness maps, transcoded by `basisu`). Its chunks retain the
+  buildings' instances like the trees.
+- **Browser** (`apps/web-three/src/render/outpostKit.ts`). The page fetches the
+  same files once. It asks `worldgen-wasm` (`outpost_modules`) which scenes to
+  load, bakes their node transforms and transcodes the textures to RGBA8 with
+  three's KTX2 loader. The WebGPU lane hands the kit to `apps/web-render`
+  (`setOutpostDescriptor`, `addOutpostTexture`, `addOutpostMaterial`,
+  `addOutpostPrimitive`, `finishOutpostKit`). A chunk's buildings cross packed
+  with it (`worldgen_outpost::pack`). The WebGL 2 lane composes through
+  `worldgen-wasm`'s `OutpostCompositions`, the same code. It draws one
+  `InstancedMesh` per module primitive per chunk with three-lighting's
+  `LitMaterial` (base colour, normal and metallic-roughness maps, the kit's
+  tangents) and the foundations as meshes.
+- **Order and fallback.** The kit loads after the first chunks. Until then,
+  and wherever it cannot be read, a lane draws each building's collision
+  massing in plain plaster. When the kit arrives, both browser lanes redraw
+  the chunks already shown with their buildings.
 
-**Browser:** both lanes draw the collision massing in plaster until they
-load the kit, the follow-up PR of #126. `buildings` already crosses to the
-page.
-
-## Kit gaps (asset-tooling)
+## Kit gaps (asset-tooling #992)
 
 - **LOD chains.** The kit has one level of detail: about 10.5k triangles a
   house and 9.5k a smithy, at every distance. Coarser levels, down to a
@@ -83,8 +95,8 @@ page.
   `green hills` needs up to 3.6 m. The foundation here is a plain box of the
   kit's stone. Plinth-extension or socle modules on the kit's grid, and door
   steps, would make hillside buildings read as built.
-- **Wear.** The kit's wear masks are not used natively (mmorpg's native
-  client does not use them either).
+- **Wear.** No lane uses the kit's wear masks yet (mmorpg's native client
+  does not use them either).
 
 ## Evidence
 
@@ -111,3 +123,20 @@ The ground, its normals, climate, water and scenery are unchanged. The
 heightfield cells match, and `ground_channels_match_main_before_the_shores`
 still passes, as its golden chunks have no building. Only the collision
 trimesh and the new `buildings` channel move.
+
+### Both browser lanes (#126, PR B)
+
+The candidate with the browser lanes drawing the kit is in
+[`docs/acceptance/buildings-browser/`](acceptance/buildings-browser/), on the
+same route and machine. Neither lane had page errors.
+
+| Per route frame (p50 / p95) | Massing (PR A) | Kit (PR B) |
+| --- | --- | --- |
+| WebGPU draws | 153 / 176 | 304 / 367 |
+| WebGL 2 draws | 440 / 536 | 949 / 1 190 |
+
+GPU milliseconds at the house view: WebGPU 1.72, native 1.61. WebGL 2 takes
+5.7 ms of wall time over 120 frames, with a 1-pixel read-back. The draws
+double because each kit material is its own draw per chunk. LOD chains
+(asset-tooling #992) and merged module meshes per material would bring them
+down.

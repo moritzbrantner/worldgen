@@ -308,6 +308,56 @@ impl TerrainSurface {
     pub(crate) fn gradient_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> SurfaceGradient {
         gradient_of(|x, z| self.height_with(x, z, memo), x, z)
     }
+
+    /// The water body owning `(x, z)` for drawing its surface (#124):
+    /// [`ShoreSample`]. Pure in the world position, like every sampler, so
+    /// chunks and LODs that share a vertex agree on it.
+    pub fn shore(&self, x: f32, z: f32) -> ShoreSample {
+        self.shore_with(x, z, &mut WaterMemo::default())
+    }
+
+    /// [`Self::shore`], reusing `memo`'s river rows and lakes.
+    pub(crate) fn shore_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> ShoreSample {
+        if self.relief == Relief::GeologicalValley {
+            let water = valley::water(x, z, &self.field);
+            return ShoreSample {
+                level: water.surface,
+                outside: if water.is_wet() { 0.0 } else { f32::INFINITY },
+                flow_uv: [z, x],
+                current: if water.is_wet() { 1.0 } else { 0.0 },
+                foam: 1.0,
+            };
+        }
+        let (channel, _) = memo.channel(x, z, &self.field);
+        let (lake, river_x) = memo.bodies(x, z, &self.field);
+        let [lake_x, lake_z] = lake.centre;
+        let lake_outside = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt() - lake.radius;
+        let across = x - river_x;
+        let river_outside = across.abs() - RIVER_HALF_WIDTH;
+        // Wet points keep the body their water is (the deeper one); dry ones
+        // take the body whose edge is nearer.
+        let in_lake = if channel.depth > 0.0 {
+            channel.is_lake()
+        } else {
+            lake_outside < river_outside
+        };
+        let (body, body_slot) = memo.body(in_lake, x, z, &self.field);
+        let level = memo.surface(&body, body_slot, &self.field);
+        let wet = channel.depth > 0.0;
+        let current = if wet && !in_lake {
+            let share = (across / RIVER_HALF_WIDTH).clamp(-1.0, 1.0);
+            0.15 + 0.85 * (1.0 - share * share)
+        } else {
+            0.0
+        };
+        ShoreSample {
+            level,
+            outside: if in_lake { lake_outside } else { river_outside },
+            flow_uv: [z, across],
+            current,
+            foam: if in_lake { 0.35 } else { 1.0 },
+        }
+    }
 }
 
 /// Which generation profile a final surface samples.
@@ -428,6 +478,38 @@ pub(crate) fn carve_wet(natural: f32, water: WaterSample) -> f32 {
     }
 }
 
+/// The water body a point belongs to when its water surface is drawn
+/// (#124): its own body where it is wet, else the body whose edge is
+/// nearest, so a shore vertex just out of the water knows the level the
+/// water meets the bank at. Presentation input only: generation, scenery and
+/// collision read [`WaterSample`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShoreSample {
+    /// Level of the owning body's surface.
+    pub level: f32,
+    /// Horizontal distance outside the body's wet corridor or lake, metres;
+    /// at most zero inside it.
+    pub outside: f32,
+    /// Coordinates in the flow plane, metres: downstream (world z) and across
+    /// from the river's centre line. Continuous everywhere: lakes take the
+    /// river's frame.
+    pub flow_uv: [f32; 2],
+    /// The local current as a share of the river's: 1 mid-river, 0.15 at its
+    /// banks, 0 in lakes and on dry ground.
+    pub current: f32,
+    /// How much foam the body allows at its shores: 1 for the river, 0.35 for
+    /// lakes.
+    pub foam: f32,
+}
+
+/// Half the river corridor's width, metres.
+const RIVER_HALF_WIDTH: f32 = 7.5;
+/// How far a lake's and the river's level lie below the natural height at
+/// their centre, metres.
+const LAKE_BELOW_CENTRE: f32 = 0.4;
+const RIVER_BELOW_CENTRE: f32 = 0.3;
+
 /// The lake or river corridor that owns a point, before its surface level is
 /// looked up (the level costs a terrain sample).
 struct WaterChannel {
@@ -488,18 +570,19 @@ impl WaterChannel {
         let [lake_x, lake_z] = lake.centre;
         let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
         let lake_depth = ((lake.radius - lake_distance) / lake.radius).clamp(0.0, 1.0) * 3.2;
-        let river_depth = ((7.5 - (x - river_x).abs()) / 7.5).clamp(0.0, 1.0) * 2.3;
+        let river_depth =
+            ((RIVER_HALF_WIDTH - (x - river_x).abs()) / RIVER_HALF_WIDTH).clamp(0.0, 1.0) * 2.3;
         if lake_depth > river_depth {
             Self {
                 centre: [lake_x, lake_z],
-                below_centre: 0.4,
+                below_centre: LAKE_BELOW_CENTRE,
                 depth: lake_depth,
                 lake: true,
             }
         } else {
             Self {
                 centre: [river_x, z],
-                below_centre: 0.3,
+                below_centre: RIVER_BELOW_CENTRE,
                 depth: river_depth,
                 lake: false,
             }
@@ -585,6 +668,66 @@ impl WaterMemo {
         };
         *cached.get_or_insert_with(|| channel.surface(field))
     }
+
+    /// The region's lake and the river's centre line at `(x, z)`, after
+    /// [`Self::channel`] looked them up.
+    fn bodies(&mut self, x: f32, z: f32, field: &SeedField) -> (Lake, f32) {
+        let region = lake_region(x, z);
+        let lake = self.lakes.find_or_insert(region, || LakeEntry {
+            lake: Lake::of_region(region, field),
+            surface: None,
+        });
+        let river = self.rivers.find_or_insert(z.to_bits(), || RiverRow {
+            centre_x: river_centre_x(z, field),
+            surface: None,
+        });
+        (
+            self.lakes.value(lake).lake,
+            self.rivers.value(river).centre_x,
+        )
+    }
+
+    /// The lake (`in_lake`) or the river at `(x, z)` as a dry channel, with its
+    /// memo slot for [`Self::surface`].
+    fn body(
+        &mut self,
+        in_lake: bool,
+        x: f32,
+        z: f32,
+        field: &SeedField,
+    ) -> (WaterChannel, WaterSlot) {
+        let region = lake_region(x, z);
+        let lake = self.lakes.find_or_insert(region, || LakeEntry {
+            lake: Lake::of_region(region, field),
+            surface: None,
+        });
+        let river = self.rivers.find_or_insert(z.to_bits(), || RiverRow {
+            centre_x: river_centre_x(z, field),
+            surface: None,
+        });
+        if in_lake {
+            let centre = self.lakes.value(lake).lake.centre;
+            (
+                WaterChannel {
+                    centre,
+                    below_centre: LAKE_BELOW_CENTRE,
+                    depth: 0.0,
+                    lake: true,
+                },
+                WaterSlot::Lake(lake),
+            )
+        } else {
+            (
+                WaterChannel {
+                    centre: [self.rivers.value(river).centre_x, z],
+                    below_centre: RIVER_BELOW_CENTRE,
+                    depth: 0.0,
+                    lake: false,
+                },
+                WaterSlot::River(river),
+            )
+        }
+    }
 }
 
 /// A fixed ring of the last [`WATER_MEMO_ENTRIES`] keyed values; a miss
@@ -662,6 +805,124 @@ mod tests {
         panic!("the reference seed must cross water near the origin");
     }
 
+    /// #124: the water mesh covers every cell with water at a corner, so the
+    /// ground, not the lattice, draws the waterline; its dry corners sit
+    /// under their ground; wet ones keep the body's level.
+    #[test]
+    fn water_cells_reach_the_true_waterline() {
+        for resolution in [16, 64] {
+            let config = ChunkConfig::new(64.0, resolution).unwrap();
+            let chunk = wet_chunk(config);
+            let side = (resolution + 1) as usize;
+            let cells: std::collections::BTreeSet<[u32; 3]> = chunk
+                .water_indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .copied()
+                .collect();
+            for row in 0..resolution as usize {
+                for column in 0..resolution as usize {
+                    let a = row * side + column;
+                    let (b, c) = (a + 1, a + side);
+                    let d = c + 1;
+                    let wet = [a, b, c, d].iter().any(|&v| chunk.water_depths[v] > 0.0);
+                    let drawn = cells.contains(&[a as u32, c as u32, b as u32]);
+                    assert_eq!(wet, drawn, "cell {row} {column}");
+                }
+            }
+            let surface = surface();
+            let used: std::collections::BTreeSet<u32> =
+                chunk.water_indices.iter().copied().collect();
+            let mut shore = 0;
+            for &index in &used {
+                let index = index as usize;
+                let [x, ground, z] = vertex(&chunk, index);
+                let level = chunk.water_positions[index * 3 + 1];
+                if chunk.water_depths[index] > 0.0 {
+                    assert_eq!(level, surface.water(x, z).surface);
+                } else {
+                    shore += 1;
+                    assert!(level < ground, "a shore vertex above its ground");
+                }
+            }
+            assert!(shore > 0);
+        }
+    }
+
+    /// #124: the flow attributes are the shore samples of each vertex, so
+    /// neighbouring chunks of any resolution agree on their shared vertices.
+    #[test]
+    fn water_attributes_are_shore_samples() {
+        let config = ChunkConfig::new(64.0, 32).unwrap();
+        let chunk = wet_chunk(config);
+        let surface = surface();
+        assert_eq!(
+            chunk.water_attributes.len(),
+            chunk.water_depths.len() * crate::WATER_ATTRIBUTES
+        );
+        let (mut river, mut slack) = (0, 0);
+        for index in 0..chunk.water_depths.len() {
+            let [x, _, z] = vertex(&chunk, index);
+            let shore = surface.shore(x, z);
+            let attributes = &chunk.water_attributes[index * 4..index * 4 + 4];
+            assert_eq!(
+                attributes,
+                &[
+                    shore.flow_uv[0],
+                    shore.flow_uv[1],
+                    shore.current,
+                    shore.foam
+                ]
+            );
+            assert_eq!(attributes[0], z, "u runs downstream");
+            if chunk.water_depths[index] > 0.0 && shore.foam == 1.0 {
+                river += 1;
+                assert!((0.15..=1.0).contains(&shore.current));
+            } else if chunk.water_depths[index] == 0.0 {
+                slack += 1;
+                assert_eq!(shore.current, 0.0);
+            }
+        }
+        assert!(river > 0 && slack > 0, "{river} {slack}");
+        // A chunk without water carries none.
+        let dry = (-12..12)
+            .map(|x| {
+                generate_chunk(
+                    WorldConfig::from_seed_text("same seed"),
+                    ChunkCoord::new(x, 40),
+                    config,
+                )
+                .unwrap()
+            })
+            .find(|chunk| chunk.water_indices.is_empty())
+            .expect("a dry chunk");
+        assert!(dry.water_attributes.is_empty());
+    }
+
+    /// #124: shore vertices take the level of the body whose edge is
+    /// nearest, wet ones their own; the shore colours leave dry ground far
+    /// from water as it was.
+    #[test]
+    fn shore_samples_follow_the_nearest_body() {
+        let surface = surface();
+        let (mut wet, mut dry) = (0, 0);
+        for step in 0..400 {
+            let (x, z) = (-130.0 + step as f32 * 0.65, -40.0 + step as f32 * 0.37);
+            let water = surface.water(x, z);
+            let shore = surface.shore(x, z);
+            if water.is_wet() {
+                wet += 1;
+                assert_eq!(shore.level, water.surface);
+                assert!(shore.outside <= 0.0);
+            } else {
+                dry += 1;
+                assert!(shore.outside >= -1e-3, "{x} {z}");
+            }
+        }
+        assert!(wet > 0 && dry > 0);
+    }
+
     fn vertex(chunk: &ChunkSnapshot, index: usize) -> [f32; 3] {
         let i = index * 3;
         [
@@ -709,7 +970,14 @@ mod tests {
             assert_eq!(y, sample.height);
             assert_eq!(&chunk.normals[index * 3..index * 3 + 3], &gradient.normal);
             assert_eq!(chunk.water_depths[index], sample.water_depth());
-            assert_eq!(chunk.water_positions[index * 3 + 1], sample.water.surface);
+            // Wet vertices sit at their body's level; dry ones just under the
+            // ground or at their nearest body's level, whichever is lower.
+            let level = if sample.water.is_wet() {
+                sample.water.surface
+            } else {
+                surface.shore(x, z).level.min(sample.height - 0.05)
+            };
+            assert_eq!(chunk.water_positions[index * 3 + 1], level);
         }
     }
 

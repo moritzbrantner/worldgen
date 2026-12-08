@@ -64,9 +64,9 @@ pub use seeds::{
     SeedSpecError, SeedTree, SeedValue, SeededWorld, changed_regions, derive_seed,
 };
 pub use surface::{
-    FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, SurfaceGradient, SurfaceSample, SurfaceSource,
-    TerrainSurface, WaterSample, dequantize_height, interpolate_cell, lattice_coordinate,
-    quantize_height,
+    FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, ShoreSample, SurfaceGradient, SurfaceSample,
+    SurfaceSource, TerrainSurface, WaterSample, dequantize_height, interpolate_cell,
+    lattice_coordinate, quantize_height,
 };
 pub use valley::{
     VALLEY_SCENE_CHUNKS_X, VALLEY_SCENE_CHUNKS_Z, ValleyDensityTier, ValleyDetailMesh,
@@ -202,6 +202,11 @@ pub struct ChunkSnapshot {
     pub water_positions: Vec<f32>,
     pub water_indices: Vec<u32>,
     pub water_depths: Vec<f32>,
+    /// Per lattice vertex, [`WATER_ATTRIBUTES`] floats for drawing the water
+    /// surface (#124): flow-plane u (downstream) and v (across), the local
+    /// current and the foam the shore allows ([`ShoreSample`]). Empty when the
+    /// chunk has no water triangles. Presentation only.
+    pub water_attributes: Vec<f32>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
     pub trees: Vec<WorldInstance>,
@@ -311,6 +316,7 @@ fn generate_surface_chunk(
     let mut continentalness = Vec::with_capacity(vertex_count);
     let mut water_positions = Vec::with_capacity(vertex_count * 3);
     let mut water_depths = Vec::with_capacity(vertex_count);
+    let mut shores = Vec::with_capacity(vertex_count);
     // The mesh is a consumer of the final surface: every vertex, normal,
     // colour and water depth comes from the same sample.
     let mut water = WaterMemo::default();
@@ -320,16 +326,33 @@ fn generate_surface_chunk(
             let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
             let sample = surface.sample_with(x, z, &mut water);
             let gradient = surface.gradient_with(x, z, &mut water);
+            let shore = surface.shore_with(x, z, &mut water);
+            let depth = sample.water_depth();
 
             positions.extend_from_slice(&sample.position());
             normals.extend_from_slice(&gradient.normal);
-            colors.extend_from_slice(&terrain_color(sample.height, gradient.slope, sample.biome));
+            colors.extend_from_slice(&shore_color(
+                terrain_color(sample.height, gradient.slope, sample.biome),
+                sample.height,
+                depth,
+                &shore,
+            ));
             biomes.push(sample.biome as u8);
             temperatures.push(sample.climate.temperature);
             moistures.push(sample.climate.moisture);
             continentalness.push(sample.climate.continentalness);
-            water_positions.extend_from_slice(&[x, sample.water.surface, z]);
-            water_depths.push(sample.water_depth());
+            // Wet vertices carry their body's level; a dry one (a shore
+            // vertex of a water quad) its nearest body's, kept just under
+            // its ground, so the ground cuts the surface along the true
+            // waterline instead of the lattice's cells (#124).
+            let level = if sample.water.is_wet() {
+                sample.water.surface
+            } else {
+                shore.level.min(sample.height - SHORE_DIP)
+            };
+            water_positions.extend_from_slice(&[x, level, z]);
+            water_depths.push(depth);
+            shores.push(shore);
         }
     }
 
@@ -340,10 +363,10 @@ fn generate_surface_chunk(
             let b = a + 1;
             let c = a + vertices_per_side as usize;
             let d = c + 1;
-            if water_depths[a] > 0.03
-                && water_depths[b] > 0.03
-                && water_depths[c] > 0.03
-                && water_depths[d] > 0.03
+            // Every cell with water at a corner: the shore cells too.
+            if [a, b, c, d]
+                .iter()
+                .any(|&corner| water_depths[corner] > 0.0)
             {
                 water_indices.extend_from_slice(&[
                     a as u32, c as u32, b as u32, b as u32, c as u32, d as u32,
@@ -351,6 +374,18 @@ fn generate_surface_chunk(
             }
         }
     }
+
+    let water_attributes = if water_indices.is_empty() {
+        Vec::new()
+    } else {
+        shores
+            .iter()
+            .flat_map(|shore| {
+                let [u, v] = shore.flow_uv;
+                [u, v, shore.current, shore.foam]
+            })
+            .collect()
+    };
 
     let mut indices = Vec::with_capacity((config.resolution * config.resolution * 6) as usize);
     for row in 0..config.resolution {
@@ -380,6 +415,7 @@ fn generate_surface_chunk(
         water_positions,
         water_indices,
         water_depths,
+        water_attributes,
         cave_positions,
         cave_indices,
         trees,
@@ -682,6 +718,45 @@ fn biome_at(climate: Climate) -> Biome {
     } else {
         Biome::Plains
     }
+}
+
+/// Floats per vertex of [`ChunkSnapshot::water_attributes`].
+pub const WATER_ATTRIBUTES: usize = 4;
+
+/// How far under a dry shore vertex's ground its water surface vertex sits,
+/// metres: enough that the ground hides it, little enough that the water
+/// meets the bank inside the cell.
+const SHORE_DIP: f32 = 0.05;
+
+/// Exposed gravel along the waterline and on shallow beds (#124).
+const GRAVEL: [f32; 3] = [0.40, 0.37, 0.31];
+/// Silt on the deeper bed.
+const SILT: [f32; 3] = [0.30, 0.27, 0.20];
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// The ground's colour where it meets water (#124): the bed is silt, turning
+/// to gravel as it shallows; above the waterline a gravel margin, then wet,
+/// darker soil, both fading within a few metres of the water.
+fn shore_color(color: [f32; 3], height: f32, water_depth: f32, shore: &ShoreSample) -> [f32; 3] {
+    if water_depth > 0.0 {
+        return mix(SILT, GRAVEL, smoothstep(1.2, 0.2, water_depth));
+    }
+    let near = smoothstep(4.0, 0.5, shore.outside);
+    if near <= 0.0 {
+        return color;
+    }
+    let above = height - shore.level;
+    let gravel = smoothstep(0.35, 0.05, above) * near;
+    let wet = smoothstep(0.8, 0.25, above) * near * (1.0 - gravel);
+    mix(color, GRAVEL, gravel).map(|channel| channel * (1.0 - 0.4 * wet))
 }
 
 fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
@@ -1075,6 +1150,59 @@ mod tests {
         hash
     }
 
+    /// The ground channels: everything but the colours and the water surface
+    /// mesh (#124).
+    fn ground_hash(chunk: &ChunkSnapshot) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325;
+        hash_floats(&mut hash, &chunk.positions);
+        hash_floats(&mut hash, &chunk.normals);
+        fnv1a(&mut hash, &chunk.biomes);
+        hash_floats(&mut hash, &chunk.temperatures);
+        hash_floats(&mut hash, &chunk.moistures);
+        hash_floats(&mut hash, &chunk.continentalness);
+        for index in &chunk.indices {
+            fnv1a(&mut hash, &index.to_le_bytes());
+        }
+        hash_floats(&mut hash, &chunk.water_depths);
+        for index in &chunk.cave_indices {
+            fnv1a(&mut hash, &index.to_le_bytes());
+        }
+        hash_floats(&mut hash, &chunk.cave_positions);
+        for instance in chunk.trees.iter().chain(&chunk.shrubs).chain(&chunk.rocks) {
+            hash_floats(&mut hash, &instance.position);
+            hash_floats(&mut hash, &[instance.rotation, instance.scale]);
+        }
+        hash
+    }
+
+    /// The ground channels of the golden chunks, default and valley, as on
+    /// `main` (2b4e5bb) before the water surface and shore colours of #124:
+    /// the terrain, its normals, climate, water depths, overhangs and
+    /// scenery, and so collision, are unchanged by them.
+    #[test]
+    fn ground_channels_match_main_before_the_shores() {
+        for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
+            (0x0d4e_748b_c16c_3913, 0x082c_a50a_8529_c3c9),
+            (0x1938_c69c_2913_edc3, 0xcc47_4cba_a14d_71f1),
+            (0x5e08_0a52_ff51_4a2b, 0xaec6_65d4_59ef_657f),
+            (0xa02e_6ca8_a463_87c0, 0xfbe4_fb20_756d_7c0c),
+            (0x5da0_2004_c37c_f1bf, 0x8284_5e53_4c01_0625),
+            (0x76fa_3878_d1e1_0f07, 0xecac_ad7a_2b56_0f57),
+        ]) {
+            let world = WorldConfig::from_seed_text(seed);
+            let coord = ChunkCoord::new(coord.0, coord.1);
+            let config = ChunkConfig::new(size, resolution).unwrap();
+            let default = ground_hash(&generate_chunk(world, coord, config).unwrap());
+            let valley = ground_hash(
+                &TerrainSurface::new(world)
+                    .geological_valley()
+                    .generate_chunk(coord, config)
+                    .unwrap(),
+            );
+            assert_eq!((default, valley), expected, "{seed} {coord:?}");
+        }
+    }
+
     /// Every channel, including the normals, colours, overhangs and instances
     /// that #86 deliberately corrected where water carves the ground.
     fn snapshot_hash(chunk: &ChunkSnapshot) -> u64 {
@@ -1104,23 +1232,23 @@ mod tests {
                 (3, -2),
                 64.0,
                 16,
-                0xca7a_030d_2bb2_f29d,
-                Some(0x4b2c_b54b_559f_f17e),
+                0x6d3a_faa3_8c5d_7cc5,
+                Some(0x125b_1a9d_1db6_38c2),
             ),
             (
                 "same seed",
                 (-1, 4),
                 37.5,
                 7,
-                0x14bd_664f_08f6_908a,
-                Some(0xe5d5_7e2e_f680_72ef),
+                0x899c_bde7_27f4_cd90,
+                Some(0x5302_9a99_e3b6_9e6d),
             ),
             (
                 "finite demo",
                 (0, 0),
                 240.0,
                 128,
-                0x799a_db70_2a0f_a457,
+                0xe5ea_921d_baf5_72e0,
                 None,
             ),
             (
@@ -1128,11 +1256,11 @@ mod tests {
                 (2, 5),
                 120.0,
                 48,
-                0x9917_951d_01f3_01f3,
-                Some(0x791d_54c6_6535_9413),
+                0x00de_ca26_9f78_82ba,
+                Some(0xfaab_07aa_8b65_213e),
             ),
-            ("same seed", (6, 3), 64.0, 16, 0x5eca_8d4f_c09d_de8a, None),
-            ("same seed", (-6, -3), 64.0, 16, 0x1acc_977a_d7df_a86f, None),
+            ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
+            ("same seed", (-6, -3), 64.0, 16, 0x13a5_40ab_a923_8d1c, None),
         ] {
             let chunk = generate_chunk(
                 WorldConfig::from_seed_text(seed),
@@ -1174,7 +1302,9 @@ mod tests {
 
     /// Every channel of the default output, captured on `main` (790b1cb)
     /// before the geological valley surface source existed and recaptured for
-    /// 64-bit keys and rust-kernels noise (#130). The default output must stay
+    /// 64-bit keys and rust-kernels noise (#130). Recaptured for the water
+    /// surface and shore colours of #124; [`ground_channels_match_main_before_the_shores`]
+    /// pins every other channel to the earlier output. The default output must stay
     /// byte-identical; only the opt-in valley adds output.
     #[test]
     fn default_output_matches_the_main_golden_hash() {
@@ -1183,12 +1313,12 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x4b2c_b54b_559f_f17e,
-                0xe5d5_7e2e_f680_72ef,
-                0x28bf_91c1_ccec_6a6c,
-                0x791d_54c6_6535_9413,
-                0xaa55_6dc3_b1f7_ced1,
-                0x6bba_3bb7_6603_2c0a,
+                0x125b_1a9d_1db6_38c2,
+                0x5302_9a99_e3b6_9e6d,
+                0x3d00_1aa3_274e_28b9,
+                0xfaab_07aa_8b65_213e,
+                0x3522_6be3_09ea_6f0f,
+                0xa157_0314_404a_9005,
             ],
             "default chunk output drifted from main"
         );
@@ -1198,7 +1328,7 @@ mod tests {
         hash_floats(&mut hash, &demo.colors);
         hash_floats(&mut hash, &demo.spawn);
         assert_eq!(
-            hash, 0xe9bc_c650_ea86_dfc4,
+            hash, 0x7e2b_0f62_e174_416e,
             "default demo world drifted from main"
         );
     }
@@ -1218,7 +1348,7 @@ mod tests {
             [
                 0x4e01_507c_d942_e33b,
                 0x0d81_702f_041e_fa01,
-                0x1f01_b84c_2241_6c61,
+                0x42ca_a085_45ec_a081,
                 0xba2e_f8f4_8952_b521,
                 0x3457_027c_e9fa_6f8b,
                 0x43c9_381e_871d_2205

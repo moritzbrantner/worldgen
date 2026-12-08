@@ -2796,7 +2796,7 @@ impl ScatterWorkbench {
         let l = self.ground.lattice;
         crate::ecology::canopy_field(
             [l.x(0), l.z(0)],
-            i64::from(l.step),
+            l.step,
             l.columns as usize,
             l.rows as usize,
             &crowns,

@@ -124,3 +124,20 @@ On WebGPU, the GPU time at the stills after the change is 1.17, 1.57, 0.70 and
 machine the same day, it was 1.10, 1.46, 0.67 and 0.61 ms. WebGL 2 has no GPU
 timestamps. Its 120-frame wall times are 2.6–5.3 ms. Neither lane had page
 errors.
+
+### On the scene acceptance route
+
+The candidate captured on the [scene acceptance route](scene-acceptance.md)
+(#129) is in [`docs/acceptance/river-surfaces/`](acceptance/river-surfaces/),
+next to the [baseline](acceptance/baseline/). Same seed, poses, preset and
+machine. GPU milliseconds at the views, median of 120 frames:
+
+| | water | grass | rock | house | landscape |
+| --- | --- | --- | --- | --- | --- |
+| Native, baseline → candidate | 2.54 → 2.66 | 2.68 → 2.74 | 1.77 → 1.76 | 1.44 → 1.51 | 1.77 → 1.76 |
+| WebGPU, baseline → candidate | 2.64 → 2.72 | 2.71 → 2.71 | 1.82 → 1.89 | 1.54 → 1.64 | 1.87 → 1.81 |
+
+WebGL 2's wall times moved both ways by 2–3 ms between the runs, with
+another agent on the GPU, so they are not compared. The snapshot digest
+changes (`d72060774d305254` → `8abb6649ff2f657b`), as the colours and water
+channels change. The collision digest stays `496b3bed3e071f87`.

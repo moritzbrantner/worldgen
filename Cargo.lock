@@ -1831,22 +1831,25 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#f4e5c352ae8c1d07112437d54315caacbf381605"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#2cabce2ae9a96cedb428a663f6b13265c9e00037"
 dependencies = [
  "bevy_mikktspace",
  "bytemuck",
  "glam 0.34.3",
+ "js-sys",
  "ktx2",
  "pollster",
  "rand",
  "ruzstd 0.9.1",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wgpu",
 ]
 
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#f4e5c352ae8c1d07112437d54315caacbf381605"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#2cabce2ae9a96cedb428a663f6b13265c9e00037"
 dependencies = [
  "js-sys",
  "render-engine",

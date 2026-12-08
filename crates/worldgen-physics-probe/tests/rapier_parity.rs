@@ -77,7 +77,11 @@ fn origin(chunks: &[ChunkSnapshot]) -> (f32, f32) {
 /// The overhang's centre and roof underside, from its mesh: `worldgen-core` emits it as closed
 /// boxes of 8 vertices (two supports, then the roof), so the underside is the highest box base.
 fn overhang_centre(chunk: &ChunkSnapshot) -> [f32; 3] {
+    // The building's walls and roof: the massing's first ten vertices (the walls' box and
+    // the ridge). Its chimney and steps (#146) follow them and would shift the centre and the
+    // base this aims the rays and routes by.
     let (points, _) = chunk.cave_positions.as_chunks::<3>();
+    let points = &points[..points.len().min(10)];
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     for p in points {
         for axis in 0..3 {

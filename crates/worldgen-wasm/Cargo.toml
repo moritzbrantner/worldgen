@@ -19,3 +19,5 @@ worldgen-core = { path = "../worldgen-core" }
 worldgen-runtime = { path = "../worldgen-runtime" }
 # Grass Lab's meadow placement (#125), run in the page's generation worker.
 worldgen-meadow = { path = "../worldgen-meadow" }
+# The buildings' composition (#126) for the page's WebGL 2 lane.
+worldgen-outpost = { path = "../worldgen-outpost" }

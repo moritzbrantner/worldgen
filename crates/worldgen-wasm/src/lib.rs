@@ -243,6 +243,7 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
         ("waterPositions", &chunk.water_positions),
         ("waterDepths", &chunk.water_depths),
         ("waterAttributes", &chunk.water_attributes),
+        ("wetness", &chunk.wetness),
         ("cavePositions", &chunk.cave_positions),
     ];
     for (name, values) in floats {

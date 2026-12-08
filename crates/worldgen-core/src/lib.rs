@@ -2,6 +2,7 @@ use std::{error::Error, fmt};
 
 use serde::{Deserialize, Serialize};
 
+mod acceptance;
 mod amplify;
 mod erosion;
 mod imported;
@@ -13,6 +14,9 @@ mod surface;
 use surface::WaterMemo;
 mod valley;
 
+pub use acceptance::{
+    ACCEPTANCE_NEARBY_RADIUS, ACCEPTANCE_VIEWS, AcceptanceView, acceptance_views,
+};
 pub use amplify::{
     AMPLIFIED_FORMAT, AMPLIFIED_VERSION, AMPLIFY_REVISION, AmplifiedGrid, AmplifiedHeader,
     AmplifiedSample, AmplifiedTerrain, AmplifyError, AmplifySettings, AreaSeed,

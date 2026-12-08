@@ -113,7 +113,7 @@ const KEYS: [Key; 6] = [
 /// The river's centre line every 8 m of z from `from` to `to`: the middle of
 /// the wet run no wider than [`RIVER_WIDTH`] nearest the previous centre,
 /// with the water level there.
-fn river_axis(surface: &TerrainSurface, from: f32, to: f32) -> Vec<(f32, f32, f32)> {
+pub(crate) fn river_axis(surface: &TerrainSurface, from: f32, to: f32) -> Vec<(f32, f32, f32)> {
     let mut previous = 0.0_f32;
     let mut axis = Vec::new();
     let mut z = from;

@@ -154,9 +154,9 @@ candidate blades a frame) and its blades cast no shadows. So the field is
 about 0.5 ms cheaper where the kit drew many patches (the water and grass views)
 and 0.4–0.6 ms dearer at views with little kit grass in sight, where the
 placement still runs over every tile.
-The kit drew tufts on bare sand at low coverage; the field draws an even, thin
-sward there, which reads as stubble on the pale bank ground. Tufts at low
-coverage remain a tuning question for the field's species.
+The kit drew tufts on bare sand at low coverage; the field drew an even, thin
+sward there, which read as stubble on the pale ground, until it grew clumps and
+its ground took its colour ([below](#the-ground-under-the-grass-and-the-volume-163)).
 
 ### In the browser (#156)
 
@@ -237,6 +237,51 @@ the frame interval and the lane's CPU per frame (render-engine's `prepare` and
   and the river route now waits for that before a still. During the flight a
   median of 68 of the 69 squares in view were still being placed: the field
   lags behind the camera, and the flight's frames show it thinner than at rest.
+
+### The ground under the grass and the volume (#163)
+
+The owner's screenshot (2026-12-08) showed the forest floor near spawn: thin dark
+blades scattered evenly over pale sand, greener farther off. Three changes answer
+it, two in render-engine:
+
+- **Clumps** (render-engine#340): coverage now picks whole clumps, so the forest
+  floor's half coverage grows tufts at full density with bare ground between,
+  not stubble.
+- **Volume** (render-engine#341): the blades darken with their depth in the
+  canopy and the sun's light through it, clumps shade as domes, tips catch the
+  sun, a sheen runs over a sunlit field and the gusts, the palettes are brighter
+  and a few dry and broad blades mix in.
+- **The ground under the grass** (here, `tint_ground` and its mirror
+  `tintGround`, at every level of detail and in both lanes as before). The near
+  ground kept most of its own pale soil colour at half cover
+  (`0.8 × cover` of the way to the grass), so the eye saw sand between the
+  blades. Now the ground takes the grass's hue most of the way already at half
+  cover (`0.9 × (1 − (1 − cover)²)`, the blades' litter between them), keeps its
+  own brightness only as value around the grass's (`√(its luminance / the
+  grass's)`, held to 0.75–1.15: pale sand a little lighter, dark humus darker;
+  its detail normals stay as relief), and darkens where the grass is dense, the
+  shade at the blades' feet (`1 − 0.4 × cover`). Bare ground, paths and wet
+  banks without grass keep their colour, and the alpha (the wetness) is
+  untouched. The forest floor's short grass grows taller (9–24 cm instead of
+  7–18) in larger clumps (0.4 m), and its and the banks' colours follow the
+  brighter palette.
+
+The owner's spot (seed `green hills`, from (−100, −80) looking west, a local
+`?spawn=` and a scratch acceptance view for the capture), worldgen `9c062b3`
+against this branch with render-engine#340 and #341, natively, on WebGPU and on
+WebGL 2:
+
+![The forest floor near spawn, main (left) and after (right): native, WebGPU, WebGL 2](images/grass-ground-owner.jpg)
+
+The river route's `grass` and `landscape` views natively:
+
+![The grass and landscape views natively, main (left) and after (right)](images/grass-ground-native.jpg)
+
+Natively, at the acceptance views (one run each, 1800 × 1216, RTX 3060 Ti, shared
+GPU), the grass's placement pass went from 0.50–0.68 ms to 0.55–0.75 ms and the
+lit opaque part (where the blades draw) from 1.81–2.80 ms to 1.90–3.07 ms: the
+volume shading and the taller forest-floor grass. render-engine#341 measures the
+shading itself (within 10 % of the grass at `HIGH`).
 
 ## Quality ladder
 
@@ -352,6 +397,8 @@ does not use them yet:
   this meadow does not read yet.
 - Tuning the look against the terrain palette: the kit's grass reads olive over
   the vivid plains turf.
+- The grass field casts no shadows (render-engine#341 weighs it); the ground under
+  dense grass and the canopy's own shade stand in.
 - The grass field on WebGL 2 lags behind the river route's flight:
   three-lighting places a fresh view's blades on the main thread, 4 ms a frame,
   nearest squares first ([in the browser](#in-the-browser-156)). Walking pace was

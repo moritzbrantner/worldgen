@@ -52,6 +52,7 @@ function chunk(x: number, z: number, size: number, resolution: number): ChunkSna
     waterPositions: empty,
     waterIndices: new Uint32Array(),
     waterDepths: empty,
+    waterAttributes: empty,
     cavePositions: empty,
     caveIndices: new Uint32Array(),
     trees: [],

@@ -18,10 +18,10 @@ use std::collections::BTreeMap;
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
-    material::{FlowSpace, StandardMaterial, WaterMaterial},
+    material::{FlowSpace, StandardMaterial, WaterMaterial, WaterReflections},
     mesh::{MeshData, Shape},
-    quality::ResolvedQuality,
-    renderer::Renderer,
+    quality::{QualityProfile, ResolvedQuality},
+    renderer::{Renderer, Viewport},
     scene::{
         Ambient, Camera, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun, SunShadows,
         Tonemapping,
@@ -39,6 +39,9 @@ pub const POSITION_QUANTUM: f32 = 1.0 / 128.0;
 /// Water depth (m) at which the water's vertex alpha reaches 1; the
 /// material's fallback depth where nothing is drawn behind the surface.
 pub const WATER_FALLBACK_DEPTH: f32 = 3.0;
+/// Floats per vertex of the snapshot's water attributes
+/// (`worldgen_core::WATER_ATTRIBUTES`): u, v, current, foam.
+pub const WATER_ATTRIBUTES: usize = 4;
 /// Floats per packed scenery instance: x, y, z, rotation, scale.
 pub const INSTANCE_FLOATS: usize = 5;
 
@@ -130,17 +133,36 @@ impl Layers {
     }
 }
 
-/// The river's water (the WebGL 2 lane's `WaterMaterial` takes the same values).
+/// The river and lakes' water (#124; the native viewer and the browser's
+/// WebGL 2 lane take the same values). The mesh carries the flow plane as
+/// UVs in metres, u downstream, and the local current and the foam its shore
+/// allows as vertex colour ([`ChunkPayload`]): a clear stream, fastest
+/// mid-river, slack at the banks and still on the lakes, with small waves,
+/// foam only in the shallowest margins and caustics on the visible bed.
 pub fn water_material() -> WaterMaterial {
     WaterMaterial {
-        // The river runs along z.
-        flow: Vec2::new(0.0, 0.5),
-        flow_space: FlowSpace::World,
+        flow: Vec2::new(0.6, 0.0),
+        flow_space: FlowSpace::Uv,
+        vertex_inputs: true,
         ripple_scale: 0.9,
-        ripple_strength: 0.07,
+        ripple_strength: 0.05,
+        waves: 0.04,
+        wave_length: 0.6,
+        foam: 0.45,
+        foam_depth: 0.15,
+        foam_width: 0.5,
+        caustics: 0.15,
+        caustic_scale: 0.6,
         fallback_depth: WATER_FALLBACK_DEPTH,
         ..WaterMaterial::default()
     }
+}
+/// The water's quality tier on `viewport` (#124): the profile's effects, and
+/// local reflections of the banks and trees unless the profile is low.
+pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &ResolvedQuality) {
+    quality.apply_water(viewport);
+    let reflections = (quality.profile != QualityProfile::Low).then(WaterReflections::default);
+    viewport.set_water_reflections(renderer, reflections);
 }
 
 /// One chunk as the page hands it over: the arrays of its snapshot (the
@@ -167,6 +189,7 @@ impl ChunkPayload {
         indices: Vec<u32>,
         water_positions: &[f32],
         water_depths: &[f32],
+        water_attributes: &[f32],
         water_indices: &[u32],
         cave_positions: &[f32],
         cave_indices: &[u32],
@@ -178,7 +201,12 @@ impl ChunkPayload {
         Self {
             terrain: (!indices.is_empty()).then(|| channels(positions, normals, colors, indices)),
             overhang: flat_shaded(cave_positions, cave_indices),
-            water: water_surface(water_positions, water_depths, water_indices),
+            water: water_surface(
+                water_positions,
+                water_depths,
+                water_attributes,
+                water_indices,
+            ),
             trees,
             shrubs,
             rocks,
@@ -284,10 +312,17 @@ fn flat_shaded(positions: &[f32], indices: &[u32]) -> Option<MeshData> {
     Some(mesh)
 }
 
-/// The water surface with its depth as vertex alpha, for the material's
-/// fallback where nothing is drawn behind it. Only referenced vertices are
-/// kept.
-fn water_surface(positions: &[f32], depths: &[f32], indices: &[u32]) -> Option<MeshData> {
+/// The water surface (#124): the flow plane's downstream and across metres
+/// as UVs, the local current and the foam allowed as the colour's red and
+/// green (`WaterMaterial::vertex_inputs`), the depth as its alpha for the
+/// material's fallback where nothing is drawn behind it. Only referenced
+/// vertices are kept; a chunk without attributes gets still water.
+fn water_surface(
+    positions: &[f32],
+    depths: &[f32],
+    attributes: &[f32],
+    indices: &[u32],
+) -> Option<MeshData> {
     if indices.is_empty() {
         return None;
     }
@@ -302,7 +337,12 @@ fn water_surface(positions: &[f32], depths: &[f32], indices: &[u32]) -> Option<M
             mesh.normals.push(Vec3::Y);
             let depth = depths.get(index as usize).copied().unwrap_or(0.0);
             let alpha = (depth / WATER_FALLBACK_DEPTH).clamp(0.0, 1.0);
-            mesh.colors.push(Vec4::new(1.0, 1.0, 1.0, alpha));
+            let at = index as usize * WATER_ATTRIBUTES;
+            let [u, v, current, foam] = attributes
+                .get(at..at + WATER_ATTRIBUTES)
+                .map_or([0.0; 4], |a| [a[0], a[1], a[2], a[3]]);
+            mesh.uvs.push(Vec2::new(u, v));
+            mesh.colors.push(Vec4::new(current, foam, 0.0, alpha));
         }
         mesh.indices.push(*slot);
     }
@@ -751,6 +791,7 @@ mod tests {
                 9.0,
             ],
             &[1.5, 6.0, 0.0, 9.0],
+            &[],
             &[0, 2, 1],
             &[x, 0.0, 0.0, x, 1.0, 0.0, x, 0.0, 1.0],
             &[0, 1, 2],

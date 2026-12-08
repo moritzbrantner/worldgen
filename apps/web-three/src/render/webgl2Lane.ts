@@ -63,6 +63,8 @@ import { linearFromHex, type SceneLighting } from "./sceneLighting";
 
 /** Water depth (m) at which the water's vertex alpha reaches 1 (`apps/web-render`'s). */
 export const WATER_FALLBACK_DEPTH = 3;
+/** Floats per vertex of a snapshot's `waterAttributes`: u, v, current, foam (#124). */
+const WATER_ATTRIBUTES = 4;
 
 type Layer = "terrain" | "overhang" | "water" | "trunk" | "crown" | "shrub" | "rock";
 
@@ -76,12 +78,21 @@ function layerMaterials(): Record<Layer, Material> {
     // Terrain colours are the chunk's vertex colours.
     terrain: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
     overhang: lit(0x4b4a45, 0.98, true),
+    // The river and lakes (#124): `apps/web-render`'s `water_material`. The mesh carries the flow
+    // plane as uv in metres (u downstream), the local current and foam allowed as colour r and g.
     water: new WaterMaterial({
-      // The river runs along z.
-      flow: [0, 0.5],
-      flowSpace: "world",
+      flow: [0.6, 0],
+      flowSpace: "uv",
+      vertexInputs: true,
       rippleScale: 0.9,
-      rippleStrength: 0.07,
+      rippleStrength: 0.05,
+      waves: 0.04,
+      waveLength: 0.6,
+      foam: 0.45,
+      foamDepth: 0.15,
+      foamWidth: 0.5,
+      caustics: 0.15,
+      causticScale: 0.6,
       fallbackDepth: WATER_FALLBACK_DEPTH,
     }),
     trunk: lit(0x5a3b22, 1),
@@ -125,13 +136,17 @@ function overhangGeometry(snapshot: ChunkSnapshot): BufferGeometry | null {
   return geometry;
 }
 
-/** The water surface's referenced vertices, with depth as vertex alpha for the fallback. */
+/**
+ * The water surface's referenced vertices (#124): the flow plane's metres as uv, the local current
+ * and foam allowed as colour r and g, the depth as alpha for the fallback.
+ */
 function waterGeometry(snapshot: ChunkSnapshot): BufferGeometry | null {
-  const { waterPositions, waterDepths, waterIndices } = snapshot;
+  const { waterPositions, waterDepths, waterAttributes, waterIndices } = snapshot;
   if (waterIndices.length === 0) return null;
   const remap = new Map<number, number>();
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices = new Uint32Array(waterIndices.length);
   waterIndices.forEach((source, at) => {
     let slot = remap.get(source);
@@ -144,7 +159,14 @@ function waterGeometry(snapshot: ChunkSnapshot): BufferGeometry | null {
         waterPositions[source * 3 + 2] ?? 0,
       );
       const depth = waterDepths[source] ?? 0;
-      colors.push(1, 1, 1, Math.min(Math.max(depth / WATER_FALLBACK_DEPTH, 0), 1));
+      const at = source * WATER_ATTRIBUTES;
+      uvs.push(waterAttributes[at] ?? 0, waterAttributes[at + 1] ?? 0);
+      colors.push(
+        waterAttributes[at + 2] ?? 0,
+        waterAttributes[at + 3] ?? 0,
+        0,
+        Math.min(Math.max(depth / WATER_FALLBACK_DEPTH, 0), 1),
+      );
     }
     indices[at] = slot;
   });
@@ -154,6 +176,7 @@ function waterGeometry(snapshot: ChunkSnapshot): BufferGeometry | null {
   for (let at = 1; at < up.length; at += 3) up[at] = 1;
   geometry.setAttribute("normal", new BufferAttribute(up, 3));
   geometry.setAttribute("color", new BufferAttribute(new Float32Array(colors), 4));
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
   geometry.setIndex(new BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
   return geometry;

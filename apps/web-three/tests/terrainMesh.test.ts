@@ -29,6 +29,7 @@ function chunk(resolution: number): ChunkSnapshot {
     waterPositions: ramp(vertices * 3, 3),
     waterIndices: new Uint32Array(6),
     waterDepths: ramp(vertices, 1),
+    waterAttributes: new Float32Array(),
     cavePositions: new Float32Array(),
     caveIndices: new Uint32Array(),
     trees: [],

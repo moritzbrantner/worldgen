@@ -3,7 +3,7 @@
 //! ([`crate::scene`]): terrain, overhang and water meshes in world space, and
 //! the scenery's placements.
 
-use glam::{Vec3, Vec4};
+use glam::{Vec2, Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh, WorldInstance};
 use worldgen_meadow::MeadowChunk;
@@ -66,6 +66,7 @@ impl ChunkPayload {
             water: water_surface(
                 &chunk.water_positions,
                 &chunk.water_depths,
+                &chunk.water_attributes,
                 &chunk.water_indices,
             ),
             trees: chunk.trees,
@@ -161,9 +162,16 @@ fn flat_shaded(positions: &[f32], indices: &[u32]) -> Option<MeshData> {
     Some(mesh)
 }
 
-/// The water surface's used vertices, facing up, with the depth as vertex
-/// alpha ([`WATER_FALLBACK_DEPTH`]); `None` without water.
-fn water_surface(positions: &[f32], depths: &[f32], indices: &[u32]) -> Option<MeshData> {
+/// The water surface's used vertices, facing up (#124): the flow plane's
+/// downstream and across metres as UVs, the local current and the foam
+/// allowed as the colour's red and green (`WaterMaterial::vertex_inputs`) and
+/// the depth as its alpha ([`WATER_FALLBACK_DEPTH`]); `None` without water.
+fn water_surface(
+    positions: &[f32],
+    depths: &[f32],
+    attributes: &[f32],
+    indices: &[u32],
+) -> Option<MeshData> {
     if indices.is_empty() {
         return None;
     }
@@ -177,7 +185,12 @@ fn water_surface(positions: &[f32], depths: &[f32], indices: &[u32]) -> Option<M
             mesh.positions.push(source[index as usize]);
             mesh.normals.push(Vec3::Y);
             let alpha = (depths[index as usize] / WATER_FALLBACK_DEPTH).clamp(0.0, 1.0);
-            mesh.colors.push(Vec4::new(1.0, 1.0, 1.0, alpha));
+            let at = index as usize * worldgen_core::WATER_ATTRIBUTES;
+            let &[u, v, current, foam] = &attributes[at..at + 4] else {
+                unreachable!("four attributes a vertex")
+            };
+            mesh.uvs.push(Vec2::new(u, v));
+            mesh.colors.push(Vec4::new(current, foam, 0.0, alpha));
         }
         mesh.indices.push(*slot);
     }
@@ -297,8 +310,16 @@ mod tests {
             water
                 .colors
                 .iter()
-                .all(|color| color.w > 0.0 && color.w <= 1.0)
+                .all(|color| (0.0..=1.0).contains(&color.w))
         );
+        // Shore vertices (#124): out of the water, so alpha 0, no current.
+        assert!(
+            water
+                .colors
+                .iter()
+                .any(|color| color.w == 0.0 && color.x == 0.0)
+        );
+        assert_eq!(water.uvs.len(), water.positions.len());
         assert_eq!(
             (
                 payload.trees.len(),

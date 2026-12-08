@@ -35,7 +35,10 @@ evicted. `worldgen-core` still owns every snapshot.
 
 Each layer has its own material: terrain (vertex colours), overhang rock,
 water, trunk, crown, shrub and rock. Water uses render-engine's
-`WaterMaterial`, with the depth as vertex alpha for its fallback. Trees,
+`WaterMaterial` with its flow, waves, foam, caustics and, above the low
+profile, local reflections. The mesh reaches the true waterline and carries the
+flow plane as UVs, the local current and foam as vertex colour and the depth
+as alpha ([river surfaces](river-surfaces.md), #124). Trees,
 shrubs and rocks are instances of four meshes the whole world shares. They
 use the shapes and placements of the browser's scenery. Small scenery casts
 only into the two nearest sun cascades.

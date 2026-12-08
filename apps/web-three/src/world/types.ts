@@ -43,6 +43,8 @@ export type ChunkSnapshot = {
    * allows, for drawing the water (#124, `worldgen_core::WATER_ATTRIBUTES`); empty without water.
    */
   waterAttributes: Float32Array;
+  /** Per lattice vertex, how wet the ground is (#127): the wetness mask of the terrain. */
+  wetness: Float32Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];

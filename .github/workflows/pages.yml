@@ -44,6 +44,10 @@ jobs:
       - name: Fetch the outpost kit
         working-directory: apps/web-three
         run: bash scripts/fetch-outpost-kit.sh
+      # The ground and rock dressing (#127): asset-tooling's surface-detail maps, served from public/.
+      - name: Fetch the surface detail
+        working-directory: apps/web-three
+        run: bash scripts/fetch-surface-detail.sh
       - name: Build
         working-directory: apps/web-three
         env:

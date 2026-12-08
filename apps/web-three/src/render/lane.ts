@@ -6,6 +6,7 @@ import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
 import type { OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
+import type { SurfaceDetail } from "./surfaceDetail";
 
 /**
  * One way of drawing the world (#123). render-engine draws in both: on WebGPU through
@@ -34,6 +35,8 @@ export interface RenderLane {
   setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null): void;
   /** The outpost kit's buildings (#126); `null` draws their collision massing. */
   setBuildings(kit: OutpostKit | null): void;
+  /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
+  setSurfaceDetail(detail: SurfaceDetail | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */
@@ -135,6 +138,13 @@ export const farTerrainLog = {
   sampled: 0,
   triangles: 0,
 };
+
+/**
+ * Whether the surface-detail maps (#127) reached the lane, or turned out missing: the river route
+ * waits for it before it flies, so the first draws with the dressed materials (their pipelines
+ * compile then) fall in its startup, not in the flight.
+ */
+export const surfaceDetailLog = { settled: false };
 
 /** Floats per packed scenery instance: x, y, z, rotation, scale. */
 export const INSTANCE_FLOATS = 5;

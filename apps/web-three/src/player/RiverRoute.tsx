@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
-import { farTerrainLog, uploadLog, type FrameWork } from "../render/lane";
+import { farTerrainLog, surfaceDetailLog, uploadLog, type FrameWork } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
 import { acceptanceViews, riverRoute } from "../world/loadWorld";
 import type { RuntimeDiagnostics, WorldSource } from "../world/types";
@@ -220,7 +220,11 @@ export function RiverRoute({
         onPosition(place(camera, current.from, current.pose));
         const { missingChunks, inFlightChunks } = streaming();
         // Every chunk shown and the far terrain (#150) built around them.
-        const settled = missingChunks === 0 && inFlightChunks === 0 && !farTerrainLog.pending;
+        const settled =
+          missingChunks === 0 &&
+          inFlightChunks === 0 &&
+          !farTerrainLog.pending &&
+          surfaceDetailLog.settled;
         current.settled = settled ? current.settled + 1 : 0;
         const waited = performance.now() - current.since;
         if (current.settled < SETTLED_FRAMES && waited < SETTLE_LIMIT_MS) return;

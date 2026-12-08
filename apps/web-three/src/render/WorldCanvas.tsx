@@ -17,9 +17,16 @@ import {
   type RendererPreference,
 } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
-import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./lane";
+import {
+  surfaceDetailLog,
+  type FrameWork,
+  type LaneReport,
+  type RenderLane,
+  type StartedLane,
+} from "./lane";
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
+import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
 import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
 import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
 import { startWebGpuLane } from "./webgpuLane";
@@ -102,6 +109,22 @@ function outpostKit(): Promise<OutpostKit | null> {
   return outpostLoading;
 }
 
+let surfaceDetailLoading: Promise<SurfaceDetail | null> | undefined;
+
+/**
+ * asset-tooling's surface-detail maps (#127), fetched once per page. Without them the ground, rocks
+ * and trunks draw without detail normals and the console says why.
+ */
+function surfaceDetail(): Promise<SurfaceDetail | null> {
+  surfaceDetailLoading ??= loadSurfaceDetail(surfaceDetailUrl()).catch((error: unknown) => {
+    console.warn(
+      `surface detail not drawn (${String(error)}); run apps/web-three/scripts/fetch-surface-detail.sh`,
+    );
+    return null;
+  });
+  return surfaceDetailLoading;
+}
+
 /** What R3F holds when no backend started: draws nothing, so the page can show why. */
 function inert(canvas: HTMLCanvasElement) {
   return {
@@ -149,6 +172,11 @@ function LaneFrame({
       buildings.current = lane;
       void outpostKit().then((kit) => {
         if (buildings.current === lane) lane.setBuildings(kit);
+      });
+      void surfaceDetail().then((detail) => {
+        if (buildings.current !== lane) return;
+        lane.setSurfaceDetail(detail);
+        surfaceDetailLog.settled = true;
       });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {

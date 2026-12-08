@@ -116,7 +116,7 @@ function read(gltf: Gltf, buffers: ArrayBuffer[], index: number): number[] {
   return out;
 }
 
-async function fetchOk(url: URL): Promise<Response> {
+export async function fetchOk(url: URL): Promise<Response> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url.pathname}: ${response.status}`);
   return response;
@@ -135,7 +135,7 @@ function nodeMatrix(node: Gltf["nodes"][number]): Matrix4 {
 }
 
 /** Uncompressed RGBA8 levels, as both lanes upload them (render-engine takes texels). */
-async function transcode(bytes: ArrayBuffer): Promise<Omit<OutpostTexture, "srgb">> {
+export async function transcode(bytes: ArrayBuffer): Promise<Omit<OutpostTexture, "srgb">> {
   const loader = new KTX2Loader();
   loader.workerConfig = {
     astcSupported: false,

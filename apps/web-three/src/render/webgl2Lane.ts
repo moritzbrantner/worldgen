@@ -65,6 +65,7 @@ import {
   type ShowStats,
 } from "./lane";
 import { linearFromHex, type SceneLight } from "./sceneLighting";
+import type { DetailMap, SurfaceDetail, SurfaceDetailName } from "./surfaceDetail";
 
 /** Water depth (m) at which the water's vertex alpha reaches 1 (`apps/web-render`'s). */
 export const WATER_FALLBACK_DEPTH = 3;
@@ -75,13 +76,74 @@ type Layer = "terrain" | "overhang" | "water" | "trunk" | "crown" | "shrub" | "r
 
 const QUALITY: QualityProfile = "high";
 
+/** The layers the surface detail dresses (#127). */
+type Dressed = "terrain" | "rock" | "trunk";
+
+/** Each dressed layer's map in asset-tooling's surface-detail set. */
+const DRESSING: Record<Dressed, SurfaceDetailName> = {
+  terrain: "ground-soil-litter",
+  rock: "stone-rough",
+  trunk: "bark-conifer",
+};
+
+/**
+ * A dressed layer's material (#127), as `apps/wgpu-viewer/src/scene.rs`'s `terrain_material`,
+ * `rock_material` and `trunk_material`: its detail normal map world-mapped (triplanar), the wet
+ * banks from the terrain's vertex alpha (already darkened in its colours, so only a sheen) and damp
+ * moss on the rocks' flat tops. `detail` is the map's texture with the set's fade, or null.
+ */
+function dressedMaterial(
+  layer: Dressed,
+  detail: { texture: DataTexture; map: DetailMap; fade: [number, number] } | null,
+): LitMaterial {
+  const mapped = detail
+    ? {
+        sampling: {
+          mapping: "triplanar" as const,
+          metresPerTile: detail.map.tileMetres,
+          sharpness: 4,
+          skipBelow: 0.05,
+        },
+        detailNormal: {
+          texture: detail.texture,
+          uvScale: 1,
+          strength: detail.map.strength,
+          fadeStart: detail.fade[0],
+          fadeEnd: detail.fade[1],
+        },
+      }
+    : {};
+  switch (layer) {
+    case "terrain":
+      return new LitMaterial({
+        baseColor: [1, 1, 1],
+        perceptualRoughness: 0.92,
+        ...mapped,
+        wetness: { darkening: 0, perceptualRoughness: 0.3, mask: "vertexColor.a" },
+      });
+    case "rock":
+      return new LitMaterial({
+        baseColor: linearFromHex(0x77756f),
+        perceptualRoughness: 0.98,
+        ...mapped,
+        moss: { amount: 0.5, facing: 0.82, softness: 0.1 },
+      });
+    case "trunk":
+      return new LitMaterial({
+        baseColor: linearFromHex(0x5a3b22),
+        perceptualRoughness: 1,
+        ...mapped,
+      });
+  }
+}
+
 /** One material per layer, as `apps/web-render/src/scene.rs` sets them on WebGPU. */
 function layerMaterials(): Record<Layer, Material> {
   const lit = (hex: number, perceptualRoughness: number, doubleSided = false) =>
     new LitMaterial({ baseColor: linearFromHex(hex), perceptualRoughness, doubleSided });
   return {
     // Terrain colours are the chunk's vertex colours.
-    terrain: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
+    terrain: dressedMaterial("terrain", null),
     // The far terrain's are its coarse biome tint (#150).
     far: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
     // The buildings' collision massing (#126), until this lane draws the outpost kit.
@@ -103,10 +165,10 @@ function layerMaterials(): Record<Layer, Material> {
       causticScale: 0.6,
       fallbackDepth: WATER_FALLBACK_DEPTH,
     }),
-    trunk: lit(0x5a3b22, 1),
+    trunk: dressedMaterial("trunk", null),
     crown: lit(0x245b2c, 0.94),
     shrub: lit(0x3e6f2e, 1),
-    rock: lit(0x77756f, 0.98),
+    rock: dressedMaterial("rock", null),
   };
 }
 
@@ -125,7 +187,8 @@ function terrainGeometry(snapshot: ChunkSnapshot, debug: string | null): BufferG
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
   geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
-  geometry.setAttribute("color", new BufferAttribute(mesh.colors, 3));
+  // RGBA: the wetness as alpha, the ground's wetness mask (#127).
+  geometry.setAttribute("color", new BufferAttribute(mesh.colors, 4));
   geometry.setIndex(new BufferAttribute(mesh.indices, 1));
   geometry.computeBoundingSphere();
   return geometry;
@@ -634,6 +697,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   const chunks = new Map<number, ShownChunk>();
   // The far terrain beyond the shown chunks (#150).
   const far = new Map<number, Mesh>();
+  // The surface-detail maps the dressed layers sample (#127).
+  const detailTextures: DataTexture[] = [];
   let buildingKit: OutpostKit | null = null;
   let buildings: BuildingLayer | null = null;
   const shown = new ShownChunks();
@@ -772,6 +837,24 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         root.add(mesh);
       }
       return performance.now() - started;
+    },
+    setSurfaceDetail(detail: SurfaceDetail | null) {
+      if (!detail || detailTextures.length > 0) return;
+      // The dressed layers take the maps (#127); shown chunks swap to the new materials.
+      for (const layer of Object.keys(DRESSING) as Dressed[]) {
+        const map = detail.maps[DRESSING[layer]];
+        const texture = kitTexture({ ...map, srgb: false });
+        detailTextures.push(texture);
+        const old = materials[layer];
+        const next = dressedMaterial(layer, { texture, map, fade: detail.fade });
+        root.traverse((child) => {
+          if ((child instanceof Mesh || child instanceof InstancedMesh) && child.material === old) {
+            child.material = next;
+          }
+        });
+        materials[layer] = next;
+        old.dispose();
+      }
     },
     setBuildings(kit: OutpostKit | null) {
       if (!kit || buildingKit === kit) return;
@@ -944,6 +1027,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       shown.clear();
       for (const geometry of Object.values(shared)) geometry.dispose();
       for (const material of Object.values(materials)) material.dispose();
+      for (const texture of detailTextures) texture.dispose();
       if (meadow) {
         for (const pair of meadow.geometries) for (const geometry of pair) geometry.dispose();
         for (const material of meadow.materials) material.dispose();

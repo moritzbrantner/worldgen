@@ -31,6 +31,10 @@ use render_engine::{
         GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World,
     },
 };
+use worldgen_forest::{
+    Plant, Source,
+    render::{Bark, ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
+};
 use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
     field::GrassField,
@@ -68,6 +72,9 @@ pub enum Layer {
     Building,
     /// The simplified far terrain beyond the shown chunks (#150).
     Far,
+    /// The forests' kit plants (#155): many materials, so not in
+    /// [`Layer::ALL`].
+    Forest,
 }
 
 impl Layer {
@@ -94,6 +101,7 @@ impl Layer {
             Self::Rock => "rock",
             Self::Building => "building",
             Self::Far => "far",
+            Self::Forest => "forest",
         }
     }
 }
@@ -137,6 +145,18 @@ struct Dressing {
     terrain: Option<Detail>,
     rock: Option<Detail>,
     trunk: Option<Detail>,
+    /// The broadleaves' bark (#155); the conifers' is `trunk`'s.
+    bark_broadleaf: Option<Detail>,
+}
+
+impl Dressing {
+    /// The bark the forests' kits draw with (#155).
+    fn bark(&self) -> Bark {
+        Bark {
+            broadleaf: self.bark_broadleaf.map(|d| d.texture),
+            conifer: self.trunk.map(|d| d.texture),
+        }
+    }
 }
 
 /// World-mapped sampling of the detail map: the layers have no UVs, and the
@@ -308,6 +328,9 @@ pub struct ChunkPayload {
     pub grass: Option<GrassTile>,
     /// Its building, if it has one (#126), drawn from the outpost kit.
     pub buildings: Vec<BuildingPlacement>,
+    /// Its trees and shrubs as the kits' plants (#155), from the generation
+    /// worker ([`Self::with_plants`]).
+    pub plants: Vec<(Source, Plant)>,
 }
 
 impl ChunkPayload {
@@ -344,7 +367,18 @@ impl ChunkPayload {
             meadow: (!meadow.is_empty()).then(|| MeadowChunk::from_packed(meadow)),
             grass: None,
             buildings: worldgen_outpost::unpack(buildings),
+            plants: Vec::new(),
         }
+    }
+
+    /// The chunk's plants (#155), packed by `worldgen_forest::pack` in the
+    /// generation worker; malformed rows are left out (their primitives draw).
+    pub fn with_plants(mut self, packed: &[f32]) -> Self {
+        self.plants = worldgen_forest::unpack(packed)
+            .into_iter()
+            .flatten()
+            .collect();
+        self
     }
 
     /// Grows the chunk's grass field (#156): `cover` (`worldgen_meadow`'s
@@ -387,8 +421,22 @@ impl ChunkPayload {
     }
 
     /// The scenery's placements, as the native viewer and the WebGL 2 lane
-    /// place them.
-    pub fn scenery(&self) -> Vec<(Layer, Mat4)> {
+    /// place them, but for the trees and shrubs `forest` draws from its kits
+    /// (#155), which are returned as plants.
+    pub fn scenery(&self, forest: Option<&ForestLayer>) -> (Vec<(Layer, Mat4)>, Vec<Plant>) {
+        let mut drawn_trees = std::collections::BTreeSet::new();
+        let mut drawn_shrubs = std::collections::BTreeSet::new();
+        let mut plants = Vec::new();
+        for (source, plant) in &self.plants {
+            if !forest.is_some_and(|f| f.draws(plant)) {
+                continue;
+            }
+            match *source {
+                Source::Tree(i) => drawn_trees.insert(i),
+                Source::Shrub(i) => drawn_shrubs.insert(i),
+            };
+            plants.push(*plant);
+        }
         let packed = |values: &[f32]| {
             values
                 .as_chunks::<INSTANCE_FLOATS>()
@@ -405,11 +453,17 @@ impl ChunkPayload {
             )
         };
         let mut placements = Vec::new();
-        for tree in packed(&self.trees) {
+        for (i, tree) in packed(&self.trees).into_iter().enumerate() {
+            if drawn_trees.contains(&i) {
+                continue;
+            }
             placements.push((Layer::Trunk, upright(tree, 1.05)));
             placements.push((Layer::Crown, upright(tree, 2.5)));
         }
-        for shrub in packed(&self.shrubs) {
+        for (i, shrub) in packed(&self.shrubs).into_iter().enumerate() {
+            if drawn_shrubs.contains(&i) {
+                continue;
+            }
             placements.push((Layer::Shrub, upright(shrub, 0.0)));
         }
         for (position, turn, scale) in packed(&self.rocks) {
@@ -422,7 +476,7 @@ impl ChunkPayload {
                 ),
             ));
         }
-        placements
+        (placements, plants)
     }
 }
 
@@ -547,6 +601,10 @@ struct Shown {
     /// (#146).
     buildings: Vec<BuildingPlacement>,
     buildings_shown: ShownBuildings,
+    /// Its trees and shrubs the forest layer draws (#155) and their instances
+    /// at their levels of detail.
+    plants: Vec<Plant>,
+    forest_shown: ShownForest,
 }
 
 /// A shown chunk's handles.
@@ -584,6 +642,9 @@ pub struct ChunkScene {
     /// The detail maps the ground, rocks and trunks draw with (#127), once
     /// they arrived.
     dressing: Dressing,
+    /// The Greyhaven kits' trees and bushes (#155), once the page has handed
+    /// them over; until then the primitives are drawn.
+    forest: Option<ForestLayer>,
 }
 
 impl ChunkScene {
@@ -602,24 +663,29 @@ impl ChunkScene {
             building_tier: Tier::High,
             far: Vec::new(),
             dressing: Dressing::default(),
+            forest: None,
         }
     }
 
     /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`:
     /// the world's materials, water, and the dressed ground, rocks and trunks
     /// (#127) declared ahead, so detail maps arriving mid-flight compile
-    /// nothing on the frame that first draws them.
+    /// nothing on the frame that first draws them, and the forests' foliage
+    /// materials (#155) before their kits arrive.
     pub fn warmup(&self) -> Warmup {
         let Dressing {
             terrain,
             rock,
             trunk,
+            ..
         } = self.dressing;
-        let warmup = Warmup::of(&self.world).materials(&[
-            terrain_material(terrain),
-            rock_material(rock),
-            trunk_material(trunk),
-        ]);
+        let warmup = Warmup::of(&self.world)
+            .materials(&[
+                terrain_material(terrain),
+                rock_material(rock),
+                trunk_material(trunk),
+            ])
+            .materials(&declared_materials());
         Warmup {
             water: true,
             // The grass field's placement and blades (#156), declared while it is
@@ -646,7 +712,11 @@ impl ChunkScene {
             terrain: detail("ground-soil-litter"),
             rock: detail("stone-rough"),
             trunk: detail("bark-conifer"),
+            bark_broadleaf: detail("bark-broadleaf"),
         };
+        if let Some(forest) = &mut self.forest {
+            forest.set_bark(&mut self.world, self.dressing.bark());
+        }
         let materials = [
             (Layer::Terrain, terrain_material(self.dressing.terrain)),
             (Layer::Rock, rock_material(self.dressing.rock)),
@@ -671,6 +741,68 @@ impl ChunkScene {
 
     pub fn draws_buildings(&self) -> bool {
         self.buildings.is_some()
+    }
+
+    /// Draws the trees and shrubs from the Greyhaven kits (#155), as the
+    /// native viewer's scene does, their levels switching at the kits'
+    /// distances times `lod_scale`. Chunks added before keep what they drew:
+    /// the page adds them again.
+    pub fn set_forest(&mut self, kit: &ForestKit, lod_scale: f32) {
+        if let Some(layer) = self.forest.take() {
+            for shown in self.chunks.values_mut() {
+                shown.forest_shown.clear(&mut self.world);
+            }
+            layer.remove(&mut self.world);
+        }
+        self.forest = Some(ForestLayer::new(
+            &mut self.world,
+            kit,
+            self.dressing.bark(),
+            lod_scale,
+        ));
+    }
+
+    /// Whether the trees and shrubs are drawn from the kits (#155).
+    pub fn has_forest(&self) -> bool {
+        self.forest.is_some()
+    }
+
+    /// Switches the forests' levels at the kits' distances times `lod_scale`
+    /// (another quality profile's).
+    pub fn set_forest_lod_scale(&mut self, lod_scale: f32) {
+        if let Some(forest) = &mut self.forest {
+            forest.set_lod_scale(lod_scale);
+        }
+    }
+
+    /// Shows each chunk's plants at their levels of detail seen from `eye`,
+    /// cross-faded across each switch, as the native viewer's scene does
+    /// (#155). An unchanged view edits nothing.
+    pub fn update_forest(&mut self, eye: Vec3) -> ForestWork {
+        let mut work = ForestWork::default();
+        let Some(layer) = &self.forest else {
+            return work;
+        };
+        for shown in self.chunks.values_mut() {
+            if !shown.plants.is_empty() {
+                work += shown
+                    .forest_shown
+                    .update(&mut self.world, layer, &shown.plants, eye);
+            }
+        }
+        work
+    }
+
+    /// The shown plants per level of detail, and how many are cross-fading
+    /// between two (#155).
+    pub fn forest_levels(&self) -> ([u32; 3], u32) {
+        let mut levels = [0; 3];
+        let mut fading = 0;
+        for state in self.chunks.values().flat_map(|s| s.forest_shown.states()) {
+            levels[usize::from(state.level).min(2)] += 1;
+            fading += u32::from(state.step > 0);
+        }
+        (levels, fading)
     }
 
     /// Draws the meadow from `kit` at `quality` (#125), or no grass for
@@ -875,7 +1007,10 @@ impl ChunkScene {
             let drawn = instance(&self.layers, layer, mesh, Mat4::IDENTITY);
             instances.push((layer, self.world.add_instance(drawn)));
         }
-        for (layer, transform) in payload.scenery() {
+        // Trees and shrubs whose kit is here are the kits' plants (#155), which
+        // follow the camera ([`Self::update_forest`]).
+        let (placements, plants) = payload.scenery(self.forest.as_ref());
+        for (layer, transform) in placements {
             let drawn = instance(&self.layers, layer, self.layers.shared[&layer], transform);
             instances.push((layer, self.world.add_instance(drawn)));
         }
@@ -920,6 +1055,8 @@ impl ChunkScene {
                 grass_shown,
                 buildings: payload.buildings.clone(),
                 buildings_shown: ShownBuildings::default(),
+                plants,
+                forest_shown: ShownForest::default(),
             },
         );
         stats
@@ -932,6 +1069,7 @@ impl ChunkScene {
         };
         shown.meadow_shown.clear(&mut self.world);
         shown.buildings_shown.clear(&mut self.world);
+        shown.forest_shown.clear(&mut self.world);
         if let Some(tile) = shown.grass_shown {
             self.world.remove_grass_tile(tile);
         }
@@ -970,6 +1108,14 @@ impl ChunkScene {
         let mut counts = BTreeMap::new();
         for (layer, _) in self.chunks.values().flat_map(|shown| &shown.instances) {
             *counts.entry(*layer).or_insert(0) += 1;
+        }
+        let plants: usize = self
+            .chunks
+            .values()
+            .map(|shown| shown.forest_shown.instances())
+            .sum();
+        if plants > 0 {
+            counts.insert(Layer::Forest, plants as u64);
         }
         counts
     }
@@ -1176,13 +1322,18 @@ mod tests {
         );
         let overhang = chunk.overhang.as_ref().unwrap();
         assert_eq!(overhang.normals, [Vec3::X; 3]);
-        let layers: Vec<Layer> = chunk.scenery().iter().map(|(layer, _)| *layer).collect();
+        let layers: Vec<Layer> = chunk
+            .scenery(None)
+            .0
+            .iter()
+            .map(|(layer, _)| *layer)
+            .collect();
         assert_eq!(
             layers,
             [Layer::Trunk, Layer::Crown, Layer::Shrub, Layer::Rock]
         );
         // A crown stands 2.5 m × scale above its root.
-        let crown = chunk.scenery()[1].1;
+        let crown = chunk.scenery(None).0[1].1;
         assert!((crown.w_axis.y - 3.0).abs() < 1e-6);
     }
 

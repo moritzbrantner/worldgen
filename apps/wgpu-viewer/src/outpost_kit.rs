@@ -246,7 +246,7 @@ impl Loader {
     }
 }
 
-fn node_transform(node: &Value) -> Mat4 {
+pub(crate) fn node_transform(node: &Value) -> Mat4 {
     let number = |value: &Value, default: f32| value.as_f64().map_or(default, |v| v as f32);
     if let Some(matrix) = node["matrix"].as_array() {
         let values: Vec<f32> = matrix.iter().map(|v| number(v, 0.0)).collect();

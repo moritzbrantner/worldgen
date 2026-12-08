@@ -43,6 +43,10 @@ pub struct ChunkPayload {
     /// The grass's cover at every terrain vertex, at any level of detail,
     /// which tints the ground under the field (#142); empty for valley chunks.
     pub grass_cover: Vec<[u8; 4]>,
+    /// The leaf litter under the crowns at every terrain vertex (#155,
+    /// `worldgen_forest::canopy`), which tints the ground under the kits'
+    /// trees; empty for valley chunks.
+    pub canopy: Vec<u8>,
 }
 
 impl ChunkPayload {
@@ -65,6 +69,7 @@ impl ChunkPayload {
             .carries_meadow()
             .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
         let grass_cover = worldgen_meadow::field::grass_cover(&source);
+        let canopy = worldgen_forest::canopy(&chunk.positions, &chunk.trees);
         let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
             worldgen_meadow::render::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
                 source.coord,
@@ -78,6 +83,7 @@ impl ChunkPayload {
             meadow,
             grass,
             grass_cover,
+            canopy,
             // Wet banks as the colours' alpha: the ground's wetness mask (#127).
             terrain: with_alpha(
                 channels(

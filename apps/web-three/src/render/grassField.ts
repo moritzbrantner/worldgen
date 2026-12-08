@@ -21,6 +21,7 @@ import {
   type GrassViewParams,
 } from "@moritzbrantner/three-lighting";
 import type { MeadowQuality } from "../world/meadow";
+import { tintLitter } from "./forest";
 import { terrainMesh, type TerrainMesh } from "../world/terrainMesh";
 import type { ChunkSnapshot, FarTerrainPart } from "../world/types";
 
@@ -157,8 +158,18 @@ export class GroundTint {
   /** The far terrain's parts as the worker built them, by index. */
   #far = new Map<number, FarTerrainPart>();
 
+  /** Whether the kits' trees lay their leaf litter on the ground (#155). */
+  #litter = false;
+
   constructor(on: boolean) {
     this.#on = on;
+  }
+
+  /** Lays the forests' litter under the kits' trees from now on; true when that changed anything. */
+  setLitter(on: boolean): boolean {
+    if (on === this.#litter) return false;
+    this.#litter = on;
+    return true;
   }
 
   get on(): boolean {
@@ -175,10 +186,18 @@ export class GroundTint {
   /** Chunk `id`'s terrain, tinted while on (not under `?debug=`), its border kept for the far terrain. */
   terrain(id: number, snapshot: ChunkSnapshot, debug: string | null): TerrainMesh {
     const cover = this.#on && !debug ? snapshot.grassCover : undefined;
+    const grass = cover && cover.length > 0 ? cover : null;
+    // Under the kits' trees their leaf litter first (#155); it never reaches a chunk's border.
+    const canopy = this.#litter && !debug && snapshot.canopy?.length ? snapshot.canopy : null;
     const mesh = terrainMesh(
       snapshot,
       debug,
-      cover && cover.length > 0 ? (colors) => tintGround(colors, cover) : undefined,
+      grass || canopy
+        ? (colors) => {
+            if (canopy) tintLitter(colors, canopy);
+            if (grass) tintGround(colors, grass);
+          }
+        : undefined,
     );
     if (cover && cover.length > 0) this.#borders.set(id, borderColors(snapshot, mesh.colors));
     else this.#borders.delete(id);

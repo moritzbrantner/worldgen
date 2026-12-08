@@ -16,7 +16,13 @@ use serde_json::Value;
 use crate::meadow_kit::transcode_as;
 
 /// The maps the scene's layers use (`scene::dressing`).
-pub const USED: [&str; 3] = ["ground-soil-litter", "stone-rough", "bark-conifer"];
+pub const USED: [&str; 4] = [
+    "ground-soil-litter",
+    "stone-rough",
+    "bark-conifer",
+    // The broadleaves' bark (#155).
+    "bark-broadleaf",
+];
 
 /// One detail map and how the descriptor recommends drawing it.
 pub struct DetailMap {

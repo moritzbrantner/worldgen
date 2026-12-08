@@ -33,6 +33,10 @@ use worldgen_outpost::{
 };
 
 use crate::scene::{ChunkPayload, ChunkScene, DetailMaps, Layer, View, frame_scene};
+use worldgen_forest::{
+    Model,
+    render::{ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
+};
 use worldgen_light::SceneLight;
 
 /// The outpost kit (#126) as the page hands it over, piece by piece, then
@@ -45,6 +49,15 @@ struct OutpostSource {
     modules: BTreeMap<(String, String), Vec<KitPrimitive>>,
     /// The whole kit, once [`WorldRenderer::finish_outpost_kit`] ran.
     kit: Option<OutpostKit>,
+}
+
+/// The forests' kits (#155) as the page hands them over, piece by piece, then
+/// whole; kept on the CPU like the chunks, so a new device gets them again.
+#[derive(Default)]
+struct ForestSource {
+    kit: ForestKit,
+    /// Whether [`WorldRenderer::finish_forest_kit`] ran: the scene draws it.
+    finished: bool,
 }
 
 /// What [`WorldRenderer::frame`] reports.
@@ -78,6 +91,8 @@ struct Stats {
     far_max_set_ms: f64,
     /// The last frame's meadow patches and instance edits (#125).
     meadow: MeadowWork,
+    /// The last frame's forest instance edits (#155).
+    forest_edits: u32,
 }
 
 /// The meadow kit as the page hands it over, piece by piece (#125): kept on
@@ -117,6 +132,7 @@ struct Page {
     payloads: BTreeMap<u32, ChunkPayload>,
     meadow: MeadowSource,
     outpost: OutpostSource,
+    forest: ForestSource,
     view: View,
     /// The outdoor light (#128) the page set.
     light: SceneLight,
@@ -150,7 +166,9 @@ impl Page {
         state.scene.set_grass_field(self.meadow.field);
         let view = state.scene.grass_view();
         state.viewport.set_grass(view);
-        state.viewport.set_wind(view.map(|_| Wind::default()));
+        // The grass and the forests' foliage in a light breeze (#155).
+        let wind = view.is_some() || state.scene.has_forest();
+        state.viewport.set_wind(wind.then(Wind::default));
     }
 
     /// Hands the kit and quality to the scene (no grass until the kit is
@@ -195,6 +213,12 @@ impl App for Page {
             missing_post,
         };
         state.scene.building_tier = worldgen_outpost::Tier::of_quality(self.profile.name());
+        if self.forest.finished {
+            state.scene.set_forest(
+                &self.forest.kit,
+                worldgen_forest::lod_scale(self.profile.name()),
+            );
+        }
         self.apply_field(&mut state);
         self.apply_meadow(&mut state);
         if let Some(kit) = &self.outpost.kit
@@ -237,6 +261,7 @@ impl App for Page {
         let started = now();
         self.stats.meadow = state.scene.update_meadow(self.view.eye);
         state.scene.update_buildings(self.view.eye, self.view.fov_y);
+        self.stats.forest_edits = state.scene.update_forest(self.view.eye).edits;
         gpu.renderer
             .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
         let prepared = now();
@@ -335,6 +360,7 @@ impl WorldRenderer {
             payloads: BTreeMap::new(),
             meadow: MeadowSource::default(),
             outpost: OutpostSource::default(),
+            forest: ForestSource::default(),
             view: View {
                 eye: Vec3::new(0.0, 40.0, 0.0),
                 forward: Vec3::NEG_Z,
@@ -391,6 +417,7 @@ impl WorldRenderer {
         rocks: Vec<f32>,
         meadow: &[f32],
         buildings: &[f32],
+        plants: &[f32],
         grass: &[u8],
         x: i32,
         z: i32,
@@ -414,7 +441,8 @@ impl WorldRenderer {
             meadow,
             buildings,
         )
-        .with_grass(positions, grass, [x, z], size, resolution);
+        .with_grass(positions, grass, [x, z], size, resolution)
+        .with_plants(plants);
         self.running.with(|page, live| {
             page.payloads.insert(id, payload);
             match live {
@@ -740,6 +768,167 @@ impl WorldRenderer {
         })
     }
 
+    /// The next texture of the forests' kits (#155): its sRGB RGBA8 mip chain,
+    /// level 0 first, levels concatenated. Returns its index.
+    #[wasm_bindgen(js_name = addForestTexture)]
+    pub fn add_forest_texture(
+        &self,
+        width: u32,
+        height: u32,
+        texels: &[u8],
+    ) -> Result<u32, JsValue> {
+        let levels = mip_levels(width, height, texels)
+            .ok_or_else(|| js_error("forest texture levels are short"))?;
+        Ok(self.running.with(|page, _| {
+            page.forest.kit.textures.push(TextureData {
+                width,
+                height,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                levels,
+                sampler: Sampler::default(),
+            });
+            page.forest.kit.textures.len() as u32 - 1
+        }))
+    }
+
+    /// The next material of the forests' kits: linear RGBA, its texture by
+    /// the index [`Self::add_forest_texture`] returned (-1 for none), and the
+    /// glTF mask's cutoff (negative for an opaque material). Returns its index.
+    #[wasm_bindgen(js_name = addForestMaterial)]
+    pub fn add_forest_material(
+        &self,
+        base_color: &[f32],
+        base_color_texture: i32,
+        metallic: f32,
+        roughness: f32,
+        alpha_cutoff: f32,
+        double_sided: bool,
+    ) -> u32 {
+        let color = |i: usize| base_color.get(i).copied().unwrap_or(1.0);
+        let material = ForestMaterial {
+            base_color: Vec4::new(color(0), color(1), color(2), color(3)),
+            base_color_texture: usize::try_from(base_color_texture).ok(),
+            metallic,
+            roughness,
+            alpha_cutoff: (alpha_cutoff >= 0.0).then_some(alpha_cutoff),
+            double_sided,
+        };
+        self.running.with(|page, _| {
+            page.forest.kit.materials.push(material);
+            page.forest.kit.materials.len() as u32 - 1
+        })
+    }
+
+    /// The switch distances (m, for an unscaled instance) of model `entry`,
+    /// `individual` of the forests' kits (`worldgen_forest::ENTRIES`).
+    #[wasm_bindgen(js_name = setForestSwitch)]
+    pub fn set_forest_switch(&self, entry: u8, individual: u8, switch: Vec<f32>) {
+        let model = Model { entry, individual };
+        self.running.with(|page, _| {
+            page.forest
+                .kit
+                .models
+                .entry(model)
+                .or_insert_with(|| KitModel {
+                    levels: Vec::new(),
+                    switch: Vec::new(),
+                })
+                .switch = switch;
+        });
+    }
+
+    /// One part of level `level` of model `entry`, `individual`, in the
+    /// entry's frame: positions, normals and UVs, its tint as RGBA (`COLOR_0`;
+    /// empty for none) and its `_WIND` weights, four bytes a vertex (empty for
+    /// none), in the material [`Self::add_forest_material`] returned.
+    #[wasm_bindgen(js_name = addForestPart)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_forest_part(
+        &self,
+        entry: u8,
+        individual: u8,
+        level: u32,
+        material: u32,
+        positions: &[f32],
+        normals: &[f32],
+        uvs: &[f32],
+        colors: &[f32],
+        wind: &[u8],
+        indices: Vec<u32>,
+    ) {
+        let mesh = MeshData {
+            positions: positions
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| Vec3::from_array(*p))
+                .collect(),
+            normals: normals
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|n| Vec3::from_array(*n))
+                .collect(),
+            uvs: uvs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|uv| Vec2::from_array(*uv))
+                .collect(),
+            colors: colors
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| Vec4::from_array(*c))
+                .collect(),
+            wind: wind.as_chunks::<4>().0.to_vec(),
+            indices,
+            ..MeshData::default()
+        };
+        let model = Model { entry, individual };
+        self.running.with(|page, _| {
+            let levels = &mut page
+                .forest
+                .kit
+                .models
+                .entry(model)
+                .or_insert_with(|| KitModel {
+                    levels: Vec::new(),
+                    switch: Vec::new(),
+                })
+                .levels;
+            let level = level as usize;
+            if levels.len() <= level {
+                levels.resize_with(level + 1, Vec::new);
+            }
+            levels[level].push(KitPart {
+                mesh,
+                material: material as usize,
+            });
+        });
+    }
+
+    /// Draws the trees and shrubs from the forests' kits handed over so far
+    /// (#155), and adds the chunks shown before again so they draw them too.
+    #[wasm_bindgen(js_name = finishForestKit)]
+    pub fn finish_forest_kit(&self) {
+        self.running.with(|page, live| {
+            page.forest.finished = true;
+            if let Some((gpu, state)) = live {
+                state.scene.set_forest(
+                    &page.forest.kit,
+                    worldgen_forest::lod_scale(page.profile.name()),
+                );
+                page.apply_field(state);
+                let ids: Vec<u32> = page.payloads.keys().copied().collect();
+                for id in ids {
+                    page.upload(state, id);
+                }
+                warm_up(gpu, state, &page.light);
+            }
+        });
+    }
+
     /// The meadow kit's atlas: its sRGB RGBA8 mip chain, level 0 first,
     /// levels concatenated.
     #[wasm_bindgen(js_name = setMeadowAtlas)]
@@ -827,6 +1016,9 @@ impl WorldRenderer {
             if let Some((gpu, state)) = live {
                 state.quality = profile.resolve(&gpu.renderer.capabilities());
                 state.scene.building_tier = worldgen_outpost::Tier::of_quality(profile.name());
+                state
+                    .scene
+                    .set_forest_lod_scale(worldgen_forest::lod_scale(profile.name()));
                 crate::scene::apply_water(&gpu.renderer, &mut state.viewport, &state.quality);
                 state.missing_post = worldgen_light::render::apply_post(
                     &gpu.renderer,
@@ -953,6 +1145,14 @@ impl WorldRenderer {
                     "instances": instances,
                     "layers": Layer::ALL.iter().map(|layer| layer.name()).collect::<Vec<_>>(),
                     "farTriangles": state.scene.far_triangles(),
+                    // The trees and shrubs (#155): from the kits or the primitives, the plants
+                    // per level of detail and how many cross-fade.
+                    "forest": {
+                        "source": if state.scene.has_forest() { "kits" } else { "primitives" },
+                        "levels": state.scene.forest_levels().0,
+                        "crossFading": state.scene.forest_levels().1,
+                        "edits": page.stats.forest_edits,
+                    },
                     "quality": state.quality.profile.name(),
                     "degradations": state.quality.degradations.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>(),
                     "light": {

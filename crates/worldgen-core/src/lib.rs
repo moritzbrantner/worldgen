@@ -277,6 +277,51 @@ pub struct WorldInstance {
     pub position: [f32; 3],
     pub rotation: f32,
     pub scale: f32,
+    /// What grows there, for a tree (#155); `None` for shrubs and rocks.
+    /// Presentation only: the viewers pick the kit's model by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub species: Option<TreeSpecies>,
+}
+
+/// The tree species of the ordinary world (#155), from the ground's ecology
+/// at the tree ([`tree_species`]). Presentation only: placement, scale and
+/// collision do not depend on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TreeSpecies {
+    Oak,
+    Beech,
+    Alder,
+    Birch,
+    ScotsPine,
+    Spruce,
+}
+
+impl TreeSpecies {
+    pub const ALL: [Self; 6] = [
+        Self::Oak,
+        Self::Beech,
+        Self::Alder,
+        Self::Birch,
+        Self::ScotsPine,
+        Self::Spruce,
+    ];
+
+    /// Its name, as it crosses to the browser.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Oak => "oak",
+            Self::Beech => "beech",
+            Self::Alder => "alder",
+            Self::Birch => "birch",
+            Self::ScotsPine => "scots-pine",
+            Self::Spruce => "spruce",
+        }
+    }
+
+    pub fn is_conifer(self) -> bool {
+        matches!(self, Self::ScotsPine | Self::Spruce)
+    }
 }
 
 /// Generates one chunk exclusively from its world-space address and inputs.
@@ -540,9 +585,10 @@ pub fn generate_instances(
             // and its cosmetic rotation and scale (scatter).
             let [_, _, seed, scatter, _] = surface.field.local(base_x, base_z);
             // One cell hash per stream: its lanes are independent values.
-            let [jitter_x, jitter_z, choice, _] =
+            let [jitter_x, jitter_z, choice, kind] =
                 cell_units(world_cell_x, world_cell_z, seed, 0x51ed_270b);
-            let [turn, size, _, _] = cell_units(world_cell_x, world_cell_z, scatter, 0x243f_6a88);
+            let [turn, size, pick, _] =
+                cell_units(world_cell_x, world_cell_z, scatter, 0x243f_6a88);
             let jitter_x = (jitter_x - 0.5) * TREE_SPACING * 0.72;
             let jitter_z = (jitter_z - 0.5) * TREE_SPACING * 0.72;
             let x = base_x + jitter_x;
@@ -562,6 +608,7 @@ pub fn generate_instances(
                     position: [x, y, z],
                     rotation: turn * std::f32::consts::TAU,
                     scale: 0.58 + size * if biome == Biome::Forest { 1.2 } else { 0.72 },
+                    species: Some(tree_species(&sample, slope, y - water.surface, kind, pick)),
                 });
             } else if !near_water && slope < 1.25 && choice > 0.34 {
                 if clear(x, z, SHRUB_CLEARANCE) {
@@ -571,6 +618,7 @@ pub fn generate_instances(
                     position: [x, y, z],
                     rotation: turn * std::f32::consts::TAU,
                     scale: 0.24 + size * 0.48,
+                    species: None,
                 });
             } else if slope < 1.8 && choice < 0.24 {
                 if clear(x, z, ROCK_CLEARANCE) {
@@ -580,12 +628,63 @@ pub fn generate_instances(
                     position: [x, y + 0.18, z],
                     rotation: turn * std::f32::consts::TAU,
                     scale: 0.42 + size * 1.2,
+                    species: None,
                 });
             }
         }
     }
 
     (trees, shrubs, rocks)
+}
+
+/// What grows at a tree (#155) from the ground's ecology: conifers on thin
+/// soil (steep or rugged ground), in the cold, the mountains and the
+/// drylands; broadleaves on deeper soil. Scots pines take the dry and the
+/// thinnest ground, spruces the cold and damp; alders the low banks a few
+/// metres above the water, birches the poorer and colder ground, beeches the
+/// forests' deep soil and oaks the open country. `kind` and `pick` are
+/// uniform in `0..1` (the cell's ecology and scatter lanes), so species mix
+/// at the edges of their grounds instead of following one contour.
+pub fn tree_species(
+    sample: &SurfaceSample,
+    slope: f32,
+    above_water: f32,
+    kind: f32,
+    pick: f32,
+) -> TreeSpecies {
+    let climate = sample.climate;
+    // Soil thins on steep and rugged ground.
+    let thin = smoothstep(0.25, 0.7, slope).max(smoothstep(0.1, 0.6, climate.ruggedness));
+    let cold = smoothstep(-0.1, -0.45, climate.temperature);
+    let dry = smoothstep(-0.05, -0.35, climate.moisture);
+    let conifers = match sample.biome {
+        Biome::Alpine => 0.75,
+        Biome::Tundra => 0.6,
+        Biome::Drylands => 0.45,
+        Biome::Forest => 0.25,
+        Biome::Plains => 0.1,
+    } + 0.4 * thin
+        + 0.3 * cold;
+    if kind < conifers.min(0.95) {
+        return if pick < 0.3 + 0.6 * dry.max(thin) - 0.3 * cold {
+            TreeSpecies::ScotsPine
+        } else {
+            TreeSpecies::Spruce
+        };
+    }
+    // Damp ground: the wettest, or low banks just above or below the nearest
+    // water's level.
+    let wet = smoothstep(0.4, 0.65, climate.moisture)
+        .max(smoothstep(3.0, 1.2, above_water.abs()) * smoothstep(0.0, 0.3, climate.moisture));
+    if pick < 0.6 * wet {
+        TreeSpecies::Alder
+    } else if pick > 0.85 - 0.45 * thin.max(cold) {
+        TreeSpecies::Birch
+    } else if sample.biome == Biome::Forest && pick < 0.6 * wet + 0.55 {
+        TreeSpecies::Beech
+    } else {
+        TreeSpecies::Oak
+    }
 }
 
 /// A tree cell grows a tree when its choice exceeds this (and the ground is
@@ -1030,6 +1129,53 @@ mod tests {
                     && instance.position[2] < origin_z + config.size - 4.0
             );
         }
+    }
+
+    /// Every tree has a species and nothing else does (#155); over the river
+    /// route's ground every species grows, conifers more on steep and cold
+    /// ground than on the plains, and broadleaves still lead the plains.
+    #[test]
+    fn trees_take_their_species_from_the_ground() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let surface = TerrainSurface::new(world);
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let mut counts = std::collections::BTreeMap::<TreeSpecies, u32>::new();
+        // Conifers and trees on the plains, and on steep (slope over 0.5) ground.
+        let (mut plains, mut steep) = ([0u32; 2], [0u32; 2]);
+        for z in -12..12 {
+            for x in -12..12 {
+                let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
+                assert!(
+                    chunk
+                        .shrubs
+                        .iter()
+                        .chain(&chunk.rocks)
+                        .all(|i| i.species.is_none())
+                );
+                for tree in &chunk.trees {
+                    let species = tree.species.expect("a tree has a species");
+                    *counts.entry(species).or_default() += 1;
+                    let [x, _, z] = tree.position;
+                    let sample = surface.sample(x, z);
+                    let conifer = u32::from(species.is_conifer());
+                    if sample.biome == Biome::Plains {
+                        plains[0] += conifer;
+                        plains[1] += 1;
+                    }
+                    if surface.gradient(x, z).slope > 0.5 {
+                        steep[0] += conifer;
+                        steep[1] += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("species {counts:?}, plains conifers {plains:?}, steep conifers {steep:?}");
+        for species in TreeSpecies::ALL {
+            assert!(counts.get(&species).is_some_and(|&n| n > 0), "{species:?}");
+        }
+        let share = |[conifers, all]: [u32; 2]| f64::from(conifers) / f64::from(all.max(1));
+        assert!(share(plains) < 0.5, "{plains:?}");
+        assert!(share(steep) > share(plains), "{steep:?} {plains:?}");
     }
 
     #[test]

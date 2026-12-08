@@ -320,6 +320,20 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
         "biomes",
         &js_sys::Uint8Array::from(chunk.biomes.as_slice()),
     )?;
+    // The forests' leaf litter at every vertex (#155), which tints the ground under the kits' trees.
+    set(
+        &object,
+        "canopy",
+        &js_sys::Uint8Array::from(
+            worldgen_forest::canopy(&chunk.positions, &chunk.trees).as_slice(),
+        ),
+    )?;
+    // The forests' plants (#155): the kits' trees and bushes, planted here for both lanes.
+    set(
+        &object,
+        "plants",
+        &js_sys::Float32Array::from(worldgen_forest::pack(&chunk.trees, &chunk.shrubs).as_slice()),
+    )?;
     Ok(object)
 }
 

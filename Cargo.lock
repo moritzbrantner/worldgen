@@ -1831,7 +1831,7 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#2cabce2ae9a96cedb428a663f6b13265c9e00037"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#abb53b70c9f2dd8ad60239216f29d6afca7b4493"
 dependencies = [
  "bevy_mikktspace",
  "bytemuck",
@@ -1849,7 +1849,7 @@ dependencies = [
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#2cabce2ae9a96cedb428a663f6b13265c9e00037"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#abb53b70c9f2dd8ad60239216f29d6afca7b4493"
 dependencies = [
  "js-sys",
  "render-engine",
@@ -3036,6 +3036,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-forest"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "render-engine",
+ "serde_json",
+ "worldgen-core",
+]
+
+[[package]]
 name = "worldgen-light"
 version = "0.1.0"
 dependencies = [
@@ -3106,6 +3116,7 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "worldgen-core",
+ "worldgen-forest",
  "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
@@ -3124,6 +3135,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "worldgen-forest",
  "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
@@ -3145,6 +3157,7 @@ dependencies = [
  "wgpu",
  "winit",
  "worldgen-core",
+ "worldgen-forest",
  "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",

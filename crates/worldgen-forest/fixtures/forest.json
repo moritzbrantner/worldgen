@@ -1,0 +1,650 @@
+{
+  "entries": [
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.oak",
+      "kit": "greyhaven-trees"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.oak-young",
+      "kit": "greyhaven-trees"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.beech",
+      "kit": "greyhaven-trees"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.beech-young",
+      "kit": "greyhaven-trees"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.alder",
+      "kit": "greyhaven-trees"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.birch",
+      "kit": "greyhaven-trees"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.scots-pine",
+      "kit": "greyhaven-pines"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.scots-pine-windswept",
+      "kit": "greyhaven-pines"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.spruce",
+      "kit": "greyhaven-pines"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.spruce-young",
+      "kit": "greyhaven-pines"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven.nature.bush.1",
+      "kit": "greyhaven-nature"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven.nature.bush.2",
+      "kit": "greyhaven-nature"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven.nature.bush.3",
+      "kit": "greyhaven-nature"
+    }
+  ],
+  "fade": {
+    "band": 0.08,
+    "steps": 16
+  },
+  "foliage": {
+    "barkDetailFade": [
+      15.0,
+      40.0
+    ],
+    "barkDetailRepeats": 14.933333,
+    "barkDetailStrength": 2.5,
+    "barkMoss": [
+      0.7,
+      0.55,
+      0.2
+    ],
+    "branch": 0.05,
+    "flutter": 0.03,
+    "swayPerMetre": 0.018
+  },
+  "levels": [
+    {
+      "distance": 0.0,
+      "draws": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        0
+      ]
+    },
+    {
+      "distance": 10.0,
+      "draws": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        0
+      ]
+    },
+    {
+      "distance": 55.0,
+      "draws": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        0
+      ]
+    },
+    {
+      "distance": 56.0,
+      "draws": [
+        [
+          0.0,
+          0.8125
+        ],
+        [
+          1.0,
+          -0.1875
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        3
+      ]
+    },
+    {
+      "distance": 57.5,
+      "draws": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          1.0,
+          -0.5
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        8
+      ]
+    },
+    {
+      "distance": 58.0,
+      "draws": [
+        [
+          0.0,
+          0.4375
+        ],
+        [
+          1.0,
+          -0.5625
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        9
+      ]
+    },
+    {
+      "distance": 59.0,
+      "draws": [
+        [
+          0.0,
+          0.1875
+        ],
+        [
+          1.0,
+          -0.8125
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        0,
+        13
+      ]
+    },
+    {
+      "distance": 59.900001525878906,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 60.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 61.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 150.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 184.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 190.0,
+      "draws": [
+        [
+          1.0,
+          0.625
+        ],
+        [
+          2.0,
+          -0.375
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        6
+      ]
+    },
+    {
+      "distance": 199.0,
+      "draws": [
+        [
+          1.0,
+          0.0625
+        ],
+        [
+          2.0,
+          -0.9375
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        1,
+        15
+      ]
+    },
+    {
+      "distance": 200.0,
+      "draws": [
+        [
+          2.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        2,
+        0
+      ]
+    },
+    {
+      "distance": 1000.0,
+      "draws": [
+        [
+          2.0,
+          1.0
+        ]
+      ],
+      "levels": 3,
+      "state": [
+        2,
+        0
+      ]
+    },
+    {
+      "distance": 0.0,
+      "draws": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        0
+      ]
+    },
+    {
+      "distance": 10.0,
+      "draws": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        0
+      ]
+    },
+    {
+      "distance": 55.0,
+      "draws": [
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        0
+      ]
+    },
+    {
+      "distance": 56.0,
+      "draws": [
+        [
+          0.0,
+          0.8125
+        ],
+        [
+          1.0,
+          -0.1875
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        3
+      ]
+    },
+    {
+      "distance": 57.5,
+      "draws": [
+        [
+          0.0,
+          0.5
+        ],
+        [
+          1.0,
+          -0.5
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        8
+      ]
+    },
+    {
+      "distance": 58.0,
+      "draws": [
+        [
+          0.0,
+          0.4375
+        ],
+        [
+          1.0,
+          -0.5625
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        9
+      ]
+    },
+    {
+      "distance": 59.0,
+      "draws": [
+        [
+          0.0,
+          0.1875
+        ],
+        [
+          1.0,
+          -0.8125
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        0,
+        13
+      ]
+    },
+    {
+      "distance": 59.900001525878906,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 60.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 61.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 150.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 184.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 190.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 199.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 200.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    },
+    {
+      "distance": 1000.0,
+      "draws": [
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "levels": 2,
+      "state": [
+        1,
+        0
+      ]
+    }
+  ],
+  "litter": {
+    "color": [
+      0.07500000298023224,
+      0.05000000074505806,
+      0.02800000086426735
+    ],
+    "samples": [
+      {
+        "canopy": 0,
+        "tinted": [
+          0.3,
+          0.4,
+          0.2
+        ]
+      },
+      {
+        "canopy": 64,
+        "tinted": [
+          0.260471,
+          0.33851,
+          0.169782
+        ]
+      },
+      {
+        "canopy": 128,
+        "tinted": [
+          0.220941,
+          0.27702,
+          0.139564
+        ]
+      },
+      {
+        "canopy": 255,
+        "tinted": [
+          0.1425,
+          0.155,
+          0.0796
+        ]
+      }
+    ],
+    "strength": 0.7
+  },
+  "lodScale": [
+    [
+      "low",
+      0.5
+    ],
+    [
+      "medium",
+      0.699999988079071
+    ],
+    [
+      "high",
+      1.0
+    ]
+  ],
+  "plantFloats": 24,
+  "switch": {
+    "bush": [
+      40.0,
+      120.0
+    ],
+    "tree": [
+      90.0,
+      300.0
+    ]
+  },
+  "switchAt": [
+    60.0,
+    200.0
+  ]
+}

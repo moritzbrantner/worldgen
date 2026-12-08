@@ -142,6 +142,9 @@ pub struct RouteOptions {
     /// Adds building close-ups and distance shots to the river route's
     /// views (#146, `worldgen_core::building_views`).
     pub building_shots: bool,
+    /// Draws the river route's trees and shrubs from the Greyhaven kits
+    /// where they were fetched (#155); without it, the primitive shapes.
+    pub forest: bool,
 }
 
 impl RouteOptions {
@@ -436,6 +439,8 @@ struct FrameRecord {
     cpu_ms: f64,
     gpu_ms: Option<f64>,
     gpu_geometry_ms: Option<f64>,
+    /// GPU ms per pass label (#155).
+    gpu_passes: Vec<(String, f64)>,
     /// Main-view triangles after render-engine's culling.
     triangles: u64,
     shadow_triangles: u64,
@@ -511,6 +516,15 @@ pub fn run(options: &RouteOptions) -> Value {
     if let Some(set) = river.then(crate::surface_detail::load_or_warn).flatten() {
         chunks.set_surface_detail(&set);
     }
+    // The trees and shrubs from the Greyhaven kits (#155).
+    let forest_started = Instant::now();
+    if let Some(kit) = (river && options.forest)
+        .then(crate::forest_kit::load_or_warn)
+        .flatten()
+    {
+        chunks.set_forest(&kit, worldgen_forest::lod_scale(options.quality.name()));
+    }
+    let forest_load_ms = forest_started.elapsed().as_secs_f64() * 1000.0;
     let meadow_kit = river
         .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
         .flatten();
@@ -523,7 +537,8 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut viewport = Viewport::new(renderer, options.width, options.height);
     // The grass field in a light breeze; nothing without it.
     viewport.set_grass(chunks.grass_view());
-    viewport.set_wind(chunks.grass_view().map(|_| Wind::default()));
+    // The grass field and the forests' foliage in a light breeze (#155).
+    viewport.set_wind((chunks.grass_view().is_some() || chunks.has_forest()).then(Wind::default));
     let quality = options.quality.resolve(&renderer.capabilities());
     crate::scene::apply_water(renderer, &mut viewport, &quality);
     let light = worldgen_light::scene_light(options.light, options.hour, far);
@@ -687,6 +702,7 @@ pub fn run(options: &RouteOptions) -> Value {
         let meadow_started = Instant::now();
         let meadow = chunks.update_meadow(pose.position);
         let building_edits = chunks.update_buildings(pose.position);
+        let forest = chunks.update_forest(pose.position);
         let meadow_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
         let scene = frame_scene(pose, frame as f32 / FPS as f32);
         let prepare_started = Instant::now();
@@ -740,13 +756,14 @@ pub fn run(options: &RouteOptions) -> Value {
             cpu_ms,
             gpu_ms: None,
             gpu_geometry_ms: None,
+            gpu_passes: Vec::new(),
             triangles: work.cpu_triangles,
             shadow_triangles: work.cpu_shadow_triangles,
             skirt_triangles: shown.skirt_triangles,
             shown_chunks: selection.keys.len() as u32,
             visible_instances: work.visible,
             draws: work.draws,
-            instance_edits: shown.instance_edits + building_edits,
+            instance_edits: shown.instance_edits + building_edits + forest.edits,
             meadow_patches: meadow.patches,
             meadow_edits: meadow.edits,
             meadow_ms,
@@ -807,6 +824,8 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut view_records: Vec<Vec<FrameRecord>> = Vec::with_capacity(views.len());
     // How many buildings each view drew at each level of detail (#146).
     let mut view_levels = Vec::with_capacity(views.len());
+    // How many plants each view drew at each level, and how many cross-faded (#155).
+    let mut view_forest = Vec::with_capacity(views.len());
     let view_time = route.len() as f32 / FPS as f32;
     for (index, view) in views.iter().enumerate() {
         let pose = Pose {
@@ -829,6 +848,7 @@ pub fn run(options: &RouteOptions) -> Value {
             chunks.update_far(streamer.center(), &selection.keys, true);
             let meadow = chunks.update_meadow(pose.position);
             chunks.update_buildings(pose.position);
+            let forest = chunks.update_forest(pose.position);
             let scene = frame_scene(&pose, view_time);
             renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
             let work = viewport.work();
@@ -863,13 +883,14 @@ pub fn run(options: &RouteOptions) -> Value {
                 cpu_ms,
                 gpu_ms: None,
                 gpu_geometry_ms: None,
+                gpu_passes: Vec::new(),
                 triangles: work.cpu_triangles,
                 shadow_triangles: work.cpu_shadow_triangles,
                 skirt_triangles: shown.skirt_triangles,
                 shown_chunks: selection.keys.len() as u32,
                 visible_instances: work.visible,
                 draws: work.draws,
-                instance_edits: shown.instance_edits,
+                instance_edits: shown.instance_edits + forest.edits,
                 meadow_patches: meadow.patches,
                 meadow_edits: meadow.edits,
                 meadow_ms: 0.0,
@@ -895,11 +916,15 @@ pub fn run(options: &RouteOptions) -> Value {
         }
         view_records.push(frames);
         view_levels.push(chunks.building_levels());
+        view_forest.push(chunks.forest_levels());
     }
 
     if let Some(timer) = timer.as_mut() {
         timer.finish(device);
+        let passes: std::collections::HashMap<u32, Vec<(String, f64)>> =
+            std::mem::take(&mut timer.passes).into_iter().collect();
         for &(frame, total, geometry) in &timer.times {
+            let frame_passes = passes.get(&frame).cloned().unwrap_or_default();
             let frame = frame as usize;
             let record = if frame < records.len() {
                 records.get_mut(frame)
@@ -912,6 +937,7 @@ pub fn run(options: &RouteOptions) -> Value {
             if let Some(record) = record {
                 record.gpu_ms = Some(total);
                 record.gpu_geometry_ms = Some(geometry);
+                record.gpu_passes = frame_passes;
             }
         }
     }
@@ -1011,6 +1037,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "cpuMs": summary(&records.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
             "gpuMs": summary(&records.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
             "gpuGeometryMs": summary(&records.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
+            "gpuPassMs": pass_medians(&records),
             "gpuTimedFrames": records.iter().filter(|r| r.gpu_ms.is_some()).count(),
             "submittedTriangles": summary_u64(records.iter().map(|r| r.triangles)),
             "shadowTriangles": summary_u64(records.iter().map(|r| r.shadow_triangles)),
@@ -1049,6 +1076,15 @@ pub fn run(options: &RouteOptions) -> Value {
             "processVramPeakMiB": peak_vram_mib,
         },
         "meadow": meadow_report(options, meadow_kit.as_ref(), &records, &stills),
+        // The trees and shrubs (#155): from the kits, or the primitives.
+        "forest": json!({
+            "source": if chunks.has_forest() { "kits" } else { "primitives" },
+            "loadMs": round(forest_load_ms),
+            "lodScale": worldgen_forest::lod_scale(options.quality.name()),
+            "views": views.iter().zip(&view_forest).map(|(view, (levels, fading))| {
+                (view.name.to_string(), json!({ "levels": levels, "crossFading": fading }))
+            }).collect::<serde_json::Map<_, _>>(),
+        }),
         "acceptance": river.then(|| views_report(&views, &view_records, &view_levels)),
         "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
@@ -1064,6 +1100,34 @@ pub fn run(options: &RouteOptions) -> Value {
     )
     .expect("write report");
     report
+}
+
+/// The median GPU ms of each pass label over `frames` (#155): where the
+/// frame goes. A label a frame lacks counts as 0 there.
+fn pass_medians(frames: &[FrameRecord]) -> Value {
+    let timed: Vec<&FrameRecord> = frames.iter().filter(|r| r.gpu_ms.is_some()).collect();
+    let mut labels: Vec<&str> = timed
+        .iter()
+        .flat_map(|r| r.gpu_passes.iter().map(|(label, _)| label.as_str()))
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    labels
+        .into_iter()
+        .map(|label| {
+            let values: Vec<f64> = timed
+                .iter()
+                .map(|r| {
+                    r.gpu_passes
+                        .iter()
+                        .find(|(l, _)| l == label)
+                        .map_or(0.0, |(_, ms)| *ms)
+                })
+                .collect();
+            (label.to_owned(), summary(&values)["median"].clone())
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// The acceptance views' timing and what each showed (#129).
@@ -1088,6 +1152,7 @@ fn views_report(
                 "cpuMs": summary(&frames.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
                 "gpuMs": summary(&frames.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
                 "gpuGeometryMs": summary(&frames.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
+                "gpuPassMs": pass_medians(frames),
                 "draws": median(|r| u64::from(r.draws)),
                 "visibleInstances": median(|r| u64::from(r.visible_instances)),
                 "triangles": median(|r| r.triangles),

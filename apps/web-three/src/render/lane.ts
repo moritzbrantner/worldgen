@@ -5,6 +5,7 @@ import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
 import type { GrassSource } from "./grassField";
 import type { MeadowKit } from "./meadowKit";
+import type { ForestKit } from "./forestKit";
 import type { OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
 import type { SurfaceDetail } from "./surfaceDetail";
@@ -13,7 +14,7 @@ import type { SurfaceDetail } from "./surfaceDetail";
  * One way of drawing the world (#123). render-engine draws in both: on WebGPU through
  * `apps/web-render`, on WebGL 2 through three-lighting. The page composes the scene the same way for
  * both: the chunks its streaming shows, the layers of each (terrain, overhang, water, trunks, crowns,
- * shrubs, rocks, meadow), one material per layer and the light of {@link SceneLight} (#128). React Three Fiber
+ * shrubs, rocks, meadow, the forests' plants), one material per layer and the light of {@link SceneLight} (#128). React Three Fiber
  * keeps the frame loop, the camera, input and Rapier; it draws nothing itself.
  */
 export interface RenderLane {
@@ -40,6 +41,12 @@ export interface RenderLane {
   setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource): void;
   /** The outpost kit's buildings (#126); `null` draws their collision massing. */
   setBuildings(kit: OutpostKit | null): void;
+  /**
+   * The Greyhaven kits' trees and bushes (#155) with render-engine's foliage treatment, at the
+   * levels of detail the camera's distance keeps, cross-faded; `null` (or a kit not fetched) keeps
+   * the primitives.
+   */
+  setForest(kit: ForestKit | null): void;
   /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
   setSurfaceDetail(detail: SurfaceDetail | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
@@ -53,6 +60,12 @@ export interface RenderLane {
   pipelinesPending(): number;
   /** Counters and device details for the diagnostics, as plain JSON. */
   report(): LaneReport;
+  /**
+   * Resolves once the lane's background work for the last frame's view is done: three-lighting's
+   * grass field workers have placed its blades on WebGL 2 (`GrassField.settled`); at once on WebGPU.
+   * The river route waits for it before a still.
+   */
+  settled(): Promise<void>;
   /** GPU and CPU medians of `frames` frames of the current view, where the lane can time them. */
   measure(frames: number): Promise<Record<string, unknown> | null>;
   /** Loses the device or context as a GPU reset would, for the recovery smoke. */

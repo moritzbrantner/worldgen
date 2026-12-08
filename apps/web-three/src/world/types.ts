@@ -2,6 +2,8 @@ export type WorldInstance = {
   position: [number, number, number];
   rotation: number;
   scale: number;
+  /** What grows there, for a tree (#155, `worldgen_core::TreeSpecies`). Presentation only. */
+  species?: "oak" | "beech" | "alder" | "birch" | "scots-pine" | "spruce";
 };
 
 export type BuildingPlacement = {
@@ -69,6 +71,16 @@ export type ChunkSnapshot = {
   grassCover?: Uint8Array;
   /** Whether the chunk grows a grass field (#156): its lattice with `grassCover` as coverage. */
   grassField?: boolean;
+  /**
+   * The chunk's trees and shrubs as the Greyhaven kits' plants (#155), packed `PLANT_FLOATS`
+   * floats each by `worldgen-forest` in the generation worker. Presentation only.
+   */
+  plants?: Float32Array;
+  /**
+   * The leaf litter under the crowns at every lattice vertex (#155, `worldgen_forest::canopy`),
+   * 0–255: it tints the ground under the kits' trees. Presentation only.
+   */
+  canopy?: Uint8Array;
 };
 
 export type RuntimeChunkKey = {

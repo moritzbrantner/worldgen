@@ -21,6 +21,8 @@ worldgen-runtime = { path = "../worldgen-runtime" }
 worldgen-meadow = { path = "../worldgen-meadow" }
 # The buildings' composition (#126) for the page's WebGL 2 lane.
 worldgen-outpost = { path = "../worldgen-outpost" }
+# The forests' plants (#155), planted in the page's generation worker for both lanes.
+worldgen-forest = { path = "../worldgen-forest" }
 # The outdoor light presets (#128): the page hands their values to both lanes.
 worldgen-light = { path = "../worldgen-light" }
 glam = "0.34"

@@ -38,7 +38,7 @@ use render_engine::{
     world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
 use worldgen_core::{
-    BuildingPlacement, ChunkCoord, FarTerrain, FarTerrainMesh, ShownChunk, WorldInstance,
+    BuildingPlacement, ChunkCoord, FarKey, FarTerrain, FarTerrainMesh, ShownChunk, WorldInstance,
 };
 use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
@@ -315,9 +315,6 @@ struct Resident {
     border: Vec<([i32; 2], Vec4)>,
 }
 
-/// What the far terrain is built for: the centre chunk and the shown chunks.
-type FarKey = (ChunkCoord, Vec<ShownChunk>);
-
 /// The far terrain (#150): one mesh, rebuilt on its own thread when the shown
 /// chunks change, and uploaded when it arrives.
 struct Far {
@@ -326,7 +323,8 @@ struct Far {
     /// The last key asked for and the one drawn.
     asked: Option<FarKey>,
     drawn_key: Option<FarKey>,
-    drawn: Option<(MeshId, InstanceId)>,
+    /// Each part's mesh, instance and hash (#152).
+    drawn: Vec<Option<(MeshId, InstanceId, u64)>>,
     stats: FarStats,
 }
 
@@ -342,7 +340,7 @@ fn far_thread(
             key = newer;
         }
         let started = Instant::now();
-        let mesh = terrain.build(key.0, &key.1);
+        let mesh = terrain.build(key.center, &key.shown);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         if results.send((key, mesh, ms)).is_err() {
             return;
@@ -368,8 +366,10 @@ pub struct FarStats {
     pub sampled: u64,
     pub triangles: u64,
     pub vertices: u64,
-    /// Bytes the current mesh uploaded.
+    /// Bytes every upload together, and how many parts they re-uploaded
+    /// (#152: only the parts that changed).
     pub bytes: u64,
+    pub parts_uploaded: u64,
 }
 
 /// A resident chunk's handles: its meshes and, while shown, its instances.
@@ -448,9 +448,11 @@ impl ChunkScene {
     /// Draws `terrain` beyond the shown chunks (#150), from the next
     /// [`Self::update_far`] on. Its own thread builds it.
     pub fn set_far_terrain(&mut self, terrain: FarTerrain) {
-        if let Some((mesh, instance)) = self.far.take().and_then(|far| far.drawn) {
-            self.world.remove_instance(instance);
-            self.world.remove_mesh(mesh);
+        if let Some(far) = self.far.take() {
+            for (mesh, instance, _) in far.drawn.into_iter().flatten() {
+                self.world.remove_instance(instance);
+                self.world.remove_mesh(mesh);
+            }
         }
         let (requests, asked) = mpsc::channel();
         let (built, results) = mpsc::channel();
@@ -463,7 +465,7 @@ impl ChunkScene {
             results,
             asked: None,
             drawn_key: None,
-            drawn: None,
+            drawn: Vec::new(),
             stats: FarStats::default(),
         });
     }
@@ -481,16 +483,15 @@ impl ChunkScene {
         let Some(far) = self.far.as_mut() else {
             return false;
         };
-        let key: FarKey = (
-            center,
-            shown
-                .iter()
-                .map(|key| ShownChunk {
-                    coord: ChunkCoord::new(key.x, key.z),
-                    resolution: key.resolution,
-                })
-                .collect(),
-        );
+        let shown: Vec<ShownChunk> = shown
+            .iter()
+            .map(|key| ShownChunk {
+                coord: ChunkCoord::new(key.x, key.z),
+                resolution: key.resolution,
+            })
+            .collect();
+        // Only what the mesh depends on: an inner chunk's level of detail is not (#152).
+        let key = FarKey::new(center, &shown);
         if far.asked.as_ref() != Some(&key) {
             far.requests
                 .send(key.clone())
@@ -515,7 +516,7 @@ impl ChunkScene {
         let started = Instant::now();
         // Where it meets a chunk, the colour that chunk drew.
         let border: HashMap<[i32; 2], Vec4> = built_key
-            .1
+            .shown
             .iter()
             .filter_map(|chunk| {
                 self.chunks.get(&ChunkKey::new(
@@ -526,43 +527,63 @@ impl ChunkScene {
             })
             .flat_map(|resident| resident.border.iter().copied())
             .collect();
-        let mut mesh = MeshData {
-            positions: vectors(&built.positions),
-            normals: vectors(&built.normals),
-            colors: built
-                .colors
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|[r, g, b]| Vec4::new(*r, *g, *b, 1.0))
-                .collect(),
-            indices: built.indices,
-            ..MeshData::default()
-        };
-        for (position, color) in mesh.positions.iter().zip(&mut mesh.colors) {
-            if position.x.fract() == 0.0
-                && position.z.fract() == 0.0
-                && let Some(drawn) = border.get(&[position.x as i32, position.z as i32])
-            {
-                *color = *drawn;
-            }
-        }
         let before = self.world.work().upload_bytes;
-        let mesh_id = self.world.add_mesh(&mesh);
-        let instance = self.world.add_instance(Instance {
-            mesh: mesh_id,
-            material: self.layers.materials[&Layer::Far],
-            world_from_local: Mat4::IDENTITY,
-            skin: None,
-            shadow: casting(Layer::Far),
-            appearance: Default::default(),
-        });
-        let bytes = self.world.work().upload_bytes - before;
+        let material = self.layers.materials[&Layer::Far];
         let far = self.far.as_mut().expect("far terrain");
-        if let Some((old_mesh, old_instance)) = far.drawn.replace((mesh_id, instance)) {
-            self.world.remove_instance(old_instance);
-            self.world.remove_mesh(old_mesh);
+        far.drawn.resize(built.parts.len(), None);
+        let mut uploaded = 0;
+        for (part, slot) in built.parts.iter().zip(&mut far.drawn) {
+            // Only the parts that changed (#152): usually a quadrant or two.
+            if slot.is_some_and(|(_, _, hash)| hash == part.hash) {
+                continue;
+            }
+            let mut mesh = MeshData {
+                positions: vectors(&part.positions),
+                normals: vectors(&part.normals),
+                colors: part
+                    .colors
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|[r, g, b]| Vec4::new(*r, *g, *b, 1.0))
+                    .collect(),
+                indices: part.indices.clone(),
+                ..MeshData::default()
+            };
+            for (position, color) in mesh.positions.iter().zip(&mut mesh.colors) {
+                if position.x.fract() == 0.0
+                    && position.z.fract() == 0.0
+                    && let Some(drawn) = border.get(&[position.x as i32, position.z as i32])
+                {
+                    *color = *drawn;
+                }
+            }
+            // Compact vertices on the part's grid: the chunks' own for the
+            // quadrants that meet them.
+            let mesh_id = self
+                .world
+                .add_compact_mesh(&mesh, part.compact_quantum())
+                .unwrap_or_else(|_| self.world.add_mesh(&mesh));
+            let instance = Instance {
+                mesh: mesh_id,
+                material,
+                world_from_local: Mat4::IDENTITY,
+                skin: None,
+                shadow: casting(Layer::Far),
+                appearance: Default::default(),
+            };
+            let instance_id = match *slot {
+                Some((old_mesh, instance_id, _)) => {
+                    self.world.set_instance(instance_id, instance);
+                    self.world.remove_mesh(old_mesh);
+                    instance_id
+                }
+                None => self.world.add_instance(instance),
+            };
+            *slot = Some((mesh_id, instance_id, part.hash));
+            uploaded += 1;
         }
+        let bytes = self.world.work().upload_bytes - before;
         far.drawn_key = Some(built_key);
         let upload_ms = started.elapsed().as_secs_f64() * 1000.0;
         let stats = &mut far.stats;
@@ -575,10 +596,11 @@ impl ChunkScene {
         stats.total_ms += build_ms;
         stats.upload_max_ms = stats.upload_max_ms.max(upload_ms);
         stats.upload_total_ms += upload_ms;
+        stats.parts_uploaded += uploaded;
         stats.sampled += u64::from(built.sampled);
-        stats.triangles = mesh.indices.len() as u64 / 3;
-        stats.vertices = mesh.positions.len() as u64;
-        stats.bytes = bytes;
+        stats.triangles = built.triangles() as u64;
+        stats.vertices = built.vertices() as u64;
+        stats.bytes += bytes;
         true
     }
 

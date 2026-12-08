@@ -1,0 +1,267 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::{ChunkConfig, WorldConfig, generate_chunk};
+
+/// The world's far ring (`worldgen_runtime::FAR_RING`).
+const RING: FarRing = FarRing {
+    base_step: 32,
+    base_half: 320,
+    levels: 6,
+};
+const SIZE: f32 = 64.0;
+
+fn world() -> WorldConfig {
+    WorldConfig::from_seed_text("green hills")
+}
+
+fn terrain() -> FarTerrain {
+    FarTerrain::new(TerrainSurface::new(world()), RING, SIZE)
+}
+
+/// The world's 7 × 7 ring around `center` at its LOD bands (32, 16, 8).
+fn ring_chunks(center: ChunkCoord) -> Vec<ShownChunk> {
+    let mut shown = Vec::new();
+    for dz in -3i32..=3 {
+        for dx in -3i32..=3 {
+            let distance = dx.abs().max(dz.abs());
+            let resolution = match distance {
+                0 | 1 => 32,
+                2 => 16,
+                _ => 8,
+            };
+            shown.push(ShownChunk {
+                coord: ChunkCoord::new(center.x + dx, center.z + dz),
+                resolution,
+            });
+        }
+    }
+    shown
+}
+
+fn vertex(mesh: &FarTerrainMesh, index: u32) -> [f32; 3] {
+    let i = index as usize * 3;
+    [
+        mesh.positions[i],
+        mesh.positions[i + 1],
+        mesh.positions[i + 2],
+    ]
+}
+
+/// Edges used by exactly one triangle, as world-position pairs (metres).
+fn open_edges(mesh: &FarTerrainMesh) -> Vec<([i32; 2], [i32; 2])> {
+    let mut counts: BTreeMap<([i32; 2], [i32; 2]), u32> = BTreeMap::new();
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            let at = |i: usize| {
+                let [x, _, z] = vertex(mesh, triangle[i]);
+                [x as i32, z as i32]
+            };
+            let (p, q) = (at(a), at(b));
+            let key = if p < q { (p, q) } else { (q, p) };
+            *counts.entry(key).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count == 1)
+        .map(|(edge, _)| edge)
+        .collect()
+}
+
+#[test]
+fn the_ring_is_a_few_thousand_triangles_out_to_ten_kilometres() {
+    let mesh = terrain().build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN));
+    assert_eq!(RING.reach(), 10_240.0);
+    assert!(
+        (3_000..6_000).contains(&mesh.triangles()),
+        "{} triangles",
+        mesh.triangles()
+    );
+    let reach = mesh
+        .positions
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| p[0].abs().max(p[2].abs()))
+        .fold(0.0f32, f32::max);
+    assert!(reach >= RING.reach());
+}
+
+#[test]
+fn every_triangle_faces_up_and_none_covers_a_shown_chunk() {
+    let center = ChunkCoord::new(3, -2);
+    let shown = ring_chunks(center);
+    let mesh = terrain().build(center, &shown);
+    let holes: BTreeSet<(i32, i32)> = shown.iter().map(|c| (c.coord.x, c.coord.z)).collect();
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let [a, b, c] = [0, 1, 2].map(|i| vertex(&mesh, triangle[i]));
+        // Counter-clockwise from above: the flat-projected normal points up.
+        let cross = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+        assert!(cross > 0.0, "triangle {a:?} {b:?} {c:?} faces down");
+        let centroid = [(a[0] + b[0] + c[0]) / 3.0, (a[2] + b[2] + c[2]) / 3.0];
+        let chunk = centroid.map(|v| ((v + SIZE / 2.0) / SIZE).floor() as i32);
+        assert!(!holes.contains(&(chunk[0], chunk[1])), "{centroid:?}");
+    }
+}
+
+#[test]
+fn the_mesh_is_closed_except_at_its_outer_edge_and_the_shown_chunks() {
+    let center = ChunkCoord::new(-1, 4);
+    // A ring with one chunk still pending: the far ring fills it.
+    let mut shown = ring_chunks(center);
+    shown.retain(|c| c.coord != ChunkCoord::new(center.x + 3, center.z));
+    let mesh = terrain().build(center, &shown);
+    let holes: BTreeSet<(i32, i32)> = shown.iter().map(|c| (c.coord.x, c.coord.z)).collect();
+    let bound = |axis: usize, pick: fn(i32, i32) -> i32| {
+        mesh.positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| p[axis] as i32)
+            .reduce(pick)
+            .unwrap()
+    };
+    let x_bounds = [bound(0, i32::min), bound(0, i32::max)];
+    let z_bounds = [bound(2, i32::min), bound(2, i32::max)];
+    let chunk_side = |p: [i32; 2], q: [i32; 2]| {
+        // The edge's midpoint nudged to both sides; exactly one is shown.
+        let mid = [(p[0] + q[0]) as f32 / 2.0, (p[1] + q[1]) as f32 / 2.0];
+        let normal = [(q[1] - p[1]).signum() as f32, (p[0] - q[0]).signum() as f32];
+        let side = |s: f32| {
+            let at = [mid[0] + normal[0] * s, mid[1] + normal[1] * s];
+            let chunk = at.map(|v| ((v + SIZE / 2.0) / SIZE).floor() as i32);
+            holes.contains(&(chunk[0], chunk[1]))
+        };
+        side(0.5) != side(-0.5)
+    };
+    let mut seam = 0;
+    for (p, q) in open_edges(&mesh) {
+        let outer = (p[0] == q[0] && x_bounds.contains(&p[0]))
+            || (p[1] == q[1] && z_bounds.contains(&p[1]));
+        if outer {
+            continue;
+        }
+        assert!(chunk_side(p, q), "open edge {p:?}–{q:?} inside the ring");
+        seam += 1;
+    }
+    // The ring's border, at the outer chunks' 8 m step, and the pending
+    // chunk's four sides at its neighbours' steps.
+    assert!(seam > 4 * 7 * 8, "{seam} seam edges");
+}
+
+#[test]
+fn its_border_is_the_shown_chunks_own_edge() {
+    let center = ChunkCoord::ORIGIN;
+    let mut shown = ring_chunks(center);
+    // A pending chunk beside the camera: the far ring meets 32-step chunks.
+    shown.retain(|c| c.coord != ChunkCoord::new(1, 0));
+    let mesh = terrain().build(center, &shown);
+    let far: BTreeMap<[i32; 2], usize> = mesh
+        .positions
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, p)| ([p[0] as i32, p[2] as i32], i))
+        .collect();
+    let mut matched = 0;
+    for chunk in [
+        ShownChunk {
+            coord: ChunkCoord::new(3, 1),
+            resolution: 8,
+        },
+        ShownChunk {
+            coord: ChunkCoord::new(0, 0),
+            resolution: 32,
+        },
+        ShownChunk {
+            coord: ChunkCoord::new(2, 0),
+            resolution: 16,
+        },
+    ] {
+        let snapshot = generate_chunk(
+            world(),
+            chunk.coord,
+            ChunkConfig::new(SIZE, chunk.resolution).unwrap(),
+        )
+        .unwrap();
+        for (i, p) in snapshot.positions.as_chunks::<3>().0.iter().enumerate() {
+            let Some(&j) = far.get(&[p[0] as i32, p[2] as i32]) else {
+                continue;
+            };
+            if p[0].fract() != 0.0 || p[2].fract() != 0.0 {
+                continue;
+            }
+            let at =
+                |values: &[f32], k: usize| [values[k * 3], values[k * 3 + 1], values[k * 3 + 2]];
+            assert_eq!(at(&mesh.positions, j), at(&snapshot.positions, i));
+            assert_eq!(at(&mesh.normals, j), at(&snapshot.normals, i));
+            assert_eq!(at(&mesh.colors, j), at(&snapshot.colors, i));
+            matched += 1;
+        }
+    }
+    // (3, 1)'s outer side and its corners, (0, 0)'s and (2, 0)'s sides
+    // facing the pending chunk.
+    assert!(matched >= 9 + 17 + 17, "{matched} shared vertices");
+}
+
+#[test]
+fn builds_are_deterministic_and_independent_of_the_cache() {
+    let mut walked = terrain();
+    let mut last = None;
+    for x in 0..4 {
+        let center = ChunkCoord::new(x, x / 2);
+        last = Some(walked.build(center, &ring_chunks(center)));
+    }
+    let center = ChunkCoord::new(3, 1);
+    let fresh = terrain().build(center, &ring_chunks(center));
+    let walked = last.unwrap();
+    assert!(
+        walked.sampled < fresh.sampled / 4,
+        "{} of {}",
+        walked.sampled,
+        fresh.sampled
+    );
+    assert_eq!(
+        FarTerrainMesh {
+            sampled: 0,
+            ..walked
+        },
+        FarTerrainMesh {
+            sampled: 0,
+            ..fresh
+        }
+    );
+}
+
+#[test]
+fn coarse_vertices_stay_put_as_the_camera_moves() {
+    let mut terrain = terrain();
+    let positions = |mesh: &FarTerrainMesh| -> BTreeMap<[i32; 2], u32> {
+        mesh.positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| ([p[0] as i32, p[2] as i32], p[1].to_bits()))
+            .collect()
+    };
+    let before = positions(&terrain.build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN)));
+    let center = ChunkCoord::new(1, 0);
+    let after = positions(&terrain.build(center, &ring_chunks(center)));
+    // A vertex both builds share has the same height: lattices are world-aligned.
+    let shared = before
+        .iter()
+        .filter(|(key, height)| after.get(*key) == Some(height))
+        .count();
+    let moved = before
+        .iter()
+        .filter(|(key, height)| after.get(*key).is_some_and(|h| h != *height))
+        .count();
+    assert_eq!(moved, 0);
+    assert!(
+        shared * 10 > before.len() * 8,
+        "{shared} of {}",
+        before.len()
+    );
+}

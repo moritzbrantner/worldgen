@@ -83,7 +83,7 @@ class MemoryPeak:
         self._thread.join()
 
 
-def run_lane(playwright, url, lane, out, grass=None, light=None):
+def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
     browser = playwright.chromium.launch(args=GPU_ARGS)
@@ -96,6 +96,8 @@ def run_lane(playwright, url, lane, out, grass=None, light=None):
         query += f"&grass={grass}"
     if light:
         query += f"&light={light}"
+    if not far:
+        query += "&far=off"
     with MemoryPeak() as memory:
         navigated = time.monotonic()
         startup_ms = None
@@ -165,6 +167,7 @@ def summary(report):
             for still in report["stills"]
         ],
         "gpuMemoryMiB": report["gpuMemoryMiB"],
+        "farTerrain": report.get("farTerrain"),
     }
 
 
@@ -183,12 +186,19 @@ def main():
         choices=["daylight", "golden-hour", "overcast"],
         help="pins the outdoor light preset (#128) with ?light=; the page's default otherwise",
     )
+    parser.add_argument(
+        "--no-far",
+        action="store_true",
+        help="draws the streamed ring alone, without the far terrain (#150), with ?far=off",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
     with sync_playwright() as playwright:
         for lane in args.lanes:
-            report = run_lane(playwright, args.url, lane, args.out / lane, args.grass, args.light)
+            report = run_lane(
+                playwright, args.url, lane, args.out / lane, args.grass, args.light, not args.no_far
+            )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))
     (args.out / "summary.json").write_text(json.dumps(results, indent=2))

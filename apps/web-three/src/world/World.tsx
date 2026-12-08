@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import type { BenchmarkRoute } from "../player/benchmarkRoutes";
 import { Player, type PlayerRelocation } from "../player/Player";
 import { RiverRoute } from "../player/RiverRoute";
-import type { RenderLane } from "../render/lane";
+import { farTerrainLog, type RenderLane } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
 import {
   activeChunkList,
@@ -18,14 +18,17 @@ import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
 import { TerrainCollider } from "./Terrain";
 import {
   cancelChunkRequests,
+  farTerrainEnabled,
   getWorldStreamingPlanner,
   loadChunk,
+  loadFarTerrain,
   reprioritizeChunkRequests,
   resetChunkRequests,
   type WorldStreamingPlanner,
 } from "./loadWorld";
 import type {
   ChunkSnapshot,
+  FarTerrainMesh,
   PhysicsProbeDiagnostics,
   RuntimeDiagnostics,
   WorldDiagnostics,
@@ -113,18 +116,63 @@ export function World({
     [collisionChunks],
   );
 
+  // The simplified far terrain beyond the shown chunks (#150): the request last sent and the mesh
+  // last built, which a lane that starts late draws too.
+  const farEnabled = useMemo(() => farTerrainEnabled(window.location.search), []);
+  const farAsked = useRef("");
+  const farMesh = useRef<FarTerrainMesh | null>(null);
+
+  /** Asks the worker for the far terrain around the centre chunk with a hole for `shown`. */
+  const requestFar = useCallback(
+    (shown: readonly StreamedChunk[]) => {
+      if (!farEnabled || shown.length === 0) return;
+      const packed = new Int32Array(shown.length * 3);
+      shown.forEach(({ snapshot }, index) => {
+        packed[index * 3] = snapshot.coord.x;
+        packed[index * 3 + 1] = snapshot.coord.z;
+        packed[index * 3 + 2] = snapshot.config.resolution;
+      });
+      const { x, z } = center.current;
+      const source = sourceRef.current;
+      const world = source.kind === "text" ? source.seed : source.spec;
+      const key = `${world}|${x}:${z}|${packed.join(",")}`;
+      if (key === farAsked.current) return;
+      farAsked.current = key;
+      farTerrainLog.pending = true;
+      void loadFarTerrain(source, { x, z }, packed).then(
+        (result) => {
+          if (!result || farAsked.current !== key) return;
+          farTerrainLog.pending = false;
+          farMesh.current = result.mesh;
+          farTerrainLog.buildMs.push(result.buildMs);
+          farTerrainLog.sampled += result.mesh.sampled;
+          farTerrainLog.triangles = result.mesh.indices.length / 3;
+          const lane = holder.lane;
+          if (lane) farTerrainLog.uploadMs.push(lane.setFarTerrain(result.mesh));
+        },
+        () => {
+          if (farAsked.current === key) farTerrainLog.pending = false;
+        },
+      );
+    },
+    [farEnabled, holder],
+  );
+
   /** Hands the shown chunks to the lane: it uploads the new ones and drops the rest. */
   const showChunks = useCallback(
     (shown: readonly StreamedChunk[]) => {
       const lane = holder.lane;
+      const newLane = lane !== shownBy.current;
       shownBy.current = lane;
       if (!lane) return;
       const stats = lane.show(shown);
       if (stats.added > 0 || stats.removed > 0) {
         upload.current = { ms: stats.uploadMs, bytes: stats.uploadBytes };
       }
+      if (newLane && farMesh.current) lane.setFarTerrain(farMesh.current);
+      requestFar(shown);
     },
-    [holder],
+    [holder, requestFar],
   );
   useFrame(() => {
     if (holder.lane !== shownBy.current) showChunks(activeChunkList(activeChunks.current));
@@ -264,6 +312,11 @@ export function World({
     };
     workerGenerationMs.current = 0;
     setChunks([]);
+    // The old world's far terrain goes with it.
+    farAsked.current = "";
+    farMesh.current = null;
+    farTerrainLog.pending = false;
+    holder.lane?.setFarTerrain(null);
     showChunks([]);
 
     void getWorldStreamingPlanner().then((currentPlanner) => {
@@ -287,7 +340,7 @@ export function World({
       }
       planner.current = undefined;
     };
-  }, [sourceKey, spawn, updateChunks, showChunks]);
+  }, [sourceKey, spawn, updateChunks, showChunks, holder]);
 
   const regenerated = useRef(regeneration?.serial ?? 0);
   useEffect(() => {

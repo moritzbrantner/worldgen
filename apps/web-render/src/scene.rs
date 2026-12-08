@@ -59,11 +59,13 @@ pub enum Layer {
     /// The outpost kit's buildings (#126): many materials, so not in
     /// [`Layer::ALL`].
     Building,
+    /// The simplified far terrain beyond the shown chunks (#150).
+    Far,
 }
 
 impl Layer {
     /// The layers with one material each.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Terrain,
         Self::Overhang,
         Self::Water,
@@ -71,6 +73,7 @@ impl Layer {
         Self::Crown,
         Self::Shrub,
         Self::Rock,
+        Self::Far,
     ];
 
     pub fn name(self) -> &'static str {
@@ -83,6 +86,7 @@ impl Layer {
             Self::Shrub => "shrub",
             Self::Rock => "rock",
             Self::Building => "building",
+            Self::Far => "far",
         }
     }
 }
@@ -116,6 +120,8 @@ impl Layers {
         let materials = BTreeMap::from([
             // Terrain colours are the chunk's vertex colours.
             (Layer::Terrain, world.add_material(&lit(Vec4::ONE, 0.92))),
+            // The far terrain's are its coarse biome tint (#150).
+            (Layer::Far, world.add_material(&lit(Vec4::ONE, 0.92))),
             (
                 Layer::Overhang,
                 world.add_material(&StandardMaterial {
@@ -297,7 +303,7 @@ fn vectors(values: &[f32]) -> Vec<Vec3> {
         .collect()
 }
 
-fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec<u32>) -> MeshData {
+pub fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec<u32>) -> MeshData {
     MeshData {
         positions: vectors(positions),
         normals: vectors(normals),
@@ -371,7 +377,8 @@ fn water_surface(
 /// the far cascades stays out of them.
 fn casting(layer: Layer) -> ShadowCasting {
     match layer {
-        Layer::Water => ShadowCasting::NONE,
+        // The far terrain lies beyond the sun's shadow distance.
+        Layer::Water | Layer::Far => ShadowCasting::NONE,
         Layer::Shrub | Layer::Rock => ShadowCasting {
             sun_cascades: 2,
             ..ShadowCasting::ALL
@@ -423,6 +430,8 @@ pub struct ChunkScene {
     buildings: Option<BuildingLayer>,
     /// The kit tier the buildings' levels of detail follow (#146).
     pub building_tier: Tier,
+    /// The far terrain (#150): its mesh, instance and triangles.
+    far: Option<(MeshId, InstanceId, u64)>,
 }
 
 impl ChunkScene {
@@ -438,6 +447,7 @@ impl ChunkScene {
             meadow: None,
             buildings: None,
             building_tier: Tier::High,
+            far: None,
         }
     }
 
@@ -511,6 +521,35 @@ impl ChunkScene {
             }
         }
         edits
+    }
+
+    /// Draws `mesh` as the far terrain beyond the shown chunks (#150),
+    /// replacing the one drawn; `None` draws none. Returns the bytes uploaded.
+    pub fn set_far(&mut self, mesh: Option<&MeshData>) -> u64 {
+        if let Some((mesh, instance, _)) = self.far.take() {
+            self.world.remove_instance(instance);
+            self.world.remove_mesh(mesh);
+        }
+        let Some(data) = mesh else {
+            return 0;
+        };
+        let before = self.world.work().upload_bytes;
+        let mesh = self.world.add_mesh(data);
+        let instance = self.world.add_instance(Instance {
+            mesh,
+            material: self.layers.materials[&Layer::Far],
+            world_from_local: Mat4::IDENTITY,
+            skin: None,
+            shadow: casting(Layer::Far),
+            appearance: Default::default(),
+        });
+        self.far = Some((mesh, instance, data.indices.len() as u64 / 3));
+        self.world.work().upload_bytes - before
+    }
+
+    /// The far terrain's triangles, when it is drawn.
+    pub fn far_triangles(&self) -> Option<u64> {
+        self.far.map(|(_, _, triangles)| triangles)
     }
 
     pub fn world(&self) -> &World {

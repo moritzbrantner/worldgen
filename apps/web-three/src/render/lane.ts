@@ -1,6 +1,6 @@
 import type { PerspectiveCamera, Scene } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
-import type { ChunkSnapshot, WorldInstance } from "../world/types";
+import type { ChunkSnapshot, FarTerrainMesh, WorldInstance } from "../world/types";
 import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
@@ -21,6 +21,11 @@ export interface RenderLane {
   /** Shows exactly `chunks`: uploads the new ones, drops the ones no longer shown. */
   show(chunks: readonly StreamedChunk[]): ShowStats;
   setLighting(light: SceneLight): void;
+  /**
+   * Draws the simplified far terrain beyond the shown chunks (#150), replacing the one drawn;
+   * `null` draws none. Returns the main thread's milliseconds to hand it to the renderer.
+   */
+  setFarTerrain(mesh: FarTerrainMesh | null): number;
   /**
    * Draws Grass Lab's meadow (#125) from `kit` at `quality`, or no grass for `null`. Each frame
    * then shows, per tile, the patches the camera's distance keeps.
@@ -111,6 +116,19 @@ export class ShownChunks {
 export const uploadLog = {
   enabled: false,
   entries: [] as { ms: number; bytes: number }[],
+};
+
+/**
+ * The far terrain's builds (#150): whether one is on its way, the worker's milliseconds per build,
+ * the main thread's milliseconds to hand each to the lane, and the triangles drawn. The river
+ * route waits for it to settle before a still and reports it.
+ */
+export const farTerrainLog = {
+  pending: false,
+  buildMs: [] as number[],
+  uploadMs: [] as number[],
+  sampled: 0,
+  triangles: 0,
 };
 
 /** Floats per packed scenery instance: x, y, z, rotation, scale. */

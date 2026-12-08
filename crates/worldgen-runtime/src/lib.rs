@@ -11,9 +11,22 @@ pub const CHUNK_SIZE: f32 = 64.0;
 pub const ACTIVE_RADIUS: i32 = 3;
 pub const CACHE_LIMIT: usize = 96;
 /// How far the world's streaming ring reaches from the camera: its active
-/// radius and one and a half chunks. The native viewer's far plane and the
-/// outdoor light's edge fade (#128, `worldgen-light`) in every viewer end here.
+/// radius and one and a half chunks.
 pub const WORLD_FAR: f32 = (ACTIVE_RADIUS as f32 + 1.5) * CHUNK_SIZE;
+
+/// The simplified far terrain beyond the streamed chunks (#150,
+/// `worldgen_core::FarTerrain`): six levels from 32 m to 1 km steps, the
+/// finest reaching 320 m from the centre chunk (past the ring's corners), the
+/// coarsest [`WORLD_HORIZON`]. About 4 500 triangles.
+pub const FAR_RING: worldgen_core::FarRing = worldgen_core::FarRing {
+    base_step: 32,
+    base_half: 320,
+    levels: 6,
+};
+
+/// How far the world is drawn: the far ring's reach (10.24 km). The outdoor
+/// light's edge fade (#128, `worldgen-light`) in every viewer ends here.
+pub const WORLD_HORIZON: f32 = (FAR_RING.base_half << (FAR_RING.levels - 1)) as f32;
 
 /// One distance band of a [`StreamingProfile`]: chunks at most `max_distance`
 /// chunks (Chebyshev) from the centre are planned at `resolution`.

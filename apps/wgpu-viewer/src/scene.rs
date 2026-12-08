@@ -22,7 +22,8 @@
 //! image comparisons can find holes ([`plain_scene`]).
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::mpsc,
     time::Instant,
 };
 
@@ -30,12 +31,15 @@ use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
     material::{FlowSpace, StandardMaterial, WaterMaterial, WaterReflections},
+    mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
     scene::{Ambient, Camera, Scene, ShadowFilter, ShadowMapSizes, Sun, Tonemapping},
     world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
-use worldgen_core::{BuildingPlacement, WorldInstance};
+use worldgen_core::{
+    BuildingPlacement, ChunkCoord, FarTerrain, FarTerrainMesh, ShownChunk, WorldInstance,
+};
 use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
     render::{Kit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view, tint_ground},
@@ -47,7 +51,7 @@ use worldgen_outpost::{
 use worldgen_runtime::{ChunkKey, PlannedChunk};
 
 use crate::{
-    mesh::{ChunkPayload, POSITION_QUANTUM, WATER_FALLBACK_DEPTH},
+    mesh::{ChunkPayload, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, vectors},
     props,
 };
 
@@ -95,12 +99,15 @@ pub enum Layer {
     /// The outpost kit's buildings (#126): many materials, so not in
     /// [`Layer::ALL`].
     Building,
+    /// The simplified far terrain beyond the shown chunks (#150).
+    Far,
 }
 
 impl Layer {
     #[cfg(test)]
     /// The layers with one material each.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
+        Self::Far,
         Self::Terrain,
         Self::Overhang,
         Self::Water,
@@ -179,6 +186,8 @@ impl Layers {
         let materials = BTreeMap::from([
             // Terrain colours are the chunk's vertex colours.
             (Layer::Terrain, world.add_material(&lit(Vec4::ONE, 0.92))),
+            // The far terrain's are its coarse biome tint (#150).
+            (Layer::Far, world.add_material(&lit(Vec4::ONE, 0.92))),
             (
                 // A building's collision massing (#126), drawn in plain plaster
                 // only where the outpost kit is not fetched.
@@ -239,11 +248,38 @@ fn scenery(payload: &ChunkPayload) -> Vec<(Layer, Mat4)> {
     placements
 }
 
+/// The colours of a chunk's terrain on its border (its outermost vertices),
+/// by whole-metre position.
+fn border_colors(terrain: &MeshData) -> Vec<([i32; 2], Vec4)> {
+    let bounds = |axis: fn(&Vec3) -> f32| {
+        terrain
+            .positions
+            .iter()
+            .map(axis)
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v), hi.max(v))
+            })
+    };
+    let (x, z) = (bounds(|p| p.x), bounds(|p| p.z));
+    terrain
+        .positions
+        .iter()
+        .zip(&terrain.colors)
+        .filter(|(p, _)| {
+            (p.x == x.0 || p.x == x.1 || p.z == z.0 || p.z == z.1)
+                && p.x.fract() == 0.0
+                && p.z.fract() == 0.0
+        })
+        .map(|(p, color)| ([p.x as i32, p.z as i32], *color))
+        .collect()
+}
+
 /// Which shadow views a layer casts into: scenery small enough to vanish in
 /// the far cascades stays out of them.
 fn casting(layer: Layer) -> ShadowCasting {
     match layer {
-        Layer::Water => ShadowCasting::NONE,
+        // The far terrain lies beyond the sun's shadow distance.
+        Layer::Water | Layer::Far => ShadowCasting::NONE,
         Layer::Shrub | Layer::Rock => ShadowCasting {
             sun_cascades: 2,
             ..ShadowCasting::ALL
@@ -273,6 +309,67 @@ struct Resident {
     /// levels of detail (#146).
     buildings: Vec<BuildingPlacement>,
     buildings_shown: ShownBuildings,
+    /// The colours its terrain drew on its border, by whole-metre position,
+    /// which the far terrain takes where it meets it (#150): the grass field
+    /// tints the chunks' ground (#142).
+    border: Vec<([i32; 2], Vec4)>,
+}
+
+/// What the far terrain is built for: the centre chunk and the shown chunks.
+type FarKey = (ChunkCoord, Vec<ShownChunk>);
+
+/// The far terrain (#150): one mesh, rebuilt on its own thread when the shown
+/// chunks change, and uploaded when it arrives.
+struct Far {
+    requests: mpsc::Sender<FarKey>,
+    results: mpsc::Receiver<(FarKey, FarTerrainMesh, f64)>,
+    /// The last key asked for and the one drawn.
+    asked: Option<FarKey>,
+    drawn_key: Option<FarKey>,
+    drawn: Option<(MeshId, InstanceId)>,
+    stats: FarStats,
+}
+
+/// Builds the far terrain for the latest key asked, skipping keys a newer one
+/// replaced before it started.
+fn far_thread(
+    mut terrain: FarTerrain,
+    requests: mpsc::Receiver<FarKey>,
+    results: mpsc::Sender<(FarKey, FarTerrainMesh, f64)>,
+) {
+    while let Ok(mut key) = requests.recv() {
+        while let Ok(newer) = requests.try_recv() {
+            key = newer;
+        }
+        let started = Instant::now();
+        let mesh = terrain.build(key.0, &key.1);
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if results.send((key, mesh, ms)).is_err() {
+            return;
+        }
+    }
+}
+
+/// The far terrain's builds so far and its current mesh.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FarStats {
+    pub builds: u32,
+    /// Milliseconds of the first build, which samples every vertex.
+    pub first_ms: f64,
+    /// Milliseconds of the builds on the far terrain's thread: the last, the
+    /// most and the total.
+    pub last_ms: f64,
+    pub max_ms: f64,
+    pub total_ms: f64,
+    /// Main-thread milliseconds of the uploads: the most and the total.
+    pub upload_max_ms: f64,
+    pub upload_total_ms: f64,
+    /// Surface samples of every build together (the rest were cached).
+    pub sampled: u64,
+    pub triangles: u64,
+    pub vertices: u64,
+    /// Bytes the current mesh uploaded.
+    pub bytes: u64,
 }
 
 /// A resident chunk's handles: its meshes and, while shown, its instances.
@@ -326,6 +423,8 @@ pub struct ChunkScene {
     building_tier: Tier,
     /// The grass field's quality (#142), when it draws the grass.
     field: Option<MeadowQuality>,
+    /// The far terrain (#150), when it is drawn.
+    far: Option<Far>,
 }
 
 impl ChunkScene {
@@ -342,7 +441,150 @@ impl ChunkScene {
             buildings: None,
             building_tier: Tier::High,
             field: None,
+            far: None,
         }
+    }
+
+    /// Draws `terrain` beyond the shown chunks (#150), from the next
+    /// [`Self::update_far`] on. Its own thread builds it.
+    pub fn set_far_terrain(&mut self, terrain: FarTerrain) {
+        if let Some((mesh, instance)) = self.far.take().and_then(|far| far.drawn) {
+            self.world.remove_instance(instance);
+            self.world.remove_mesh(mesh);
+        }
+        let (requests, asked) = mpsc::channel();
+        let (built, results) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("far terrain".into())
+            .spawn(move || far_thread(terrain, asked, built))
+            .expect("start the far terrain's thread");
+        self.far = Some(Far {
+            requests,
+            results,
+            asked: None,
+            drawn_key: None,
+            drawn: None,
+            stats: FarStats::default(),
+        });
+    }
+
+    /// Asks for the far terrain around chunk `center` with a hole for the
+    /// `shown` chunks when they changed (#150), and draws the latest build
+    /// that arrived. With `wait`, waits until the drawn one is the one asked
+    /// for, as a capture must. Returns whether it drew a new one.
+    pub fn update_far(
+        &mut self,
+        center: ChunkCoord,
+        shown: &BTreeSet<ChunkKey>,
+        wait: bool,
+    ) -> bool {
+        let Some(far) = self.far.as_mut() else {
+            return false;
+        };
+        let key: FarKey = (
+            center,
+            shown
+                .iter()
+                .map(|key| ShownChunk {
+                    coord: ChunkCoord::new(key.x, key.z),
+                    resolution: key.resolution,
+                })
+                .collect(),
+        );
+        if far.asked.as_ref() != Some(&key) {
+            far.requests
+                .send(key.clone())
+                .expect("the far terrain's thread runs");
+            far.asked = Some(key);
+        }
+        let mut latest = None;
+        while let Ok(result) = far.results.try_recv() {
+            latest = Some(result);
+        }
+        while wait
+            && latest
+                .as_ref()
+                .map_or(far.drawn_key.as_ref(), |r| Some(&r.0))
+                != far.asked.as_ref()
+        {
+            latest = Some(far.results.recv().expect("the far terrain's thread runs"));
+        }
+        let Some((built_key, built, build_ms)) = latest else {
+            return false;
+        };
+        let started = Instant::now();
+        // Where it meets a chunk, the colour that chunk drew.
+        let border: HashMap<[i32; 2], Vec4> = built_key
+            .1
+            .iter()
+            .filter_map(|chunk| {
+                self.chunks.get(&ChunkKey::new(
+                    chunk.coord.x,
+                    chunk.coord.z,
+                    chunk.resolution,
+                ))
+            })
+            .flat_map(|resident| resident.border.iter().copied())
+            .collect();
+        let mut mesh = MeshData {
+            positions: vectors(&built.positions),
+            normals: vectors(&built.normals),
+            colors: built
+                .colors
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|[r, g, b]| Vec4::new(*r, *g, *b, 1.0))
+                .collect(),
+            indices: built.indices,
+            ..MeshData::default()
+        };
+        for (position, color) in mesh.positions.iter().zip(&mut mesh.colors) {
+            if position.x.fract() == 0.0
+                && position.z.fract() == 0.0
+                && let Some(drawn) = border.get(&[position.x as i32, position.z as i32])
+            {
+                *color = *drawn;
+            }
+        }
+        let before = self.world.work().upload_bytes;
+        let mesh_id = self.world.add_mesh(&mesh);
+        let instance = self.world.add_instance(Instance {
+            mesh: mesh_id,
+            material: self.layers.materials[&Layer::Far],
+            world_from_local: Mat4::IDENTITY,
+            skin: None,
+            shadow: casting(Layer::Far),
+            appearance: Default::default(),
+        });
+        let bytes = self.world.work().upload_bytes - before;
+        let far = self.far.as_mut().expect("far terrain");
+        if let Some((old_mesh, old_instance)) = far.drawn.replace((mesh_id, instance)) {
+            self.world.remove_instance(old_instance);
+            self.world.remove_mesh(old_mesh);
+        }
+        far.drawn_key = Some(built_key);
+        let upload_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let stats = &mut far.stats;
+        if stats.builds == 0 {
+            stats.first_ms = build_ms;
+        }
+        stats.builds += 1;
+        stats.last_ms = build_ms;
+        stats.max_ms = stats.max_ms.max(build_ms);
+        stats.total_ms += build_ms;
+        stats.upload_max_ms = stats.upload_max_ms.max(upload_ms);
+        stats.upload_total_ms += upload_ms;
+        stats.sampled += u64::from(built.sampled);
+        stats.triangles = mesh.indices.len() as u64 / 3;
+        stats.vertices = mesh.positions.len() as u64;
+        stats.bytes = bytes;
+        true
+    }
+
+    /// The far terrain's builds and mesh, when it is drawn.
+    pub fn far_stats(&self) -> Option<FarStats> {
+        self.far.as_ref().map(|far| far.stats)
     }
 
     /// Draws the buildings from `kit` (#126). Set it before chunks are
@@ -482,6 +724,7 @@ impl ChunkScene {
         }
         let before = self.world.work().upload_bytes;
         let mut meshes = Vec::new();
+        let mut border = Vec::new();
         if !payload.terrain.indices.is_empty() {
             // With the grass field, the ground under the grass takes its colour
             // (#142), at every level of detail so the rings meet.
@@ -491,6 +734,9 @@ impl ChunkScene {
                 terrain
             });
             let terrain_data = tinted.as_ref().unwrap_or(&payload.terrain);
+            if self.far.is_some() {
+                border = border_colors(terrain_data);
+            }
             // Compact vertices where the chunk fits the quantum's range.
             let terrain = self
                 .world
@@ -562,6 +808,7 @@ impl ChunkScene {
                 grass_shown: None,
                 buildings: payload.buildings.clone(),
                 buildings_shown: ShownBuildings::default(),
+                border,
             },
         );
         UploadStats {

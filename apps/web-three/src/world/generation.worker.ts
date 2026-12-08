@@ -1,10 +1,11 @@
 import init, {
+  FarTerrainBuilder,
   generate_chunk,
   meadow_patches,
   SeededChunkGenerator,
 } from "../generated/worldgen_wasm/worldgen_wasm.js";
 import { chunkBuffers } from "./chunkBuffers";
-import type { ChunkConfig, ChunkCoord, ChunkSnapshot, WorldSource } from "./types";
+import type { ChunkConfig, ChunkCoord, ChunkSnapshot, FarTerrainMesh, WorldSource } from "./types";
 
 type GenerateRequest = {
   type: "generate";
@@ -24,7 +25,44 @@ type ReprioritizeRequest = {
   revision: number;
   updates: Array<{ key: string; priority: number }>;
 };
-type Request = GenerateRequest | ResetRequest | CancelRequest | ReprioritizeRequest;
+/** The far terrain (#150) around chunk `(x, z)` with a hole for `shown` (x, z, resolution each). */
+type FarRequest = {
+  type: "far";
+  id: number;
+  source: WorldSource;
+  x: number;
+  z: number;
+  shown: Int32Array;
+};
+type Request = GenerateRequest | ResetRequest | CancelRequest | ReprioritizeRequest | FarRequest;
+
+// Only the latest far terrain request is built; it goes before the next chunk.
+let farRequest: FarRequest | undefined;
+// The far terrain of one world, kept so consecutive builds reuse their samples.
+let farBuilder: { world: string; builder: FarTerrainBuilder } | undefined;
+
+function buildFar(request: FarRequest) {
+  const { source } = request;
+  const world = source.kind === "text" ? `text:${source.seed}` : `spec:${source.spec}`;
+  if (farBuilder?.world !== world) {
+    farBuilder?.builder.free();
+    farBuilder = {
+      world,
+      builder:
+        source.kind === "text"
+          ? new FarTerrainBuilder(source.seed)
+          : FarTerrainBuilder.fromSpec(source.spec),
+    };
+  }
+  const startedAt = performance.now();
+  const mesh = farBuilder.builder.build(request.x, request.z, request.shown) as FarTerrainMesh;
+  send({ type: "far", id: request.id, buildMs: performance.now() - startedAt, mesh }, [
+    mesh.positions.buffer,
+    mesh.normals.buffer,
+    mesh.colors.buffer,
+    mesh.indices.buffer,
+  ]);
+}
 
 const requests: GenerateRequest[] = [];
 let minimumRevision = 0;
@@ -51,6 +89,21 @@ function send(message: unknown, transfer: Transferable[] = []) {
 
 function processNext() {
   if (processing) return;
+  if (farRequest) {
+    const far = farRequest;
+    farRequest = undefined;
+    processing = true;
+    void wasmReady
+      .then(() => buildFar(far))
+      .catch((reason: unknown) => {
+        send({ type: "farError", id: far.id, message: String(reason) });
+      })
+      .finally(() => {
+        processing = false;
+        processNext();
+      });
+    return;
+  }
   const next = requests
     .filter((request) => request.revision >= minimumRevision)
     .sort(
@@ -108,6 +161,12 @@ function processNext() {
 }
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
+  if (data.type === "far") {
+    farRequest = data;
+    processNext();
+    return;
+  }
+
   if (data.type === "reset") {
     minimumRevision = Math.max(minimumRevision, data.revision);
     for (let index = requests.length - 1; index >= 0; index -= 1) {

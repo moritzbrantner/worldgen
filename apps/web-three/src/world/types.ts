@@ -173,3 +173,16 @@ export type WorldSource =
 
 /** One scoped regeneration: chunks touching `areas` are generated again. */
 export type WorldRegeneration = { serial: number; areas: WorldBounds[] };
+
+/**
+ * The simplified far terrain beyond the shown chunks (#150, `worldgen-wasm`'s `FarTerrainBuilder`):
+ * one mesh in world space, its triangles counter-clockwise seen from above.
+ */
+export type FarTerrainMesh = {
+  positions: Float32Array;
+  normals: Float32Array;
+  colors: Float32Array;
+  indices: Uint32Array;
+  /** Surface samples the build took; the rest came from earlier builds. */
+  sampled: number;
+};

@@ -31,8 +31,8 @@ use std::{
 
 use glam::Vec3;
 use serde_json::{Value, json};
-use worldgen_core::{TerrainSurface, ValleyDensityTier, WorldConfig};
-use worldgen_runtime::StreamingProfile;
+use worldgen_core::{FarTerrain, TerrainSurface, ValleyDensityTier, WorldConfig};
+use worldgen_runtime::{FAR_RING, StreamingProfile, WORLD_HORIZON};
 
 use render_engine::{headless::Headless, quality::QualityProfile, renderer::Viewport, wind::Wind};
 use worldgen_meadow::Quality as MeadowQuality;
@@ -125,6 +125,9 @@ pub struct RouteOptions {
     /// Draws the clear presets without render-engine's atmosphere, as a device
     /// without it does (`SceneLight::without_atmosphere`): the fallback's evidence.
     pub no_atmosphere: bool,
+    /// Draws the simplified far terrain beyond the streamed chunks (#150);
+    /// without it the light fades the ring's edge as before.
+    pub far: bool,
     /// The river route's meadow quality (#125); `None` draws no grass.
     pub grass: Option<MeadowQuality>,
     /// What draws the river route's grass (#142).
@@ -146,7 +149,8 @@ impl RouteOptions {
     }
 }
 
-/// The ordinary world's far plane and fog distance: the active ring.
+/// The streamed ring's reach: the fog distance without the far terrain
+/// (`--no-far`, #150).
 pub const WORLD_FAR: f32 = worldgen_runtime::WORLD_FAR;
 
 #[derive(Debug, Clone, Copy)]
@@ -466,7 +470,11 @@ pub fn run(options: &RouteOptions) -> Value {
     let (route, far, stills) = if river {
         (
             crate::river::river_route(world),
-            WORLD_FAR,
+            if options.far {
+                WORLD_HORIZON
+            } else {
+                WORLD_FAR
+            },
             crate::river::STILLS,
         )
     } else {
@@ -478,6 +486,14 @@ pub fn run(options: &RouteOptions) -> Value {
     let renderer = headless.renderer();
     let (device, queue) = (renderer.device(), renderer.queue());
     let mut chunks = ChunkScene::new(renderer);
+    // The simplified far terrain beyond the streamed chunks (#150).
+    if river && options.far {
+        chunks.set_far_terrain(FarTerrain::new(
+            TerrainSurface::new(world),
+            FAR_RING,
+            worldgen_runtime::CHUNK_SIZE,
+        ));
+    }
     // The ordinary world's buildings (#126).
     let outpost_kit = river.then(crate::outpost_kit::load_or_warn).flatten();
     if let Some(kit) = &outpost_kit {
@@ -648,6 +664,7 @@ pub fn run(options: &RouteOptions) -> Value {
                 .filter(|planned| in_scene(planned.coord)),
         );
         let shown = chunks.show(&selection.keys);
+        chunks.update_far(streamer.center(), &selection.keys, read_frame);
         let meadow_started = Instant::now();
         let meadow = chunks.update_meadow(pose.position);
         let building_edits = chunks.update_buildings(pose.position);
@@ -790,6 +807,7 @@ pub fn run(options: &RouteOptions) -> Value {
             stats.apply(&mut chunks, &mut streamer);
             let selection = chunks.select(streamer.desired().iter());
             let shown = chunks.show(&selection.keys);
+            chunks.update_far(streamer.center(), &selection.keys, true);
             let meadow = chunks.update_meadow(pose.position);
             chunks.update_buildings(pose.position);
             let scene = frame_scene(&pose, view_time);
@@ -925,6 +943,22 @@ pub fn run(options: &RouteOptions) -> Value {
         "routeFrames": route.len(),
         "routeFps": FPS,
         "farPlane": far,
+        "farTerrain": chunks.far_stats().map(|far| json!({
+            "builds": far.builds,
+            "buildMs": {
+                "first": round(far.first_ms),
+                "mean": round(far.total_ms / f64::from(far.builds.max(1))),
+                "max": round(far.max_ms),
+            },
+            "uploadMs": {
+                "mean": round(far.upload_total_ms / f64::from(far.builds.max(1))),
+                "max": round(far.upload_max_ms),
+            },
+            "sampled": far.sampled,
+            "triangles": far.triangles,
+            "vertices": far.vertices,
+            "bytes": far.bytes,
+        })),
         "ringRadius": if options.mode == Mode::Lod { Some(VALLEY_RING) } else { None },
         "detailResolution": (!river).then(|| options.tier().detail_resolution()),
         "sourceTriangles": (!river).then(|| options.tier().source_triangles()),

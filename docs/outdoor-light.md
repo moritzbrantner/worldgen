@@ -35,12 +35,16 @@ browser. Otherwise each preset uses its own hour.
   pass's depth (render-engine #301). A restrained bloom (half of
   `Bloom::EMISSIVE`) blooms only exposed light above 1: the sun's disc and its
   glints on the water. Debanding is on.
-- **The ring's edge.** The ordinary world is a ring of 7 × 7 chunks of 64 m
-  (`worldgen_runtime::WORLD_FAR`, 288 m). Clear daylight sees tens of
+- **The world's edge.** The ordinary world is a ring of 7 × 7 chunks of 64 m
+  (`worldgen_runtime::WORLD_FAR`, 288 m), and beyond it the
+  [far terrain](far-terrain.md) out to 10.24 km
+  (`worldgen_runtime::WORLD_HORIZON`, #150). Clear daylight sees tens of
   kilometres, and a fog thick enough to hide the edge would not be daylight.
-  So the ring's last 45 % fade into what lies beyond it. Under the atmosphere
-  that is the planet's ground, sunlit with `GROUND_ALBEDO`. Under overcast, and
-  without the atmosphere, it is the sky.
+  So the last 45 % of the drawn world fade into what lies beyond it. Under the
+  atmosphere that is the planet's ground, sunlit with `GROUND_ALBEDO`, and the
+  atmosphere's aerial perspective hazes the distance before it. Under
+  overcast, and without the atmosphere, it is the sky. Without the far terrain
+  (`--no-far`, `?far=off`), the ring's own last 45 % fade.
 
 ## Capabilities and fallbacks
 
@@ -124,10 +128,9 @@ parts switched off.
 - **Same seed.** The light changes drawing only. The snapshot and collision
   digests (`8418bca79ab272e6`, `7af2700d36a7c89f`) equal main's.
 
-## Open question
+## The horizon
 
-The atmosphere's planet ground beyond the 288 m ring is flat and uniform,
-which shows from the route's `rise` and `overview` stills. Physically
-plausible daylight needs the world drawn to the horizon: far-field terrain
-LODs or a horizon impostor beyond the ring. That is a streaming and scene
-decision, not a lighting one, so it is left to the owner.
+The atmosphere's planet ground beyond the 288 m ring was flat and uniform,
+which showed from the route's `rise` and `overview` stills. The owner decided
+on simplified far terrain out to the horizon (2026-12-08); it is drawn since
+#150 ([far terrain](far-terrain.md)).

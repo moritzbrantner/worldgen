@@ -137,7 +137,7 @@ impl ChunkPayload {
     }
 }
 
-fn vectors(values: &[f32]) -> Vec<Vec3> {
+pub fn vectors(values: &[f32]) -> Vec<Vec3> {
     values
         .as_chunks::<3>()
         .0

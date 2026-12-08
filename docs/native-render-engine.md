@@ -74,7 +74,9 @@ clock (`--hour`, by default the preset's own): render-engine's atmosphere or an
 overcast sky, the sun's shadows out to 200 m, a metered exposure and the ring's
 edge fading into what lies beyond it, with SSAO and a restrained bloom on medium
 and high. render-engine's quality profile (`--quality low|medium|high`, default
-high) is applied to every frame and to the water's effects. `--no-atmosphere`
+high) is applied to every frame and to the water's effects. Beyond the ring, the
+[far terrain](far-terrain.md) (#150) continues the ground to 10.24 km; `--no-far` draws
+the ring alone with its own edge fade. `--no-atmosphere`
 draws a device's fallback without render-engine's sky, for evidence. The valley benchmark keeps its
 plain scene (one sun, no shadows or fog), so its image comparisons can still
 find holes.

@@ -71,6 +71,20 @@ export async function loadChunk(
   return chunks.generate(source, request, revision);
 }
 
+/** The far terrain (#150) beyond the `shown` chunks; `null` when a newer request replaced it. */
+export function loadFarTerrain(
+  source: WorldSource,
+  center: { x: number; z: number },
+  shown: Int32Array,
+): Promise<import("./chunkGenerator").FarTerrainResult | null> {
+  return chunks.buildFar(source, center, shown);
+}
+
+/** Whether the far terrain is drawn (#150): on unless `?far=off`, which draws the ring alone. */
+export function farTerrainEnabled(search: string): boolean {
+  return new URLSearchParams(search).get("far") !== "off";
+}
+
 export function getChunkQueueDepth() {
   return chunks.queueDepth;
 }

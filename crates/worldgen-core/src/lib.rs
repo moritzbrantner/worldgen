@@ -7,6 +7,7 @@ mod amplify;
 mod buildings;
 mod ecology;
 mod erosion;
+mod far;
 mod imported;
 mod review;
 mod route;
@@ -41,6 +42,7 @@ pub use erosion::{
     ErosionError, ErosionProfile, ErosionProfileOverride, ErosionSettings, ErosionSource,
     ErosionWorkbench, FLOW_OUTLET, InputSurface, KeptDepression,
 };
+pub use far::{FAR_WATER_COLOR, FarRing, FarTerrain, FarTerrainMesh, ShownChunk};
 pub use imported::{
     FixtureEdge, FixtureHydrology, FixtureLake, FixtureLayers, FixtureProtection, FixtureRiver,
     FixtureRoad, FixtureSeed, FixtureSeeds, FixtureSubject, FixtureWindow,

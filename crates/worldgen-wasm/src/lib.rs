@@ -401,3 +401,79 @@ impl SeededChunkGenerator {
         chunk_to_js(&chunk)
     }
 }
+
+/// The outpost kit's compositions (#126) for the page's WebGL 2 lane, which
+/// draws the buildings itself: `worldgen-outpost` composes them, as for the
+/// native viewer and the WebGPU lane.
+#[wasm_bindgen]
+pub struct OutpostCompositions {
+    compositions: worldgen_outpost::Compositions,
+    /// The modules the page loaded, `key|variant`, in its order.
+    modules: Vec<(String, String)>,
+}
+
+#[wasm_bindgen]
+impl OutpostCompositions {
+    /// From the kit's descriptor JSON and the modules the page loaded
+    /// (`key|variant`).
+    #[wasm_bindgen(constructor)]
+    pub fn new(descriptor: &str, modules: Vec<String>) -> Result<OutpostCompositions, JsValue> {
+        console_error_panic_hook::set_once();
+        let descriptor: serde_json::Value = serde_json::from_str(descriptor).map_err(js_error)?;
+        let compositions =
+            worldgen_outpost::Compositions::from_descriptor(&descriptor).map_err(js_error)?;
+        let modules = modules
+            .iter()
+            .map(|module| {
+                let (key, variant) = module.split_once('|').unwrap_or((module, "default"));
+                (key.to_owned(), variant.to_owned())
+            })
+            .collect();
+        Ok(Self {
+            compositions,
+            modules,
+        })
+    }
+
+    /// Every module of every building of a chunk (`buildings` as the
+    /// snapshot's list), packed 17 floats a part: the module's index in the
+    /// constructor's list, then its column-major world matrix.
+    pub fn parts(&self, buildings: JsValue) -> Result<Vec<f32>, JsValue> {
+        let buildings: Vec<worldgen_core::BuildingPlacement> =
+            serde_wasm_bindgen::from_value(buildings).map_err(js_error)?;
+        let mut packed = Vec::new();
+        for building in &buildings {
+            for (key, transform) in self
+                .compositions
+                .placed(building, |key| self.modules.contains(key))
+            {
+                let index = self.modules.iter().position(|m| *m == key).unwrap_or(0);
+                packed.push(index as f32);
+                packed.extend(transform.to_cols_array());
+            }
+        }
+        Ok(packed)
+    }
+
+    /// The stone foundation's sides under a building, or `null` where the
+    /// plinth covers the slope: `{ positions, normals, uvs, indices }`.
+    pub fn foundation(&self, building: JsValue) -> Result<JsValue, JsValue> {
+        let building: worldgen_core::BuildingPlacement =
+            serde_wasm_bindgen::from_value(building).map_err(js_error)?;
+        serde_wasm_bindgen::to_value(&worldgen_outpost::foundation(&building)).map_err(js_error)
+    }
+}
+
+/// Every module the outpost kit's compositions may place (#126), as
+/// `key|variant`: the scenes the page fetches.
+#[wasm_bindgen]
+pub fn outpost_modules(descriptor: &str) -> Result<Vec<String>, JsValue> {
+    let descriptor: serde_json::Value = serde_json::from_str(descriptor).map_err(js_error)?;
+    let compositions =
+        worldgen_outpost::Compositions::from_descriptor(&descriptor).map_err(js_error)?;
+    Ok(compositions
+        .modules()
+        .into_iter()
+        .map(|(key, variant)| format!("{key}|{variant}"))
+        .collect())
+}

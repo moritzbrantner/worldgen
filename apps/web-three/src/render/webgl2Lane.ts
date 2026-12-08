@@ -25,6 +25,7 @@ import {
   InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
+  Matrix4,
   Mesh,
   Object3D,
   RepeatWrapping,
@@ -38,6 +39,9 @@ import {
   type Scene,
 } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
+import { loadWasm } from "../world/loadWorld";
+import type { OutpostCompositions } from "../generated/worldgen_wasm/worldgen_wasm.js";
+import type { OutpostKit, OutpostTexture } from "./outpostKit";
 import {
   LADDERS,
   meadowTiles,
@@ -366,6 +370,149 @@ function chunkObjects(
   return { group, own, triangles, bytes, snapshot, meadow: null };
 }
 
+/** The outpost kit (#126) on three: every module primitive's geometry and every kit material once. */
+type BuildingLayer = {
+  kit: OutpostKit;
+  compositions: OutpostCompositions;
+  /** Per module, in the order `compositions` was given them, its primitives. */
+  modules: { geometry: BufferGeometry; material: LitMaterial }[][];
+  materials: LitMaterial[];
+  textures: DataTexture[];
+  stone: LitMaterial;
+};
+
+function kitTexture({ width, height, levels, srgb }: OutpostTexture): DataTexture {
+  const texture = new DataTexture(levels[0], width, height, RGBAFormat, UnsignedByteType);
+  texture.mipmaps = levels.map((data, level) => ({
+    data,
+    width: Math.max(1, width >> level),
+    height: Math.max(1, height >> level),
+  })) as never;
+  if (srgb) texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = levels.length > 1 ? LinearMipmapLinearFilter : LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+async function buildingLayer(kit: OutpostKit): Promise<BuildingLayer> {
+  const wasm = await loadWasm();
+  const names = [...kit.modules.keys()];
+  const compositions = new wasm.OutpostCompositions(kit.descriptor, names);
+  const textures = kit.textures.map(kitTexture);
+  const texture = (index: number | null) => (index === null ? null : (textures[index] ?? null));
+  const materials = kit.materials.map(
+    (material) =>
+      new LitMaterial({
+        baseColor: [material.baseColor[0], material.baseColor[1], material.baseColor[2]],
+        baseColorTexture: texture(material.baseColorTexture),
+        normalMapTexture: texture(material.normalTexture),
+        metallicRoughnessTexture: texture(material.metallicRoughnessTexture),
+        metallic: material.metallic,
+        perceptualRoughness: material.roughness,
+      }),
+  );
+  const modules = names.map((name) =>
+    (kit.modules.get(name) ?? []).map((primitive) => {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(primitive.positions, 3));
+      geometry.setAttribute("normal", new BufferAttribute(primitive.normals, 3));
+      geometry.setAttribute("uv", new BufferAttribute(primitive.uvs, 2));
+      geometry.setAttribute("tangent", new BufferAttribute(primitive.tangents, 4));
+      geometry.setIndex(new BufferAttribute(primitive.indices, 1));
+      geometry.computeBoundingSphere();
+      const material = materials[primitive.material] ?? materials[0];
+      if (!material) throw new Error("outpost kit without materials");
+      return { geometry, material };
+    }),
+  );
+  const stone = materials[kit.materials.findIndex((m) => m.name === "outpost-stone")];
+  if (!stone) throw new Error("outpost kit without outpost-stone");
+  return { kit, compositions, modules, materials, textures, stone };
+}
+
+/** Floats per composed part: the module's index, then its world matrix. */
+const PART_FLOATS = 17;
+
+/**
+ * A chunk's buildings (#126): per module primitive one InstancedMesh of every part that places it,
+ * and each foundation's sides in the kit's stone. `worldgen-outpost` composes them.
+ */
+function chunkBuildings(
+  snapshot: ChunkSnapshot,
+  layer: BuildingLayer,
+): { meshes: (Mesh | InstancedMesh)[]; own: BufferGeometry[] } {
+  const meshes: (Mesh | InstancedMesh)[] = [];
+  const own: BufferGeometry[] = [];
+  if (snapshot.buildings.length === 0) return { meshes, own };
+  const parts = layer.compositions.parts(snapshot.buildings);
+  const byModule = new Map<number, number[]>();
+  for (let at = 0; at + PART_FLOATS <= parts.length; at += PART_FLOATS) {
+    const module = parts[at] ?? 0;
+    let list = byModule.get(module);
+    if (!list) byModule.set(module, (list = []));
+    list.push(at + 1);
+  }
+  const matrix = new Matrix4();
+  for (const [module, starts] of byModule) {
+    for (const { geometry, material } of layer.modules[module] ?? []) {
+      const mesh = new InstancedMesh(geometry, material, starts.length);
+      starts.forEach((start, index) => {
+        mesh.setMatrixAt(index, matrix.fromArray(parts, start));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.name = "building";
+      meshes.push(mesh);
+    }
+  }
+  for (const building of snapshot.buildings) {
+    const sides = layer.compositions.foundation(building) as {
+      positions: number[][];
+      normals: number[][];
+      uvs: number[][];
+      indices: number[];
+    } | null;
+    if (!sides) continue;
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new BufferAttribute(new Float32Array(sides.positions.flat()), 3),
+    );
+    geometry.setAttribute("normal", new BufferAttribute(new Float32Array(sides.normals.flat()), 3));
+    geometry.setAttribute("uv", new BufferAttribute(new Float32Array(sides.uvs.flat()), 2));
+    geometry.setIndex(new BufferAttribute(new Uint32Array(sides.indices), 1));
+    geometry.computeTangents();
+    geometry.computeBoundingSphere();
+    own.push(geometry);
+    const mesh = new Mesh(geometry, layer.stone);
+    mesh.name = "building";
+    meshes.push(mesh);
+  }
+  return { meshes, own };
+}
+
+/** Draws `chunk`'s buildings from `layer` in place of their collision massing. */
+function attachBuildings(chunk: ShownChunk, layer: BuildingLayer): void {
+  for (const child of [...chunk.group.children]) {
+    if (child.name === "overhang" && child instanceof Mesh) {
+      chunk.group.remove(child);
+      const geometry = child.geometry as BufferGeometry;
+      chunk.own = chunk.own.filter((own) => own !== geometry);
+      geometry.dispose();
+    }
+  }
+  const { meshes, own } = chunkBuildings(chunk.snapshot, layer);
+  for (const mesh of meshes) chunk.group.add(mesh);
+  chunk.own.push(...own);
+  for (const geometry of own) {
+    chunk.triangles += (geometry.index?.count ?? 0) / 3;
+  }
+}
+
 /** The WEBGL_debug_renderer_info strings, where the browser gives them. */
 function contextInfo(gl: WebGL2RenderingContext): Record<string, string | null> {
   const debug = gl.getExtension("WEBGL_debug_renderer_info");
@@ -407,6 +554,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   const root = new Group();
   root.name = "worldgen chunks";
   const chunks = new Map<number, ShownChunk>();
+  let buildingKit: OutpostKit | null = null;
+  let buildings: BuildingLayer | null = null;
   const shown = new ShownChunks();
   const debug = terrainDebug(window.location.search);
   const device = { ...contextInfo(gl), capabilities: quality.capabilities };
@@ -496,6 +645,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       for (const [id, snapshot] of added) {
         const uploadStarted = performance.now();
         const chunk = chunkObjects(snapshot, materials, shared, debug);
+        if (buildings) attachBuildings(chunk, buildings);
         chunks.set(id, chunk);
         root.add(chunk.group);
         const ms = performance.now() - uploadStarted;
@@ -512,6 +662,17 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         uploadMs: performance.now() - started,
         uploadBytes,
       };
+    },
+    setBuildings(kit: OutpostKit | null) {
+      if (!kit || buildingKit === kit) return;
+      buildingKit = kit;
+      void buildingLayer(kit).then(
+        (layer) => {
+          buildings = layer;
+          for (const chunk of chunks.values()) attachBuildings(chunk, layer);
+        },
+        (error: unknown) => console.warn(`buildings: massing only (${String(error)})`),
+      );
     },
     setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null) {
       if (meadow && meadow.kit !== kit) {

@@ -3050,6 +3050,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-outpost"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "render-engine",
+ "serde",
+ "serde_json",
+ "worldgen-core",
+]
+
+[[package]]
 name = "worldgen-physics-probe"
 version = "0.1.0"
 dependencies = [
@@ -3090,6 +3101,7 @@ dependencies = [
  "wasm-bindgen",
  "worldgen-core",
  "worldgen-meadow",
+ "worldgen-outpost",
  "worldgen-runtime",
 ]
 
@@ -3106,6 +3118,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "worldgen-meadow",
+ "worldgen-outpost",
 ]
 
 [[package]]
@@ -3124,6 +3137,7 @@ dependencies = [
  "winit",
  "worldgen-core",
  "worldgen-meadow",
+ "worldgen-outpost",
  "worldgen-runtime",
 ]
 

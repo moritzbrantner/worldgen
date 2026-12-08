@@ -1,0 +1,21 @@
+[package]
+name = "worldgen-outpost"
+description = "The buildings (#126): asset-tooling's outpost-kit compositions fitted to worldgen-core's building placements; presentation only, collision stays in worldgen-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# The buildings drawn through render-engine (`render`): the native viewer's and the browser's
+# WebGPU lane's shared building layer. Composition alone (the default) has no renderer types, so
+# `worldgen-wasm` can compose buildings for the WebGL 2 lane.
+render = ["dep:render-engine"]
+
+[dependencies]
+glam = "0.34"
+serde.workspace = true
+serde_json.workspace = true
+worldgen-core = { path = "../worldgen-core" }
+# Followed by branch, like the viewer's.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }

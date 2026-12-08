@@ -32,6 +32,10 @@ use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
     render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
 };
+use worldgen_outpost::{
+    BuildingPlacement,
+    render::{BuildingLayer, Kit as OutpostKit},
+};
 
 /// Terrain vertices are compact on this grid (the native viewer's), so
 /// neighbouring chunks keep identical borders.
@@ -55,9 +59,13 @@ pub enum Layer {
     Crown,
     Shrub,
     Rock,
+    /// The outpost kit's buildings (#126): many materials, so not in
+    /// [`Layer::ALL`].
+    Building,
 }
 
 impl Layer {
+    /// The layers with one material each.
     pub const ALL: [Self; 7] = [
         Self::Terrain,
         Self::Overhang,
@@ -77,6 +85,7 @@ impl Layer {
             Self::Crown => "crown",
             Self::Shrub => "shrub",
             Self::Rock => "rock",
+            Self::Building => "building",
         }
     }
 }
@@ -180,6 +189,8 @@ pub struct ChunkPayload {
     pub rocks: Vec<f32>,
     /// Grass Lab's meadow patches (#125), from the generation worker.
     pub meadow: Option<MeadowChunk>,
+    /// Its building, if it has one (#126), drawn from the outpost kit.
+    pub buildings: Vec<BuildingPlacement>,
 }
 
 impl ChunkPayload {
@@ -199,6 +210,7 @@ impl ChunkPayload {
         shrubs: Vec<f32>,
         rocks: Vec<f32>,
         meadow: &[f32],
+        buildings: &[f32],
     ) -> Self {
         Self {
             terrain: (!indices.is_empty()).then(|| channels(positions, normals, colors, indices)),
@@ -213,6 +225,7 @@ impl ChunkPayload {
             shrubs,
             rocks,
             meadow: (!meadow.is_empty()).then(|| MeadowChunk::from_packed(meadow)),
+            buildings: worldgen_outpost::unpack(buildings),
         }
     }
 
@@ -398,6 +411,9 @@ pub struct ChunkScene {
     shared_bytes: u64,
     /// The meadow kit's meshes and materials (#125), when grass is drawn.
     meadow: Option<MeadowLayer>,
+    /// The outpost kit (#126) once the page has handed it over; until then
+    /// the buildings' collision massing is drawn.
+    buildings: Option<BuildingLayer>,
 }
 
 impl ChunkScene {
@@ -411,7 +427,23 @@ impl ChunkScene {
             chunks: BTreeMap::new(),
             shared_bytes,
             meadow: None,
+            buildings: None,
         }
+    }
+
+    /// Draws the buildings from `kit` (#126), as the native viewer's scene
+    /// does. Chunks added before keep what they drew: the page adds them
+    /// again.
+    pub fn set_buildings(&mut self, kit: &OutpostKit) -> Result<(), String> {
+        if let Some(layer) = self.buildings.take() {
+            layer.remove(&mut self.world);
+        }
+        self.buildings = Some(BuildingLayer::new(&mut self.world, kit)?);
+        Ok(())
+    }
+
+    pub fn draws_buildings(&self) -> bool {
+        self.buildings.is_some()
     }
 
     /// Draws the meadow from `kit` at `quality` (#125), or no grass for
@@ -462,6 +494,10 @@ impl ChunkScene {
         let before = self.world.work().upload_bytes;
         let mut meshes = Vec::new();
         for (layer, mesh) in payload.meshes() {
+            // With the kit, the buildings replace their collision massing.
+            if layer == Layer::Overhang && self.buildings.is_some() {
+                continue;
+            }
             let handle = match layer {
                 // Compact vertices where the chunk fits the quantum's range.
                 Layer::Terrain => self
@@ -488,6 +524,26 @@ impl ChunkScene {
         for (layer, transform) in payload.scenery() {
             let drawn = instance(&self.layers, layer, self.layers.shared[&layer], transform);
             instances.push((layer, self.world.add_instance(drawn)));
+        }
+        if let Some(buildings) = &self.buildings {
+            for building in &payload.buildings {
+                let (parts, foundation) = buildings.instances(building);
+                for part in parts {
+                    instances.push((Layer::Building, self.world.add_instance(part)));
+                }
+                if let Some(foundation) = foundation {
+                    let mesh = self.world.add_mesh(&foundation);
+                    meshes.push((Layer::Building, mesh));
+                    let drawn = Instance {
+                        mesh,
+                        material: buildings.stone(),
+                        world_from_local: Mat4::IDENTITY,
+                        skin: None,
+                        shadow: ShadowCasting::ALL,
+                    };
+                    instances.push((Layer::Building, self.world.add_instance(drawn)));
+                }
+            }
         }
         let stats = UploadStats {
             bytes: self.world.work().upload_bytes - before,
@@ -800,6 +856,7 @@ mod tests {
             vec![x, 0.5, 1.0, 0.3, 1.0],
             vec![x + 1.0, 0.5, 1.0, 0.0, 0.8],
             vec![x + 2.0, 0.5, 1.0, 1.0, 1.2],
+            &[],
             &[],
         )
     }

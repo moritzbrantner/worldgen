@@ -12,7 +12,7 @@
 //! ridge axis. Generation does not read the kit; its tests check the plans
 //! against the kit's descriptor when it is fetched.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     ChunkConfig, ChunkCoord, FinalSurface, TerrainSurface, cell_units, chunk_origin, seeds::Layer,
@@ -22,7 +22,7 @@ use crate::{
 pub const WALL_TOP: f32 = 3.6;
 
 /// One of the kit's compositions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BuildingPlan {
     /// 8 × 6 m, ridge along x.
@@ -71,7 +71,7 @@ impl BuildingPlan {
 }
 
 /// The roof covering a building gets: the kit's roof variants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RoofVariant {
     /// Wooden shingles (the kit's `default`).
@@ -90,7 +90,7 @@ impl RoofVariant {
 }
 
 /// Where a building stands and how it is built.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildingPlacement {
     /// The footprint's centre on its base: [`PLINTH_BURY`] under the highest

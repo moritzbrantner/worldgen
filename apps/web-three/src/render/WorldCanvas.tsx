@@ -19,6 +19,7 @@ import {
 import type { MeadowQuality } from "../world/meadow";
 import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./lane";
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
+import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { sceneLighting, timeOfDay } from "./sceneLighting";
 import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
 import { startWebGpuLane } from "./webgpuLane";
@@ -75,6 +76,22 @@ function meadowKit(): Promise<MeadowKit | null> {
   return kitLoading;
 }
 
+let outpostLoading: Promise<OutpostKit | null> | undefined;
+
+/**
+ * The outpost kit (#126), fetched once per page. Without it (not fetched, or a broken file) the
+ * lanes draw the buildings' collision massing and the console says why.
+ */
+function outpostKit(): Promise<OutpostKit | null> {
+  outpostLoading ??= loadOutpostKit(outpostKitUrl()).catch((error: unknown) => {
+    console.warn(
+      `buildings: massing only (${String(error)}); run apps/web-three/scripts/fetch-outpost-kit.sh`,
+    );
+    return null;
+  });
+  return outpostLoading;
+}
+
 /** What R3F holds when no backend started: draws nothing, so the page can show why. */
 function inert(canvas: HTMLCanvasElement) {
   return {
@@ -105,12 +122,19 @@ function LaneFrame({
   const smoothed = useRef(0);
   const lit = useRef<RenderLane | null>(null);
   const meadow = useRef<{ lane: RenderLane; grass: GrassSettings } | null>(null);
+  const buildings = useRef<RenderLane | null>(null);
   useFrame((state, delta) => {
     const lane = holder.lane;
     if (!lane) return;
     if (lit.current !== lane) {
       lit.current = lane;
       lane.setLighting(sceneLighting(timeOfDay(window.location.search)));
+    }
+    if (buildings.current !== lane) {
+      buildings.current = lane;
+      void outpostKit().then((kit) => {
+        if (buildings.current === lane) lane.setBuildings(kit);
+      });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
       meadow.current = { lane, grass };

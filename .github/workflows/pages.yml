@@ -40,6 +40,10 @@ jobs:
       - name: Fetch the meadow kit
         working-directory: apps/web-three
         run: bash scripts/fetch-meadow-kit.sh
+      # The buildings (#126): asset-tooling's outpost-kit, served from public/.
+      - name: Fetch the outpost kit
+        working-directory: apps/web-three
+        run: bash scripts/fetch-outpost-kit.sh
       - name: Build
         working-directory: apps/web-three
         env:

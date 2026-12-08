@@ -17,6 +17,8 @@ winit = "0.30"
 worldgen-core = { path = "../../crates/worldgen-core" }
 # Grass Lab's meadow (#125), drawn through render-engine.
 worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
+# The buildings (#126): the outpost kit composed on worldgen-core's placements.
+worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
 # The meadow kit's KTX2 (Basis Universal) atlas, as the MMORPG's native client reads it.
 basisu = "0.1"
 worldgen-runtime = { path = "../../crates/worldgen-runtime" }

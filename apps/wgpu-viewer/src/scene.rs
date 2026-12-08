@@ -39,15 +39,13 @@ use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
     render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
 };
+use worldgen_outpost::render::{BuildingLayer, Kit as OutpostKit};
 use worldgen_runtime::{ChunkKey, PlannedChunk};
 
 use crate::{
     mesh::{ChunkPayload, POSITION_QUANTUM, WATER_FALLBACK_DEPTH},
-    outpost_kit::OutpostKit,
     props,
 };
-use render_engine::mesh::MeshData;
-use worldgen_core::BuildingPlacement;
 
 /// The valley benchmark's clear colour (linear), which its hole detection
 /// takes for "no terrain".
@@ -90,72 +88,6 @@ impl Layer {
 struct Layers {
     materials: BTreeMap<Layer, MaterialId>,
     shared: BTreeMap<Layer, MeshId>,
-}
-
-/// The outpost kit in the world (#126): every module's primitives as meshes
-/// and materials, and the compositions that place them.
-struct BuildingLayer {
-    modules: BTreeMap<(String, String), Vec<(MeshId, MaterialId)>>,
-    compositions: BTreeMap<&'static str, Vec<crate::outpost_kit::Item>>,
-    stone: MaterialId,
-}
-
-impl BuildingLayer {
-    fn new(world: &mut World, kit: &OutpostKit) -> Self {
-        let textures: Vec<_> = kit.textures.iter().map(|t| world.add_texture(t)).collect();
-        let materials: Vec<MaterialId> = kit
-            .materials
-            .iter()
-            .map(|m| {
-                world.add_material(&StandardMaterial {
-                    base_color: m.base_color,
-                    base_color_texture: m.base_color_texture.map(|i| textures[i]),
-                    normal_map_texture: m.normal_texture.map(|i| textures[i]),
-                    metallic_roughness_texture: m.metallic_roughness_texture.map(|i| textures[i]),
-                    metallic: m.metallic,
-                    perceptual_roughness: m.roughness,
-                    ..StandardMaterial::default()
-                })
-            })
-            .collect();
-        let modules = kit
-            .modules
-            .iter()
-            .map(|(key, primitives)| {
-                let meshes = primitives
-                    .iter()
-                    .map(|p| (world.add_mesh(&p.mesh), materials[p.material]))
-                    .collect();
-                (key.clone(), meshes)
-            })
-            .collect();
-        Self {
-            modules,
-            compositions: kit.compositions.clone(),
-            stone: materials[kit.stone],
-        }
-    }
-
-    /// A building's module instances, and its foundation's mesh where the
-    /// ground falls away under it.
-    fn instances(&self, building: &BuildingPlacement) -> (Vec<Instance>, Option<MeshData>) {
-        let mut instances = Vec::new();
-        for (key, transform) in crate::outpost_kit::placed(&self.compositions, building, |key| {
-            self.modules.contains_key(key)
-        }) {
-            for &(mesh, material) in &self.modules[&key] {
-                instances.push(Instance {
-                    mesh,
-                    material,
-                    world_from_local: transform,
-                    skin: None,
-                    shadow: ShadowCasting::ALL,
-                });
-            }
-        }
-        let foundation = (building.foundation > 0.02).then(|| props::foundation(building));
-        (instances, foundation)
-    }
 }
 
 /// A linear colour from an sRGB hex value.
@@ -369,7 +301,10 @@ impl ChunkScene {
     /// Draws the buildings from `kit` (#126). Set it before chunks are
     /// accepted: chunks accepted earlier keep what they drew.
     pub fn set_buildings(&mut self, kit: &OutpostKit) {
-        self.buildings = Some(BuildingLayer::new(&mut self.world, kit));
+        match BuildingLayer::new(&mut self.world, kit) {
+            Ok(layer) => self.buildings = Some(layer),
+            Err(error) => eprintln!("buildings: massing only ({error})"),
+        }
     }
 
     /// Draws the meadow from `kit` at `quality` (#125), or no grass for
@@ -467,7 +402,7 @@ impl ChunkScene {
                         Layer::Building,
                         Instance {
                             mesh,
-                            material: buildings.stone,
+                            material: buildings.stone(),
                             world_from_local: Mat4::IDENTITY,
                             skin: None,
                             shadow: ShadowCasting::ALL,

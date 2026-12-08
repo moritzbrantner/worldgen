@@ -15,6 +15,8 @@ glam = "0.34"
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
 # Grass Lab's meadow (#125): the native viewer's meadow layer, shared.
 worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
+# The buildings (#126), the native viewer's building layer, shared.
+worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
 
 # The page's adapter is the browser's only: on other targets only the scene composition builds,
 # so its tests run natively.

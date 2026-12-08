@@ -4,7 +4,7 @@
 //! the scenery's placements.
 
 use glam::{Vec2, Vec3, Vec4};
-use render_engine::mesh::MeshData;
+use render_engine::{grass::GrassTile, mesh::MeshData};
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh, WorldInstance};
 use worldgen_meadow::MeadowChunk;
 
@@ -37,6 +37,12 @@ pub struct ChunkPayload {
     /// Grass Lab's meadow patches (#125); `None` for chunks too coarse to
     /// carry one.
     pub meadow: Option<MeadowChunk>,
+    /// The meadow's grass as render-engine's grass field (#142); `None`
+    /// where the chunk carries no meadow or grows no grass.
+    pub grass: Option<GrassTile>,
+    /// The grass's cover at every terrain vertex, at any level of detail,
+    /// which tints the ground under the field (#142); empty for valley chunks.
+    pub grass_cover: Vec<[u8; 4]>,
 }
 
 impl ChunkPayload {
@@ -55,8 +61,13 @@ impl ChunkPayload {
         let meadow = source
             .carries_meadow()
             .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
+        let grass = worldgen_meadow::field::grass_field(&source)
+            .map(|field| worldgen_meadow::render::field_tile(&field));
+        let grass_cover = worldgen_meadow::field::grass_cover(&source);
         Self {
             meadow,
+            grass,
+            grass_cover,
             terrain: channels(
                 &chunk.positions,
                 &chunk.normals,
@@ -106,6 +117,7 @@ impl ChunkPayload {
             && self.shrubs.is_empty()
             && self.rocks.is_empty()
             && self.meadow.is_none()
+            && self.grass.is_none()
     }
 
     /// The chunk's own triangles: terrain (skirts included), overhang and water.

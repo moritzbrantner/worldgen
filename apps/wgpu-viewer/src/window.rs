@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use render_engine::{
+    grass::GrassView,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{PrepareWork, Renderer, Viewport, renderer_limits},
     scene::Scene,
+    wind::Wind,
 };
 use winit::window::Window;
 
@@ -94,6 +96,13 @@ impl Display {
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.viewport.resize(&self.renderer, width, height);
+    }
+
+    /// Draws the grass field (#142) at `view`, in a light breeze, or no
+    /// field for `None`.
+    pub fn set_grass(&mut self, view: Option<GrassView>) {
+        self.viewport.set_grass(view);
+        self.viewport.set_wind(view.map(|_| Wind::default()));
     }
 
     /// Draws the shown chunks under `scene` and returns render-engine's

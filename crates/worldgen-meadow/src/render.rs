@@ -10,14 +10,18 @@
 //! of a prefix, or swaps a tile's meshes when it crosses the detail distance,
 //! so an unchanged view edits nothing.
 
-use glam::Vec4;
+use glam::{Vec3, Vec4};
 use render_engine::{
+    grass::{GrassSpecies, GrassTile, GrassView, TileSplit},
     material::{AlphaMode, StandardMaterial, TextureData},
     mesh::MeshData,
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
 
-use crate::{Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView};
+use crate::{
+    Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView,
+    field::{FieldSpecies, GrassField},
+};
 
 /// The kit as the consumer loaded it: per species (in [`Species::ALL`]
 /// order) its meshes in [`crate::VARIANTS`] order, and the atlas they share.
@@ -60,6 +64,8 @@ pub struct MeadowLayer {
     atlas: TextureId,
     quality: Quality,
     ladder: Ladder,
+    /// Whether it draws the kit's grass; flowers always.
+    grass: bool,
 }
 
 impl MeadowLayer {
@@ -103,6 +109,7 @@ impl MeadowLayer {
             atlas,
             quality,
             ladder: quality.ladder(),
+            grass: true,
         }
     }
 
@@ -121,6 +128,18 @@ impl MeadowLayer {
         self.ladder = quality.ladder();
     }
 
+    /// Draws the kit's grass (the default) or, where a grass field (#142)
+    /// draws the grass, only its flowers. Every [`ShownMeadow`] must be
+    /// cleared first.
+    pub fn set_grass(&mut self, grass: bool) {
+        self.grass = grass;
+    }
+
+    /// Whether it draws `species`.
+    pub fn draws(&self, species: Species) -> bool {
+        self.grass || species.is_flower()
+    }
+
     fn instance(&self, patch: &Patch, detailed: bool) -> Instance {
         let cascades = self.ladder.shadow_cascades;
         Instance {
@@ -128,6 +147,7 @@ impl MeadowLayer {
             material: self.materials[usize::from(patch.tint)],
             world_from_local: glam::Mat4::from_cols_array(&patch.world_from_local()),
             skin: None,
+            appearance: Default::default(),
             shadow: if cascades == 0 {
                 ShadowCasting::NONE
             } else {
@@ -204,7 +224,11 @@ impl ShownMeadow {
             *last = Some(view);
             shown.resize_with(tile.groups.len(), ShownGroup::default);
             for (group, shown) in tile.groups.iter().zip(shown) {
-                let target = group.shown(view.fraction);
+                let target = if layer.draws(group.species) {
+                    group.shown(view.fraction)
+                } else {
+                    0
+                };
                 while shown.instances.len() > target {
                     if let Some(instance) = shown.instances.pop() {
                         world.remove_instance(instance);
@@ -257,6 +281,90 @@ impl ShownMeadow {
     }
 }
 
+/// The grass field's species (#142) in [`FieldSpecies`] order: render-engine's
+/// presets, the forest floor's darker and the banks' taller and lusher.
+pub fn field_species() -> [GrassSpecies; 4] {
+    let plains = GrassSpecies::MEADOW;
+    let short = GrassSpecies {
+        tip_color: Vec3::new(0.085, 0.19, 0.04),
+        ..GrassSpecies::SHORT
+    };
+    let dry = GrassSpecies {
+        height: [0.35, 0.85],
+        ..GrassSpecies::TALL_DRY
+    };
+    let bank = GrassSpecies {
+        density: 450.0,
+        height: [0.3, 0.75],
+        width: 0.014,
+        curvature: 0.65,
+        lean: 0.25,
+        clump_size: 0.55,
+        clumping: 0.7,
+        root_color: Vec3::new(0.018, 0.045, 0.014),
+        tip_color: Vec3::new(0.085, 0.22, 0.05),
+        dryness: 0.08,
+        stiffness: 0.9,
+        ..GrassSpecies::MEADOW
+    };
+    let species = [plains, short, dry, bank];
+    debug_assert_eq!(species.len(), FieldSpecies::ALL.len());
+    species
+}
+
+/// A chunk's grass field as render-engine's grass tile, its cells split
+/// along the same diagonal as the chunk's triangles (`[a, c, b]`,
+/// `[b, c, d]`), so every blade roots on the drawn ground.
+pub fn field_tile(field: &GrassField) -> GrassTile {
+    GrassTile {
+        origin: glam::Vec2::from_array(field.origin),
+        size: field.size,
+        samples: field.samples,
+        heights: field.heights.clone(),
+        coverage: field.coverage.clone(),
+        split: TileSplit::AntiDiagonal,
+    }
+}
+
+/// How far the ground under full grass turns to the grass's ground colour.
+const GROUND_TINT: f32 = 0.8;
+
+/// Tints terrain vertex colours (linear) towards the grass field's ground
+/// colour (render-engine's `GrassSpecies::ground_color`, the blades seen
+/// from above) by the grass's cover at each vertex ([`grass_cover`]'s, one
+/// per vertex), so the blades stand on ground of their own colour and hand
+/// over to the terrain beyond the field's reach without a line (#142).
+///
+/// [`grass_cover`]: crate::field::grass_cover
+pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
+    let grounds = field_species().map(|species| species.ground_color());
+    for (color, cover) in colors.iter_mut().zip(cover) {
+        let weights = cover.map(|c| f32::from(c) / 255.0);
+        let total: f32 = weights.iter().sum();
+        if total <= 0.0 {
+            continue;
+        }
+        let ground = grounds
+            .iter()
+            .zip(weights)
+            .map(|(ground, weight)| *ground * weight)
+            .sum::<Vec3>()
+            / total;
+        let tinted = color.truncate().lerp(ground, GROUND_TINT * total.min(1.0));
+        *color = tinted.extend(color.w);
+    }
+}
+
+/// How far and how densely a meadow quality draws the grass field:
+/// render-engine's views of the same names.
+pub fn field_view(quality: Quality) -> GrassView {
+    match quality {
+        Quality::Low => GrassView::LOW,
+        Quality::Medium => GrassView::MEDIUM,
+        Quality::High => GrassView::HIGH,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use render_engine::{headless::Headless, wgpu};
@@ -300,6 +408,47 @@ mod tests {
             species: Species::ALL[i % 3],
             tint: (i % 2) as u8,
         }))
+    }
+
+    /// Bare ground keeps its colour; under full plains grass it turns most of
+    /// the way to the plains grass's ground colour.
+    #[test]
+    fn the_ground_under_grass_takes_its_colour() {
+        let sand = Vec4::new(0.6, 0.55, 0.4, 1.0);
+        let mut colors = [sand; 3];
+        tint_ground(&mut colors, &[[0; 4], [255, 0, 0, 0], [128, 0, 0, 0]]);
+        assert_eq!(colors[0], sand);
+        let ground = field_species()[0].ground_color();
+        let full = sand.truncate().lerp(ground, GROUND_TINT);
+        assert!((colors[1].truncate() - full).length() < 1e-6);
+        let half = (colors[2].truncate() - sand.truncate()).length();
+        assert!(half > 0.0 && half < (full - sand.truncate()).length());
+        assert_eq!(colors[1].w, 1.0);
+    }
+
+    /// A field's tile roots blades on the chunk's own triangles `[a, c, b]`,
+    /// `[b, c, d]`, twisted cells included.
+    #[test]
+    fn a_field_tile_lies_on_the_chunks_triangles() {
+        let field = GrassField {
+            origin: [-1.0, 2.0],
+            size: 2.0,
+            samples: 3,
+            // Rows along +Z; the first cell twists.
+            heights: vec![0.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.2, 0.3, 0.4],
+            coverage: vec![[255, 0, 0, 0]; 9],
+        };
+        let tile = field_tile(&field);
+        assert_eq!(
+            (tile.samples, tile.size, tile.split),
+            (3, 2.0, TileSplit::AntiDiagonal)
+        );
+        // Cell (0, 0): a = 0, b = 0, c = 0, d = 1. Below the b–c diagonal the
+        // ground is flat at 0; above it, it rises towards d.
+        let at = |u: f32, v: f32| tile.height_at(glam::Vec2::new(-1.0 + u, 2.0 + v));
+        assert!(at(0.4, 0.5).abs() < 1e-6);
+        assert!((at(0.8, 0.7) - 0.5).abs() < 1e-6);
+        assert_eq!(field_species().len(), FieldSpecies::ALL.len());
     }
 
     /// Prefixes follow the eye; an unchanged eye edits nothing; clearing

@@ -34,13 +34,13 @@ use serde_json::{Value, json};
 use worldgen_core::{TerrainSurface, ValleyDensityTier, WorldConfig};
 use worldgen_runtime::StreamingProfile;
 
-use render_engine::{headless::Headless, quality::QualityProfile, renderer::Viewport};
+use render_engine::{headless::Headless, quality::QualityProfile, renderer::Viewport, wind::Wind};
 use worldgen_meadow::Quality as MeadowQuality;
 
 use crate::{
     gpu_timer::GpuTimer,
     quality::{self, FrameQuality},
-    scene::{ChunkScene, plain_scene, world_scene},
+    scene::{ChunkScene, GrassSource, plain_scene, world_scene},
     scheduler::PoolPolicy,
     streaming::{
         ChunkSource, ChunkStreamer, StreamEvent, in_valley_scene, valley_lod_profile,
@@ -122,6 +122,8 @@ pub struct RouteOptions {
     pub hour: f32,
     /// The river route's meadow quality (#125); `None` draws no grass.
     pub grass: Option<MeadowQuality>,
+    /// What draws the river route's grass (#142).
+    pub grass_source: GrassSource,
     /// Where the meadow kit was fetched to.
     pub meadow_kit: PathBuf,
 }
@@ -432,6 +434,10 @@ struct FrameRecord {
     /// Main-thread milliseconds of the meadow update and of render-engine's
     /// `prepare`.
     meadow_ms: f64,
+    /// Grass field tiles in view and the candidate blades its placement
+    /// tested (#142).
+    grass_tiles: u32,
+    grass_candidates: u64,
     prepare_ms: f64,
     resident_triangles: u64,
     resident_bytes: u64,
@@ -473,16 +479,22 @@ pub fn run(options: &RouteOptions) -> Value {
     let meadow_kit = river
         .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
         .flatten();
+    if river && options.grass_source == GrassSource::Field {
+        chunks.set_grass_field(options.grass);
+    }
     if let Some(kit) = &meadow_kit {
         chunks.set_meadow(options.grass.map(|quality| (kit, quality)));
     }
     let mut viewport = Viewport::new(renderer, options.width, options.height);
+    // The grass field in a light breeze; nothing without it.
+    viewport.set_grass(chunks.grass_view());
+    viewport.set_wind(chunks.grass_view().map(|_| Wind::default()));
     let quality = options.quality.resolve(&renderer.capabilities());
     crate::scene::apply_water(renderer, &mut viewport, &quality);
     let target = Offscreen::new(device, options.width, options.height);
     // The passes that draw the scene's geometry: shadows, the lit parts and water.
     let mut timer = GpuTimer::new(device, queue, |label| {
-        label == "shadow" || label.starts_with("lit") || label == "water"
+        label == "shadow" || label.starts_with("lit") || label == "water" || label == "grass"
     });
     let frame_scene = |pose: &Pose, time: f32| {
         if river {
@@ -630,6 +642,7 @@ pub fn run(options: &RouteOptions) -> Value {
         renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
         let prepare_ms = prepare_started.elapsed().as_secs_f64() * 1000.0;
         let work = viewport.work();
+        let grass = viewport.grass_work();
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.encode(
             &mut encoder,
@@ -662,7 +675,10 @@ pub fn run(options: &RouteOptions) -> Value {
             peak_vram_mib = peak_vram_mib.max(gpu_memory_mib());
             let memory = viewport.memory();
             let bytes = |m: &render_engine::renderer::ViewportMemory| {
-                m.gpu_buffer_bytes + m.water_texture_bytes + m.water_reflection_texture_bytes
+                m.gpu_buffer_bytes
+                    + m.water_texture_bytes
+                    + m.water_reflection_texture_bytes
+                    + m.grass_bytes
             };
             if bytes(&memory) > bytes(&peak_viewport) {
                 peak_viewport = memory;
@@ -683,6 +699,8 @@ pub fn run(options: &RouteOptions) -> Value {
             meadow_patches: meadow.patches,
             meadow_edits: meadow.edits,
             meadow_ms,
+            grass_tiles: grass.tiles,
+            grass_candidates: grass.candidates,
             prepare_ms,
             resident_triangles,
             resident_bytes,
@@ -750,6 +768,7 @@ pub fn run(options: &RouteOptions) -> Value {
             let scene = frame_scene(&pose, view_time);
             renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
             let work = viewport.work();
+            let grass = viewport.grass_work();
             let mut encoder = device.create_command_encoder(&Default::default());
             renderer.encode(
                 &mut encoder,
@@ -790,6 +809,8 @@ pub fn run(options: &RouteOptions) -> Value {
                 meadow_patches: meadow.patches,
                 meadow_edits: meadow.edits,
                 meadow_ms: 0.0,
+                grass_tiles: grass.tiles,
+                grass_candidates: grass.candidates,
                 prepare_ms: settle_ms,
                 resident_triangles,
                 resident_bytes,
@@ -930,6 +951,8 @@ pub fn run(options: &RouteOptions) -> Value {
                 "clusteredLightingBytes": peak_viewport.clustered_lighting_bytes,
                 "waterTextureBytes": peak_viewport.water_texture_bytes,
                 "waterReflectionTextureBytes": peak_viewport.water_reflection_texture_bytes,
+                "grassBytes": peak_viewport.grass_bytes,
+                "grassWorldBytes": chunks.world().grass_memory(),
             },
             "rssEndKiB": rss_end,
             "rssPeakSampledKiB": peak_rss_kib,
@@ -987,17 +1010,19 @@ fn views_report(views: &[worldgen_core::AcceptanceView], records: &[Vec<FrameRec
     })
 }
 
-/// The meadow's quality and kit, the patches it showed and edited per frame,
-/// and the frame cost at each still (#125).
+/// The meadow's quality, source and kit, the patches it showed and edited
+/// per frame, the grass field's tiles and candidate blades (#142), and the
+/// frame cost at each still (#125).
 fn meadow_report(
     options: &RouteOptions,
     kit: Option<&worldgen_meadow::render::Kit>,
     records: &[FrameRecord],
     stills: &[(&str, u32)],
 ) -> Value {
-    let Some(kit) = kit.filter(|_| options.grass.is_some()) else {
+    let field = options.grass_source == GrassSource::Field;
+    if options.grass.is_none() || (kit.is_none() && !field) {
         return json!({ "grass": "off" });
-    };
+    }
     let stills: serde_json::Map<String, Value> = stills
         .iter()
         .filter_map(|&(name, frame)| {
@@ -1008,6 +1033,8 @@ fn meadow_report(
                     "gpuMs": record.gpu_ms.map(round),
                     "cpuMs": round(record.cpu_ms),
                     "meadowPatches": record.meadow_patches,
+                    "grassTiles": record.grass_tiles,
+                    "grassCandidates": record.grass_candidates,
                     "triangles": record.triangles,
                     "shadowTriangles": record.shadow_triangles,
                 }),
@@ -1016,12 +1043,16 @@ fn meadow_report(
         .collect();
     json!({
         "grass": options.grass.map(MeadowQuality::name),
+        "source": options.grass_source.name(),
         "ladder": format!("{:?}", options.grass.map(MeadowQuality::ladder)),
-        "kitTriangles": worldgen_meadow::Species::ALL
+        "fieldView": field.then(|| format!("{:?}", options.grass.map(worldgen_meadow::render::field_view))),
+        "kitTriangles": kit.map(|kit| worldgen_meadow::Species::ALL
             .iter()
             .zip(kit.triangles())
             .map(|(species, triangles)| (species.key().to_owned(), json!(triangles)))
-            .collect::<serde_json::Map<_, _>>(),
+            .collect::<serde_json::Map<_, _>>()),
+        "grassTiles": summary_u64(records.iter().map(|r| u64::from(r.grass_tiles))),
+        "grassCandidates": summary_u64(records.iter().map(|r| r.grass_candidates)),
         "patches": summary_u64(records.iter().map(|r| u64::from(r.meadow_patches))),
         "edits": summary_u64(records.iter().map(|r| u64::from(r.meadow_edits))),
         "updateMs": summary(&records.iter().map(|r| r.meadow_ms).collect::<Vec<_>>()),
@@ -1164,14 +1195,14 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
     let mut out = BufWriter::new(fs::File::create(path).expect("create frames.csv"));
     writeln!(
         out,
-        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,meadow_patches,meadow_edits,meadow_ms,prepare_ms,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
+        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,meadow_patches,meadow_edits,meadow_ms,grass_tiles,grass_candidates,prepare_ms,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
     )
     .expect("write frames.csv");
     let ms = |value: Option<f64>| value.map_or(String::new(), |ms| format!("{ms:.3}"));
     for r in records {
         writeln!(
             out,
-            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{},{}",
+            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{:.3},{},{},{},{},{},{},{}",
             r.frame,
             r.cpu_ms,
             ms(r.gpu_ms),
@@ -1186,6 +1217,8 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
             r.meadow_patches,
             r.meadow_edits,
             r.meadow_ms,
+            r.grass_tiles,
+            r.grass_candidates,
             r.prepare_ms,
             r.resident_triangles,
             r.resident_bytes,

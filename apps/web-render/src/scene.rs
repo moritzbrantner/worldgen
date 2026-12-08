@@ -515,6 +515,7 @@ impl ChunkScene {
                 world_from_local,
                 skin: None,
                 shadow: casting(layer),
+                appearance: Default::default(),
             };
         let mut instances = Vec::new();
         for &(layer, mesh) in &meshes {

@@ -53,6 +53,14 @@ off|low|medium|high` picks the rung (by default the one named like
 `apps/web-three/public/kits/greyhaven-meadow`). The river route reports the
 meadow's patches, edits, update and `prepare` milliseconds per frame.
 
+By default the grass itself is render-engine's procedural grass field
+(#142, [grass lab](grass-lab.md#the-grass-field-142-native-viewer)): each shown
+chunk adds its grass tile (`ChunkScene::set_grass_field`, built on the
+generation threads with the payload) and removes it when hidden or evicted, and
+the kit draws only its flowers. `--grass-source kit` draws the kit's grass
+instead. The river route reports the field's tiles and candidate blades per
+frame and times its placement pass with the scene's geometry.
+
 The interactive viewer, the river route and the valley's streamed LOD and
 reference modes all draw through this scene. The valley's virtual-geometry
 cut (`--cut`, `--cut-source`, `src/cut.rs`) keeps its own `World` of

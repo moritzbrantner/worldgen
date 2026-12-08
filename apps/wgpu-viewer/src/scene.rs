@@ -11,7 +11,10 @@
 //! layer has its own material, so later material work (#124–#129) changes a
 //! layer without touching the chunk lifecycle. A shown chunk's meadow
 //! patches (#125) are retained instances too, which the camera's distance
-//! keeps per tile ([`ChunkScene::update_meadow`], `worldgen_meadow::render`).
+//! keeps per tile ([`ChunkScene::update_meadow`], `worldgen_meadow::render`),
+//! or, with the grass field (#142), a grass tile of render-engine's procedural
+//! grass while shown ([`ChunkScene::set_grass_field`]), the kit keeping its
+//! flowers.
 //!
 //! The frame's lighting is also the viewer's: the sun from a day clock, the
 //! haze sky the ring's edge fogs into and the quality profile
@@ -25,6 +28,7 @@ use std::{
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
+    grass::{GrassTile, GrassView},
     material::{FlowSpace, StandardMaterial, WaterMaterial, WaterReflections},
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
@@ -32,12 +36,12 @@ use render_engine::{
         Ambient, Camera, DayCycle, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun,
         SunShadows, Tonemapping,
     },
-    world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
+    world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
 use worldgen_core::WorldInstance;
 use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
-    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow},
+    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view, tint_ground},
 };
 use worldgen_outpost::render::{BuildingLayer, Kit as OutpostKit};
 use worldgen_runtime::{ChunkKey, PlannedChunk};
@@ -54,6 +58,31 @@ pub const SKY: [f32; 3] = [0.42, 0.62, 0.86];
 pub const DEFAULT_HOUR: f32 = 10.5;
 pub const FOV_Y_DEGREES: f32 = 60.0;
 pub const NEAR: f32 = 0.5;
+
+/// What draws the meadow's grass (#142).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GrassSource {
+    /// render-engine's procedural grass field; the kit draws the flowers.
+    #[default]
+    Field,
+    /// The kit's card patches (#125).
+    Kit,
+}
+
+impl GrassSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Field => "field",
+            Self::Kit => "kit",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Field, Self::Kit]
+            .into_iter()
+            .find(|source| source.name() == name)
+    }
+}
 
 /// The layers a chunk draws, each with its own material.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -232,6 +261,10 @@ struct Resident {
     /// Its meadow patches (#125) and, while shown, their instances.
     meadow: Option<MeadowChunk>,
     meadow_shown: ShownMeadow,
+    /// Its grass field tile (#142) and, while shown with the field on, its
+    /// handle.
+    grass: Option<GrassTile>,
+    grass_shown: Option<GrassTileId>,
 }
 
 /// A resident chunk's handles: its meshes and, while shown, its instances.
@@ -281,6 +314,8 @@ pub struct ChunkScene {
     /// The outpost kit (#126), when it was fetched; without it, the
     /// buildings' collision massing is drawn.
     buildings: Option<BuildingLayer>,
+    /// The grass field's quality (#142), when it draws the grass.
+    field: Option<MeadowQuality>,
 }
 
 impl ChunkScene {
@@ -295,6 +330,7 @@ impl ChunkScene {
             shared_bytes,
             meadow: None,
             buildings: None,
+            field: None,
         }
     }
 
@@ -316,7 +352,48 @@ impl ChunkScene {
         if let Some(layer) = self.meadow.take() {
             layer.remove(&mut self.world);
         }
-        self.meadow = meadow.map(|(kit, quality)| MeadowLayer::new(&mut self.world, kit, quality));
+        self.meadow = meadow.map(|(kit, quality)| {
+            let mut layer = MeadowLayer::new(&mut self.world, kit, quality);
+            layer.set_grass(self.field.is_none());
+            layer
+        });
+    }
+
+    /// Draws the meadow's grass as render-engine's grass field at `quality`
+    /// (#142), the kit keeping only its flowers, or leaves the grass to the
+    /// kit for `None`. The viewport draws the field at [`Self::grass_view`].
+    /// Chunks accepted from now on tint their ground under the grass; set it
+    /// before the first chunk arrives.
+    pub fn set_grass_field(&mut self, quality: Option<MeadowQuality>) {
+        self.field = quality;
+        if quality.is_some() {
+            self.world.set_grass_species(&field_species());
+        }
+        for resident in self.chunks.values_mut() {
+            resident.meadow_shown.clear(&mut self.world);
+            if let Some(tile) = resident.grass_shown.take() {
+                self.world.remove_grass_tile(tile);
+            }
+            if let (Some(_), Some(_), Some(tile)) = (quality, &resident.shown, &resident.grass) {
+                resident.grass_shown = Some(self.world.add_grass_tile(tile));
+            }
+        }
+        if let Some(layer) = &mut self.meadow {
+            layer.set_grass(quality.is_none());
+        }
+    }
+
+    /// The grass view the viewport draws the field with, when it is on.
+    pub fn grass_view(&self) -> Option<GrassView> {
+        self.field.map(field_view)
+    }
+
+    /// Grass tiles shown.
+    pub fn grass_tiles(&self) -> usize {
+        self.chunks
+            .values()
+            .filter(|resident| resident.grass_shown.is_some())
+            .count()
     }
 
     /// The meadow's quality, when grass is drawn.
@@ -357,11 +434,19 @@ impl ChunkScene {
         let before = self.world.work().upload_bytes;
         let mut meshes = Vec::new();
         if !payload.terrain.indices.is_empty() {
+            // With the grass field, the ground under the grass takes its colour
+            // (#142), at every level of detail so the rings meet.
+            let tinted = (self.field.is_some() && !payload.grass_cover.is_empty()).then(|| {
+                let mut terrain = payload.terrain.clone();
+                tint_ground(&mut terrain.colors, &payload.grass_cover);
+                terrain
+            });
+            let terrain_data = tinted.as_ref().unwrap_or(&payload.terrain);
             // Compact vertices where the chunk fits the quantum's range.
             let terrain = self
                 .world
-                .add_compact_mesh(&payload.terrain, POSITION_QUANTUM)
-                .unwrap_or_else(|_| self.world.add_mesh(&payload.terrain));
+                .add_compact_mesh(terrain_data, POSITION_QUANTUM)
+                .unwrap_or_else(|_| self.world.add_mesh(terrain_data));
             meshes.push((Layer::Terrain, terrain));
         }
         let overhang = if self.buildings.is_some() {
@@ -380,6 +465,7 @@ impl ChunkScene {
             world_from_local,
             skin: None,
             shadow: casting(layer),
+            appearance: Default::default(),
         };
         let mut instances: Vec<(Layer, Instance)> = meshes
             .iter()
@@ -422,6 +508,8 @@ impl ChunkScene {
                 bytes: self.world.work().upload_bytes - before,
                 meadow: payload.meadow.clone(),
                 meadow_shown: ShownMeadow::default(),
+                grass: payload.grass.clone(),
+                grass_shown: None,
             },
         );
         UploadStats {
@@ -436,6 +524,9 @@ impl ChunkScene {
             return;
         };
         resident.meadow_shown.clear(&mut self.world);
+        if let Some(tile) = resident.grass_shown {
+            self.world.remove_grass_tile(tile);
+        }
         for (_, instance) in resident.shown.into_iter().flatten() {
             self.world.remove_instance(instance);
         }
@@ -491,6 +582,9 @@ impl ChunkScene {
                     stats.instance_edits += handles.len() as u32;
                     stats.shown_chunks += 1;
                     resident.shown = Some(handles);
+                    if let (Some(_), Some(tile)) = (self.field, &resident.grass) {
+                        resident.grass_shown = Some(self.world.add_grass_tile(tile));
+                    }
                 }
                 (Some(_), false) => {
                     for (_, handle) in resident.shown.take().into_iter().flatten() {
@@ -498,6 +592,9 @@ impl ChunkScene {
                         stats.instance_edits += 1;
                     }
                     stats.instance_edits += resident.meadow_shown.clear(&mut self.world);
+                    if let Some(tile) = resident.grass_shown.take() {
+                        self.world.remove_grass_tile(tile);
+                    }
                     stats.hidden_chunks += 1;
                 }
                 _ => {}
@@ -695,6 +792,37 @@ mod tests {
         scene.evict(a);
         assert_eq!(scene.handles(a), None);
         assert_eq!(scene.shown_chunks(), 0);
+    }
+
+    #[test]
+    fn grass_tiles_follow_the_shown_chunks_with_the_field_on() {
+        let Some(headless) = headless() else { return };
+        let mut scene = ChunkScene::new(headless.renderer());
+        let (a, b) = (ChunkKey::new(0, 0, 16), ChunkKey::new(1, 0, 16));
+        let (pa, pb) = (
+            payload(ChunkCoord::new(0, 0), 16),
+            payload(ChunkCoord::new(1, 0), 16),
+        );
+        assert!(pa.grass.is_some() && pb.grass.is_some());
+        scene.accept(a, &pa);
+        scene.accept(b, &pb);
+        scene.show(&BTreeSet::from([a, b]));
+        // The kit draws the grass: no tiles, no view.
+        assert_eq!((scene.grass_tiles(), scene.grass_view()), (0, None));
+        let bare = scene.world().grass_memory();
+        scene.set_grass_field(Some(MeadowQuality::High));
+        assert_eq!(scene.grass_tiles(), 2);
+        assert_eq!(scene.grass_view(), Some(GrassView::HIGH));
+        assert!(scene.world().grass_memory() > bare);
+        // Hidden chunks give their tiles back, shown ones take them again.
+        scene.show(&BTreeSet::from([a]));
+        assert_eq!(scene.grass_tiles(), 1);
+        scene.show(&BTreeSet::from([a, b]));
+        assert_eq!(scene.grass_tiles(), 2);
+        scene.evict(a);
+        assert_eq!(scene.grass_tiles(), 1);
+        scene.set_grass_field(None);
+        assert_eq!((scene.grass_tiles(), scene.grass_view()), (0, None));
     }
 
     #[test]

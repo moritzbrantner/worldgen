@@ -1,0 +1,457 @@
+//! The scene acceptance route's close views (#129): fixed cameras on the
+//! ordinary world's river, chosen from the generated world itself, so every
+//! visual slice (water #124, ground and rocks #127, lighting #128, the
+//! placeholder structures #126) is captured and timed on the same views natively and in
+//! both browser lanes.
+//!
+//! The river route ([`crate::river_route`]) flies along the river; these
+//! views stand still at eye height after it: a shoreline, a meadow, a rock,
+//! a "house" and an eye-level vista down the valley. The ordinary world
+//! generates no buildings: its only built-looking structures are the
+//! overhang arches ([`crate::generate_overhang_mesh`]), two pillars under a
+//! lintel, so the house view looks at the nearest of those until #126
+//! decides what replaces them. Each is a pure function of the
+//! seed and the streaming chunk size. A view also counts the scenery around
+//! its camera, so a generation change that moves or empties a view shows up
+//! in the structural fixture (`fixtures/acceptance-green-hills.json`) without
+//! comparing pixels.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::{
+    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, generate_instances,
+    generate_overhang_mesh,
+    route::{RoutePose, river_axis},
+};
+
+/// The close views, in the order they are flown and packed.
+pub const ACCEPTANCE_VIEWS: [&str; 5] = ["water", "grass", "rock", "house", "landscape"];
+
+/// Distance around a view's camera its scenery is counted in, metres.
+pub const ACCEPTANCE_NEARBY_RADIUS: f32 = 40.0;
+
+/// Stretch of the river (world z) the close subjects are chosen from: the
+/// first half of the river route's flight.
+const SPAN: (f32, f32) = (-200.0, 200.0);
+/// Standing eye height, metres.
+const EYE: f32 = 1.7;
+/// Crouched eye height for the meadow, metres.
+const CROUCH: f32 = 1.0;
+
+/// One close view.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptanceView {
+    pub name: &'static str,
+    /// The point the view looks at: on the water, the grass, the rock, the
+    /// overhang arch, or the river downstream.
+    pub subject: [f32; 3],
+    pub pose: RoutePose,
+    /// Trees, shrubs and rocks within [`ACCEPTANCE_NEARBY_RADIUS`] of the
+    /// camera.
+    pub nearby: [u32; 3],
+}
+
+/// The scenery of the chunks the views look into, generated once per chunk.
+struct Scenery<'a> {
+    surface: &'a TerrainSurface,
+    config: ChunkConfig,
+    chunks: BTreeMap<(i32, i32), [Vec<WorldInstance>; 3]>,
+}
+
+impl<'a> Scenery<'a> {
+    fn new(surface: &'a TerrainSurface, chunk_size: f32) -> Self {
+        Self {
+            surface,
+            config: ChunkConfig::new(chunk_size, 1).expect("a positive chunk size"),
+            chunks: BTreeMap::new(),
+        }
+    }
+
+    fn coord(&self, value: f32) -> i32 {
+        ((value + self.config.size * 0.5) / self.config.size).floor() as i32
+    }
+
+    /// Every tree, shrub and rock (by kind) within `radius` of `(x, z)`, in
+    /// chunk and placement order.
+    fn around(&mut self, x: f32, z: f32, radius: f32) -> [Vec<WorldInstance>; 3] {
+        let mut found: [Vec<WorldInstance>; 3] = Default::default();
+        for cz in self.coord(z - radius)..=self.coord(z + radius) {
+            for cx in self.coord(x - radius)..=self.coord(x + radius) {
+                let (surface, config) = (self.surface, self.config);
+                let chunk = self.chunks.entry((cx, cz)).or_insert_with(|| {
+                    let (trees, shrubs, rocks) =
+                        generate_instances(ChunkCoord::new(cx, cz), config, surface);
+                    [trees, shrubs, rocks]
+                });
+                for (kind, instances) in chunk.iter().enumerate() {
+                    found[kind].extend(instances.iter().filter(|instance| {
+                        let [ix, _, iz] = instance.position;
+                        (ix - x).powi(2) + (iz - z).powi(2) <= radius * radius
+                    }));
+                }
+            }
+        }
+        found
+    }
+
+    fn nearby(&mut self, position: [f32; 3]) -> [u32; 3] {
+        self.around(position[0], position[2], ACCEPTANCE_NEARBY_RADIUS)
+            .map(|instances| instances.len() as u32)
+    }
+
+    /// The overhang arch of a chunk, if it has one: the middle of its
+    /// footprint, on the ground it stands on.
+    fn arch(&self, cx: i32, cz: i32) -> Option<[f32; 3]> {
+        let (positions, _) =
+            generate_overhang_mesh(ChunkCoord::new(cx, cz), self.config, self.surface);
+        let (corners, _) = positions.as_chunks::<3>();
+        let fold = |axis: usize, pick: fn(f32, f32) -> f32, start: f32| {
+            corners.iter().map(|p| p[axis]).fold(start, pick)
+        };
+        (!positions.is_empty()).then(|| {
+            [
+                (fold(0, f32::min, f32::MAX) + fold(0, f32::max, f32::MIN)) * 0.5,
+                fold(1, f32::min, f32::MAX),
+                (fold(2, f32::min, f32::MAX) + fold(2, f32::max, f32::MIN)) * 0.5,
+            ]
+        })
+    }
+}
+
+/// A camera at `eye` looking at `target`.
+fn look(eye: [f32; 3], target: [f32; 3]) -> RoutePose {
+    let [dx, dy, dz] = [0, 1, 2].map(|axis| target[axis] - eye[axis]);
+    RoutePose {
+        position: eye,
+        yaw: dz.atan2(dx),
+        pitch: dy.atan2((dx * dx + dz * dz).sqrt()),
+    }
+}
+
+/// `height` above the highest ground, or water, within 1.5 m of `(x, z)`.
+fn clear_of_ground(surface: &TerrainSurface, x: f32, z: f32, height: f32) -> [f32; 3] {
+    let ground = [(0.0, 0.0), (1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)]
+        .iter()
+        .map(|(dx, dz)| {
+            let (x, z) = (x + dx, z + dz);
+            let water = surface.water(x, z);
+            let height = surface.height(x, z);
+            if water.is_wet() {
+                height.max(water.surface)
+            } else {
+                height
+            }
+        })
+        .fold(f32::MIN, f32::max);
+    [x, ground + height, z]
+}
+
+/// The close views of `world`'s river, with `chunk_size` the streaming
+/// chunk size the scenery is placed in (`worldgen_runtime::CHUNK_SIZE`).
+pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceView> {
+    let surface = TerrainSurface::new(world);
+    let axis = river_axis(&surface, SPAN.0 - 64.0, SPAN.1 + 256.0);
+    let in_span: Vec<(f32, f32, f32)> = axis
+        .iter()
+        .copied()
+        .filter(|(z, _, _)| (SPAN.0..=SPAN.1).contains(z))
+        .collect();
+    // The river's centre and level at any z on the axis.
+    let centre_at = |z: f32| {
+        axis.iter()
+            .min_by(|a, b| (a.0 - z).abs().total_cmp(&(b.0 - z).abs()))
+            .map(|&(_, x, level)| (x, level))
+            .expect("the axis covers the span")
+    };
+    let mut scenery = Scenery::new(&surface, chunk_size);
+    let mut views = Vec::with_capacity(ACCEPTANCE_VIEWS.len());
+    let mut push = |name, subject, pose: RoutePose, scenery: &mut Scenery| {
+        let nearby = scenery.nearby(pose.position);
+        views.push(AcceptanceView {
+            name,
+            subject,
+            pose,
+            nearby,
+        });
+    };
+
+    // Water: the lowest natural bank, looking across and down the river
+    // from 4 m behind the water's edge.
+    let (water_subject, water_pose) = in_span
+        .iter()
+        .flat_map(|&(z, centre, level)| {
+            [1.0_f32, -1.0].map(|side| {
+                let edge = (0..160)
+                    .map(|step| centre + side * step as f32 * 0.25)
+                    .find(|&x| !surface.water(x, z).is_wet())
+                    .unwrap_or(centre + side * 40.0);
+                let stand = edge + side * 4.0;
+                let bank = surface.height(stand, z) - level;
+                (bank, z, centre, level, stand)
+            })
+        })
+        .filter(|(bank, ..)| *bank > 0.2)
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, z, centre, level, stand)| {
+            let subject = [centre, level, z + 10.0];
+            let eye = clear_of_ground(&surface, stand, z - 6.0, EYE);
+            (subject, look(eye, subject))
+        })
+        .expect("the river has a bank in the span");
+    push("water", water_subject, water_pose, &mut scenery);
+
+    // Grass: the moistest flat, dry plains point 12–70 m from the river,
+    // with no tree within 6 m, seen crouched from 3 m further from the river.
+    let grass = in_span
+        .iter()
+        .flat_map(|&(z, centre, _)| {
+            (4..24).flat_map(move |step| {
+                [1.0_f32, -1.0].map(move |side| (centre + side * step as f32 * 3.0, z, side))
+            })
+        })
+        .filter_map(|(x, z, side)| {
+            let sample = surface.sample(x, z);
+            let dry = !sample.water.is_wet() && sample.height - sample.water.surface > 0.8;
+            let flat = surface.gradient(x, z).slope < 0.12;
+            (sample.biome == Biome::Plains && dry && flat).then_some((
+                sample.climate.moisture,
+                x,
+                z,
+                side,
+                sample.height,
+            ))
+        })
+        .filter(|&(_, x, z, ..)| scenery.around(x, z, 6.0)[0].is_empty())
+        .max_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(b.2.total_cmp(&a.2))
+                .then(b.1.total_cmp(&a.1))
+        });
+    let (grass_subject, grass_pose) = match grass {
+        Some((_, x, z, side, height)) => {
+            let subject = [x, height + 0.2, z];
+            let eye = clear_of_ground(&surface, x + side * 3.0, z, CROUCH);
+            (subject, look(eye, subject))
+        }
+        // No plains near the river for this seed: look at the bank instead.
+        None => (water_subject, water_pose),
+    };
+    push("grass", grass_subject, grass_pose, &mut scenery);
+
+    // Rock: the largest dry rock 6–60 m from the river, seen from its river
+    // side at standing height.
+    let mut rocks = Vec::new();
+    for &(z, centre, _) in in_span.iter().step_by(8) {
+        rocks.extend(scenery.around(centre, z, 64.0)[2].iter().copied());
+    }
+    rocks.sort_by(|a, b| {
+        b.scale
+            .total_cmp(&a.scale)
+            .then(a.position[2].total_cmp(&b.position[2]))
+            .then(a.position[0].total_cmp(&b.position[0]))
+    });
+    rocks.dedup_by(|a, b| a.position == b.position);
+    let rock = rocks.into_iter().find(|rock| {
+        let [x, y, z] = rock.position;
+        let (centre, level) = centre_at(z);
+        let distance = (x - centre).abs();
+        (SPAN.0..=SPAN.1).contains(&z) && (6.0..=60.0).contains(&distance) && y > level + 0.5
+    });
+    let (rock_subject, rock_pose) = match rock {
+        Some(rock) => {
+            let [x, y, z] = rock.position;
+            let (centre, _) = centre_at(z);
+            let toward_river = (centre - x).signum();
+            let distance = 2.0 + 2.0 * rock.scale;
+            let subject = [x, y + 0.35 * rock.scale, z];
+            let eye = clear_of_ground(&surface, x + toward_river * distance, z - 1.5, EYE);
+            (subject, look(eye, subject))
+        }
+        None => (water_subject, water_pose),
+    };
+    push("rock", rock_subject, rock_pose, &mut scenery);
+
+    // House: the overhang arch nearest the river in the span, seen at
+    // standing height from 18 m, three-quarters on, so both pillars and the
+    // lintel show.
+    let mut arches = BTreeMap::new();
+    for &(z, centre, _) in &in_span {
+        let (cz, cx) = (scenery.coord(z), scenery.coord(centre));
+        for cx in cx - 2..=cx + 2 {
+            arches
+                .entry((cz, cx))
+                .or_insert_with(|| scenery.arch(cx, cz));
+        }
+    }
+    let house = arches
+        .into_values()
+        .flatten()
+        .filter(|[_, _, z]| (SPAN.0..=SPAN.1).contains(z))
+        .min_by(|a, b| {
+            let off = |p: &[f32; 3]| (p[0] - centre_at(p[2]).0).abs();
+            off(a).total_cmp(&off(b)).then(a[2].total_cmp(&b[2]))
+        });
+    let (house_subject, house_pose) = match house {
+        Some([x, ground, z]) => {
+            let subject = [x, ground + 3.0, z];
+            let eye = clear_of_ground(&surface, x + 7.0, z - 16.5, EYE);
+            (subject, look(eye, subject))
+        }
+        None => (rock_subject, rock_pose),
+    };
+    push("house", house_subject, house_pose, &mut scenery);
+
+    // Landscape: from the highest dry ground 40–160 m beside the river with
+    // no tree within 10 m and an open line of sight, eye level, looking at
+    // the river corridor 120 m downstream, 3 m above the water.
+    let (_, eye, subject) = in_span
+        .iter()
+        .step_by(2)
+        .flat_map(|&(z, centre, _)| {
+            (5..=20).flat_map(move |step| {
+                [1.0_f32, -1.0].map(move |side| (centre + side * step as f32 * 8.0, z))
+            })
+        })
+        .filter(|&(x, z)| !surface.water(x, z).is_wet())
+        .filter_map(|(x, z)| {
+            let eye = clear_of_ground(&surface, x, z, EYE);
+            let (centre, level) = centre_at(z + 120.0);
+            let subject = [centre, level + 3.0, z + 120.0];
+            sees(&surface, eye, subject).then_some((eye[1], eye, subject))
+        })
+        .filter(|&(_, [x, _, z], _)| scenery.around(x, z, 10.0)[0].is_empty())
+        .max_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(b.1[2].total_cmp(&a.1[2]))
+                .then(b.1[0].total_cmp(&a.1[0]))
+        })
+        .unwrap_or((0.0, water_pose.position, water_subject));
+    push("landscape", subject, look(eye, subject), &mut scenery);
+    views
+}
+
+/// Whether the ground stays below the line from `eye` to `target`, with
+/// half a metre to spare, everywhere but at the target.
+fn sees(surface: &TerrainSurface, eye: [f32; 3], target: [f32; 3]) -> bool {
+    const STEPS: u32 = 64;
+    (1..STEPS - 2).all(|step| {
+        let t = step as f32 / STEPS as f32;
+        let [x, y, z] = [0, 1, 2].map(|axis| eye[axis] + (target[axis] - eye[axis]) * t);
+        surface.height(x, z) < y - 0.5
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHUNK_SIZE: f32 = 64.0;
+
+    fn rounded(value: f32, places: i32) -> f64 {
+        let scale = 10_f64.powi(places);
+        (f64::from(value) * scale).round() / scale
+    }
+
+    /// The structural fixture: every view's pose, subject and nearby
+    /// scenery, rounded to centimetres and milliradians.
+    fn fixture(seed: &str) -> serde_json::Value {
+        let world = WorldConfig::from_seed_text(seed);
+        let views = acceptance_views(world, CHUNK_SIZE);
+        serde_json::json!({
+            "seed": seed,
+            "chunkSize": CHUNK_SIZE,
+            "views": views.iter().map(|view| serde_json::json!({
+                "name": view.name,
+                "position": view.pose.position.map(|v| rounded(v, 2)),
+                "yaw": rounded(view.pose.yaw, 3),
+                "pitch": rounded(view.pose.pitch, 3),
+                "subject": view.subject.map(|v| rounded(v, 2)),
+                "nearby": { "trees": view.nearby[0], "shrubs": view.nearby[1], "rocks": view.nearby[2] },
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    #[test]
+    fn views_match_the_structural_fixture() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/acceptance-green-hills.json"
+        );
+        let actual = fixture("green hills");
+        if std::env::var_os("WORLDGEN_UPDATE_FIXTURES").is_some() {
+            let text = serde_json::to_string_pretty(&actual).unwrap() + "\n";
+            std::fs::write(path, text).unwrap();
+        }
+        let expected: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            actual, expected,
+            "the acceptance views moved; review, then rerun with WORLDGEN_UPDATE_FIXTURES=1"
+        );
+    }
+
+    #[test]
+    fn views_are_pure_and_look_at_their_subjects() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let views = acceptance_views(world, CHUNK_SIZE);
+        assert_eq!(views, acceptance_views(world, CHUNK_SIZE));
+        let names: Vec<_> = views.iter().map(|view| view.name).collect();
+        assert_eq!(names, ACCEPTANCE_VIEWS);
+        let surface = TerrainSurface::new(world);
+        for view in &views {
+            let [x, y, z] = view.pose.position;
+            assert!(y > surface.height(x, z) + 0.9, "{view:?} in the ground");
+            // The camera looks at its subject.
+            let [fx, fy, fz] = view.pose.forward();
+            let to = [0, 1, 2].map(|axis| view.subject[axis] - view.pose.position[axis]);
+            let length = to.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let cosine = (fx * to[0] + fy * to[1] + fz * to[2]) / length;
+            assert!(cosine > 0.999, "{view:?} looks away from its subject");
+        }
+        let by = |name| views.iter().find(|view| view.name == name).unwrap();
+        // The water view looks at water, from dry ground close to it.
+        let water = by("water");
+        assert!(surface.water(water.subject[0], water.subject[2]).is_wet());
+        let [x, _, z] = water.pose.position;
+        assert!(!surface.water(x, z).is_wet());
+        // The meadow is plains, dry and flat; the camera is crouched.
+        let grass = by("grass");
+        let sample = surface.sample(grass.subject[0], grass.subject[2]);
+        assert_eq!(sample.biome, Biome::Plains);
+        assert!(!sample.water.is_wet());
+        let [x, y, z] = grass.pose.position;
+        assert!(y - surface.height(x, z) < 1.6);
+        // The rock is a close subject: within 10 m.
+        let rock = by("rock");
+        let distance = [0, 2]
+            .map(|axis| rock.subject[axis] - rock.pose.position[axis])
+            .iter()
+            .map(|v| v * v)
+            .sum::<f32>()
+            .sqrt();
+        assert!((2.5..10.0).contains(&distance), "{distance}");
+        // The house view stands back from its arch.
+        let house = by("house");
+        let distance = [0, 2]
+            .map(|axis| house.subject[axis] - house.pose.position[axis])
+            .iter()
+            .map(|v| v * v)
+            .sum::<f32>()
+            .sqrt();
+        assert!((12.0..25.0).contains(&distance), "{distance}");
+        // The vista looks across or down at the river corridor, unobstructed.
+        let landscape = by("landscape");
+        assert!(landscape.pose.position[1] > landscape.subject[1]);
+        assert!(sees(&surface, landscape.pose.position, landscape.subject));
+    }
+
+    #[test]
+    fn views_follow_the_seed() {
+        let first = acceptance_views(WorldConfig::from_seed_text("green hills"), CHUNK_SIZE);
+        let other = acceptance_views(WorldConfig::from_seed_text("other"), CHUNK_SIZE);
+        assert_ne!(first, other);
+    }
+}

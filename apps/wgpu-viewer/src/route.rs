@@ -57,6 +57,8 @@ const ROUTE_SECONDS: f32 = 30.0;
 pub(crate) const VIDEO_STRIDE: u32 = 2;
 /// Every 30th frame is compared with the reference.
 pub(crate) const QUALITY_STRIDE: u32 = 30;
+/// Timed frames at each acceptance view (#129).
+const VIEW_FRAMES: u32 = 120;
 /// Far plane and fog distance of both modes, metres.
 pub const VALLEY_FAR: f32 = 2600.0;
 /// Ring radius in 240 m chunks: covers [`VALLEY_FAR`].
@@ -709,10 +711,113 @@ pub fn run(options: &RouteOptions) -> Value {
         }
     }
     let route_wall_ms = route_started.elapsed().as_secs_f64() * 1000.0;
+
+    // The scene acceptance views (#129): after the flight, settle at each
+    // close view, time VIEW_FRAMES frames of it and, in a capture run, keep
+    // its last frame as a still.
+    let views = if river {
+        worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE)
+    } else {
+        Vec::new()
+    };
+    let mut view_records: Vec<Vec<FrameRecord>> = Vec::with_capacity(views.len());
+    let view_time = route.len() as f32 / FPS as f32;
+    for (index, view) in views.iter().enumerate() {
+        let pose = Pose {
+            position: Vec3::from(view.pose.position),
+            yaw: view.pose.yaw,
+            pitch: view.pose.pitch,
+        };
+        streamer.update_view(pose.position.x, pose.position.z);
+        let settle_started = Instant::now();
+        settle(&mut chunks, &mut streamer, &mut stats);
+        let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
+        let mut frames = Vec::with_capacity(VIEW_FRAMES as usize);
+        for step in 0..VIEW_FRAMES {
+            let frame = route.len() as u32 + index as u32 * VIEW_FRAMES + step;
+            let last = step + 1 == VIEW_FRAMES;
+            let started = Instant::now();
+            stats.apply(&mut chunks, &mut streamer);
+            let selection = chunks.select(streamer.desired().iter());
+            let shown = chunks.show(&selection.keys);
+            let meadow = chunks.update_meadow(pose.position);
+            let scene = frame_scene(&pose, view_time);
+            renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
+            let work = viewport.work();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.encode(
+                &mut encoder,
+                &viewport,
+                chunks.world(),
+                &target.color_view,
+                timer.as_ref().map(GpuTimer::stamps),
+            );
+            if let Some(timer) = timer.as_mut() {
+                timer.resolve(device, &mut encoder, &viewport, frame);
+            }
+            let read = options.capture && last;
+            if read {
+                target.copy_out(&mut encoder);
+            }
+            queue.submit([encoder.finish()]);
+            if let Some(timer) = timer.as_mut() {
+                timer.after_submit();
+            }
+            let cpu_ms = started.elapsed().as_secs_f64() * 1000.0;
+            device.poll(wgpu::PollType::Poll).expect("device poll");
+            if let Some(timer) = timer.as_mut() {
+                timer.collect();
+            }
+            let (resident_triangles, resident_bytes) = chunks.resident_triangles_and_bytes();
+            frames.push(FrameRecord {
+                frame,
+                cpu_ms,
+                gpu_ms: None,
+                gpu_geometry_ms: None,
+                triangles: work.cpu_triangles,
+                shadow_triangles: work.cpu_shadow_triangles,
+                skirt_triangles: shown.skirt_triangles,
+                shown_chunks: selection.keys.len() as u32,
+                visible_instances: work.visible,
+                draws: work.draws,
+                instance_edits: shown.instance_edits,
+                meadow_patches: meadow.patches,
+                meadow_edits: meadow.edits,
+                meadow_ms: 0.0,
+                prepare_ms: settle_ms,
+                resident_triangles,
+                resident_bytes,
+                missing_chunks: selection.missing,
+                fallback_chunks: selection.fallback,
+                in_flight: streamer.diagnostics().in_flight_chunks,
+                pending: 0,
+                running: 0,
+            });
+            if read {
+                let pixels = target.read(device);
+                write_png(
+                    &stills_dir.join(format!("{}.png", view.name)),
+                    &pixels,
+                    options,
+                );
+            }
+        }
+        view_records.push(frames);
+    }
+
     if let Some(timer) = timer.as_mut() {
         timer.finish(device);
         for &(frame, total, geometry) in &timer.times {
-            if let Some(record) = records.get_mut(frame as usize) {
+            let frame = frame as usize;
+            let record = if frame < records.len() {
+                records.get_mut(frame)
+            } else {
+                let at = frame - records.len();
+                view_records
+                    .get_mut(at / VIEW_FRAMES as usize)
+                    .and_then(|frames| frames.get_mut(at % VIEW_FRAMES as usize))
+            };
+            if let Some(record) = record {
                 record.gpu_ms = Some(total);
                 record.gpu_geometry_ms = Some(geometry);
             }
@@ -825,6 +930,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "processVramPeakMiB": peak_vram_mib,
         },
         "meadow": meadow_report(options, meadow_kit.as_ref(), &records, &stills),
+        "acceptance": river.then(|| views_report(&views, &view_records)),
         "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
         "unavailable": [
@@ -839,6 +945,39 @@ pub fn run(options: &RouteOptions) -> Value {
     )
     .expect("write report");
     report
+}
+
+/// The acceptance views' timing and what each showed (#129).
+fn views_report(views: &[worldgen_core::AcceptanceView], records: &[Vec<FrameRecord>]) -> Value {
+    let shown = views
+        .iter()
+        .zip(records)
+        .map(|(view, frames)| {
+            let median = |pick: fn(&FrameRecord) -> u64| summary_u64(frames.iter().map(pick))["median"].clone();
+            json!({
+                "name": view.name,
+                "pose": view.pose,
+                "subject": view.subject,
+                "nearby": { "trees": view.nearby[0], "shrubs": view.nearby[1], "rocks": view.nearby[2] },
+                "settleMs": frames.first().map(|r| round(r.prepare_ms)),
+                "frames": frames.len(),
+                "cpuMs": summary(&frames.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
+                "gpuMs": summary(&frames.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
+                "gpuGeometryMs": summary(&frames.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
+                "draws": median(|r| u64::from(r.draws)),
+                "visibleInstances": median(|r| u64::from(r.visible_instances)),
+                "triangles": median(|r| r.triangles),
+                "shadowTriangles": median(|r| r.shadow_triangles),
+                "shownChunks": median(|r| u64::from(r.shown_chunks)),
+                "meadowPatches": median(|r| u64::from(r.meadow_patches)),
+                "maxMissingChunks": frames.iter().map(|r| r.missing_chunks).max(),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "framesPerView": VIEW_FRAMES,
+        "views": shown,
+    })
 }
 
 /// The meadow's quality and kit, the patches it showed and edited per frame,

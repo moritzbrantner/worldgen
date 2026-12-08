@@ -1,0 +1,169 @@
+# Scene acceptance route
+
+One fixed route for every visual slice of the render-engine migration (#123):
+river surfaces (#124), the placeholder structures (#126), ground and rocks
+(#127) and lighting (#128). Each slice captures and times the same views on
+the same seed natively and in both browser lanes, before (baseline) and after
+(candidate), and commits the result (#129).
+
+## The route
+
+The route is the [river route](native-render-engine.md#river-route) followed
+by five close views. The river route flies along the river for 30 s, with
+four stills: `low`, `downstream`, `rise` and `overview`. After it, the camera
+stands still at each view, at eye height:
+
+| View | What it shows | How it is chosen |
+| --- | --- | --- |
+| `water` | Shoreline and river surface | The lowest natural bank of the river between z = −200 and 200. The camera stands 4 m behind the water's edge and looks across and down the river. |
+| `grass` | Meadow at your feet | The moistest flat, dry plains point 12–70 m from the river with no tree within 6 m. The camera is crouched (1 m) and 3 m away. |
+| `rock` | One rock up close | The largest dry rock 6–60 m from the river. The camera is on its river side, 2 m plus twice its scale away. |
+| `house` | The built structure nearest the river | The overhang arch nearest the river (see below). The camera is 18 m away, three-quarters on. |
+| `landscape` | Eye-level vista | The highest dry ground 40–160 m from the river with no tree within 10 m. The camera looks at the river corridor 120 m downstream, and the ground stays below that line of sight. |
+
+`worldgen_core::acceptance_views` derives the views from the generated world:
+the terrain surface, the river axis and the scenery of the streaming chunks.
+It is a pure function of the seed. The native viewer and the browser
+(`worldgen-wasm`'s `acceptance_views`) fly the same poses.
+
+**The house view.** The ordinary world generates no buildings. Its only built-looking
+structures are the overhang arches (`generate_overhang_mesh`): two pillars
+under a lintel, 11.4 m wide, 7.7 m high and 10 m deep, drawn in flat dark
+rock and part of the near-field collision. They read as placeholder houses.
+The house view looks at the nearest one until #126 decides what replaces
+them.
+
+## Running it
+
+On a machine with a GPU, from the repository root, after `bun run build` in
+`apps/web-three` and `bunx vite preview --port 4173` there:
+
+```bash
+cargo run --release -p worldgen-wgpu-viewer -- --route OUT/native-timed --river --size 1920x1080
+cargo run --release -p worldgen-wgpu-viewer -- --route OUT/native-capture --river --capture --size 1920x1080
+uv run --with playwright apps/web-three/scripts/river-route.py --url http://localhost:4173/ --out OUT/browser
+python3 scripts/scene-acceptance.py OUT --label baseline --publish docs/acceptance/baseline
+```
+
+The native timed run paces the flight at 60 frames per second. It then
+settles at each view and times 120 frames there, with GPU timestamps. The
+capture run writes every still and view as a PNG. The browser script flies
+each lane at 1920 × 1080 and times 120 frames at every still and view. It
+also records the startup: from navigation to the first route frame,
+including the page, the wasm, the lane and the start's chunks. The script
+polls every 100 ms.
+
+`scripts/scene-acceptance.py` writes `manifest.json`, `summary.md`,
+`views.jpg` and `flight.jpg`. The manifest pins:
+
+- the seed, resolution and quality preset;
+- every camera;
+- the worldgen commit, render-engine's revision from `Cargo.lock`, the browser
+  packages from `bun.lock` and the meadow kit's bundle hash;
+- the GPU, driver, CPU, kernel, Chromium version and each lane's device.
+
+It also records the frame CPU and GPU percentiles, draws, instances and
+triangles. For memory, it records peak process VRAM and RSS natively, and
+whole-GPU memory in the browser. It records upload costs and spikes, the
+startup and the same-seed digests. In the sheets, rows are native, WebGPU and
+WebGL 2.
+
+A slice publishes its candidate with `--label <slice>` into
+`docs/acceptance/<slice>/` and compares it with `docs/acceptance/baseline/`
+in its PR. Every image there is a capture of actual output. No concept art
+or generated image is used as evidence.
+
+## Structural regression checks
+
+There is no pixel equality across GPUs. Two deterministic checks run in CI
+without a GPU:
+
+- **The views.** `worldgen-core`'s `acceptance::tests` compare the views
+  with `crates/worldgen-core/fixtures/acceptance-green-hills.json`. The
+  fixture holds each view's pose and subject, to the centimetre and
+  milliradian, and the trees, shrubs and rocks within 40 m of its camera. A
+  generation change that moves or empties a view fails there. Review it, then
+  rerun with `WORLDGEN_UPDATE_FIXTURES=1`. Further tests check that each view
+  looks at its subject and has a clear line of sight where it needs one.
+- **Generation and collision.** The native report's `sameSeed` hashes every
+  snapshot and collision input along the route. These hashes are
+  `d72060774d305254` and `496b3bed3e071f87` since #123. A slice that changes
+  only drawing keeps them.
+
+The reports' per-view draws, visible instances and triangles describe the
+scene's structure on each lane. Treat them as evidence, not as a gate.
+
+## Baseline
+
+The baseline is in [`docs/acceptance/baseline/`](acceptance/baseline/). It
+was captured on 2026-12-08 at 1920 × 1080 on an RTX 3060 Ti (NVIDIA
+595.112.07, Ryzen 7 5700X) with Chromium 159. It used render-engine
+`7283671`, quality `high` at hour 10.5, and the drawing of #123 and #125.
+Other agents shared the machine under a thermal guard.
+
+GPU milliseconds at each view, timed over 120 frames:
+
+| GPU ms | water | grass | rock | house | landscape |
+| --- | --- | --- | --- | --- | --- |
+| Native (median / p95) | 2.54 / 11.07 | 2.68 / 2.95 | 1.77 / 1.98 | 1.44 / 1.46 | 1.77 / 1.79 |
+| WebGPU (median) | 2.64 | 2.71 | 1.82 | 1.54 | 1.87 |
+| WebGL 2 (wall time with a 1-pixel read-back) | 11.0 | 10.2 | 7.5 | 7.0 | 7.1 |
+
+Over the flight and startup:
+
+| | Native | WebGPU | WebGL 2 |
+| --- | --- | --- | --- |
+| Startup | 132 ms to the first pose's chunks | 1.75 s from navigation | 2.46 s from navigation |
+| Frame CPU (median / p95) | 2.2 / 6.4 ms | 0.9 / 3.5 ms renderer | 3.8 / 11.7 ms renderer |
+| Frame GPU (median / p95) | 3.7 / 6.2 ms per frame | at the stills only | not available |
+| Draws (median) | 45 | 153 | 440 |
+| Chunk upload (median / p95 / max) | 0.08 / 0.23 / 25 ms | 0.4 / 1.0 / 4.2 ms | 0.2 / 0.4 / 1.9 ms |
+| Frames missing a chunk (of 1800) | 40 | 59 | 50 |
+| Memory | 460 MiB process VRAM, 349 MiB RSS | +464 MiB whole GPU | +562 MiB whole GPU |
+
+![Views: native, WebGPU, WebGL 2](acceptance/baseline/views.jpg)
+
+![Flight stills: native, WebGPU, WebGL 2](acceptance/baseline/flight.jpg)
+
+- **Native and WebGPU agree.** At each view the GPU time is within 0.1 ms
+  between the two, as the same engine draws the same scene.
+- **Spikes on arrival.** The views' CPU p95 (14–21 ms at three views) comes
+  from the first frames after the camera arrives, as the shown chunks' instances and meadow patches are
+  edited. The water view's GPU p95 (11 ms) is also from its first frames.
+  The steady state is the median.
+- **Against 1080p at 60 Hz.** At every view, the GPU uses under 3 ms of the
+  16.7 ms frame natively and on WebGPU. This is evidence on one machine, not
+  a universal gate.
+
+### Capability differences
+
+- **WebGL 2 has no GPU times.** Its stills report the wall time of 120 frames
+  with a 1-pixel read-back.
+- **Field of view.** The browser's camera has a narrower field of view than the
+  native viewer's, so the same pose frames less.
+- **Sky and water.** The browser lanes' sky and the WebGPU lane's sun glint
+  on water differ from the native frame. Compare a slice per lane, not across
+  lanes.
+- **Not comparable.** The browser's memory row is whole-GPU, including
+  Chromium and anything else on the GPU then. The native row is the
+  process's own.
+
+## Visual review against photographs
+
+Realism is reviewed by eye against real photographs. It is separate from the
+measurements above and has no pixel matching. Review each view for
+plausible vegetation distribution, geology, water appearance, construction
+and light. The references below are linked, not copied. They are on
+Wikimedia Commons, under the licences shown.
+
+| View | Reference | Author, licence |
+| --- | --- | --- |
+| water | [Athabasca River](https://commons.wikimedia.org/wiki/File:Athabasca_River.jpg): cobble shore and calm river | Mags55, public domain |
+| water | [Blue fragments on the Skykomish](https://commons.wikimedia.org/wiki/File:Blue_fragments_on_the_Skykomish.jpg): gravel bed through clear shallow water | PinchyCC, CC BY 4.0 |
+| grass | [Rolling Down to the Ouse](https://commons.wikimedia.org/wiki/File:Rolling_Down_to_the_Ouse_-_geograph.org.uk_-_896865.jpg): meadow against a forest edge | Simon Carey, CC BY-SA 2.0 |
+| grass | [Dülmen, Börnste, Feld](https://commons.wikimedia.org/wiki/File:D%C3%BClmen,_Kirchspiel,_B%C3%B6rnste,_Feld_--_2017_--_3171.jpg): grass heads against low sun | Dietmar Rabich, CC BY-SA 4.0 |
+| rock | [Grundvik, Jurmo](https://commons.wikimedia.org/wiki/File:Grundvik_-_Jurmo.jpg): boulders in heath | Xepheid, CC BY-SA 4.0 |
+| rock | [Sequoia and Giant Boulder by the Meadow](https://commons.wikimedia.org/wiki/File:Sequoia_and_Giant_Boulder_by_the_Meadow_-_panoramio.jpg): a partly embedded boulder | Aaron Zhu, CC BY-SA 3.0 |
+| house | [Timber-framed farmhouse](https://commons.wikimedia.org/wiki/File:Timber-framed_farmhouse_(geograph_6644384).jpg) | Philip Halling, CC BY-SA 2.0 |
+| house | [Timber-framed former farmhouse, Bothfeld](https://commons.wikimedia.org/wiki/File:Timber-framed_former_farmhouse,_Bothfeld.jpg) | Gerda Arendt, CC0 |
+| landscape | [Sheyenne River Valley, rolling hills near Lake Ashtabula](https://commons.wikimedia.org/wiki/File:Sheyenne_River_Valley_Scenic_Byway_-_Rolling_Hills_near_Lake_Ashtabula_-_NARA_-_7722125.jpg) | S. Clyde (NARA), public domain |

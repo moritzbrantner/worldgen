@@ -1,0 +1,106 @@
+{
+  "chunkSize": 64.0,
+  "seed": "green hills",
+  "views": [
+    {
+      "name": "water",
+      "nearby": {
+        "rocks": 10,
+        "shrubs": 5,
+        "trees": 6
+      },
+      "pitch": -0.191,
+      "position": [
+        -126.39,
+        3.11,
+        -206.0
+      ],
+      "subject": [
+        -112.89,
+        -0.93,
+        -190.0
+      ],
+      "yaw": 0.87
+    },
+    {
+      "name": "grass",
+      "nearby": {
+        "rocks": 14,
+        "shrubs": 1,
+        "trees": 22
+      },
+      "pitch": -0.36,
+      "position": [
+        -120.67,
+        -1.12,
+        -160.0
+      ],
+      "subject": [
+        -117.67,
+        -2.25,
+        -160.0
+      ],
+      "yaw": 0.0
+    },
+    {
+      "name": "rock",
+      "nearby": {
+        "rocks": 10,
+        "shrubs": 0,
+        "trees": 41
+      },
+      "pitch": -0.3,
+      "position": [
+        -15.51,
+        2.3,
+        -131.85
+      ],
+      "subject": [
+        -10.52,
+        0.69,
+        -130.35
+      ],
+      "yaw": 0.292
+    },
+    {
+      "name": "house",
+      "nearby": {
+        "rocks": 13,
+        "shrubs": 0,
+        "trees": 21
+      },
+      "pitch": 0.102,
+      "position": [
+        67.03,
+        -0.81,
+        -86.39
+      ],
+      "subject": [
+        60.03,
+        1.02,
+        -69.89
+      ],
+      "yaw": 1.972
+    },
+    {
+      "name": "landscape",
+      "nearby": {
+        "rocks": 8,
+        "shrubs": 6,
+        "trees": 43
+      },
+      "pitch": -0.003,
+      "position": [
+        222.56,
+        8.0,
+        -8.0
+      ],
+      "subject": [
+        111.0,
+        7.53,
+        112.0
+      ],
+      "yaw": 2.32
+    }
+  ]
+}

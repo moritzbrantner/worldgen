@@ -12,7 +12,7 @@ Per lane, one Chromium at 1920 × 1080 (device pixel ratio 1) with the frame rat
 (`--disable-gpu-vsync --disable-frame-rate-limit`), so frame intervals show the cost, not the
 display. The page (`?route=river&routeHold=1`) waits for the start's chunks, flies the 1800 route
 frames one per animation frame, then settles at each still (`low`, `downstream`, `rise`,
-`overview`), times 120 frames of it (`RenderLane.measure`: GPU timestamps on WebGPU, read-back
+`overview`) and at the scene acceptance views (`water`, `grass`, `rock`, `house`, `landscape`, #129), times 120 frames of it (`RenderLane.measure`: GPU timestamps on WebGPU, read-back
 synced wall time on WebGL 2) and holds it for this script's capture.
 
 Writes per lane `<lane>/report.json`, `<lane>/frames.csv` and `<lane>/<still>.png`, and a
@@ -95,6 +95,8 @@ def run_lane(playwright, url, lane, out, grass=None):
     if grass:
         query += f"&grass={grass}"
     with MemoryPeak() as memory:
+        navigated = time.monotonic()
+        startup_ms = None
         page.goto(f"{url}?{query}")
         captured = set()
         deadline = time.time() + 600
@@ -104,6 +106,9 @@ def run_lane(playwright, url, lane, out, grass=None):
                 "() => { const s = window.__worldgenRoute; return s && "
                 "{ phase: s.phase, frame: s.frame, still: s.still, error: s.error }; }"
             )
+            if startup_ms is None and status and status["phase"] not in ("loading", "settling"):
+                # Navigation to the first route frame: page, wasm, lane and the start's chunks.
+                startup_ms = (time.monotonic() - navigated) * 1000
             if status and status["phase"] == "error":
                 raise RuntimeError(f"{lane}: {status['error']}")
             if status and status["phase"] == "done":
@@ -116,6 +121,7 @@ def run_lane(playwright, url, lane, out, grass=None):
         else:
             raise RuntimeError(f"{lane}: route not done: {status}")
         report = page.evaluate("() => window.__worldgenRoute.report")
+    browser_version = browser.version
     browser.close()
     samples = report.pop("samples")
     with (out / "frames.csv").open("w", newline="") as file:
@@ -128,6 +134,8 @@ def run_lane(playwright, url, lane, out, grass=None):
         else None
     )
     report["pageErrors"] = errors
+    report["startupMs"] = startup_ms
+    report["browserVersion"] = browser_version
     (out / "report.json").write_text(json.dumps(report, indent=2))
     return report
 
@@ -146,6 +154,7 @@ def summary(report):
         "draws": q("draws"),
         "triangles": q("triangles"),
         "shadowTriangles": q("shadowTriangles") if report.get("shadowTriangles") else None,
+        "startupMs": report["startupMs"],
         "framesMissingChunks": report["framesMissingChunks"],
         "longFrames": report["longFrames"],
         "uploads": report["uploads"],

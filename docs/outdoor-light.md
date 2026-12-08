@@ -69,13 +69,14 @@ browser. Otherwise each preset uses its own hour.
 
 The [scene acceptance route](scene-acceptance.md) ran natively and in both
 browser lanes at each preset. It used seed `green hills` at 1920 × 1080,
-quality high, on an RTX 3060 Ti (NVIDIA 595.112.07) with Chromium. Other
+quality high, on an RTX 3060 Ti (NVIDIA 595.112.07) with Chromium, on main
+with #144 and #145 (the native meadow is render-engine's grass field). Other
 agents shared the machine. The candidates are in
 [`acceptance/lighting-daylight/`](acceptance/lighting-daylight/),
 [`acceptance/lighting-golden-hour/`](acceptance/lighting-golden-hour/) and
-[`acceptance/lighting-overcast/`](acceptance/lighting-overcast/). The
-before is [`acceptance/buildings/`](acceptance/buildings/) (main at #126):
-the flat ambient, the haze clear colour and the fixed EV100 14.5.
+[`acceptance/lighting-overcast/`](acceptance/lighting-overcast/). The before
+is [`acceptance/buildings-browser/`](acceptance/buildings-browser/) (main at
+#144): the flat ambient, the haze clear colour and the fixed EV100 14.5.
 
 ![Daylight: native, WebGPU, WebGL 2](acceptance/lighting-daylight/views.jpg)
 
@@ -83,42 +84,43 @@ the flat ambient, the haze clear colour and the fixed EV100 14.5.
 
 ![Overcast: native, WebGPU, WebGL 2](acceptance/lighting-overcast/views.jpg)
 
-![Daylight without the atmosphere (native fallback)](acceptance/lighting-fallback.jpg)
+![Daylight with the atmosphere (top) and without it, the native fallback (bottom)](acceptance/lighting-fallback.jpg)
 
-Native GPU milliseconds at each view (median of 120 frames):
-
-| GPU ms | water | grass | rock | house | landscape |
-| --- | --- | --- | --- | --- | --- |
-| Before (buildings) | 2.96 | 2.76 | 3.05 | 1.60 | 1.81 |
-| Daylight | 6.04 | 6.67 | 4.85 | 4.04 | 4.55 |
-| Golden hour | 6.41 | 6.95 | 5.07 | 4.13 | 4.62 |
-| Overcast | 3.71 | 4.13 | 2.97 | 2.49 | 2.73 |
-| Daylight, WebGPU | 6.31 | 6.33 | 4.89 | 4.12 | 4.53 |
-
-Where the daylight frame's time goes, natively. Each variant is one timed run
-of the same build with parts switched off:
+GPU milliseconds at each view (median of 120 frames):
 
 | GPU ms | water | grass | rock | house | landscape |
 | --- | --- | --- | --- | --- | --- |
-| Without atmosphere and post effects | 3.77 | 4.20 | 2.91 | 2.21 | 2.57 |
-| + atmosphere (sky LUTs, environment light) | +1.22 | +1.09 | +0.91 | +0.76 | +0.77 |
-| + SSAO (high, main-pass depth) and bloom | +1.12 | +1.38 | +1.21 | +1.07 | +1.20 |
+| WebGPU, before (#144) | 2.77 | 2.78 | 1.95 | 1.72 | 1.92 |
+| WebGPU, daylight | 6.26 | 6.42 | 5.00 | 4.16 | 4.74 |
+| WebGPU, golden hour | 6.56 | 6.62 | 5.09 | 4.17 | 4.82 |
+| WebGPU, overcast | 3.78 | 3.80 | 2.94 | 2.48 | 2.79 |
+| Native, daylight | 4.09 | 4.46 | 4.52 | 4.32 | 4.24 |
+| Native, overcast | 2.87 | 3.16 | 3.00 | 2.81 | 2.81 |
+
+Where the native daylight frame's time goes: timed runs of one build, with
+parts switched off.
+
+| GPU ms | water | grass | rock | house | landscape | flight (median) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Without atmosphere and post effects | 2.55 | 2.67 | 2.63 | 2.52 | 2.38 | 4.25 |
+| + atmosphere (sky LUTs, environment light) | +0.77 | +0.75 | +0.83 | +0.82 | +0.84 | +0.99 |
+| + SSAO (high, main-pass depth) and bloom | +0.79 | +1.03 | +1.05 | +0.98 | +0.98 | +0.66 |
 
 - **Against 1080p at 60 Hz.** Every view stays under 7 ms of the 16.7 ms
-  frame on the GPU, natively and on WebGPU. On WebGL 2 the wall time of 120
-  frames with a one-pixel read-back is 2–14 ms. Overcast, with no
-  atmosphere and no shadows, costs about 1.5–2.3 ms less than daylight.
-- **The flight costs more.** The native flight's GPU median went from 1.5 to
-  5.6 ms (p95 3.4 → 7.2), and its CPU median from 2.3 to 3.6 ms. During
-  the flight the camera's altitude changes every frame. render-engine then
-  renders and filters the sky's environment map again each frame, as Bevy
-  does. three-lighting has `skyReuse` tolerances; render-engine's native sky
-  has none.
-- **The rest.** The 0.6–1.4 ms between the before and the stripped variant is
-  render-engine's update (#270 → #309) and run-to-run noise on a shared
-  machine. It was not separated further.
-- **Memory.** Native process VRAM went from 460 to 464 MiB. On WebGPU the
-  whole-GPU delta was unchanged (553 → 552 MiB).
+  frame on the GPU, natively and on WebGPU. On WebGL 2, which has neither
+  SSAO nor bloom, the wall time of 120 frames with a one-pixel read-back is
+  5–12 ms. Overcast has no atmosphere and no sun shadows, so it costs 1.7–2.6
+  ms less than daylight on WebGPU.
+- **Native and WebGPU now differ.** The native meadow is render-engine's grass
+  field (#145) and the browser's is the kit's patches, so compare the lanes per
+  slice, not with each other.
+- **Between runs.** Medians on the shared GPU move by 1–2 ms between runs:
+  main's own native flight was 1.5 ms at #126 and 5.4 ms at #144. The split
+  above comes from runs of one build, back to back.
+- **Memory.** Native process VRAM went from 460 to 464 MiB. The WebGPU
+  whole-GPU delta went from 644 to 585 MiB, within run-to-run noise.
+- **CPU.** The native flight's CPU median is 0.9 ms without the atmosphere
+  and post effects, and 1.9 ms with them.
 - **Same seed.** The light changes drawing only. The snapshot and collision
   digests (`8418bca79ab272e6`, `7af2700d36a7c89f`) equal main's.
 

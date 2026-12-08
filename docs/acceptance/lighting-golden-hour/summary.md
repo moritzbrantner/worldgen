@@ -2,6 +2,6 @@ Scene acceptance (lighting-golden-hour, 2026-12-08): seed `green hills`, 1920 ×
 
 | GPU ms at the view | water | grass | rock | house | landscape |
 | --- | --- | --- | --- | --- | --- |
-| native (median / p95 of 120 frames) | 6.41 / 21.03 | 6.95 / 7.07 | 5.07 / 5.17 | 4.13 / 4.25 | 4.62 / 4.63 |
-| webgpu (median of 120 frames) | 6.52 | 6.46 | 4.98 | 4.14 | 4.61 |
-| webgl2 (median of 120 frames) | wall 7.1 | wall 13.4 | wall 9.7 | wall 7.4 | wall 8.3 |
+| native (median / p95 of 120 frames) | 4.27 / 9.85 | 4.55 / 5.00 | 4.46 / 4.64 | 4.24 / 4.69 | 4.21 / 4.55 |
+| webgpu (median of 120 frames) | 6.56 | 6.62 | 5.09 | 4.17 | 4.82 |
+| webgl2 (median of 120 frames) | wall 9.9 | wall 10.9 | wall 8.7 | wall 8.9 | wall 7.5 |

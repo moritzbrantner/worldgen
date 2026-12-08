@@ -2,6 +2,6 @@ Scene acceptance (lighting-daylight, 2026-12-08): seed `green hills`, 1920 × 10
 
 | GPU ms at the view | water | grass | rock | house | landscape |
 | --- | --- | --- | --- | --- | --- |
-| native (median / p95 of 120 frames) | 6.04 / 11.96 | 6.67 / 6.80 | 4.85 / 4.88 | 4.04 / 4.13 | 4.55 / 4.57 |
-| webgpu (median of 120 frames) | 6.31 | 6.33 | 4.89 | 4.12 | 4.53 |
-| webgl2 (median of 120 frames) | wall 6.9 | wall 7.2 | wall 5.6 | wall 5.2 | wall 5.8 |
+| native (median / p95 of 120 frames) | 4.09 / 15.29 | 4.46 / 4.59 | 4.52 / 4.53 | 4.32 / 4.41 | 4.24 / 4.24 |
+| webgpu (median of 120 frames) | 6.26 | 6.42 | 5.00 | 4.16 | 4.74 |
+| webgl2 (median of 120 frames) | wall 8.6 | wall 9.3 | wall 11.2 | wall 9.4 | wall 11.7 |

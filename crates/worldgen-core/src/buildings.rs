@@ -20,6 +20,23 @@ use crate::{
 
 /// Height of the kit's walls above the placement's base, metres.
 pub const WALL_TOP: f32 = 3.6;
+/// Height of the kit's chimney top above the base, metres.
+pub const CHIMNEY_TOP: f32 = 6.397521;
+/// The kit's chimney socle (`foundation-chimney-*`): half its width along
+/// its wall and how far it stands out from it, metres. The chimney stands
+/// within it.
+pub const CHIMNEY_HALF_WIDTH: f32 = 0.66;
+pub const CHIMNEY_DEPTH: f32 = 0.88;
+/// The kit's door steps (`footings`): rise and going of a tread, width, the
+/// slab from the wall to the first tread and the most treads, metres.
+pub const STEP_RISE: f32 = 0.25;
+pub const STEP_GOING: f32 = 0.3;
+pub const STEP_WIDTH: f32 = 1.24;
+pub const STEP_LANDING: f32 = 0.22;
+pub const MAX_TREADS: u8 = 4;
+/// How far a building's chimney and steps reach out of its footprint, at
+/// most, metres: the scenery's clearings grow the footprint by this.
+pub const ATTACHED_REACH: f32 = STEP_LANDING + STEP_GOING * MAX_TREADS as f32;
 
 /// One of the kit's compositions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +69,23 @@ impl BuildingPlan {
             Self::Farmhouse => [8.0, 7.0],
             Self::Smithy => [6.0, 7.0],
         }
+    }
+
+    /// The chimney's foot on the plan's outside: the centre of its wall face
+    /// (x, z) and its turn in degrees, as the kit's compositions place it
+    /// (its local +z points out of the wall).
+    pub fn chimney(self) -> ([f32; 2], f32) {
+        match self {
+            Self::House => ([4.0, 0.0], 90.0),
+            Self::Farmhouse => ([-4.0, 0.0], -90.0),
+            Self::Smithy => ([0.0, -3.5], -180.0),
+        }
+    }
+
+    /// The door's threshold: the middle of the plan's +z wall (x, z), where
+    /// the kit's steps go down.
+    pub fn door(self) -> [f32; 2] {
+        [0.0, self.footprint()[1] * 0.5]
     }
 
     /// Whether the ridge runs along x (unturned); else along z.
@@ -110,6 +144,11 @@ pub struct BuildingPlacement {
     /// ground, metres (0 on flat ground): the renderers draw it, and the
     /// massing reaches down through it, so no corner floats.
     pub foundation: f32,
+    /// How far the ground in front of the door lies under the base, metres
+    /// (0 where it is level with or above it): the door steps go down this
+    /// far ([`BuildingPlacement::treads`], #146).
+    #[serde(default)]
+    pub door_drop: f32,
 }
 
 impl BuildingPlacement {
@@ -129,6 +168,48 @@ impl BuildingPlacement {
         f32::from(self.quarter) * std::f32::consts::FRAC_PI_2
     }
 
+    /// How many of the kit's treads go down from the door: the door drop in
+    /// [`STEP_RISE`]s, none for under half a rise, at most [`MAX_TREADS`].
+    pub fn treads(&self) -> u8 {
+        if self.door_drop < STEP_RISE * 0.5 {
+            return 0;
+        }
+        ((self.door_drop / STEP_RISE).round() as u8).clamp(1, MAX_TREADS)
+    }
+
+    /// How deep the socles under the walls and the chimney reach below the
+    /// base, metres: through the foundation and 0.2 m into the ground, so
+    /// none floats where the ground falls away under them (0 on flat
+    /// ground, where the kit's plinth stands on it).
+    pub fn socle_depth(&self) -> f32 {
+        if self.foundation <= SOCLE_MIN {
+            0.0
+        } else {
+            self.foundation + 0.2
+        }
+    }
+
+    /// The ground a building keeps clear around it, `margin` metres beyond
+    /// its footprint, chimney and steps: the centre (x, z), half extents
+    /// along its plan's x and z, and its yaw. Scenery and meadows leave it
+    /// empty.
+    pub fn clearing(&self, margin: f32) -> [f32; 5] {
+        let [width, depth] = self.plan.footprint();
+        let grow = ATTACHED_REACH + margin;
+        [
+            self.position[0],
+            self.position[2],
+            width * 0.5 + grow,
+            depth * 0.5 + grow,
+            self.yaw(),
+        ]
+    }
+
+    /// Whether world `(x, z)` lies in [`Self::clearing`] at `margin`.
+    pub fn clears(&self, x: f32, z: f32, margin: f32) -> bool {
+        in_clearing(&self.clearing(margin), x, z)
+    }
+
     /// A point of the plan's frame (x, y, z from the footprint's centre on
     /// the base) in world space.
     pub fn to_world(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
@@ -136,6 +217,19 @@ impl BuildingPlacement {
         let [px, py, pz] = self.position;
         [px + x * cos + z * sin, py + y, pz - x * sin + z * cos]
     }
+}
+
+/// How deep a foundation must be before socles are drawn under the walls,
+/// metres: shallower, the kit's plinth meets the ground.
+pub const SOCLE_MIN: f32 = 0.02;
+
+/// Whether world `(x, z)` lies in a [`BuildingPlacement::clearing`].
+pub fn in_clearing(&[cx, cz, hx, hz, yaw]: &[f32; 5], x: f32, z: f32) -> bool {
+    let (sin, cos) = yaw.sin_cos();
+    let (dx, dz) = (x - cx, z - cz);
+    // The inverse of `to_world`'s turn.
+    let (local_x, local_z) = (dx * cos - dz * sin, dx * sin + dz * cos);
+    local_x.abs() <= hx && local_z.abs() <= hz
 }
 
 /// How much of a chunk a building's spot may wander from the chunk's centre.
@@ -191,6 +285,7 @@ pub fn generate_building(
                     roof,
                     ground_rise: 0.0,
                     foundation: 0.0,
+                    door_drop: 0.0,
                 };
                 let Some((_, rise)) = footing(&placement, surface, 2) else {
                     continue;
@@ -207,6 +302,10 @@ pub fn generate_building(
     placement.position[1] = base;
     placement.ground_rise = rise;
     placement.foundation = base - low;
+    // The ground on the first tread's line, in front of the door.
+    let [door_x, door_z] = plan.door();
+    let [x, _, z] = placement.to_world([door_x, 0.0, door_z + STEP_LANDING + STEP_GOING * 0.5]);
+    placement.door_drop = (base - surface.height(x, z)).max(0.0);
     Some(placement)
 }
 
@@ -249,7 +348,9 @@ fn footing(
 }
 
 /// The building's collision: a closed trimesh of its foundation and walls
-/// (a box from the lowest ground to the wall top over the footprint) and its gable roof (a prism to the ridge).
+/// (a box from the lowest ground to the wall top over the footprint), its
+/// gable roof (a prism to the ridge), its chimney and, where the ground falls
+/// away in front of the door, its steps (a ramp).
 pub fn building_massing(placement: &BuildingPlacement) -> (Vec<f32>, Vec<u32>) {
     let [width, depth] = placement.plan.footprint();
     let (hx, hz) = (width * 0.5, depth * 0.5);
@@ -271,7 +372,7 @@ pub fn building_massing(placement: &BuildingPlacement) -> (Vec<f32>, Vec<u32>) {
     } else {
         local.extend([[0.0, ridge, -hz], [0.0, ridge, hz]]);
     }
-    let positions = local
+    let mut positions: Vec<f32> = local
         .into_iter()
         .flat_map(|point| placement.to_world(point))
         .collect();
@@ -290,7 +391,103 @@ pub fn building_massing(placement: &BuildingPlacement) -> (Vec<f32>, Vec<u32>) {
         // Slopes down to -x and +x; gables at -z and +z.
         indices.extend([4, 7, 9, 4, 9, 8, 5, 8, 9, 5, 9, 6, 4, 8, 5, 6, 9, 7]);
     }
+    // The chimney with its socle (#146): a box from under the socle to its
+    // top, standing out of its wall.
+    let ([cx, cz], yaw) = placement.plan.chimney();
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let chimney = |[x, y, z]: [f32; 3]| [cx + x * cos + z * sin, y, cz - x * sin + z * cos];
+    let low = -placement.socle_depth().max(0.3);
+    let (w, d) = (CHIMNEY_HALF_WIDTH, CHIMNEY_DEPTH);
+    let corners = [
+        [-w, low, 0.0],
+        [w, low, 0.0],
+        [w, low, d],
+        [-w, low, d],
+        [-w, CHIMNEY_TOP, 0.0],
+        [w, CHIMNEY_TOP, 0.0],
+        [w, CHIMNEY_TOP, d],
+        [-w, CHIMNEY_TOP, d],
+    ]
+    .map(chimney);
+    push_solid(
+        placement,
+        &mut positions,
+        &mut indices,
+        &corners,
+        &BOX_FACES,
+    );
+    // The door steps: a ramp from the threshold down to the ground in front.
+    let treads = placement.treads();
+    if treads > 0 {
+        let [door_x, door_z] = placement.plan.door();
+        let (w, h) = (STEP_WIDTH * 0.5, STEP_RISE * f32::from(treads));
+        let reach = door_z + STEP_LANDING + STEP_GOING * f32::from(treads);
+        let ramp = [
+            [door_x - w, 0.0, door_z],
+            [door_x + w, 0.0, door_z],
+            [door_x - w, -h, door_z],
+            [door_x + w, -h, door_z],
+            [door_x - w, -h, reach],
+            [door_x + w, -h, reach],
+        ];
+        push_solid(placement, &mut positions, &mut indices, &ramp, &RAMP_FACES);
+    }
     (positions, indices)
+}
+
+/// A box's faces over its corners: the bottom four, then the top four in
+/// the same order.
+const BOX_FACES: [&[u32]; 6] = [
+    &[0, 1, 2, 3],
+    &[4, 5, 6, 7],
+    &[0, 1, 5, 4],
+    &[1, 2, 6, 5],
+    &[2, 3, 7, 6],
+    &[3, 0, 4, 7],
+];
+
+/// A ramp's faces over its corners: the top edge at the wall, the bottom
+/// edge at the wall, the bottom edge in front.
+const RAMP_FACES: [&[u32]; 5] = [
+    &[0, 1, 5, 4],
+    &[2, 3, 5, 4],
+    &[0, 1, 3, 2],
+    &[0, 2, 4],
+    &[1, 3, 5],
+];
+
+/// Appends a convex solid of plan-frame `corners` and polygon `faces` (each
+/// a fan over its corners, in either order) to the massing, every triangle
+/// turned to face away from the solid's centre.
+fn push_solid(
+    placement: &BuildingPlacement,
+    positions: &mut Vec<f32>,
+    indices: &mut Vec<u32>,
+    corners: &[[f32; 3]],
+    faces: &[&[u32]],
+) {
+    let base = (positions.len() / 3) as u32;
+    let n = corners.len() as f32;
+    let centre = corners.iter().fold([0.0; 3], |c, p| {
+        [c[0] + p[0] / n, c[1] + p[1] / n, c[2] + p[2] / n]
+    });
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    for face in faces {
+        for k in 1..face.len() - 1 {
+            let [a, b, c] = [face[0], face[k], face[k + 1]];
+            let [pa, pb, pc] = [a, b, c].map(|i| corners[i as usize]);
+            let (u, v) = (sub(pb, pa), sub(pc, pa));
+            let normal = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let out = sub(pa, centre);
+            let outward = normal[0] * out[0] + normal[1] * out[1] + normal[2] * out[2] > 0.0;
+            indices.extend(if outward { [a, b, c] } else { [a, c, b] }.map(|i| base + i));
+        }
+    }
+    positions.extend(corners.iter().flat_map(|&p| placement.to_world(p)));
 }
 
 #[cfg(test)]
@@ -364,6 +561,7 @@ mod tests {
                     roof: RoofVariant::Shingle,
                     ground_rise: 0.0,
                     foundation: 0.0,
+                    door_drop: 0.6,
                 };
                 let (positions, indices) = building_massing(&placement);
                 assert_eq!(indices.len() % 3, 0);
@@ -399,7 +597,11 @@ mod tests {
                 let [width, depth] = plan.footprint();
                 let span = if plan.ridge_along_x() { depth } else { width };
                 let roof = 0.5 * span * (plan.ridge_top() - WALL_TOP) * (width * depth / span);
-                let expected = width * depth * WALL_TOP + roof;
+                let chimney = 2.0 * CHIMNEY_HALF_WIDTH * CHIMNEY_DEPTH * (CHIMNEY_TOP + 0.3);
+                // Two treads down 0.6 m: a ramp 0.5 m high over 0.82 m.
+                assert_eq!(placement.treads(), 2);
+                let steps = 0.5 * 0.5 * (STEP_LANDING + 2.0 * STEP_GOING) * STEP_WIDTH;
+                let expected = width * depth * WALL_TOP + roof + chimney + steps;
                 assert!(
                     (volume - expected).abs() < 1e-2 * expected,
                     "{plan:?} {volume}"
@@ -410,7 +612,7 @@ mod tests {
                     .iter()
                     .map(|p| p[1])
                     .fold(f32::MIN, f32::max);
-                assert!((top - 2.0 - plan.ridge_top()).abs() < 1e-4);
+                assert!((top - 2.0 - plan.ridge_top().max(CHIMNEY_TOP)).abs() < 1e-4);
             }
         }
     }
@@ -464,6 +666,87 @@ mod tests {
                 .unwrap();
             let ridge = asset["roof"]["ridgeTop"].as_f64().unwrap() as f32;
             assert!((ridge - plan.ridge_top()).abs() < 0.01, "{plan:?} {ridge}");
+            // The chimney and the door steps stand where the plan says (#146).
+            let number = |v: &serde_json::Value| v.as_f64().unwrap() as f32;
+            let chimney = composition["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["key"] == "outpost.kit.chimney")
+                .unwrap();
+            let ([x, z], yaw) = plan.chimney();
+            assert_eq!(number(&chimney["translation"][0]), x, "{plan:?}");
+            assert_eq!(number(&chimney["translation"][2]), z, "{plan:?}");
+            assert_eq!(number(&chimney["yawDegrees"]), yaw, "{plan:?}");
+            let steps = &composition["steps"][0];
+            let [x, z] = plan.door();
+            assert_eq!(number(&steps["translation"][0]), x, "{plan:?}");
+            assert_eq!(number(&steps["translation"][2]), z, "{plan:?}");
         }
+        let footings = &descriptor["footings"];
+        assert_eq!(footings["stepRise"].as_f64().unwrap() as f32, STEP_RISE);
+        assert_eq!(footings["stepGoing"].as_f64().unwrap() as f32, STEP_GOING);
+        assert_eq!(footings["stepWidth"].as_f64().unwrap() as f32, STEP_WIDTH);
+        let asset = |key: &str| {
+            descriptor["assets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|asset| asset["key"] == key)
+                .unwrap()
+                .clone()
+        };
+        let socle = asset("outpost.kit.foundation-chimney-100")["bounds"].clone();
+        assert_eq!(socle["max"][0].as_f64().unwrap() as f32, CHIMNEY_HALF_WIDTH);
+        assert_eq!(socle["max"][2].as_f64().unwrap() as f32, CHIMNEY_DEPTH);
+        let chimney = asset("outpost.kit.chimney");
+        assert_eq!(
+            chimney["footprint"]["height"].as_f64().unwrap() as f32,
+            CHIMNEY_TOP
+        );
+        let steps = asset("outpost.kit.steps-4")["bounds"].clone();
+        assert!((steps["max"][2].as_f64().unwrap() as f32 - ATTACHED_REACH).abs() < 1e-4);
+    }
+
+    #[test]
+    fn door_steps_reach_the_ground_and_scenery_keeps_clear() {
+        let surface = surface();
+        let config = ChunkConfig::new(64.0, 16).unwrap();
+        let mut with_steps = 0;
+        for z in -8..8 {
+            for x in -8..8 {
+                let coord = ChunkCoord::new(x, z);
+                let Some(building) = generate_building(coord, config, &surface) else {
+                    continue;
+                };
+                let treads = building.treads();
+                with_steps += usize::from(treads > 0);
+                // The treads end within half a rise of the ground, unless the
+                // drop is past the kit's four.
+                let reach = f32::from(treads) * STEP_RISE;
+                if treads < MAX_TREADS {
+                    assert!((reach - building.door_drop).abs() <= STEP_RISE * 0.5 + 1e-4);
+                }
+                // The whole clearing is in the building's own chunk, so a chunk
+                // clears its scenery alone.
+                let [cx, cz, hx, hz, _] = building.clearing(3.0);
+                let reach = hx.hypot(hz);
+                let [ox, oz] = crate::chunk_origin(coord, config.size);
+                assert!(
+                    cx - reach >= ox && cx + reach <= ox + config.size,
+                    "{building:?}"
+                );
+                assert!(
+                    cz - reach >= oz && cz + reach <= oz + config.size,
+                    "{building:?}"
+                );
+                let (trees, shrubs, rocks) = crate::generate_instances(coord, config, &surface);
+                for instance in trees.iter().chain(&shrubs).chain(&rocks) {
+                    let [x, _, z] = instance.position;
+                    assert!(!building.clears(x, z, 0.0), "{building:?} {instance:?}");
+                }
+            }
+        }
+        assert!(with_steps > 0);
     }
 }

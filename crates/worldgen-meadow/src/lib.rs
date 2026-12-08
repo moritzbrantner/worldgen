@@ -152,9 +152,22 @@ pub struct Source<'a> {
     pub biomes: &'a [u8],
     pub moistures: &'a [f32],
     pub water_depths: &'a [f32],
+    /// Ground the chunk's buildings keep clear (#146), as
+    /// `worldgen_core::BuildingPlacement::clearing`: centre x and z, half
+    /// extents along the plan's x and z, yaw. No grass grows in them.
+    pub clearings: &'a [[f32; 5]],
 }
 
 impl Source<'_> {
+    /// Whether world `(x, z)` is in one of the buildings' clearings.
+    pub fn cleared(&self, x: f32, z: f32) -> bool {
+        self.clearings.iter().any(|&[cx, cz, hx, hz, yaw]| {
+            let (sin, cos) = yaw.sin_cos();
+            let (dx, dz) = (x - cx, z - cz);
+            (dx * cos - dz * sin).abs() <= hx && (dx * sin + dz * cos).abs() <= hz
+        })
+    }
+
     /// Whether this chunk's lattice is fine enough to carry a meadow.
     pub fn carries_meadow(&self) -> bool {
         self.resolution > 0 && self.size / self.resolution as f32 <= MAX_LATTICE_STEP + 1e-4
@@ -278,6 +291,12 @@ fn value_noise(x: f32, z: f32, spacing: f32, stream: u32) -> f32 {
 fn vertex_coverage(source: &Source, vertex: usize) -> f32 {
     if source.water_depths.get(vertex).copied().unwrap_or(0.0) > 0.0 {
         return 0.0;
+    }
+    if !source.clearings.is_empty() {
+        let [x, z] = [0, 2].map(|k| source.positions.get(vertex * 3 + k).copied().unwrap_or(0.0));
+        if source.cleared(x, z) {
+            return 0.0;
+        }
     }
     let biome = BIOME_COVERAGE
         .get(usize::from(source.biomes.get(vertex).copied().unwrap_or(0)))
@@ -432,7 +451,7 @@ pub fn place(source: &Source) -> Vec<Patch> {
                 step,
             );
             let limit = ground.coverage * stands;
-            if rank >= limit || ground.wet >= 0.5 {
+            if rank >= limit || ground.wet >= 0.5 || source.cleared(x, z) {
                 continue;
             }
             patches.push(Patch {

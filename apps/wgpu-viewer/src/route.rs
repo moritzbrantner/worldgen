@@ -131,6 +131,9 @@ pub struct RouteOptions {
     pub grass_source: GrassSource,
     /// Where the meadow kit was fetched to.
     pub meadow_kit: PathBuf,
+    /// Adds building close-ups and distance shots to the river route's
+    /// views (#146, `worldgen_core::building_views`).
+    pub building_shots: bool,
 }
 
 impl RouteOptions {
@@ -478,7 +481,10 @@ pub fn run(options: &RouteOptions) -> Value {
     // The ordinary world's buildings (#126).
     let outpost_kit = river.then(crate::outpost_kit::load_or_warn).flatten();
     if let Some(kit) = &outpost_kit {
-        chunks.set_buildings(kit);
+        chunks.set_buildings(
+            kit,
+            worldgen_outpost::Tier::of_quality(options.quality.name()),
+        );
     }
     let meadow_kit = river
         .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
@@ -644,6 +650,7 @@ pub fn run(options: &RouteOptions) -> Value {
         let shown = chunks.show(&selection.keys);
         let meadow_started = Instant::now();
         let meadow = chunks.update_meadow(pose.position);
+        let building_edits = chunks.update_buildings(pose.position);
         let meadow_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
         let scene = frame_scene(pose, frame as f32 / FPS as f32);
         let prepare_started = Instant::now();
@@ -703,7 +710,7 @@ pub fn run(options: &RouteOptions) -> Value {
             shown_chunks: selection.keys.len() as u32,
             visible_instances: work.visible,
             draws: work.draws,
-            instance_edits: shown.instance_edits,
+            instance_edits: shown.instance_edits + building_edits,
             meadow_patches: meadow.patches,
             meadow_edits: meadow.edits,
             meadow_ms,
@@ -748,11 +755,22 @@ pub fn run(options: &RouteOptions) -> Value {
     // close view, time VIEW_FRAMES frames of it and, in a capture run, keep
     // its last frame as a still.
     let views = if river {
-        worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE)
+        let mut views = worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE);
+        if options.building_shots {
+            // Building close-ups and distance shots after them (#146).
+            views.extend(worldgen_core::building_views(
+                world,
+                worldgen_runtime::CHUNK_SIZE,
+                6,
+            ));
+        }
+        views
     } else {
         Vec::new()
     };
     let mut view_records: Vec<Vec<FrameRecord>> = Vec::with_capacity(views.len());
+    // How many buildings each view drew at each level of detail (#146).
+    let mut view_levels = Vec::with_capacity(views.len());
     let view_time = route.len() as f32 / FPS as f32;
     for (index, view) in views.iter().enumerate() {
         let pose = Pose {
@@ -773,6 +791,7 @@ pub fn run(options: &RouteOptions) -> Value {
             let selection = chunks.select(streamer.desired().iter());
             let shown = chunks.show(&selection.keys);
             let meadow = chunks.update_meadow(pose.position);
+            chunks.update_buildings(pose.position);
             let scene = frame_scene(&pose, view_time);
             renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
             let work = viewport.work();
@@ -838,6 +857,7 @@ pub fn run(options: &RouteOptions) -> Value {
             }
         }
         view_records.push(frames);
+        view_levels.push(chunks.building_levels());
     }
 
     if let Some(timer) = timer.as_mut() {
@@ -974,7 +994,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "processVramPeakMiB": peak_vram_mib,
         },
         "meadow": meadow_report(options, meadow_kit.as_ref(), &records, &stills),
-        "acceptance": river.then(|| views_report(&views, &view_records)),
+        "acceptance": river.then(|| views_report(&views, &view_records, &view_levels)),
         "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
         "unavailable": [
@@ -992,11 +1012,16 @@ pub fn run(options: &RouteOptions) -> Value {
 }
 
 /// The acceptance views' timing and what each showed (#129).
-fn views_report(views: &[worldgen_core::AcceptanceView], records: &[Vec<FrameRecord>]) -> Value {
+fn views_report(
+    views: &[worldgen_core::AcceptanceView],
+    records: &[Vec<FrameRecord>],
+    levels: &[[u32; worldgen_outpost::LEVELS.len()]],
+) -> Value {
     let shown = views
         .iter()
         .zip(records)
-        .map(|(view, frames)| {
+        .zip(levels)
+        .map(|((view, frames), levels)| {
             let median = |pick: fn(&FrameRecord) -> u64| summary_u64(frames.iter().map(pick))["median"].clone();
             json!({
                 "name": view.name,
@@ -1015,6 +1040,7 @@ fn views_report(views: &[worldgen_core::AcceptanceView], records: &[Vec<FrameRec
                 "shownChunks": median(|r| u64::from(r.shown_chunks)),
                 "meadowPatches": median(|r| u64::from(r.meadow_patches)),
                 "maxMissingChunks": frames.iter().map(|r| r.missing_chunks).max(),
+                "buildingLevels": worldgen_outpost::LEVELS.iter().zip(levels).map(|(name, n)| (name.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
             })
         })
         .collect::<Vec<_>>();

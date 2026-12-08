@@ -1,4 +1,4 @@
-import { Matrix4, Quaternion, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Matrix4, Quaternion, Vector3 } from "three";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { loadWasm } from "../world/loadWorld";
 
@@ -238,21 +238,30 @@ class Loader {
         const point = new Vector3();
         const positions = new Float32Array(attribute("POSITION"));
         const normals = new Float32Array(attribute("NORMAL"));
-        const tangents = new Float32Array(attribute("TANGENT"));
+        const uvs = new Float32Array(attribute("TEXCOORD_0"));
+        const indices = new Uint32Array(read(gltf, buffers, primitive.indices));
         for (let at = 0; at < positions.length; at += 3) {
           point.fromArray(positions, at).applyMatrix4(transform).toArray(positions, at);
           point.fromArray(normals, at).transformDirection(normalMatrix).toArray(normals, at);
         }
-        for (let at = 0; at < tangents.length; at += 4) {
-          point.fromArray(tangents, at).transformDirection(transform).toArray(tangents, at);
+        // The kit's coarser levels (#146) come without tangents: computed here, as the native
+        // viewer generates them, from the transformed mesh.
+        let tangents: Float32Array;
+        if (primitive.attributes["TANGENT"] === undefined) {
+          tangents = generateTangents(positions, normals, uvs, indices);
+        } else {
+          tangents = new Float32Array(attribute("TANGENT"));
+          for (let at = 0; at < tangents.length; at += 4) {
+            point.fromArray(tangents, at).transformDirection(transform).toArray(tangents, at);
+          }
         }
         if (primitive.material === undefined) throw new Error("primitive without material");
         primitives.push({
           positions,
           normals,
-          uvs: new Float32Array(attribute("TEXCOORD_0")),
+          uvs,
           tangents,
-          indices: new Uint32Array(read(gltf, buffers, primitive.indices)),
+          indices,
           material: await this.material(gltf, url, primitive.material),
         });
       }
@@ -286,7 +295,7 @@ export function outpostKitUrl(): URL {
 const PLANS = ["house", "farmhouse", "smithy"] as const;
 
 /** Floats per packed building (`worldgen_outpost::BUILDING_FLOATS`). */
-export const BUILDING_FLOATS = 8;
+export const BUILDING_FLOATS = 9;
 
 /** A chunk's buildings packed as `worldgen_outpost::pack` packs them, for the WebGPU lane. */
 export function packBuildings(
@@ -297,6 +306,7 @@ export function packBuildings(
     roof: string;
     foundation: number;
     groundRise: number;
+    doorDrop?: number;
   }[],
 ): Float32Array {
   const packed = new Float32Array(buildings.length * BUILDING_FLOATS);
@@ -310,9 +320,28 @@ export function packBuildings(
         building.roof === "slate" ? 1 : 0,
         building.foundation,
         building.groundRise,
+        building.doorDrop ?? 0,
       ],
       index * BUILDING_FLOATS,
     );
   });
   return packed;
+}
+
+/** Tangents (xyz and handedness) of an indexed mesh, by three's `computeTangents`. */
+function generateTangents(
+  positions: Float32Array,
+  normals: Float32Array,
+  uvs: Float32Array,
+  indices: Uint32Array,
+): Float32Array {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new BufferAttribute(uvs, 2));
+  geometry.setIndex(new BufferAttribute(indices, 1));
+  geometry.computeTangents();
+  const tangents = new Float32Array(geometry.getAttribute("tangent").array);
+  geometry.dispose();
+  return tangents;
 }

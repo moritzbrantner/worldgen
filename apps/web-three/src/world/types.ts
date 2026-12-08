@@ -11,6 +11,8 @@ export type BuildingPlacement = {
   roof: "shingle" | "slate";
   groundRise: number;
   foundation: number;
+  /** How far the ground in front of the door lies under the base (#146): the steps go down this far. */
+  doorDrop: number;
 };
 
 export type WorldSnapshot = {

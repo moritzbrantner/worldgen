@@ -120,7 +120,12 @@ pub fn meadow_patches(
     z: i32,
     size: f32,
     resolution: u32,
+    buildings: JsValue,
 ) -> Vec<f32> {
+    // The chunk's buildings keep their ground clear of grass (#146).
+    let buildings: Vec<worldgen_core::BuildingPlacement> =
+        serde_wasm_bindgen::from_value(buildings).unwrap_or_default();
+    let clearings: Vec<[f32; 5]> = buildings.iter().map(|b| b.clearing(0.0)).collect();
     let source = worldgen_meadow::Source {
         coord: [x, z],
         size,
@@ -130,6 +135,7 @@ pub fn meadow_patches(
         biomes,
         moistures,
         water_depths,
+        clearings: &clearings,
     };
     worldgen_meadow::pack(&worldgen_meadow::place(&source))
 }
@@ -436,31 +442,65 @@ impl OutpostCompositions {
     }
 
     /// Every module of every building of a chunk (`buildings` as the
-    /// snapshot's list), packed 17 floats a part: the module's index in the
-    /// constructor's list, then its column-major world matrix.
-    pub fn parts(&self, buildings: JsValue) -> Result<Vec<f32>, JsValue> {
+    /// snapshot's list) at `level` of detail (#146, an index into
+    /// `worldgen_outpost::LEVELS`), packed 18 floats a part: the module's
+    /// index in the constructor's list, 1 where its shingle is drawn in slate
+    /// (else 0), then its column-major world matrix.
+    pub fn parts(&self, buildings: JsValue, level: u32) -> Result<Vec<f32>, JsValue> {
         let buildings: Vec<worldgen_core::BuildingPlacement> =
             serde_wasm_bindgen::from_value(buildings).map_err(js_error)?;
         let mut packed = Vec::new();
         for building in &buildings {
-            for (key, transform) in self
+            for part in self
                 .compositions
-                .placed(building, |key| self.modules.contains(key))
+                .placed(building, level as usize, |key| self.modules.contains(key))
             {
-                let index = self.modules.iter().position(|m| *m == key).unwrap_or(0);
+                let index = self
+                    .modules
+                    .iter()
+                    .position(|m| *m == part.key)
+                    .unwrap_or(0);
                 packed.push(index as f32);
-                packed.extend(transform.to_cols_array());
+                packed.push(f32::from(u8::from(part.slate)));
+                packed.extend(part.transform.to_cols_array());
             }
         }
         Ok(packed)
     }
 
-    /// The stone foundation's sides under a building, or `null` where the
-    /// plinth covers the slope: `{ positions, normals, uvs, indices }`.
+    /// The level of detail (#146) `building` is drawn at seen from
+    /// `(x, y, z)` through a vertical field of view whose half angle has
+    /// tangent `tan_half_fov`, on the kit tier of render-engine's quality
+    /// profile `quality` (`low`, `medium`, `high`).
+    pub fn level(
+        &self,
+        building: JsValue,
+        x: f32,
+        y: f32,
+        z: f32,
+        tan_half_fov: f32,
+        quality: &str,
+    ) -> Result<u32, JsValue> {
+        let building: worldgen_core::BuildingPlacement =
+            serde_wasm_bindgen::from_value(building).map_err(js_error)?;
+        Ok(self.compositions.level(
+            &building,
+            glam::Vec3::new(x, y, z),
+            tan_half_fov,
+            worldgen_outpost::Tier::of_quality(quality),
+        ) as u32)
+    }
+
+    /// The plain stone foundation's sides under a building, for a kit
+    /// without socles, or `null` where the plinth covers the slope or the
+    /// kit's socles stand: `{ positions, normals, uvs, indices }`.
     pub fn foundation(&self, building: JsValue) -> Result<JsValue, JsValue> {
         let building: worldgen_core::BuildingPlacement =
             serde_wasm_bindgen::from_value(building).map_err(js_error)?;
-        serde_wasm_bindgen::to_value(&worldgen_outpost::foundation(&building)).map_err(js_error)
+        let sides = (!self.compositions.has_socles())
+            .then(|| worldgen_outpost::foundation(&building))
+            .flatten();
+        serde_wasm_bindgen::to_value(&sides).map_err(js_error)
     }
 }
 

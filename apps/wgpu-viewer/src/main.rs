@@ -52,7 +52,7 @@ const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -257,6 +257,7 @@ impl App {
         display.chunks.show(&selection.keys);
         let (eye, forward) = (self.camera.position, self.camera.forward());
         let meadow = display.chunks.update_meadow(eye);
+        display.chunks.update_buildings(eye);
         let scene = if valley {
             scene::plain_scene(eye, forward)
         } else {
@@ -417,6 +418,7 @@ fn main() {
     let mut mode = Mode::Lod;
     let mut route_out = None;
     let mut capture = false;
+    let mut building_shots = false;
     let mut river = false;
     let mut compare = None;
     let mut workers = streaming::default_worker_count();
@@ -457,6 +459,7 @@ fn main() {
             }
             "--route" => route_out = Some(PathBuf::from(value("--route"))),
             "--capture" => capture = true,
+            "--building-shots" => building_shots = true,
             "--river" => river = true,
             "--pool-before" => policy = scheduler::PoolPolicy::BEFORE,
             "--no-previews" => policy.previews = false,
@@ -557,6 +560,7 @@ fn main() {
             grass,
             grass_source,
             meadow_kit,
+            building_shots,
         });
         println!(
             "{}",

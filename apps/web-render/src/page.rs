@@ -166,6 +166,7 @@ impl App for Page {
             quality,
             missing_post,
         };
+        state.scene.building_tier = worldgen_outpost::Tier::of_quality(self.profile.name());
         self.apply_meadow(&mut state);
         if let Some(kit) = &self.outpost.kit
             && let Err(error) = state.scene.set_buildings(kit)
@@ -194,6 +195,7 @@ impl App for Page {
         let scene = frame_scene(self.view, &self.light, self.time, &state.quality);
         let started = now();
         self.stats.meadow = state.scene.update_meadow(self.view.eye);
+        state.scene.update_buildings(self.view.eye, self.view.fov_y);
         gpu.renderer
             .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
         let prepared = now();
@@ -630,6 +632,7 @@ impl WorldRenderer {
             page.profile = profile;
             if let Some((gpu, state)) = live {
                 state.quality = profile.resolve(&gpu.renderer.capabilities());
+                state.scene.building_tier = worldgen_outpost::Tier::of_quality(profile.name());
                 crate::scene::apply_water(&gpu.renderer, &mut state.viewport, &state.quality);
                 state.missing_post = worldgen_light::render::apply_post(
                     &gpu.renderer,

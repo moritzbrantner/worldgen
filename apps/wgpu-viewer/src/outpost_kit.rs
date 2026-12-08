@@ -296,13 +296,14 @@ mod tests {
                     roof,
                     ground_rise: 0.0,
                     foundation: 0.0,
+                    door_drop: 0.0,
                 };
                 let parts = kit
                     .compositions
-                    .placed(&building, |key| kit.modules.contains_key(key));
+                    .placed(&building, 0, |key| kit.modules.contains_key(key));
                 assert_eq!(parts.len(), kit.compositions.items(plan).len());
                 let [width, depth] = plan.footprint();
-                for (key, transform) in parts {
+                for worldgen_outpost::Part { key, transform, .. } in parts {
                     for primitive in &kit.modules[&key] {
                         assert_eq!(
                             primitive.mesh.tangents.len(),

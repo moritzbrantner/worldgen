@@ -35,12 +35,15 @@ use render_engine::{
     scene::{Ambient, Camera, Scene, ShadowFilter, ShadowMapSizes, Sun, Tonemapping},
     world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
-use worldgen_core::WorldInstance;
+use worldgen_core::{BuildingPlacement, WorldInstance};
 use worldgen_meadow::{
     MeadowChunk, Quality as MeadowQuality,
     render::{Kit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view, tint_ground},
 };
-use worldgen_outpost::render::{BuildingLayer, Kit as OutpostKit};
+use worldgen_outpost::{
+    Tier,
+    render::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
+};
 use worldgen_runtime::{ChunkKey, PlannedChunk};
 
 use crate::{
@@ -266,6 +269,10 @@ struct Resident {
     /// handle.
     grass: Option<GrassTile>,
     grass_shown: Option<GrassTileId>,
+    /// Its buildings (#126) and, while shown, their instances at their
+    /// levels of detail (#146).
+    buildings: Vec<BuildingPlacement>,
+    buildings_shown: ShownBuildings,
 }
 
 /// A resident chunk's handles: its meshes and, while shown, its instances.
@@ -315,6 +322,8 @@ pub struct ChunkScene {
     /// The outpost kit (#126), when it was fetched; without it, the
     /// buildings' collision massing is drawn.
     buildings: Option<BuildingLayer>,
+    /// The kit tier the buildings' levels of detail follow (#146).
+    building_tier: Tier,
     /// The grass field's quality (#142), when it draws the grass.
     field: Option<MeadowQuality>,
 }
@@ -331,13 +340,15 @@ impl ChunkScene {
             shared_bytes,
             meadow: None,
             buildings: None,
+            building_tier: Tier::High,
             field: None,
         }
     }
 
     /// Draws the buildings from `kit` (#126). Set it before chunks are
     /// accepted: chunks accepted earlier keep what they drew.
-    pub fn set_buildings(&mut self, kit: &OutpostKit) {
+    pub fn set_buildings(&mut self, kit: &OutpostKit, tier: Tier) {
+        self.building_tier = tier;
         match BuildingLayer::new(&mut self.world, kit) {
             Ok(layer) => self.buildings = Some(layer),
             Err(error) => eprintln!("buildings: massing only ({error})"),
@@ -420,6 +431,43 @@ impl ChunkScene {
         work
     }
 
+    /// Shows the shown chunks' buildings at their levels of detail seen
+    /// from `eye` (#146); returns the instance edits. An unchanged view edits
+    /// nothing.
+    pub fn update_buildings(&mut self, eye: Vec3) -> u32 {
+        let Some(layer) = &self.buildings else {
+            return 0;
+        };
+        let view = LodView {
+            eye,
+            tan_half_fov: (FOV_Y_DEGREES.to_radians() * 0.5).tan(),
+            tier: self.building_tier,
+        };
+        let mut edits = 0;
+        for resident in self.chunks.values_mut() {
+            if resident.shown.is_some() && !resident.buildings.is_empty() {
+                edits += resident.buildings_shown.update(
+                    &mut self.world,
+                    layer,
+                    &resident.buildings,
+                    &view,
+                );
+            }
+        }
+        edits
+    }
+
+    /// How many shown buildings are drawn at each level of detail (#146).
+    pub fn building_levels(&self) -> [u32; worldgen_outpost::LEVELS.len()] {
+        let mut levels = [0; worldgen_outpost::LEVELS.len()];
+        for resident in self.chunks.values() {
+            for level in resident.buildings_shown.levels() {
+                levels[level] += 1;
+            }
+        }
+        levels
+    }
+
     pub fn world(&self) -> &World {
         &self.world
     }
@@ -478,11 +526,11 @@ impl ChunkScene {
                 instance(layer, self.layers.shared[&layer], transform),
             )
         }));
+        // The modules follow the camera ([`Self::update_buildings`], #146); a kit
+        // without socles draws a plain stone foundation, which the chunk owns.
         if let Some(buildings) = &self.buildings {
             for building in &payload.buildings {
-                let (parts, foundation) = buildings.instances(building);
-                instances.extend(parts.into_iter().map(|part| (Layer::Building, part)));
-                if let Some(foundation) = foundation {
+                if let Some(foundation) = buildings.foundation(building) {
                     let mesh = self.world.add_mesh(&foundation);
                     meshes.push((Layer::Building, mesh));
                     instances.push((
@@ -512,6 +560,8 @@ impl ChunkScene {
                 meadow_shown: ShownMeadow::default(),
                 grass: payload.grass.clone(),
                 grass_shown: None,
+                buildings: payload.buildings.clone(),
+                buildings_shown: ShownBuildings::default(),
             },
         );
         UploadStats {
@@ -526,6 +576,7 @@ impl ChunkScene {
             return;
         };
         resident.meadow_shown.clear(&mut self.world);
+        resident.buildings_shown.clear(&mut self.world);
         if let Some(tile) = resident.grass_shown {
             self.world.remove_grass_tile(tile);
         }
@@ -594,6 +645,7 @@ impl ChunkScene {
                         stats.instance_edits += 1;
                     }
                     stats.instance_edits += resident.meadow_shown.clear(&mut self.world);
+                    stats.instance_edits += resident.buildings_shown.clear(&mut self.world);
                     if let Some(tile) = resident.grass_shown.take() {
                         self.world.remove_grass_tile(tile);
                     }
@@ -641,6 +693,14 @@ impl ChunkScene {
         let mut counts = BTreeMap::new();
         for (layer, _) in self.chunks.values().flat_map(|r| r.shown.iter().flatten()) {
             *counts.entry(*layer).or_insert(0) += 1;
+        }
+        let buildings: usize = self
+            .chunks
+            .values()
+            .map(|r| r.buildings_shown.instances())
+            .sum();
+        if buildings > 0 {
+            *counts.entry(Layer::Building).or_insert(0) += buildings as u64;
         }
         counts
     }

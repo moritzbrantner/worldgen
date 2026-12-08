@@ -48,6 +48,8 @@ pub struct ChunkPayload {
 impl ChunkPayload {
     /// Every resource of an ordinary world chunk.
     pub fn from_chunk(chunk: ChunkSnapshot) -> Self {
+        // The buildings keep their ground clear of grass (#146).
+        let clearings: Vec<[f32; 5]> = chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
         let source = worldgen_meadow::Source {
             coord: [chunk.coord.x, chunk.coord.z],
             size: chunk.config.size,
@@ -57,6 +59,7 @@ impl ChunkPayload {
             biomes: &chunk.biomes,
             moistures: &chunk.moistures,
             water_depths: &chunk.water_depths,
+            clearings: &clearings,
         };
         let meadow = source
             .carries_meadow()

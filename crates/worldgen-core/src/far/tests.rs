@@ -250,13 +250,16 @@ fn coarse_vertices_stay_put_as_the_camera_moves() {
     let center = ChunkCoord::new(1, 0);
     let after = positions(&terrain.build(center, &ring_chunks(center)));
     // A vertex both builds share has the same height: lattices are world-aligned.
+    // (Where the old ring stood, a seam vertex becomes far ground under the forest
+    // impression, #152; beyond both rings nothing may move.)
+    let beyond = |[x, z]: [i32; 2]| x.abs().max(z.abs()) > 224 && (x - 64).abs().max(z.abs()) > 224;
     let shared = before
         .iter()
         .filter(|(key, height)| after.get(*key) == Some(height))
         .count();
     let moved = before
         .iter()
-        .filter(|(key, height)| after.get(*key).is_some_and(|h| h != *height))
+        .filter(|(key, height)| beyond(**key) && after.get(*key).is_some_and(|h| h != *height))
         .count();
     assert_eq!(moved, 0);
     assert!(
@@ -264,4 +267,121 @@ fn coarse_vertices_stay_put_as_the_camera_moves() {
         "{shared} of {}",
         before.len()
     );
+}
+
+#[test]
+fn forests_carry_a_canopy_and_open_ground_less() {
+    let mut terrain = terrain();
+    let surface = TerrainSurface::new(world());
+    let mesh = terrain.build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN));
+    let (mut forest, mut open) = (Vec::new(), Vec::new());
+    for p in mesh.positions.as_chunks::<3>().0 {
+        // Beyond the finest level: no seam vertices.
+        if p[0].abs().max(p[2].abs()) < 700.0 {
+            continue;
+        }
+        let sample = surface.sample(p[0], p[2]);
+        if sample.water.channel_depth > 0.0 || (sample.water.surface - sample.height).abs() < 1.5 {
+            continue;
+        }
+        let raise = p[1] - sample.height;
+        match sample.biome {
+            Biome::Forest => forest.push(raise),
+            Biome::Drylands | Biome::Alpine => open.push(raise),
+            _ => {}
+        }
+    }
+    let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len().max(1) as f32;
+    assert!(
+        forest.len() > 20 && open.len() > 20,
+        "{} forest, {} open",
+        forest.len(),
+        open.len()
+    );
+    // Forest crowns stand about 3 m over the ground on average, sparse trees far less.
+    assert!(
+        (2.0..4.5).contains(&mean(&forest)),
+        "forest {}",
+        mean(&forest)
+    );
+    assert!(mean(&open) < mean(&forest) / 3.0, "open {}", mean(&open));
+}
+
+#[test]
+fn an_inner_chunks_level_of_detail_leaves_the_key_and_the_mesh() {
+    let center = ChunkCoord::new(2, -1);
+    let shown = ring_chunks(center);
+    let mut finer = shown.clone();
+    // The centre chunk at another resolution: it meets no far cell.
+    finer
+        .iter_mut()
+        .find(|c| c.coord == center)
+        .unwrap()
+        .resolution = 16;
+    assert_eq!(FarKey::new(center, &shown), FarKey::new(center, &finer));
+    // An outer chunk's resolution is its seam's, so it is part of the key.
+    let mut outer = shown.clone();
+    outer[0].resolution = 16;
+    assert_ne!(FarKey::new(center, &shown), FarKey::new(center, &outer));
+    let key = FarKey::new(center, &shown);
+    let by_key = terrain().build(key.center, &key.shown);
+    assert_eq!(by_key, terrain().build(center, &shown));
+}
+
+#[test]
+fn parts_split_the_mesh_and_a_chunk_arriving_changes_few_of_them() {
+    let mut terrain = terrain();
+    let first = terrain.build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN));
+    // Four quadrants of the finest level, then each coarser level.
+    assert_eq!(first.parts.len(), 4 + RING.levels as usize - 1);
+    let triangles: usize = first.parts.iter().map(|p| p.indices.len() / 3).sum();
+    assert_eq!(triangles, first.triangles());
+    // The quadrants take the shown chunks' grid; the coarsest fits 16-bit vertices.
+    for quadrant in &first.parts[..4] {
+        assert_eq!(quadrant.compact_quantum(), 1.0 / 128.0);
+    }
+    assert!(first.parts.last().unwrap().compact_quantum() <= 0.5);
+    // A chunk arriving east of the centre changes only the quadrants beside it.
+    let mut pending = ring_chunks(ChunkCoord::ORIGIN);
+    pending.retain(|c| c.coord != ChunkCoord::new(3, 1));
+    let arrived = terrain.build(ChunkCoord::ORIGIN, &pending);
+    let changed: Vec<usize> = (0..first.parts.len())
+        .filter(|&i| first.parts[i].hash != arrived.parts[i].hash)
+        .collect();
+    assert_eq!(changed, [3]);
+}
+
+#[test]
+fn woods_cover_about_the_share_of_land_trees_grow_on() {
+    let mesh = terrain().build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN));
+    let surface = TerrainSurface::new(world());
+    let mut wooded: BTreeMap<u8, (u32, u32)> = BTreeMap::new();
+    for p in mesh.positions.as_chunks::<3>().0 {
+        if p[0].abs().max(p[2].abs()) < 700.0 {
+            continue;
+        }
+        let sample = surface.sample(p[0], p[2]);
+        if sample.water.channel_depth > 0.0 || (sample.water.surface - sample.height).abs() < 1.5 {
+            continue;
+        }
+        let entry = wooded.entry(sample.biome as u8).or_default();
+        entry.1 += 1;
+        // Under a wood: at least half its canopy height.
+        if p[1] - sample.height > 1.5 {
+            entry.0 += 1;
+        }
+    }
+    let share = |biome: Biome| {
+        let (woods, all) = wooded.get(&(biome as u8)).copied().unwrap_or_default();
+        (all >= 40).then(|| woods as f32 / all as f32)
+    };
+    if let Some(plains) = share(Biome::Plains) {
+        assert!((0.2..0.65).contains(&plains), "plains {plains}");
+    }
+    if let Some(forest) = share(Biome::Forest) {
+        assert!(forest > 0.6, "forest {forest}");
+    }
+    if let Some(drylands) = share(Biome::Drylands) {
+        assert!(drylands < 0.35, "drylands {drylands}");
+    }
 }

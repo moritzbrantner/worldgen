@@ -42,7 +42,9 @@ pub use erosion::{
     ErosionError, ErosionProfile, ErosionProfileOverride, ErosionSettings, ErosionSource,
     ErosionWorkbench, FLOW_OUTLET, InputSurface, KeptDepression,
 };
-pub use far::{FAR_WATER_COLOR, FarRing, FarTerrain, FarTerrainMesh, ShownChunk};
+pub use far::{
+    CANOPY_COLOR, FAR_WATER_COLOR, FarKey, FarRing, FarTerrain, FarTerrainMesh, ShownChunk,
+};
 pub use imported::{
     FixtureEdge, FixtureHydrology, FixtureLake, FixtureLayers, FixtureProtection, FixtureRiver,
     FixtureRoad, FixtureSeed, FixtureSeeds, FixtureSubject, FixtureWindow,
@@ -545,15 +547,7 @@ pub fn generate_instances(
             let biome = sample.biome;
             let water = sample.water;
             let near_water = water.channel_depth > 0.05 || (water.surface - y).abs() < 1.2;
-            let tree_threshold = match biome {
-                Biome::Forest => 0.18,
-                Biome::Plains => 0.58,
-                Biome::Tundra => 0.72,
-                Biome::Drylands => 0.84,
-                Biome::Alpine => 0.9,
-            };
-
-            if !near_water && slope < 0.95 && choice > tree_threshold {
+            if !near_water && slope < 0.95 && choice > tree_threshold(biome) {
                 if clear(x, z, TREE_CLEARANCE) {
                     continue;
                 }
@@ -585,6 +579,19 @@ pub fn generate_instances(
     }
 
     (trees, shrubs, rocks)
+}
+
+/// A tree cell grows a tree when its choice exceeds this (and the ground is
+/// dry and not too steep): the share of cells with a tree is one minus it.
+/// The far terrain's forest impression reads the same share (#152).
+pub(crate) fn tree_threshold(biome: Biome) -> f32 {
+    match biome {
+        Biome::Forest => 0.18,
+        Biome::Plains => 0.58,
+        Biome::Tundra => 0.72,
+        Biome::Drylands => 0.84,
+        Biome::Alpine => 0.9,
+    }
 }
 
 fn terrain_height(x: f32, z: f32, field: &SeedField) -> f32 {

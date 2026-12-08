@@ -53,7 +53,7 @@ import {
   type MeadowTile,
 } from "../world/meadow";
 import { terrainMesh } from "../world/terrainMesh";
-import type { ChunkSnapshot, FarTerrainMesh, WorldInstance } from "../world/types";
+import type { ChunkSnapshot, FarTerrainPart, WorldInstance } from "../world/types";
 import { twoSided, type MeadowKit } from "./meadowKit";
 import {
   ShownChunks,
@@ -633,7 +633,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   root.name = "worldgen chunks";
   const chunks = new Map<number, ShownChunk>();
   // The far terrain beyond the shown chunks (#150).
-  let far: Mesh | null = null;
+  const far = new Map<number, Mesh>();
   let buildingKit: OutpostKit | null = null;
   let buildings: BuildingLayer | null = null;
   const shown = new ShownChunks();
@@ -745,25 +745,31 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         uploadBytes,
       };
     },
-    setFarTerrain(mesh: FarTerrainMesh | null): number {
+    setFarTerrain(parts: readonly FarTerrainPart[] | null): number {
       const started = performance.now();
-      if (far) {
-        root.remove(far);
-        far.geometry.dispose();
-        far = null;
-      }
-      if (mesh && mesh.indices.length > 0) {
+      const drop = (index: number) => {
+        const mesh = far.get(index);
+        if (!mesh) return;
+        root.remove(mesh);
+        mesh.geometry.dispose();
+        far.delete(index);
+      };
+      if (!parts) for (const index of [...far.keys()]) drop(index);
+      for (const part of parts ?? []) {
+        drop(part.index);
+        if (part.indices.length === 0) continue;
         const geometry = new BufferGeometry();
-        geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
-        geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
-        geometry.setAttribute("color", new BufferAttribute(mesh.colors, 3));
-        geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+        geometry.setAttribute("position", new BufferAttribute(part.positions, 3));
+        geometry.setAttribute("normal", new BufferAttribute(part.normals, 3));
+        geometry.setAttribute("color", new BufferAttribute(part.colors, 3));
+        geometry.setIndex(new BufferAttribute(part.indices, 1));
         geometry.computeBoundingSphere();
-        far = new Mesh(geometry, materials.far);
-        far.name = "far";
+        const mesh = new Mesh(geometry, materials.far);
+        mesh.name = "far";
         // It lies beyond the sun's shadow distance.
-        far.userData.notShadowCaster = true;
-        root.add(far);
+        mesh.userData.notShadowCaster = true;
+        far.set(part.index, mesh);
+        root.add(mesh);
       }
       return performance.now() - started;
     },
@@ -877,7 +883,13 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         lastUploadMs: stats.lastUploadMs,
         maxUploadMs: stats.maxUploadMs,
         shownChunks: chunks.size,
-        farTriangles: far ? (far.geometry.index?.count ?? 0) / 3 : null,
+        farTriangles:
+          far.size > 0
+            ? [...far.values()].reduce(
+                (sum, part) => sum + (part.geometry.index?.count ?? 0) / 3,
+                0,
+              )
+            : null,
         meadow: { quality: meadow ? meadowQuality : null, patches: meadowPatches },
         scene: {
           chunks: chunks.size,
@@ -928,7 +940,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       if (disposed) return;
       disposed = true;
       for (const id of [...chunks.keys()]) remove(id);
-      far?.geometry.dispose();
+      for (const part of far.values()) part.geometry.dispose();
       shown.clear();
       for (const geometry of Object.values(shared)) geometry.dispose();
       for (const material of Object.values(materials)) material.dispose();

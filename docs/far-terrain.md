@@ -37,16 +37,36 @@ past the ring's corners. The coarsest reaches 10.24 km
   (`FAR_WATER_COLOR`). It casts no shadows; it lies beyond the sun's 200 m
   shadow distance. Each lane draws it with one material of its own (the `far`
   layer).
+- **Woods (#152).** Trees gather in woods and copses about 200 m across: a slow
+  noise of the world's scatter seed. The woods cover as much of the land as
+  `generate_instances` grows trees on in each biome: most of a forest, about
+  four in ten parts of the plains, a few copses in drylands. Under a wood the
+  ground is raised by the canopy's mean height (about 4.7 m in forests, 3.7 m
+  elsewhere) and tinted towards the crowns' colour (`CANOPY_COLOR`), so wooded
+  hills read as wooded to the horizon. Nothing is drawn beside water, as no
+  tree grows there. It costs no triangle and no draw. Instanced impostor cards
+  would cost thousands of instances on screen for a silhouette the 32 m to
+  1 km lattice already approximates. The woods are a field, not a per-vertex
+  value, so every level draws the same woods.
 - **Deterministic.** The mesh is a pure function of the seed, the layout, the
   centre chunk and the shown chunks. A cache keeps the last build's samples,
   so a new build samples only the new strips. A move of one chunk samples about
   220 to 380 points. Results never depend on the cache.
-- **When it is rebuilt.** It is rebuilt when the shown chunks change: their
-  addresses, their resolutions or the centre. Natively, a thread of its own
-  builds it, and the main thread only uploads the mesh. Route captures wait for
-  the build, so stills are deterministic. In the browser, the generation worker
-  builds it ahead of the next chunk (`FarTerrainBuilder`). A newer request
-  replaces an older one that has not started.
+- **When it is rebuilt.** It is rebuilt when `FarKey` changes: the centre, the
+  shown chunks' addresses and the resolutions of the chunks that border it. An
+  inner chunk changing its level of detail changes nothing (#152). Natively, a
+  thread of its own builds it, and the main thread only uploads it. Route
+  captures wait for the build, so stills are deterministic. In the browser,
+  the generation worker builds it ahead of the next chunk
+  (`FarTerrainBuilder`). A newer request replaces an older one that has not
+  started.
+- **Uploaded in parts (#152).** The mesh comes in nine parts: the finest level
+  in four quadrants around the centre chunk, then each coarser level. Each
+  part has a hash, and a lane uploads only the parts whose hash changed. A
+  chunk arriving changes one or two quadrants. Each part is a compact mesh
+  (16 bytes a vertex, render-engine #165) on the finest power-of-two grid its
+  extent allows. The quadrants take 1/128 m, the chunks' own grid, so the
+  seam stays exact.
 - **The light.** The edge fade now covers the last 45 % of 10.24 km, not of the
   ring. Under the atmosphere, its aerial perspective hazes the distance. The
   browser's camera far plane is 16 km.
@@ -114,8 +134,50 @@ p95 of 6.35 and 6.24 ms.
 
 ## Limits
 
-- No scenery beyond the ring: forests are only their biome's darker tint, and
-  the ring's trees end at its edge.
+- No scenery beyond the ring: woods are a raised, darker canopy without
+  silhouettes of single trees (#152), and the ring's trees end at its edge.
 - Rivers and lakes are a flat tint at their level, sampled at the level's step.
   At the coarse levels, a narrow river shows as patches.
 - The far terrain does not curve with the Earth. At 10 km that would be 8 m.
+
+## Woods and the hand-off (#152)
+
+The route ran again natively and in both lanes with the woods and the parted
+upload ([`acceptance/far-forest/`](acceptance/far-forest/)). The before is
+[`acceptance/far-terrain/`](acceptance/far-terrain/) (#150). Same seed,
+settings and machine as above.
+
+![Native overview and rise: #150 (left), with woods (right)](acceptance/far-forest/woods.jpg)
+
+![Flight stills with woods: native, WebGPU, WebGL 2](acceptance/far-forest/flight.jpg)
+
+Main-thread milliseconds to hand a build to the lane, per build:
+
+| | median | p95 | max |
+| --- | --- | --- | --- |
+| WebGPU, #150 (one mesh, 64-byte vertices) | 4.3 | 13 | 16.7 |
+| WebGPU, #152 (changed parts, compact) | 0.3 | 1.1 | 3.4 |
+| WebGL 2, #150 | 0.1 | 0.2 | 0.3 |
+| WebGL 2, #152 | 0.2 | 0.4 | 1.1 |
+| Native, #150 (mean / max) | 0.5 | | 7.7 |
+| Native, #152 (mean / max) | 0.4 | | 4.4 |
+
+- **Fewer bytes.** A build hands over six of the nine parts on average
+  (416 parts in 69 builds on WebGPU). Natively, 98 builds uploaded 2.4 MB in
+  all, 25 KB a build, against 212 KB a build before. The hand-off's time
+  followed those bytes: converting the arrays took 1.3 ms over the whole
+  route.
+- **GPU.** The woods add no triangle or draw. On WebGPU the high stills take
+  what they took with #150: rise 2.57 ms (before 2.58), overview 2.45 ms
+  (2.45), landscape 4.63 ms (4.67).
+- **Builds.** A build takes 2.4 ms in the browser worker (median, p95 5.8 ms)
+  and 3.3 ms on the native far thread on average. The woods' noise adds a
+  little to every new sample. No build skipped as unchanged on this route.
+  The `FarKey` skip guards against inner chunks' level-of-detail changes,
+  which the route does not make.
+- **Native GPU not comparable this time.** The native timed runs overlapped a
+  load average of 15 to 22 from other agents. A `--no-far` run at the same
+  moment took 7.9 to 10 ms at the views, against 4.2 ms in the quiet run
+  above. These native GPU numbers measure the load, not the change.
+- **Same seed.** Snapshot and collision digests are unchanged
+  (`2b7cfe147375b82b`, `e4e6cc76bacd6833`).

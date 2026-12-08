@@ -353,6 +353,8 @@ export function RiverRoute({
       },
       farTerrain: {
         builds: farTerrainLog.buildMs.length,
+        skipped: farTerrainLog.skipped,
+        parts: farTerrainLog.parts,
         buildMs: quantiles(farTerrainLog.buildMs),
         uploadMs: quantiles(farTerrainLog.uploadMs),
         sampled: farTerrainLog.sampled,

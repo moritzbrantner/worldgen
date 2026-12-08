@@ -414,6 +414,10 @@ impl SeededChunkGenerator {
 #[wasm_bindgen]
 pub struct FarTerrainBuilder {
     terrain: worldgen_core::FarTerrain,
+    /// What the last build was for.
+    built: Option<worldgen_core::FarKey>,
+    /// The hash of each part the page was given last.
+    hashes: Vec<Option<u64>>,
 }
 
 #[wasm_bindgen]
@@ -443,12 +447,23 @@ impl FarTerrainBuilder {
                 worldgen_runtime::FAR_RING,
                 worldgen_runtime::CHUNK_SIZE,
             ),
+            built: None,
+            hashes: Vec::new(),
         }
     }
 
+    /// Forgets the last build, so the next one builds even when nothing changed:
+    /// the page drew none since.
+    pub fn forget(&mut self) {
+        self.built = None;
+        self.hashes.clear();
+    }
+
     /// The far terrain around chunk `(x, z)` with a hole for the `shown`
-    /// chunks, packed `x, z, resolution`: `{ positions, normals, colors,
-    /// indices, sampled }` with typed arrays the worker transfers as they are.
+    /// chunks, packed `x, z, resolution`: `{ parts, partCount, triangles, sampled }`
+    /// with only the parts that changed since the page was last given them, each
+    /// `{ index, positions, normals, colors, indices, quantum }` with typed arrays the
+    /// worker transfers as they are; `null` when none changed.
     pub fn build(&mut self, x: i32, z: i32, shown: &[i32]) -> Result<JsValue, JsValue> {
         let shown: Vec<worldgen_core::ShownChunk> = shown
             .as_chunks::<3>()
@@ -459,25 +474,56 @@ impl FarTerrainBuilder {
                 resolution: packed[2].max(1) as u32,
             })
             .collect();
-        let mesh = self
-            .terrain
-            .build(worldgen_core::ChunkCoord::new(x, z), &shown);
-        let object = js_sys::Object::new();
-        for (name, values) in [
-            ("positions", &mesh.positions),
-            ("normals", &mesh.normals),
-            ("colors", &mesh.colors),
-        ] {
+        // Only what the mesh depends on (#152): `null` when that is what was built last.
+        let key = worldgen_core::FarKey::new(worldgen_core::ChunkCoord::new(x, z), &shown);
+        if self.built.as_ref() == Some(&key) {
+            return Ok(JsValue::NULL);
+        }
+        let mesh = self.terrain.build(key.center, &key.shown);
+        self.built = Some(key);
+        // Only the parts that changed since the last build (#152).
+        self.hashes.resize(mesh.parts.len(), None);
+        let parts = js_sys::Array::new();
+        for (index, (part, hash)) in mesh.parts.iter().zip(&mut self.hashes).enumerate() {
+            if *hash == Some(part.hash) {
+                continue;
+            }
+            *hash = Some(part.hash);
+            let object = js_sys::Object::new();
+            set(&object, "index", &JsValue::from(index as u32))?;
+            for (name, values) in [
+                ("positions", &part.positions),
+                ("normals", &part.normals),
+                ("colors", &part.colors),
+            ] {
+                set(
+                    &object,
+                    name,
+                    &js_sys::Float32Array::from(values.as_slice()),
+                )?;
+            }
             set(
                 &object,
-                name,
-                &js_sys::Float32Array::from(values.as_slice()),
+                "indices",
+                &js_sys::Uint32Array::from(part.indices.as_slice()),
             )?;
+            set(&object, "quantum", &JsValue::from(part.compact_quantum()))?;
+            parts.push(&object);
         }
+        if parts.length() == 0 {
+            return Ok(JsValue::NULL);
+        }
+        let object = js_sys::Object::new();
+        set(&object, "parts", &parts)?;
         set(
             &object,
-            "indices",
-            &js_sys::Uint32Array::from(mesh.indices.as_slice()),
+            "partCount",
+            &JsValue::from(mesh.parts.len() as u32),
+        )?;
+        set(
+            &object,
+            "triangles",
+            &JsValue::from(mesh.triangles() as u32),
         )?;
         set(&object, "sampled", &JsValue::from(mesh.sampled))?;
         Ok(object.into())

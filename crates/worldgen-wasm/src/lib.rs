@@ -104,6 +104,23 @@ pub fn acceptance_views(seed: &str) -> Vec<f32> {
     .collect()
 }
 
+/// A review view of any spot for a text seed (#168,
+/// `worldgen_core::review_view`), as `[x, y, z, yaw, pitch]`: the eye at
+/// standing height above `(x, z)`, looking along `yaw` and `pitch` (radians).
+#[wasm_bindgen]
+pub fn review_view(seed: &str, x: f32, z: f32, yaw: f32, pitch: f32) -> Vec<f32> {
+    console_error_panic_hook::set_once();
+    let view = worldgen_core::review_view(
+        worldgen_core::WorldConfig::from_seed_text(seed),
+        x,
+        z,
+        yaw,
+        pitch,
+    );
+    let [x, y, z] = view.pose.position;
+    vec![x, y, z, view.pose.yaw, view.pose.pitch]
+}
+
 /// Grass Lab's meadow patches of one chunk snapshot (#125), packed
 /// `worldgen_meadow::PATCH_FLOATS` floats a patch; empty for a chunk too
 /// coarse to carry a meadow. The placement stays in `worldgen-meadow`; the

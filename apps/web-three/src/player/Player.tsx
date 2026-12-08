@@ -4,6 +4,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
+import { reviewViewParam, reviewViewRotation } from "../world/reviewView";
 
 type PlayerProps = {
   spawn: [number, number, number];
@@ -63,6 +64,13 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
   // `?look=yaw,pitch` (degrees): a repeatable view direction for captures and
   // routes (#78); the mouse takes over once the pointer is captured.
   useEffect(() => {
+    // A review view (#168) looks its way: yaw from +x towards +z, as natively.
+    const view = reviewViewParam(window.location.search);
+    if (view) {
+      const [pitch, yaw] = reviewViewRotation(view);
+      camera.rotation.set(pitch, yaw, 0, "YXZ");
+      return;
+    }
     const look = new URLSearchParams(window.location.search).get("look");
     const [yaw, pitch] = (look ?? "").split(",").map(Number);
     if (look === null || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return;

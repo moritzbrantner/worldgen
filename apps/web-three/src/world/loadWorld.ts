@@ -10,6 +10,7 @@ import type {
   WorldSource,
 } from "./types";
 import { ChunkGenerator } from "./chunkGenerator";
+import { reviewViewParam, type ReviewView } from "./reviewView";
 
 type WasmModule = typeof import("../generated/worldgen_wasm/worldgen_wasm.js");
 type WasmStreamingRuntime = InstanceType<WasmModule["WorldStreamingRuntime"]>;
@@ -59,7 +60,23 @@ export async function getWorldStreamingPlanner(): Promise<WorldStreamingPlanner>
   return plannerPromise;
 }
 
+/** A review view's pose for a text seed (#168): `[x, y, z, yaw, pitch]`, radians, at eye height. */
+export async function reviewView(
+  seed: string,
+  [x, z, yaw, pitch]: ReviewView,
+): Promise<Float32Array> {
+  const module = await loadWasm();
+  const radians = Math.PI / 180;
+  return module.review_view(seed, x, z, yaw * radians, pitch * radians);
+}
+
 export async function loadWorld(seed: string): Promise<WorldSnapshot> {
+  // A text seed's review view (#168) is where the player starts.
+  const view = reviewViewParam(window.location.search);
+  if (view && seed.startsWith("seed:")) {
+    const [x = 0, y = 24, z = 0] = await reviewView(seed.slice("seed:".length), view);
+    return { seed, spawn: [x, y, z] };
+  }
   return { seed, spawn: [0, 24, 0] };
 }
 

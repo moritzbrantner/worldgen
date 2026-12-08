@@ -18,6 +18,10 @@ synced wall time on WebGL 2) and holds it for this script's capture.
 `--no-forest` draws the trees and shrubs as the primitive shapes instead of the Greyhaven kits
 (#155, `?forest=off`).
 
+`--view X,Z,YAW,PITCH` flies a review view of one spot after the acceptance views, the still
+`view` (#168, `?view=`, the native viewer's `--view`): metres, and degrees with the yaw from +x
+towards +z. The owner's forest floor is `--view=-100,-80,180,-14`.
+
 `--grass-source kit` draws the meadow kit's grass patches instead of the grass field (#156). On
 WebGL 2 each still waits until the field's blades are placed, and `frames.csv` records its squares
 in view and those still being placed per flight frame (`grassSquares`, `grassPending`).
@@ -110,7 +114,16 @@ class MemoryPeak:
 
 
 def run_lane(
-    playwright, url, lane, out, grass=None, light=None, far=True, grass_source=None, forest=True
+    playwright,
+    url,
+    lane,
+    out,
+    grass=None,
+    light=None,
+    far=True,
+    grass_source=None,
+    forest=True,
+    view=None,
 ):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
@@ -131,6 +144,8 @@ def run_lane(
         query += "&far=off"
     if not forest:
         query += "&forest=off"
+    if view:
+        query += f"&view={view}"
     with MemoryPeak() as memory:
         navigated = time.monotonic()
         startup_ms = None
@@ -244,6 +259,11 @@ def main():
         action="store_true",
         help="draws the trees and shrubs as primitives, not the Greyhaven kits (#155), with ?forest=off",
     )
+    parser.add_argument(
+        "--view",
+        metavar="X,Z,YAW,PITCH",
+        help="flies a review view of one spot last, the still `view` (#168), with ?view=",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
@@ -259,6 +279,7 @@ def main():
                 not args.no_far,
                 args.grass_source,
                 not args.no_forest,
+                args.view,
             )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))

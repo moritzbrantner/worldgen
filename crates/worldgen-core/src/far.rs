@@ -22,11 +22,18 @@
 //! - **Deterministic.** The mesh is a pure function of the surface, the layout,
 //!   the centre chunk and the shown chunks. The sample cache only saves work.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::{Hash, Hasher},
+};
 
+use hash_kernels::stream_key;
 use serde::Serialize;
 
-use crate::{Biome, ChunkCoord, TerrainSurface, shore_color, surface::WaterMemo, terrain_color};
+use crate::{
+    Biome, ChunkCoord, TerrainSurface, fbm, shore_color, smoothstep, surface::WaterMemo,
+    terrain_color, tree_threshold,
+};
 
 /// The layout of the far ring: `levels` nested squares around the centre
 /// chunk. Level `k`'s lattice step is `base_step · 2^k` metres and its square
@@ -68,6 +75,80 @@ pub struct FarTerrainMesh {
     pub indices: Vec<u32>,
     /// Surface samples this build took; the rest came from earlier builds.
     pub sampled: u32,
+    /// The same mesh in parts, each with its own vertices: the finest level in
+    /// four quadrants, then each coarser level whole. A consumer uploads only
+    /// the parts whose [`FarPart::hash`] changed (#152), so a chunk arriving
+    /// re-uploads a quadrant or two.
+    pub parts: Vec<FarPart>,
+}
+
+/// One part of a [`FarTerrainMesh`] with its own vertices (a vertex on a
+/// part boundary is in both parts, with the same values).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FarPart {
+    pub positions: Vec<f32>,
+    pub normals: Vec<f32>,
+    pub colors: Vec<f32>,
+    pub indices: Vec<u32>,
+    /// A hash of the arrays: equal hashes, equal level.
+    pub hash: u64,
+}
+
+/// The finest grid compact vertices (16 bits per axis) may take; also the
+/// shown chunks' (`POSITION_QUANTUM` in the viewers).
+const FINEST_QUANTUM: f32 = 1.0 / 128.0;
+
+impl FarPart {
+    fn of(positions: &[f32], normals: &[f32], colors: &[f32], indices: &[u32]) -> Self {
+        let mut remap = HashMap::new();
+        let mut level = Self::default();
+        for &index in indices {
+            let next = remap.len() as u32;
+            let local = *remap.entry(index).or_insert_with(|| {
+                let at = index as usize * 3..index as usize * 3 + 3;
+                level.positions.extend_from_slice(&positions[at.clone()]);
+                level.normals.extend_from_slice(&normals[at.clone()]);
+                level.colors.extend_from_slice(&colors[at]);
+                next
+            });
+            level.indices.push(local);
+        }
+        let mut hasher = std::hash::DefaultHasher::new();
+        for values in [&level.positions, &level.normals, &level.colors] {
+            for value in values {
+                value.to_bits().hash(&mut hasher);
+            }
+        }
+        level.indices.hash(&mut hasher);
+        level.hash = hasher.finish();
+        level
+    }
+
+    /// The finest power-of-two grid, at most 1/128 m, on which the level fits
+    /// compact vertices (at most 65 535 quanta across on every axis): 1/128 m
+    /// for the finest level's quadrants, as the chunks they meet, coarser further out.
+    pub fn compact_quantum(&self) -> f32 {
+        let extent = (0..3)
+            .map(|axis| {
+                let values = self.positions.iter().skip(axis).step_by(3);
+                let (lo, hi) = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                    (lo.min(v), hi.max(v))
+                });
+                hi - lo
+            })
+            .fold(0.0f32, f32::max);
+        let mut quantum = FINEST_QUANTUM;
+        // Rounding to the grid can add a quantum at either end.
+        while extent / quantum + 2.0 > 65_535.0 {
+            quantum *= 2.0;
+        }
+        quantum
+    }
+
+    pub fn vertices(&self) -> usize {
+        self.positions.len() / 3
+    }
 }
 
 impl FarTerrainMesh {
@@ -87,9 +168,81 @@ pub struct ShownChunk {
     pub resolution: u32,
 }
 
+/// Everything a far terrain build depends on besides the world (#152): the
+/// centre chunk and the shown chunks in address order, each with its
+/// resolution only where it borders the far terrain (a chunk with all four
+/// neighbours shown meets it at most in a corner, the same at any
+/// resolution). Equal keys build equal meshes, so a consumer rebuilds only
+/// when the key changes, not when an inner chunk changes its level of detail.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FarKey {
+    pub center: ChunkCoord,
+    pub shown: Vec<ShownChunk>,
+}
+
+impl FarKey {
+    pub fn new(center: ChunkCoord, shown: &[ShownChunk]) -> Self {
+        let resolutions: BTreeMap<(i32, i32), u32> = shown
+            .iter()
+            .map(|chunk| ((chunk.coord.x, chunk.coord.z), chunk.resolution))
+            .collect();
+        let shown = resolutions
+            .iter()
+            .map(|(&(x, z), &resolution)| {
+                let inner = [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)]
+                    .iter()
+                    .all(|neighbour| resolutions.contains_key(neighbour));
+                ShownChunk {
+                    coord: ChunkCoord::new(x, z),
+                    resolution: if inner { 0 } else { resolution },
+                }
+            })
+            .collect();
+        Self { center, shown }
+    }
+}
+
 /// The lake and river tint of the far ring: open water seen from afar, a dark
 /// blue-green that reflects some sky (linear).
 pub const FAR_WATER_COLOR: [f32; 3] = [0.05, 0.10, 0.12];
+
+/// The forest impression's colour (#152): tree crowns seen from afar, their
+/// shade included (linear; the crowns' material is sRGB `#245b2c`).
+pub const CANOPY_COLOR: [f32; 3] = [0.02, 0.09, 0.03];
+
+/// The height of a tree's crown tip per unit of its scale (m): the crown cone
+/// of 2.9 m centred 2.5 m up.
+const CROWN_TIP: f32 = 3.95;
+
+/// The forest impression at a dry far vertex (#152): how much of the ground
+/// is under crowns, and the canopy's height above the ground. Trees gather in
+/// woods and copses about 200 m across, a slow noise of the world's scatter
+/// seed, which cover as much of the land as `generate_instances` grows trees
+/// in `biome` (most of a forest, a few copses in drylands). A field, not a
+/// per-vertex value, so every level of the far terrain draws the same woods.
+fn canopy(surface: &TerrainSurface, x: i32, z: i32, biome: Biome) -> (f32, f32) {
+    let share = 1.0 - tree_threshold(biome);
+    let (fx, fz) = (x as f32, z as f32);
+    let [_, _, _, scatter, _] = surface.field.local(fx, fz);
+    let stands = fbm(
+        fx / WOOD_SCALE,
+        fz / WOOD_SCALE,
+        stream_key(scatter, 0x7c3a_91e5),
+        3,
+    );
+    // The noise is roughly symmetric about 0 with most values within ±0.5:
+    // woods where it exceeds the threshold that leaves `share` of the land.
+    let threshold = (0.5 - share) * 0.8;
+    let cover = smoothstep(threshold - 0.1, threshold + 0.1, stands) * WOOD_COVER;
+    // generate_instances' mean tree scale: 0.58 + size · 1.2 in forests, · 0.72 elsewhere.
+    let scale = 0.58 + 0.5 * if biome == Biome::Forest { 1.2 } else { 0.72 };
+    (cover, cover / WOOD_COVER * CROWN_TIP * scale)
+}
+
+/// The size of the woods' noise (m).
+const WOOD_SCALE: f32 = 220.0;
+/// How much of a wood's ground its crowns hide, seen from afar.
+const WOOD_COVER: f32 = 0.85;
 
 #[derive(Debug, Clone, Copy)]
 struct Sample {
@@ -97,6 +250,9 @@ struct Sample {
     biome: Biome,
     /// The water level where the point is wet.
     water: Option<f32>,
+    /// The forest impression: crown cover and canopy height ([`canopy`]).
+    cover: f32,
+    canopy: f32,
 }
 
 /// A vertex on a shown chunk's border: exactly the chunk's own.
@@ -203,9 +359,10 @@ impl FarTerrain {
             } else {
                 Inner::Square(squares[level - 1])
             };
+            builder.level_starts.push(builder.indices.len());
             self.level(&mut builder, *square, self.ring.step(level as u32), inner);
         }
-        self.finish(builder)
+        self.finish(builder, center)
     }
 
     /// The chunk a finest-level cell at `(x, z)` lies in.
@@ -318,11 +475,12 @@ impl FarTerrain {
         }
     }
 
-    fn finish(&mut self, builder: Builder) -> FarTerrainMesh {
+    fn finish(&mut self, builder: Builder, center: ChunkCoord) -> FarTerrainMesh {
         let Builder {
             keys,
             seam,
             indices,
+            level_starts,
             ..
         } = builder;
         let mut memo = WaterMemo::default();
@@ -361,15 +519,29 @@ impl FarTerrain {
                     None => {
                         sampled += 1;
                         let sample = self.surface.sample_with(fx, fz, &mut memo);
+                        let water = sample.water;
+                        // No trees in or beside the water, as generate_instances places them.
+                        let near_water = water.channel_depth > 0.05
+                            || (water.surface - sample.height).abs() < 1.2;
+                        let (cover, canopy) = if near_water {
+                            (0.0, 0.0)
+                        } else {
+                            canopy(&self.surface, x, z, sample.biome)
+                        };
                         Sample {
                             height: sample.height,
                             biome: sample.biome,
-                            water: sample.water.is_wet().then_some(sample.water.surface),
+                            water: water.is_wet().then_some(water.surface),
+                            cover,
+                            canopy,
                         }
                     }
                 };
                 samples.insert((x, z), value);
-                value.water.unwrap_or(value.height).max(value.height)
+                let ground = value.water.unwrap_or(value.height).max(value.height);
+                heights.push(ground);
+                positions.extend_from_slice(&[fx, ground + value.canopy, fz]);
+                continue;
             };
             positions.extend_from_slice(&[fx, height, fz]);
             heights.push(height);
@@ -414,18 +586,58 @@ impl FarTerrain {
                 FAR_WATER_COLOR
             } else {
                 let slope = (1.0 - normal[1] * normal[1]).max(0.0).sqrt() / normal[1];
-                terrain_color(heights[index], slope, value.biome)
+                let ground = terrain_color(heights[index], slope, value.biome);
+                // Crowns over the ground where trees stand (#152).
+                std::array::from_fn(|i| ground[i] + (CANOPY_COLOR[i] - ground[i]) * value.cover)
             };
             normals.extend_from_slice(&normal);
             colors.extend_from_slice(&color);
         }
         self.samples = samples;
         self.seams = seams;
+        // The finest level in four quadrants around the centre chunk's centre,
+        // each narrow enough for the shown chunks' grid; every coarser level
+        // whole.
+        let middle = [
+            (i64::from(center.x) * self.chunk_size) as f32,
+            (i64::from(center.z) * self.chunk_size) as f32,
+        ];
+        let mut parts: Vec<Vec<u32>> = Vec::new();
+        for (level, &start) in level_starts.iter().enumerate() {
+            let end = level_starts
+                .get(level + 1)
+                .copied()
+                .unwrap_or(indices.len());
+            let triangles = indices[start..end].as_chunks::<3>().0;
+            if level > 0 {
+                parts.push(indices[start..end].to_vec());
+                continue;
+            }
+            let mut quadrants = vec![Vec::new(); 4];
+            for triangle in triangles {
+                let centroid = |axis: usize| {
+                    triangle
+                        .iter()
+                        .map(|&i| positions[i as usize * 3 + axis])
+                        .sum::<f32>()
+                        / 3.0
+                };
+                let quadrant = usize::from(centroid(0) >= middle[0])
+                    + 2 * usize::from(centroid(2) >= middle[1]);
+                quadrants[quadrant].extend_from_slice(triangle);
+            }
+            parts.extend(quadrants);
+        }
+        let parts = parts
+            .iter()
+            .map(|part| FarPart::of(&positions, &normals, &colors, part))
+            .collect();
         FarTerrainMesh {
             positions,
             normals,
             colors,
             indices,
+            parts,
             sampled,
         }
     }
@@ -438,6 +650,8 @@ struct Builder {
     keys: Vec<(i32, i32)>,
     seam: Vec<bool>,
     indices: Vec<u32>,
+    /// Where each level's triangles start in `indices`.
+    level_starts: Vec<usize>,
 }
 
 impl Builder {

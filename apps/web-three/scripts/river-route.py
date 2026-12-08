@@ -43,6 +43,25 @@ GPU_ARGS = [
 ]
 LANES = ["webgpu", "webgl2"]
 
+# Every animation frame from navigation until the flight begins (#157): the startup's longest
+# frame, where pipelines compiled on a frame stall it.
+STARTUP_FRAMES = """
+(() => {
+  const startup = { longestMs: 0, frames: 0 };
+  window.__worldgenStartup = startup;
+  let last = null;
+  const tick = (now) => {
+    const route = window.__worldgenRoute;
+    if (route && !["loading", "settling"].includes(route.phase)) return;
+    if (last !== null) startup.longestMs = Math.max(startup.longestMs, now - last);
+    startup.frames += 1;
+    last = now;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})();
+"""
+
 
 def gpu_memory_mib():
     if not shutil.which("nvidia-smi"):
@@ -88,6 +107,7 @@ def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
     baseline = gpu_memory_mib()
     browser = playwright.chromium.launch(args=GPU_ARGS)
     page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+    page.add_init_script(STARTUP_FRAMES)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     # The default world, seed `green hills`, as natively.
@@ -101,6 +121,7 @@ def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
     with MemoryPeak() as memory:
         navigated = time.monotonic()
         startup_ms = None
+        startup_frames = None
         page.goto(f"{url}?{query}")
         captured = set()
         deadline = time.time() + 600
@@ -113,6 +134,7 @@ def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
             if startup_ms is None and status and status["phase"] not in ("loading", "settling"):
                 # Navigation to the first route frame: page, wasm, lane and the start's chunks.
                 startup_ms = (time.monotonic() - navigated) * 1000
+                startup_frames = page.evaluate("() => window.__worldgenStartup")
             if status and status["phase"] == "error":
                 raise RuntimeError(f"{lane}: {status['error']}")
             if status and status["phase"] == "done":
@@ -139,6 +161,7 @@ def run_lane(playwright, url, lane, out, grass=None, light=None, far=True):
     )
     report["pageErrors"] = errors
     report["startupMs"] = startup_ms
+    report["startupFrames"] = startup_frames
     report["browserVersion"] = browser_version
     (out / "report.json").write_text(json.dumps(report, indent=2))
     return report
@@ -159,6 +182,7 @@ def summary(report):
         "triangles": q("triangles"),
         "shadowTriangles": q("shadowTriangles") if report.get("shadowTriangles") else None,
         "startupMs": report["startupMs"],
+        "startupFrames": report["startupFrames"],
         "framesMissingChunks": report["framesMissingChunks"],
         "longFrames": report["longFrames"],
         "uploads": report["uploads"],

@@ -64,7 +64,7 @@ GPU milliseconds at the views (median of 120 frames):
   WebGL 2 (before: 2.2 s), under heavy load. Chromium keeps compiled shaders in
   its disk cache, so this is mostly a first-visit cost. The fix belongs in
   render-engine: compile pipelines asynchronously in the browser, or warm up
-  material features.
+  material features. render-engine #322 did both; see [Pipeline warm-up](#pipeline-warm-up-157).
 - **Memory.** Three 512² maps with mips, 4 MiB as RGBA8. Native process VRAM
   went from 464 to 466 MiB.
 - **Same seed.** The snapshot and collision digests are unchanged
@@ -78,3 +78,55 @@ GPU milliseconds at the views (median of 120 frames):
   above are the part of #127 the published assets support.
 - **Rock meshes.** The rocks are still the generated grey polyhedra, partly
   sunk. No kit of varied rock meshes is published for worldgen to place.
+
+## Pipeline warm-up (#157)
+
+render-engine #322 compiles material pipelines in the background on WebGPU
+and lets a game declare materials before it adds them. Every lane now
+compiles what the scene draws before the river route flies:
+
+- **WebGPU** (`apps/web-render`): `Renderer::set_async_pipelines(true)`, then
+  `Renderer::warm_up` with `ChunkScene::warmup`. That covers the world's
+  materials, the water, the sky and the dressed ground, rocks and trunks. It
+  runs again when the meadow or outpost kit, the light or the quality changes.
+  A draw whose pipeline is still compiling is skipped, not stalled on.
+- **WebGL 2**: three-lighting's `Lighting.prepareMaterials` compiles the
+  dressed layers on a stand-in map under each new light. A program depends
+  on the dressing's features, not on its map, so the real maps compile
+  nothing.
+- **Native**: the same `ChunkScene::warmup` before the first frame, in the
+  route and the windowed viewer. The route reports it as `warmUp`.
+
+The dressing's features are uniform branches of one lit shader, so the maps
+no longer add a pipeline. The river route therefore no longer waits for them.
+Instead it waits for `RenderLane.pipelinesPending()` to reach 0. The route
+script also records the startup's longest animation frame (`startupFrames`).
+
+Evidence: the river route at 1920 × 1080 on seed `green hills`, RTX 3060 Ti.
+Each run started with a cold driver shader cache (`__GL_SHADER_DISK_CACHE=0`)
+and, in the browser, a fresh Chromium profile. Load averages were 17 to 32
+from other agents. The WebGL 2 lane after the change ran twice. Startup is
+the time from navigation to the first route frame. Natively, it is the
+initial load plus either the first frame or the warm-up.
+
+| | Startup | Longest startup frame | Longest flight frame | Flight frame p95 |
+| --- | --- | --- | --- | --- |
+| Native, before | 0.18 s load, then a 25.5 s first frame | 25.5 s | 25.5 s (frame 0) | 65.6 ms |
+| Native, after | 0.10 s load + 24.5 s warm-up (30 pipelines) | 24.5 s | 69 ms | 15.6 ms |
+| WebGPU, before | 8.1 s | 0.81 s | 6.3 s (others: 5.6 s, 3.3 s) | 12.9 ms |
+| WebGPU, after | 13.2 s | 1.74 s | 1.36 s | 24 ms |
+| WebGL 2, before | 7.0 s | 1.66 s | 0.49 s | 18.4 ms |
+| WebGL 2, after | 11.1 / 10.2 s | 1.43 / 1.26 s | 0.50 / 0.80 s | 18.4 / 13.7 ms |
+
+- **Native.** The compile moves from the first frame into the warm-up. The
+  flight has no compile stall left, and its p95 falls from 66 to 16 ms.
+- **WebGPU.** The multi-second compile stalls in the flight are gone: the
+  longest frame falls from 6.3 s to 1.4 s. The route now waits for the
+  background compile before it flies: settling took 9.7 s, against 2.0 s
+  before. The remaining 1.4 s frame used 12.5 ms of page CPU, so the GPU
+  process held it up. It is not identified.
+- **WebGL 2.** No measured gain. Both runs after the change spent about 7 s
+  loading, against 2.4 s before. Loading comes before settling, and settling
+  itself took 4.1 and 3.1 s, against 4.6 s before. The cause is not isolated;
+  the stand-in preparation during loading is one candidate. Runs were limited
+  to save GPU time on a shared machine.

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
-import { farTerrainLog, surfaceDetailLog, uploadLog, type FrameWork } from "../render/lane";
+import { farTerrainLog, uploadLog, type FrameWork } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
 import { acceptanceViews, riverRoute } from "../world/loadWorld";
 import type { RuntimeDiagnostics, WorldSource } from "../world/types";
@@ -219,12 +219,13 @@ export function RiverRoute({
         status.phase = current.next.kind === "flying" ? "settling" : "still";
         onPosition(place(camera, current.from, current.pose));
         const { missingChunks, inFlightChunks } = streaming();
-        // Every chunk shown and the far terrain (#150) built around them.
+        // Every chunk shown, the far terrain (#150) built around them and no pipeline still
+        // compiling (#157). The detail maps (#127) need no wait: their materials are warmed up.
         const settled =
           missingChunks === 0 &&
           inFlightChunks === 0 &&
           !farTerrainLog.pending &&
-          surfaceDetailLog.settled;
+          lane.pipelinesPending() === 0;
         current.settled = settled ? current.settled + 1 : 0;
         const waited = performance.now() - current.since;
         if (current.settled < SETTLED_FRAMES && waited < SETTLE_LIMIT_MS) return;

@@ -41,6 +41,11 @@ export interface RenderLane {
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */
   frameWork(): FrameWork;
+  /**
+   * Pipelines or programs still compiling in the background (#157): render-engine's async
+   * pipelines on WebGPU, three-lighting's declared materials on WebGL 2. The river route waits for 0.
+   */
+  pipelinesPending(): number;
   /** Counters and device details for the diagnostics, as plain JSON. */
   report(): LaneReport;
   /** GPU and CPU medians of `frames` frames of the current view, where the lane can time them. */
@@ -138,13 +143,6 @@ export const farTerrainLog = {
   sampled: 0,
   triangles: 0,
 };
-
-/**
- * Whether the surface-detail maps (#127) reached the lane, or turned out missing: the river route
- * waits for it before it flies, so the first draws with the dressed materials (their pipelines
- * compile then) fall in its startup, not in the flight.
- */
-export const surfaceDetailLog = { settled: false };
 
 /** Floats per packed scenery instance: x, y, z, rotation, scale. */
 export const INSTANCE_FLOATS = 5;

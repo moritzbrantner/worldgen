@@ -257,6 +257,9 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
       const [draws = 0, triangles = 0, shadowTriangles = 0] = renderer.frameWork();
       return { cpuMs: renderer.frameCpuMs(), draws, triangles, shadowTriangles };
     },
+    pipelinesPending() {
+      return renderer.pipelinesCompiling();
+    },
     report(): LaneReport {
       return { backend: "webgpu", ...(JSON.parse(renderer.report()) as Record<string, unknown>) };
     },

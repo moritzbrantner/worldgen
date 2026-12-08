@@ -50,7 +50,8 @@ settles at each view and times 120 frames there, with GPU timestamps. The
 capture run writes every still and view as a PNG. The browser script flies
 each lane at 1920 × 1080 and times 120 frames at every still and view. It
 also records the startup: from navigation to the first route frame,
-including the page, the wasm, the lane and the start's chunks. The script
+including the page, the wasm, the lane and the start's chunks, and its
+longest animation frame (#157). The script
 polls every 100 ms.
 
 `scripts/scene-acceptance.py` writes `manifest.json`, `summary.md`,

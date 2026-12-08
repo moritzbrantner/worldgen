@@ -268,7 +268,7 @@ fn capsule_sweeps_match_rapier() {
 }
 
 #[test]
-fn characters_traverse_like_rapier_across_seams_and_under_the_overhang() {
+fn characters_traverse_like_rapier_across_seams_and_beside_the_building() {
     let (chunks, centre) = near_field();
     let mut engine = probe(&chunks);
     let rapier = RapierScene::new(&chunks);
@@ -281,7 +281,10 @@ fn characters_traverse_like_rapier_across_seams_and_under_the_overhang() {
             .point[1]
     };
     let lift = CHARACTER_HALF_SEGMENT + CHARACTER_RADIUS + 0.1;
-    // Across the chunk seams east-west, north-south, diagonally, and through the underpass.
+    // Across the chunk seams east-west, north-south, diagonally, and along the side of the
+    // building (#126; the overhang arch's underpass before), 1.5 m clear of its wall.
+    let [extent_x, extent_z] = centre.buildings[0].extent();
+    let (side_x, side_z) = (cx + extent_x * 0.5 + 1.5, cz - extent_z * 0.5 - 12.0);
     let routes: Vec<([f32; 3], Vec<[f32; 2]>)> = vec![
         (
             [cx - 70.0, ground(cx - 70.0, cz + 20.0) + lift, cz + 20.0],
@@ -296,7 +299,7 @@ fn characters_traverse_like_rapier_across_seams_and_under_the_overhang() {
             vec![[2.8, 2.8]; 600],
         ),
         (
-            [cx, ground(cx, cz - 12.0) + lift, cz - 12.0],
+            [side_x, ground(side_x, side_z) + lift, side_z],
             vec![[0.0, 3.0]; 480],
         ),
     ];

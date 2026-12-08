@@ -14,6 +14,7 @@ import {
   retryOnFreshCanvas,
   type Attempt,
 } from "./render/backend";
+import { grassSource } from "./render/grassField";
 import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./render/lane";
 import { WorldCanvas, type LaneFailure } from "./render/WorldCanvas";
 import { SeedWorkbench } from "./seeds/SeedWorkbench";
@@ -86,9 +87,13 @@ function laneLines(frame: { work: FrameWork; report: LaneReport } | undefined): 
 
 /** The meadow the lane drew (#125): its quality and the patches shown last frame. */
 function meadowLine(report: LaneReport | undefined): string {
-  const meadow = report?.meadow as { quality?: string | null; patches?: number } | undefined;
-  if (!meadow?.quality) return "off";
-  return `${meadow.quality}, ${String(meadow.patches ?? 0)} patches`;
+  const meadow = report?.meadow as
+    | { quality?: string | null; patches?: number; field?: { quality?: string } | null }
+    | undefined;
+  // The grass field (#156) draws the grass; the kit its flowers.
+  const field = meadow?.field?.quality ? `field ${meadow.field.quality}, ` : "";
+  if (!meadow?.quality) return field ? `${field}no kit` : "off";
+  return `${field}${meadow.quality}, ${String(meadow.patches ?? 0)} patches`;
 }
 
 function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: boolean): string {
@@ -134,8 +139,13 @@ export function App() {
   const preference = fallback ? "webgl2" : rendererBackend;
   const settings = settingsState.settings;
   const { enabled: grassEnabled, quality: grassQuality } = settingsState.effective.grass;
+  // What draws the grass (#156): the field, or the kit under `?grassSource=kit`.
   const grass = useMemo(
-    () => ({ enabled: grassEnabled, quality: grassQuality }),
+    () => ({
+      enabled: grassEnabled,
+      quality: grassQuality,
+      source: grassSource(window.location.search),
+    }),
     [grassEnabled, grassQuality],
   );
 

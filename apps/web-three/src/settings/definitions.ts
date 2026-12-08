@@ -210,13 +210,13 @@ const STRINGS: Record<string, string> = {
   "settings.group.grass_lab": "Meadow",
   "settings.grass_enabled.label": "Grass",
   "settings.grass_enabled.description":
-    "Patches of the greyhaven-meadow kit placed over the streamed chunks: grass, dry grass, tall grass at the water and flowers. This session only.",
+    "render-engine's grass field over the streamed chunks (meadow, short, dry and bank grass) with the greyhaven-meadow kit's flowers. This session only.",
   "settings.grass_quality.label": "Grass quality",
   "settings.grass_quality.description":
-    "How dense the meadow is near you, how far it reaches and whether it casts shadows. It thins through near, mid and far fields and ends at the reach.",
-  "settings.grass_quality.choice.low": "Low: integrated GPUs, 720p/30 (28 m, no shadows)",
-  "settings.grass_quality.choice.medium": "Medium: GTX 1660 class, 1080p/60 (42 m, no shadows)",
-  "settings.grass_quality.choice.high": "High: RTX 3060 Ti class, 1080p/60 (60 m, shadows)",
+    "How dense the grass is near you and how far it reaches: the field thins with distance to 60, 90 or 120 m, the kit's flowers to 28, 42 or 60 m.",
+  "settings.grass_quality.choice.low": "Low: integrated GPUs, 720p/30",
+  "settings.grass_quality.choice.medium": "Medium: GTX 1660 class, 1080p/60",
+  "settings.grass_quality.choice.high": "High: RTX 3060 Ti class, 1080p/60",
 };
 
 export function localize(key: string): string {

@@ -48,15 +48,24 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   and `InstancedMesh`es. Beyond the shown chunks, the [far terrain](far-terrain.md)
   (#150) is one more mesh in a material of its own, which the generation worker
   builds; `?far=off` draws the ring alone.
-- **Meadow** ([grass lab](grass-lab.md), #125). The generation worker places
-  each chunk's `greyhaven-meadow` kit patches (`worldgen-meadow` through
-  `worldgen-wasm`) and the snapshot carries them. On WebGPU, `apps/web-render`
-  draws them with the native viewer's meadow layer (`worldgen_meadow::render`):
-  retained instances per tile and group. On WebGL 2, each tile and group is
-  one `InstancedMesh` whose `count` is the same prefix, on the same two-sided
-  geometry and tints, and which is in the scene only while it shows patches.
-  The page loads the kit once (`src/render/meadowKit.ts`, Basis atlas through
-  three's `KTX2Loader`) and hands it to the lane with the settings' quality.
+- **Meadow** ([grass lab](grass-lab.md), #125, #156). The generation worker
+  places each chunk's `greyhaven-meadow` kit patches and computes its grass
+  field's cover (`worldgen-meadow` through `worldgen-wasm`'s `meadow_patches`
+  and `meadow_grass`), and the snapshot carries both. The grass is
+  render-engine's procedural grass field, as natively: on WebGPU,
+  `apps/web-render` adds each shown chunk's tile to its `World`
+  (`ChunkScene::set_grass_field`); on WebGL 2, three-lighting's `GrassField`
+  places the same blades on the main thread (`src/render/grassField.ts`). The
+  page tints both lanes' ground under it (`GroundTint`). The kit draws its
+  flowers: on WebGPU with the native viewer's meadow layer
+  (`worldgen_meadow::render`), retained instances per tile and group; on WebGL
+  2, each tile and group is one `InstancedMesh` whose `count` is the same
+  prefix, on the same two-sided geometry and tints, and which is in the scene
+  only while it shows patches. `?grassSource=kit` draws the kit's grass
+  patches instead of the field, and so does a lane without `grassSupport`. The
+  page loads the kit once (`src/render/meadowKit.ts`, Basis atlas through
+  three's `KTX2Loader`) and hands it to the lane with the settings' quality,
+  which also picks the field's view.
 - **Light** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both
@@ -93,8 +102,9 @@ exposes the lane to the evidence scripts.
 
 Two features were three.js node-material paths with no render-engine
 counterpart. Grass Lab's meadow is drawn again since #125, as kit patches
-through render-engine ([grass lab](grass-lab.md)); its shader's wind and
-per-blade dissolve are not. The other is not drawn under render-engine:
+through render-engine, and its grass since #156 as render-engine's grass
+field, which bends in the wind and thins with distance blade by blade
+([grass lab](grass-lab.md)). The other is not drawn under render-engine:
 
 - **Linear canvas output** ([colour output](color-output.md)).
   render-engine-web configures the canvas as the sRGB view of the browser's

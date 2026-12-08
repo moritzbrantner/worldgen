@@ -28,5 +28,6 @@ export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
     buffers.add(array.buffer as ArrayBuffer);
   }
   if (chunk.meadow) buffers.add(chunk.meadow.buffer as ArrayBuffer);
+  if (chunk.grassCover) buffers.add(chunk.grassCover.buffer as ArrayBuffer);
   return [...buffers];
 }

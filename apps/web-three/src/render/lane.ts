@@ -3,6 +3,7 @@ import type { StreamedChunk } from "../world/activeChunks";
 import type { ChunkSnapshot, FarTerrainPart, WorldInstance } from "../world/types";
 import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
+import type { GrassSource } from "./grassField";
 import type { MeadowKit } from "./meadowKit";
 import type { OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
@@ -29,10 +30,14 @@ export interface RenderLane {
    */
   setFarTerrain(parts: readonly FarTerrainPart[] | null): number;
   /**
-   * Draws Grass Lab's meadow (#125) from `kit` at `quality`, or no grass for `null`. Each frame
-   * then shows, per tile, the patches the camera's distance keeps.
+   * Draws Grass Lab's meadow at `quality`, or no grass for `null`: its grass as render-engine's
+   * grass field where `source` is `field` and the lane draws one (#156, `grassSupport`), the
+   * kit's patches otherwise (#125), and the kit's flowers. Each frame then shows, per tile, the
+   * patches the camera's distance keeps. Without `kit` (not loaded yet, or missing) the field still
+   * draws. The lane draws its shown chunks' terrain again when the field turns on or off: the
+   * ground under it is tinted (`GroundTint`).
    */
-  setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null): void;
+  setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource): void;
   /** The outpost kit's buildings (#126); `null` draws their collision massing. */
   setBuildings(kit: OutpostKit | null): void;
   /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
@@ -54,6 +59,12 @@ export interface RenderLane {
   loseDevice(): void;
   dispose(): void;
 }
+
+/**
+ * The meadow a lane starts with (#156): what `setMeadow` will ask for first, so the chunks it shows
+ * before then are drawn on the right ground once.
+ */
+export type MeadowChoice = { quality: MeadowQuality | null; source: GrassSource };
 
 export type LaneState = "drawing" | "recovering" | "failed";
 
@@ -113,6 +124,11 @@ export class ShownChunks {
     return this.#ids.size;
   }
 
+  /** The snapshots shown, with their ids. */
+  entries(): [number, ChunkSnapshot][] {
+    return [...this.#ids].map(([snapshot, id]) => [id, snapshot]);
+  }
+
   clear(): void {
     this.#ids.clear();
   }
@@ -143,6 +159,14 @@ export const farTerrainLog = {
   sampled: 0,
   triangles: 0,
 };
+
+/**
+ * The grass field's placement (#156): squares in view whose blades are still being placed. On WebGL 2
+ * three-lighting places them on the main thread within a budget per frame; on WebGPU render-engine's
+ * compute pass places every frame, so none wait. The river route waits for none before a still, so
+ * its stills show the whole field. `squares` are the squares in view.
+ */
+export const grassFieldLog = { pending: 0, squares: 0 };
 
 /** Floats per packed scenery instance: x, y, z, rotation, scale. */
 export const INSTANCE_FLOATS = 5;

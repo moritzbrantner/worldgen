@@ -1,6 +1,7 @@
 import init, {
   FarTerrainBuilder,
   generate_chunk,
+  meadow_grass,
   meadow_patches,
   SeededChunkGenerator,
 } from "../generated/worldgen_wasm/worldgen_wasm.js";
@@ -145,6 +146,23 @@ function processNext() {
         chunk.config.resolution,
         chunk.buildings,
       );
+      // The grass field (#156): its cover, which tints the ground under it at
+      // every level of detail, and whether the chunk grows one.
+      const grass = meadow_grass(
+        chunk.positions,
+        chunk.normals,
+        chunk.biomes,
+        chunk.moistures,
+        chunk.waterDepths,
+        chunk.coord.x,
+        chunk.coord.z,
+        chunk.config.size,
+        chunk.config.resolution,
+        chunk.buildings,
+      );
+      chunk.grassCover = grass.cover;
+      chunk.grassField = grass.field;
+      grass.free();
       send(
         {
           type: "chunk",

@@ -13,6 +13,7 @@ use render_engine::{
     quality::{QualityProfile, ResolvedQuality},
     renderer::{EncodeWork, PrepareWork, Viewport, Warmup},
     wgpu,
+    wind::Wind,
 };
 use render_engine_web::{App, DeviceLost, Error, FrameInfo, Gpu, Options, Running, now, timing};
 use wasm_bindgen::prelude::*;
@@ -86,6 +87,9 @@ struct MeadowSource {
     pieces: Vec<[Option<MeshData>; 2]>,
     atlas: Option<TextureData>,
     quality: Option<MeadowQuality>,
+    /// The grass field's quality (#156), when it draws the grass; the kit
+    /// then draws only its flowers.
+    field: Option<MeadowQuality>,
 }
 
 impl MeadowSource {
@@ -139,6 +143,16 @@ struct State {
 }
 
 impl Page {
+    /// Hands the grass field's quality to the scene and the viewport, which
+    /// draws it in a light breeze, as the native viewer does (#142, #156).
+    /// The scene's warm-up then declares the field's pipelines.
+    fn apply_field(&self, state: &mut State) {
+        state.scene.set_grass_field(self.meadow.field);
+        let view = state.scene.grass_view();
+        state.viewport.set_grass(view);
+        state.viewport.set_wind(view.map(|_| Wind::default()));
+    }
+
     /// Hands the kit and quality to the scene (no grass until the kit is
     /// whole).
     fn apply_meadow(&self, state: &mut State) {
@@ -181,6 +195,7 @@ impl App for Page {
             missing_post,
         };
         state.scene.building_tier = worldgen_outpost::Tier::of_quality(self.profile.name());
+        self.apply_field(&mut state);
         self.apply_meadow(&mut state);
         if let Some(kit) = &self.outpost.kit
             && let Err(error) = state.scene.set_buildings(kit)
@@ -350,7 +365,11 @@ impl WorldRenderer {
     /// terrain mesh, the snapshot's water (with its #124 attributes) and overhang, its trees, shrubs
     /// and rocks packed `x, y, z, rotation, scale`, and its meadow patches
     /// packed by `worldgen-meadow` (#125), and its building packed
-    /// `worldgen_outpost::BUILDING_FLOATS` floats (#126). Returns the upload's milliseconds
+    /// `worldgen_outpost::BUILDING_FLOATS` floats (#126). `grass` is the
+    /// cover of the grass field it grows (#156, `worldgen-wasm`'s
+    /// `meadow_grass`, four bytes a lattice vertex; empty for none) on the
+    /// lattice of the chunk at `x`, `z`, `size` metres across at `resolution`,
+    /// whose vertices lead `positions`. Returns the upload's milliseconds
     /// (0 between a device loss and the next device).
     #[wasm_bindgen(js_name = addChunk)]
     #[allow(clippy::too_many_arguments)]
@@ -372,6 +391,11 @@ impl WorldRenderer {
         rocks: Vec<f32>,
         meadow: &[f32],
         buildings: &[f32],
+        grass: &[u8],
+        x: i32,
+        z: i32,
+        size: f32,
+        resolution: u32,
     ) -> f64 {
         let payload = ChunkPayload::from_arrays(
             positions,
@@ -389,7 +413,8 @@ impl WorldRenderer {
             rocks,
             meadow,
             buildings,
-        );
+        )
+        .with_grass(positions, grass, [x, z], size, resolution);
         self.running.with(|page, live| {
             page.payloads.insert(id, payload);
             match live {
@@ -754,6 +779,29 @@ impl WorldRenderer {
         Ok(())
     }
 
+    /// Draws the meadow's grass as render-engine's grass field at `low`,
+    /// `medium` or `high` (#156), the kit keeping only its flowers, or leaves
+    /// the grass to the kit for `off`. The page tints the terrain it hands
+    /// over under the grass.
+    #[wasm_bindgen(js_name = setGrassField)]
+    pub fn set_grass_field(&self, name: &str) -> Result<(), JsValue> {
+        let quality = match name {
+            "off" => None,
+            name => Some(
+                MeadowQuality::from_name(name)
+                    .ok_or_else(|| js_error(format!("unknown grass quality {name}")))?,
+            ),
+        };
+        self.running.with(|page, live| {
+            page.meadow.field = quality;
+            if let Some((gpu, state)) = live {
+                page.apply_field(state);
+                warm_up(gpu, state, &page.light);
+            }
+        });
+        Ok(())
+    }
+
     /// The frame's outdoor light (#128): `worldgen_light::SceneLight` as JSON,
     /// the values the WebGL 2 lane takes too (`worldgen-wasm`'s `scene_light`).
     #[wasm_bindgen(js_name = setLighting)]
@@ -879,6 +927,17 @@ impl WorldRenderer {
                 .as_ref()
                 .and_then(|(_, state)| state.scene.meadow_quality())
                 .map(MeadowQuality::name);
+            // The grass field (#156): its quality and the last frame's placement.
+            let grass = live.as_ref().map(|(_, state)| {
+                let work = state.viewport.grass_work();
+                serde_json::json!({
+                    "quality": state.scene.grass_field().map(MeadowQuality::name),
+                    "tiles": state.scene.grass_tiles(),
+                    "tilesInView": work.tiles,
+                    "jobs": work.jobs,
+                    "candidates": work.candidates,
+                })
+            });
             let scene = live.map(|(_, state)| {
                 let (triangles, bytes) = state.scene.triangles_and_bytes();
                 let instances: serde_json::Map<String, serde_json::Value> = state
@@ -933,6 +992,7 @@ impl WorldRenderer {
                     "quality": meadow_quality,
                     "patches": stats.meadow.patches,
                     "edits": stats.meadow.edits,
+                    "field": grass,
                 },
                 "scene": scene,
                 "device": page.device,

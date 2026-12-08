@@ -17,7 +17,14 @@ import {
   type RendererPreference,
 } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
-import { type FrameWork, type LaneReport, type RenderLane, type StartedLane } from "./lane";
+import type { GrassSource } from "./grassField";
+import {
+  type FrameWork,
+  type LaneReport,
+  type MeadowChoice,
+  type RenderLane,
+  type StartedLane,
+} from "./lane";
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
@@ -68,22 +75,37 @@ type WorldCanvasProps = {
   onFrame?: (frameMs: number, work: FrameWork, report: LaneReport) => void;
 };
 
-/** Grass Lab's meadow as the settings ask for it (#125). */
-export type GrassSettings = { enabled: boolean; quality: MeadowQuality };
+/**
+ * Grass Lab's meadow as the settings ask for it (#125), and what draws its grass (#156,
+ * `?grassSource=`).
+ */
+export type GrassSettings = { enabled: boolean; quality: MeadowQuality; source: GrassSource };
+
+/** What a lane draws for `grass`. */
+function meadowChoice(grass: GrassSettings): MeadowChoice {
+  return { quality: grass.enabled ? grass.quality : null, source: grass.source };
+}
 
 let kitLoading: Promise<MeadowKit | null> | undefined;
+/** The kit once it loaded (null: missing), so a settings change hands it over at once. */
+let kitLoaded: MeadowKit | null | undefined;
 
 /**
- * The meadow kit, fetched once per page. Without it (not fetched, or a broken file) the page
- * draws no grass and says why in the console.
+ * The meadow kit, fetched once per page. Without it (not fetched, or a broken file) the page draws
+ * no flowers, and no grass under `?grassSource=kit`, and says why in the console.
  */
 function meadowKit(): Promise<MeadowKit | null> {
-  kitLoading ??= loadMeadowKit(meadowKitUrl()).catch((error: unknown) => {
-    console.warn(
-      `meadow: no grass (${String(error)}); run apps/web-three/scripts/fetch-meadow-kit.sh`,
-    );
-    return null;
-  });
+  kitLoading ??= loadMeadowKit(meadowKitUrl())
+    .catch((error: unknown) => {
+      console.warn(
+        `meadow: no kit (${String(error)}); run apps/web-three/scripts/fetch-meadow-kit.sh`,
+      );
+      return null;
+    })
+    .then((kit) => {
+      kitLoaded = kit;
+      return kit;
+    });
   return kitLoading;
 }
 
@@ -172,12 +194,16 @@ function LaneFrame({
       });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
-      meadow.current = { lane, grass };
-      void meadowKit().then((kit) => {
-        if (meadow.current?.lane === lane && meadow.current.grass === grass) {
-          lane.setMeadow(kit, grass.enabled ? grass.quality : null);
-        }
-      });
+      const asked = { lane, grass };
+      meadow.current = asked;
+      const { quality, source } = meadowChoice(grass);
+      // The grass field draws at once (#156); the kit's flowers (or its grass) once it loaded.
+      lane.setMeadow(kitLoaded ?? null, quality, source);
+      if (kitLoaded === undefined) {
+        void meadowKit().then((kit) => {
+          if (meadow.current === asked) lane.setMeadow(kit, quality, source);
+        });
+      }
     }
     const laneState = lane.frame(
       state.scene,
@@ -256,8 +282,8 @@ export const WorldCanvas = memo(function WorldCanvas({
         }
         try {
           const started = await startBackend(preference, {
-            webgpu: () => startWebGpuLane(canvas),
-            webgl2: () => startWebGl2Lane(canvas),
+            webgpu: () => startWebGpuLane(canvas, meadowChoice(grass)),
+            webgl2: () => startWebGl2Lane(canvas, meadowChoice(grass)),
           });
           holder.lane = started.value;
           onLane({ lane: started.value, attempts: started.attempts });

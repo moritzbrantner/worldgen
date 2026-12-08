@@ -5,7 +5,9 @@ drawn through render-engine in the native viewer and in both browser lanes.
 Generation is untouched: the meadow is a renderer-owned visual expansion of the
 streamed chunk snapshots. It reads only the drawn surface and the ecological
 fields `worldgen-core` already emits, has no colliders and never feeds back into
-generation, collision or the runtime.
+generation, collision or the runtime. Its grass is render-engine's procedural
+grass field, natively since #142 and in both browser lanes since #156, and the
+kit draws its flowers ([the grass field](#the-grass-field-142-156)).
 
 Grass Lab first drew blades with a three.js node-material shader (#78). That
 shader had no render-engine counterpart, so the meadow was not drawn from #123
@@ -98,10 +100,12 @@ normal of a back face) and light half the cards from below, near black. So both
 lanes draw single-sided materials over two-sided geometry: every triangle again
 with the opposite winding, sharing its vertices.
 
-## The grass field (#142, native viewer)
+## The grass field (#142, #156)
 
-The native viewer draws the meadow's grass as render-engine's procedural grass
-(render-engine#298) by default; `--grass-source kit` keeps the patches above.
+The native viewer (#142) and both browser lanes ([below](#in-the-browser-156))
+draw the meadow's grass as render-engine's procedural grass (render-engine#298)
+by default; `--grass-source kit` (`?grassSource=kit` in the page) keeps the
+patches above.
 `worldgen_meadow::field` turns each chunk that carries a meadow into a grass
 field: the drawn lattice's heights and four species' coverage at its vertices,
 from the patches' ecology (biome, moisture, water and slope, thinned between
@@ -123,9 +127,7 @@ render-engine's grass view of the same name (high: full density to 12 m,
 thinning out to 120 m). The kit draws only its flowers. The ground under the
 grass takes the blades' colour seen from above (`tint_ground`, by the same cover
 at every level of detail, so the rings meet), and the field fades into it
-without a line. The browser lanes keep
-the patches until three-lighting draws the field on WebGL 2 (render-engine#304):
-both lanes change together.
+without a line.
 
 ![River route, high: the kit's patches (left) and the grass field (right) at the grass, low and landscape stills](images/grass-field-river-route.jpg)
 
@@ -156,13 +158,96 @@ The kit drew tufts on bare sand at low coverage; the field draws an even, thin
 sward there, which reads as stubble on the pale bank ground. Tufts at low
 coverage remain a tuning question for the field's species.
 
+### In the browser (#156)
+
+Both browser lanes draw the same field from the same data, so the Pages site
+shows it too.
+
+- **The cover.** The page's generation worker computes each chunk's cover with
+  `worldgen-wasm`'s `meadow_grass` (`grass_cover` and `grows_field`, the native
+  rules), beside its patches, and the snapshot carries it
+  (`ChunkSnapshot.grassCover`, `grassField`).
+- **WebGPU** (`apps/web-render`). As natively: the chunk's tile is its own
+  lattice with that cover (`GrassField::on_lattice`, `field_tile`), added to the
+  `World` while the chunk is shown and the field is on
+  (`ChunkScene::set_grass_field`), drawn at the rung's `field_view` in a light
+  breeze. The scene's warm-up (#157, `ChunkScene::warmup`) declares the
+  field's placement and blade pipelines while it is on, so they compile when
+  it turns on rather than on the frame that first draws blades: the browser
+  compiles a pipeline in its GPU process, and before the warm-up a cold shader
+  cache stalled a flight frame for about 4 s.
+- **WebGL 2** (`src/render/webgl2Lane.ts`). three-lighting's `GrassField` with
+  the same four species (`src/render/grassField.ts`'s `FIELD_SPECIES`), each
+  chunk's tile on its own lattice split along the same diagonal (`fieldTile`),
+  the rung's view (`fieldView`) and three-lighting's default wind.
+  `tests/grassField.test.ts` checks the species, their ground colours and the
+  tint against `crates/worldgen-meadow/fixtures/grass-field.json`, which the
+  crate's own test keeps equal to `field_species` and `tint_ground`
+  (`WORLDGEN_WRITE_FIXTURES=1` rewrites it). It places the blades on the main
+  thread, 4 ms a frame, nearest squares first.
+- **The ground.** The page builds both lanes' terrain (`terrainMesh`), so it
+  tints it there (`GroundTint`, `tint_ground`'s mirror), skirts included, and
+  gives the far terrain's vertices on a shown chunk's border that chunk's
+  tinted colour, as the native viewer does (#150). Turning the field on or off
+  draws the shown chunks' terrain and the far terrain again.
+- **Fallback.** `?grassSource=kit` (`river-route.py --grass-source kit`) draws
+  the kit's grass patches as before, and so does a lane without
+  `grassSupport`; three-lighting reports the field on both backends. The Grass
+  quality setting (or `?grass=`) picks the field's view as natively.
+
+![River route, high, in Chromium: the kit's patches and the grass field on WebGPU and WebGL 2 (columns) at the grass, low and landscape stills (rows)](images/grass-field-browser.jpg)
+
+River route on high in Chromium 159 (`river-route.py --grass high --grass-source
+kit|field`), 1920 × 1080, RTX 3060 Ti, 2026-12-08, on this branch: three runs of
+each source, alternated, and the median of the three in each cell. Other agents'
+builds and GPU work ran through most runs (load averages 20–69), so the numbers
+are indicative. At the views, WebGPU's GPU time from timestamps and WebGL 2's
+wall time per frame (CPU and GPU in series, each frame waited for), medians of
+120 frames; natively, for reference, the field's GPU time at the same views
+(`--route OUT --river --size 1920x1080`, the
+[acceptance candidate](acceptance/grass-field-browser/summary.md)). In flight,
+the frame interval and the lane's CPU per frame (render-engine's `prepare` and
+`encode`, or the meadow, `GrassField.update` and `Lighting.render`).
+
+| | WebGPU kit | WebGPU field | WebGL 2 kit | WebGL 2 field | Native field |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `water` / `grass` (ms) | 6.57 / 6.66 | 4.71 / 4.95 | 12.9 / 14.0 | 12.6 / 13.6 | 4.27 / 4.63 |
+| `rock` / `house` / `landscape` (ms) | 5.21 / 4.18 / 4.90 | 5.09 / 4.63 / 4.72 | 12.2 / 12.7 / 12.1 | 15.1 / 14.6 / 14.7 | 4.59 / 4.25 / 4.29 |
+| `low` / `downstream` / `rise` / `overview` (ms) | 3.63 / 4.37 / 2.74 / 2.58 | 3.68 / 4.14 / 3.00 / 2.72 | 9.9 / 11.0 / 9.9 / 7.0 | 9.5 / 12.2 / 9.1 / 8.6 | — |
+| Flight interval p50 / p95 (ms) | 2.9 / 9.9 | 2.9 / 8.5 | 5.2 / 12.9 | 8.2 / 16.6 | — |
+| Flight interval, longest (ms) | 711–849 | 548–581 | 109–189 | 92–344 | — |
+| Flight lane CPU p50 / p95 (ms) | 2.1 / 13.4 | 1.7 / 12.1 | 5.6 / 15.3 | 9.0 / 18.1 | — |
+| Kit patches at `grass` | 5 224 | 337 (flowers) | 5 224 | 337 (flowers) | 337 |
+| Still settled after, median per view (s) | — | — | 0 | 1–30 | — |
+
+- **WebGPU** costs what the native viewer costs, within 0.5 ms at every view.
+  As natively, the field is about 2 ms cheaper than the kit where the kit drew
+  thousands of shadow-casting patches (`water`, `grass`) and within ±0.5 ms
+  elsewhere, and the lane's CPU per frame falls with the retained instances.
+  The field's placement tests 0.5–8.9 million candidate blades a frame over the
+  6–11 tiles in view at the stills. The flight's longest frames are shorter than
+  the kit's.
+- **WebGL 2** draws the same blades at rest (about 370 000 near and 290 000 far
+  instances at `grass`). In these runs the load from other work set the wall
+  times, which put field and kit within 3 ms of each other at every view; an
+  earlier set at a lighter load (before #157) measured the field 5–7 ms dearer
+  at `water`, `grass` and `rock`. Placing the blades takes the main thread: up
+  to 4 ms a frame while squares wait, which is the flight's extra CPU. A fresh
+  view at high fills within 1–30 s (nearest squares first; 30 s at `grass`),
+  and the river route now waits for that before a still. During the flight a
+  median of 68 of the 69 squares in view were still being placed: the field
+  lags behind the camera, and the flight's frames show it thinner than at rest.
+
 ## Quality ladder
 
 asset-tooling #960's tiers. The native viewer's rung follows `--quality` unless
 `--grass off|low|medium|high` says otherwise. The page's is the Grass quality
 setting (default high), pinned by `?grass=off|low|medium|high`. Grass Lab's
 former preset names still work (`performance` low, `baseline` medium, `quality`
-high).
+high). With the grass field, the rung also picks render-engine's grass view of
+the same name in every lane (full density to 6, 9 and 12 m, thinning out to 60,
+90 and 120 m); the table's reach, detail and shadows are the kit's, which then
+draws its flowers.
 
 | Rung | Target | Density | Reach | Full detail to | Grass shadows |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -172,9 +257,11 @@ high).
 
 ## Measurements
 
-The river route (`green hills`, 1920 × 1080) on the RTX 3060 Ti, once per rung
-and lane, 2026-12-07, on a machine shared with other agents' builds under a
-thermal guard. Native: `--route OUT --river --grass RUNG` (timed, 1 800 frames).
+The kit's patches, before the grass field drew the grass (#142, #156; now
+`--grass-source kit` and `?grassSource=kit`). The river route (`green hills`,
+1920 × 1080) on the RTX 3060 Ti, once per rung and lane, 2026-12-07, on a
+machine shared with other agents' builds under a thermal guard. Native:
+`--route OUT --river --grass RUNG` (timed, 1 800 frames).
 Browser: `apps/web-three/scripts/river-route.py --grass RUNG` in Chromium 159.
 Both lanes and the native viewer show the same patches at every still: 2 591
 (`low`), 3 829 (`downstream`), 739 (`rise`) and none (`overview`, 100 m up) at
@@ -237,9 +324,9 @@ are kept outside the repository.
 Measured against what the issue asked for; none blocks the meadow, and none was
 built here. render-engine has since added each of them (wind render-engine#273,
 per-instance fade and tint #277, kept back-face normals #278, alpha to coverage
-#276) and the grass field (#298), which the native viewer now draws instead of the kit's grass
-([above](#the-grass-field-142-native-viewer)); the patch layer does not use them
-yet:
+#276) and the grass field (#298), which the native viewer and both browser lanes now
+draw instead of the kit's grass ([above](#the-grass-field-142-156)); the patch layer
+does not use them yet:
 
 - **Wind.** render-engine has no vertex animation for static meshes (only
   skinning). Wind needs a per-material vertex displacement (a sway from world
@@ -265,4 +352,9 @@ yet:
   this meadow does not read yet.
 - Tuning the look against the terrain palette: the kit's grass reads olive over
   the vivid plains turf.
+- The grass field on WebGL 2 lags behind the river route's flight:
+  three-lighting places a fresh view's blades on the main thread, 4 ms a frame,
+  nearest squares first ([in the browser](#in-the-browser-156)). Walking pace was
+  not measured. A worker, or a budget that follows the frame's headroom, would
+  fill it faster.
 - A real-browser hand check of motion; the evidence is headless.

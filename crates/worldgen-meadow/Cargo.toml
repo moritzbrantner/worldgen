@@ -19,3 +19,5 @@ render-engine = { git = "https://github.com/moritzbrantner/render-engine", branc
 
 [dev-dependencies]
 glam = "0.34"
+# The grass field fixture the page's WebGL 2 lane is checked against (#156).
+serde_json.workspace = true

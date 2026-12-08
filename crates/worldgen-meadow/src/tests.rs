@@ -364,6 +364,24 @@ fn grass_fields_follow_the_ecology_and_agree_on_shared_borders() {
     assert!(at(&fb, -20.0, 34.0)[FieldSpecies::Bank as usize] > 100);
     // Coarse previews carry none.
     assert!(grass_field(&Lattice::flat([0, 0], 8).source()).is_none());
+    // The browser's lanes rebuild it from the cover and the lattice (#156).
+    use crate::field::{GrassField, grass_cover, grows_field};
+    let source = a.source();
+    let cover = grass_cover(&source);
+    assert!(grows_field(&source, &cover));
+    assert_eq!(
+        GrassField::on_lattice(
+            source.coord,
+            source.size,
+            source.resolution,
+            &a.positions,
+            cover
+        ),
+        fa
+    );
+    let coarse = Lattice::flat([0, 0], 8);
+    let coarse = coarse.source();
+    assert!(!grows_field(&coarse, &grass_cover(&coarse)));
 }
 
 #[test]

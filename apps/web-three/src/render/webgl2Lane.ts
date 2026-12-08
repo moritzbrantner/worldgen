@@ -1,6 +1,8 @@
 import {
   DEFAULT_SUN_SHADOWS,
+  DEFAULT_WIND,
   FogFalloff,
+  GrassField,
   Lighting,
   LitMaterial,
   loadToneMappingLuts,
@@ -15,6 +17,7 @@ import {
   type QualityProfile,
   type ResolvedQuality,
 } from "@moritzbrantner/three-lighting/quality";
+import { grassSupport } from "@moritzbrantner/three-lighting/backend";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -44,6 +47,7 @@ import { loadWasm } from "../world/loadWorld";
 import type { OutpostCompositions } from "../generated/worldgen_wasm/worldgen_wasm.js";
 import type { OutpostKit, OutpostTexture } from "./outpostKit";
 import {
+  isFlower,
   LADDERS,
   meadowTiles,
   shownCount,
@@ -52,15 +56,18 @@ import {
   type MeadowQuality,
   type MeadowTile,
 } from "../world/meadow";
-import { terrainMesh } from "../world/terrainMesh";
+import type { TerrainMesh } from "../world/terrainMesh";
 import type { ChunkSnapshot, FarTerrainPart, WorldInstance } from "../world/types";
+import { FIELD_SPECIES, fieldTile, fieldView, GroundTint, type GrassSource } from "./grassField";
 import { twoSided, type MeadowKit } from "./meadowKit";
 import {
+  grassFieldLog,
   ShownChunks,
   terrainDebug,
   uploadLog,
   type LaneReport,
   type LaneState,
+  type MeadowChoice,
   type RenderLane,
   type ShowStats,
 } from "./lane";
@@ -208,8 +215,7 @@ function sharedGeometry(): Record<"trunk" | "crown" | "shrub" | "rock", BufferGe
   };
 }
 
-function terrainGeometry(snapshot: ChunkSnapshot, debug: string | null): BufferGeometry {
-  const mesh = terrainMesh(snapshot, debug);
+function terrainGeometry(mesh: TerrainMesh): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
   geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
@@ -413,7 +419,11 @@ type ShownChunk = {
   triangles: number;
   bytes: number;
   snapshot: ChunkSnapshot;
+  /** Its terrain, whose colours change when the ground under the grass does (#156). */
+  terrain: BufferGeometry;
   meadow: ChunkMeadow | null;
+  /** Its grass field tile (#156), while the field is on. */
+  grassTile: number | null;
   /** The outpost kit the buildings are drawn from (#126), once it loaded. */
   buildingLayer: BuildingLayer | null;
   /** The buildings' groups per level of detail built so far (#146), and the one shown. */
@@ -423,9 +433,9 @@ type ShownChunk = {
 
 function chunkObjects(
   snapshot: ChunkSnapshot,
+  terrainMesh: TerrainMesh,
   materials: Record<Layer, Material>,
   shared: ReturnType<typeof sharedGeometry>,
-  debug: string | null,
 ): ShownChunk {
   const group = new Group();
   const own: BufferGeometry[] = [];
@@ -439,7 +449,8 @@ function chunkObjects(
     if (layer === "water") mesh.userData.notShadowCaster = true;
     group.add(mesh);
   };
-  add(terrainGeometry(snapshot, debug), materials.terrain, "terrain");
+  const terrain = terrainGeometry(terrainMesh);
+  add(terrain, materials.terrain, "terrain");
   add(overhangGeometry(snapshot), materials.overhang, "overhang");
   add(waterGeometry(snapshot), materials.water, "water");
   const scenery: [Layer, InstancedMesh | null][] = [
@@ -470,7 +481,9 @@ function chunkObjects(
     triangles,
     bytes,
     snapshot,
+    terrain,
     meadow: null,
+    grassTile: null,
     buildingLayer: null,
     buildingLevels: new Map(),
     buildingLevel: null,
@@ -697,7 +710,20 @@ function contextInfo(gl: WebGL2RenderingContext): Record<string, string | null> 
  */
 export type WebGl2Lane = RenderLane & { readonly root: Group };
 
-export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2Lane> {
+/**
+ * The grass field's quality for `meadow`: three-lighting's `GrassField` draws it on WebGL 2 (#156),
+ * placing the blades on the main thread; without `grassSupport` the kit draws the grass.
+ */
+function fieldQuality({ quality, source }: MeadowChoice): MeadowQuality | null {
+  return quality !== null && source === "field" && grassSupport("webgl2").supported
+    ? quality
+    : null;
+}
+
+export async function startWebGl2Lane(
+  canvas: HTMLCanvasElement,
+  meadowChoice: MeadowChoice,
+): Promise<WebGl2Lane> {
   // Lighting resolves the frame into an MSAA HDR target and tone maps it itself.
   const renderer = new WebGLRenderer({
     canvas,
@@ -750,6 +776,35 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   let meadow: MeadowLayer | null = null;
   let meadowQuality: MeadowQuality | null = null;
   let meadowPatches = 0;
+  // The grass field (#156): three-lighting places its blades from each chunk's tile, in the scene
+  // while it draws the grass, in a light breeze, the kit drawing only its flowers.
+  let field = fieldQuality(meadowChoice);
+  const grass = new GrassField({ species: FIELD_SPECIES, view: fieldView(field ?? "high") });
+  grass.name = "grass";
+  const ground = new GroundTint(field !== null);
+
+  /** Adds a chunk's grass tile, when the field is on and it grows one. */
+  const addGrass = (chunk: ShownChunk) => {
+    const { grassField, grassCover } = chunk.snapshot;
+    if (field && grassField && grassCover && chunk.grassTile === null) {
+      chunk.grassTile = grass.addTile(fieldTile(chunk.snapshot, grassCover));
+    }
+  };
+  const removeGrass = (chunk: ShownChunk) => {
+    if (chunk.grassTile !== null) grass.removeTile(chunk.grassTile);
+    chunk.grassTile = null;
+  };
+  const showField = () => {
+    if (field) {
+      grass.view = fieldView(field);
+      if (!grass.parent) root.add(grass);
+      for (const chunk of chunks.values()) addGrass(chunk);
+    } else {
+      grass.removeFromParent();
+      for (const chunk of chunks.values()) removeGrass(chunk);
+    }
+    lighting.wind = field ? { ...DEFAULT_WIND } : null;
+  };
 
   const dropMeadows = () => {
     for (const chunk of chunks.values()) {
@@ -783,7 +838,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
             meadowPatches += mesh.count;
             return;
           }
-          const count = shownCount(group, view.fraction);
+          // With the grass field, the kit draws only its flowers.
+          const count = field && !isFlower(group.species) ? 0 : shownCount(group, view.fraction);
           meadowPatches += count;
           const geometry = meadow?.geometries[group.species]?.[view.detailed ? 0 : 1];
           if (geometry && mesh.geometry !== geometry) mesh.geometry = geometry;
@@ -801,6 +857,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
     const chunk = chunks.get(id);
     if (!chunk) return;
     if (chunk.meadow) disposeMeadow(chunk.meadow);
+    removeGrass(chunk);
+    ground.forget(id);
     root.remove(chunk.group);
     for (const geometry of chunk.own) geometry.dispose();
     chunk.group.traverse((child) => {
@@ -808,6 +866,36 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
     });
     chunks.delete(id);
   };
+
+  /** Replaces the far terrain's parts of `parts`' indices; `null` drops every part. */
+  const drawFar = (parts: readonly FarTerrainPart[] | null) => {
+    const drop = (index: number) => {
+      const mesh = far.get(index);
+      if (!mesh) return;
+      root.remove(mesh);
+      mesh.geometry.dispose();
+      far.delete(index);
+    };
+    if (!parts) for (const index of [...far.keys()]) drop(index);
+    for (const part of parts ?? []) {
+      drop(part.index);
+      if (part.indices.length === 0) continue;
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(part.positions, 3));
+      geometry.setAttribute("normal", new BufferAttribute(part.normals, 3));
+      geometry.setAttribute("color", new BufferAttribute(part.colors, 3));
+      geometry.setIndex(new BufferAttribute(part.indices, 1));
+      geometry.computeBoundingSphere();
+      const mesh = new Mesh(geometry, materials.far);
+      mesh.name = "far";
+      // It lies beyond the sun's shadow distance.
+      mesh.userData.notShadowCaster = true;
+      far.set(part.index, mesh);
+      root.add(mesh);
+    }
+  };
+
+  showField();
 
   return {
     backend: "webgl2",
@@ -820,8 +908,14 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       let uploadBytes = 0;
       for (const [id, snapshot] of added) {
         const uploadStarted = performance.now();
-        const chunk = chunkObjects(snapshot, materials, shared, debug);
+        const chunk = chunkObjects(
+          snapshot,
+          ground.terrain(id, snapshot, debug),
+          materials,
+          shared,
+        );
         if (buildings) attachBuildings(chunk, buildings);
+        addGrass(chunk);
         chunks.set(id, chunk);
         root.add(chunk.group);
         const ms = performance.now() - uploadStarted;
@@ -841,30 +935,9 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
     },
     setFarTerrain(parts: readonly FarTerrainPart[] | null): number {
       const started = performance.now();
-      const drop = (index: number) => {
-        const mesh = far.get(index);
-        if (!mesh) return;
-        root.remove(mesh);
-        mesh.geometry.dispose();
-        far.delete(index);
-      };
-      if (!parts) for (const index of [...far.keys()]) drop(index);
-      for (const part of parts ?? []) {
-        drop(part.index);
-        if (part.indices.length === 0) continue;
-        const geometry = new BufferGeometry();
-        geometry.setAttribute("position", new BufferAttribute(part.positions, 3));
-        geometry.setAttribute("normal", new BufferAttribute(part.normals, 3));
-        geometry.setAttribute("color", new BufferAttribute(part.colors, 3));
-        geometry.setIndex(new BufferAttribute(part.indices, 1));
-        geometry.computeBoundingSphere();
-        const mesh = new Mesh(geometry, materials.far);
-        mesh.name = "far";
-        // It lies beyond the sun's shadow distance.
-        mesh.userData.notShadowCaster = true;
-        far.set(part.index, mesh);
-        root.add(mesh);
-      }
+      if (!parts) ground.clearFar();
+      // Where it meets a chunk, the colour that chunk drew (#150), tinted under the grass.
+      drawFar(parts && ground.far(parts));
       return performance.now() - started;
     },
     setSurfaceDetail(detail: SurfaceDetail | null) {
@@ -901,7 +974,22 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         (error: unknown) => console.warn(`buildings: massing only (${String(error)})`),
       );
     },
-    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null) {
+    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource) {
+      // The grass field (#156) at the rung's view, or the kit's patches.
+      const next = fieldQuality({ quality, source });
+      if (next !== field) {
+        field = next;
+        showField();
+      }
+      // The ground under the grass: the shown chunks' colours and the far terrain again.
+      if (ground.set(field !== null)) {
+        for (const [id, chunk] of chunks) {
+          const colors = chunk.terrain.getAttribute("color");
+          (colors.array as Float32Array).set(ground.terrain(id, chunk.snapshot, debug).colors);
+          colors.needsUpdate = true;
+        }
+        drawFar(ground.allFar());
+      }
       if (meadow && meadow.kit !== kit) {
         dropMeadows();
         for (const pair of meadow.geometries) for (const geometry of pair) geometry.dispose();
@@ -972,6 +1060,10 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       const eye = [camera.position.x, camera.position.y, camera.position.z] as const;
       updateMeadow(eye);
       for (const chunk of chunks.values()) showBuildingLevel(chunk, eye, camera.fov, QUALITY);
+      // The field's squares in view, the blades they still need (within its budget) and its draws.
+      if (field) grass.update(camera, gl.drawingBufferHeight);
+      grassFieldLog.pending = field ? grass.work.pending : 0;
+      grassFieldLog.squares = field ? grass.work.squares : 0;
       renderer.info.reset();
       lighting.time = seconds;
       lighting.render(renderer, scene, camera);
@@ -1021,7 +1113,12 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
                 0,
               )
             : null,
-        meadow: { quality: meadow ? meadowQuality : null, patches: meadowPatches },
+        meadow: {
+          quality: meadow ? meadowQuality : null,
+          patches: meadowPatches,
+          // The grass field (#156): its quality and the last update's squares, blades and time.
+          field: field ? { quality: field, ...grass.work } : null,
+        },
         scene: {
           chunks: chunks.size,
           triangles,
@@ -1077,6 +1174,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       for (const material of Object.values(materials)) material.dispose();
       for (const texture of detailTextures) texture.dispose();
       for (const { material } of declared) material.dispose();
+      grass.dispose();
+      ground.clear();
       if (meadow) {
         for (const pair of meadow.geometries) for (const geometry of pair) geometry.dispose();
         for (const material of meadow.materials) material.dispose();

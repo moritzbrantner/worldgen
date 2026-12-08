@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
-import { farTerrainLog, uploadLog, type FrameWork } from "../render/lane";
+import { farTerrainLog, grassFieldLog, uploadLog, type FrameWork } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
 import { acceptanceViews, riverRoute } from "../world/loadWorld";
 import type { RuntimeDiagnostics, WorldSource } from "../world/types";
@@ -44,8 +44,12 @@ export function stillPosesOf(route: Float32Array, views: Float32Array): Float32A
 
 /** Timed frames at each still. */
 const STILL_FRAMES = 120;
-/** Longest wait for the streaming to settle, at the start and at each still (ms). */
-const SETTLE_LIMIT_MS = 20_000;
+/**
+ * Longest wait for the streaming to settle, at the start and at each still (ms): on WebGL 2 the
+ * grass field places a fresh view's blades within 4 ms a frame, which takes up to about half a
+ * minute at high (#156).
+ */
+const SETTLE_LIMIT_MS = 60_000;
 /** Frames the streaming must stay settled before the flight or a still begins. */
 const SETTLED_FRAMES = 30;
 
@@ -70,6 +74,9 @@ type FrameSample = {
   intervalMs: number;
   /** Desired chunks with nothing resident to show. */
   missing: number;
+  /** The grass field's squares in view, and those still waiting for their blades (#156, WebGL 2). */
+  grassSquares: number;
+  grassPending: number;
 } & FrameWork;
 
 type Still = {
@@ -219,13 +226,15 @@ export function RiverRoute({
         status.phase = current.next.kind === "flying" ? "settling" : "still";
         onPosition(place(camera, current.from, current.pose));
         const { missingChunks, inFlightChunks } = streaming();
-        // Every chunk shown, the far terrain (#150) built around them and no pipeline still
-        // compiling (#157). The detail maps (#127) need no wait: their materials are warmed up.
+        // Every chunk shown, the far terrain (#150) built around them, no pipeline still compiling
+        // (#157) and, on WebGL 2, the grass field's blades placed (#156). The detail maps (#127) need
+        // no wait: their materials are warmed up.
         const settled =
           missingChunks === 0 &&
           inFlightChunks === 0 &&
           !farTerrainLog.pending &&
-          lane.pipelinesPending() === 0;
+          lane.pipelinesPending() === 0 &&
+          grassFieldLog.pending === 0;
         current.settled = settled ? current.settled + 1 : 0;
         const waited = performance.now() - current.since;
         if (current.settled < SETTLED_FRAMES && waited < SETTLE_LIMIT_MS) return;
@@ -287,6 +296,8 @@ export function RiverRoute({
             frame: current.frame - 1,
             intervalMs: delta * 1000,
             missing: streaming().missingChunks,
+            grassSquares: grassFieldLog.squares,
+            grassPending: grassFieldLog.pending,
             ...lane.frameWork(),
           });
         }

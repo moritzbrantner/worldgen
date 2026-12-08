@@ -426,6 +426,79 @@ mod tests {
         assert_eq!(colors[1].w, 1.0);
     }
 
+    /// The grass field as the page's WebGL 2 lane mirrors it (#156,
+    /// `apps/web-three/src/world/grassField.ts`), in three-lighting's names:
+    /// the species, their ground colours and the ground tint of a sand
+    /// vertex under a few covers, to six decimals.
+    fn field_fixture() -> serde_json::Value {
+        let round = |v: f32| (f64::from(v) * 1e6).round() / 1e6;
+        let rgb = |c: Vec3| c.to_array().map(round);
+        let species: Vec<_> = field_species()
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "density": round(s.density),
+                    "height": s.height.map(round),
+                    "width": round(s.width),
+                    "curvature": round(s.curvature),
+                    "lean": round(s.lean),
+                    "clumpSize": round(s.clump_size),
+                    "clumping": round(s.clumping),
+                    "rootColor": rgb(s.root_color),
+                    "tipColor": rgb(s.tip_color),
+                    "dryColor": rgb(s.dry_color),
+                    "dryness": round(s.dryness),
+                    "variation": round(s.variation),
+                    "perceptualRoughness": round(s.perceptual_roughness),
+                    "translucency": round(s.translucency),
+                    "rootOcclusion": round(s.root_occlusion),
+                    "stiffness": round(s.stiffness),
+                    "edgeNoise": round(s.edge_noise),
+                })
+            })
+            .collect();
+        let sand = Vec4::new(0.6, 0.55, 0.4, 1.0);
+        let covers: [[u8; 4]; 5] = [
+            [0; 4],
+            [255, 0, 0, 0],
+            [0, 128, 64, 0],
+            [40, 0, 0, 200],
+            [255, 255, 255, 255],
+        ];
+        let mut tinted = [sand; 5];
+        tint_ground(&mut tinted, &covers);
+        serde_json::json!({
+            "species": species,
+            "groundColors": field_species().map(|s| rgb(s.ground_color())),
+            "groundTint": round(GROUND_TINT),
+            "tint": {
+                "color": sand.to_array().map(round),
+                "covers": covers,
+                "tinted": tinted.map(|c| c.to_array().map(round)),
+            },
+        })
+    }
+
+    /// The committed fixture the WebGL 2 lane's mirror is checked against
+    /// (`apps/web-three/tests/grassField.test.ts`) holds these values;
+    /// `WORLDGEN_WRITE_FIXTURES=1` rewrites it.
+    #[test]
+    fn the_field_fixture_holds_the_species_and_the_tint() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/grass-field.json");
+        let expected = field_fixture();
+        if std::env::var_os("WORLDGEN_WRITE_FIXTURES").is_some() {
+            let text = serde_json::to_string_pretty(&expected).expect("json");
+            std::fs::write(path, text + "\n").expect("write the fixture");
+        }
+        let committed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("the fixture"))
+                .expect("json");
+        assert_eq!(
+            committed, expected,
+            "the field changed: WORLDGEN_WRITE_FIXTURES=1 rewrites {path}"
+        );
+    }
+
     /// A field's tile roots blades on the chunk's own triangles `[a, c, b]`,
     /// `[b, c, d]`, twisted cells included.
     #[test]

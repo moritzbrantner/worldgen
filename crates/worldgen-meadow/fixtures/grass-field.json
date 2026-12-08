@@ -1,0 +1,235 @@
+{
+  "groundColors": [
+    [
+      0.10848,
+      0.174748,
+      0.035788
+    ],
+    [
+      0.070844,
+      0.134043,
+      0.031286
+    ],
+    [
+      0.225188,
+      0.19824,
+      0.074696
+    ],
+    [
+      0.067087,
+      0.151668,
+      0.037014
+    ]
+  ],
+  "groundTint": 0.8,
+  "species": [
+    {
+      "clumpSize": 0.45,
+      "clumping": 0.6,
+      "curvature": 0.55,
+      "density": 800.0,
+      "dryColor": [
+        0.34,
+        0.28,
+        0.11
+      ],
+      "dryness": 0.3,
+      "edgeNoise": 0.6,
+      "height": [
+        0.25,
+        0.6
+      ],
+      "lean": 0.3,
+      "perceptualRoughness": 0.55,
+      "rootColor": [
+        0.022,
+        0.05,
+        0.012
+      ],
+      "rootOcclusion": 0.55,
+      "stiffness": 1.0,
+      "tipColor": [
+        0.11,
+        0.24,
+        0.035
+      ],
+      "translucency": 0.35,
+      "variation": 0.65,
+      "width": 0.016
+    },
+    {
+      "clumpSize": 0.3,
+      "clumping": 0.4,
+      "curvature": 0.35,
+      "density": 1100.0,
+      "dryColor": [
+        0.26,
+        0.22,
+        0.09
+      ],
+      "dryness": 0.15,
+      "edgeNoise": 0.7,
+      "height": [
+        0.07,
+        0.18
+      ],
+      "lean": 0.35,
+      "perceptualRoughness": 0.6,
+      "rootColor": [
+        0.02,
+        0.045,
+        0.01
+      ],
+      "rootOcclusion": 0.55,
+      "stiffness": 1.6,
+      "tipColor": [
+        0.085,
+        0.19,
+        0.04
+      ],
+      "translucency": 0.3,
+      "variation": 0.4,
+      "width": 0.011
+    },
+    {
+      "clumpSize": 0.6,
+      "clumping": 0.75,
+      "curvature": 0.7,
+      "density": 320.0,
+      "dryColor": [
+        0.38,
+        0.3,
+        0.13
+      ],
+      "dryness": 0.55,
+      "edgeNoise": 0.5,
+      "height": [
+        0.35,
+        0.85
+      ],
+      "lean": 0.35,
+      "perceptualRoughness": 0.5,
+      "rootColor": [
+        0.04,
+        0.05,
+        0.015
+      ],
+      "rootOcclusion": 0.6,
+      "stiffness": 0.8,
+      "tipColor": [
+        0.28,
+        0.26,
+        0.09
+      ],
+      "translucency": 0.4,
+      "variation": 0.55,
+      "width": 0.01
+    },
+    {
+      "clumpSize": 0.55,
+      "clumping": 0.7,
+      "curvature": 0.65,
+      "density": 450.0,
+      "dryColor": [
+        0.34,
+        0.28,
+        0.11
+      ],
+      "dryness": 0.08,
+      "edgeNoise": 0.6,
+      "height": [
+        0.3,
+        0.75
+      ],
+      "lean": 0.25,
+      "perceptualRoughness": 0.55,
+      "rootColor": [
+        0.018,
+        0.045,
+        0.014
+      ],
+      "rootOcclusion": 0.55,
+      "stiffness": 0.9,
+      "tipColor": [
+        0.085,
+        0.22,
+        0.05
+      ],
+      "translucency": 0.35,
+      "variation": 0.65,
+      "width": 0.014
+    }
+  ],
+  "tint": {
+    "color": [
+      0.6,
+      0.55,
+      0.4,
+      1.0
+    ],
+    "covers": [
+      [
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        255,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        128,
+        64,
+        0
+      ],
+      [
+        40,
+        0,
+        0,
+        200
+      ],
+      [
+        255,
+        255,
+        255,
+        255
+      ]
+    ],
+    "tinted": [
+      [
+        0.6,
+        0.55,
+        0.4,
+        1.0
+      ],
+      [
+        0.206784,
+        0.249798,
+        0.10863,
+        1.0
+      ],
+      [
+        0.312251,
+        0.312337,
+        0.18662,
+        1.0
+      ],
+      [
+        0.203942,
+        0.252976,
+        0.126539,
+        1.0
+      ],
+      [
+        0.21432,
+        0.24174,
+        0.115757,
+        1.0
+      ]
+    ]
+  }
+}

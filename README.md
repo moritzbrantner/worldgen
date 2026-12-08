@@ -137,7 +137,7 @@ Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continen
 
 ## Far terrain
 
-Beyond the streamed ring (about 288 m), the native viewer and both browser lanes draw simplified far terrain out to 10.24 km (#150): `worldgen-core`'s `FarTerrain`, a world-aligned clipmap of the same surface in six levels from 32 m to 1 km steps, about 4 600 triangles, with a coarse biome tint and no scenery or collision. Its finest level fills every cell no shown chunk covers and meets the shown chunks on their own edge vertices, so there is no seam. Natively its own thread builds it; in the browser the generation worker does. `--no-far` and `?far=off` draw the ring alone. See [docs/far-terrain.md](docs/far-terrain.md).
+Beyond the streamed ring (about 288 m), the native viewer and both browser lanes draw simplified far terrain out to 10.24 km (#150): `worldgen-core`'s `FarTerrain`, a world-aligned clipmap of the same surface in six levels from 32 m to 1 km steps, about 4 600 triangles, with a coarse biome tint, woods as a raised darker canopy (#152) and no scenery or collision. Its finest level fills every cell no shown chunk covers and meets the shown chunks on their own edge vertices, so there is no seam. Natively its own thread builds it; in the browser the generation worker does. Lanes upload only the parts that changed, as compact meshes. `--no-far` and `?far=off` draw the ring alone. See [docs/far-terrain.md](docs/far-terrain.md).
 
 ## Final terrain surface
 

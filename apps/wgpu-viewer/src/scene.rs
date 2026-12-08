@@ -25,9 +25,9 @@ use std::{
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
-    material::{FlowSpace, StandardMaterial, WaterMaterial},
-    quality::ResolvedQuality,
-    renderer::Renderer,
+    material::{FlowSpace, StandardMaterial, WaterMaterial, WaterReflections},
+    quality::{QualityProfile, ResolvedQuality},
+    renderer::{Renderer, Viewport},
     scene::{
         Ambient, Camera, DayCycle, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun,
         SunShadows, Tonemapping,
@@ -98,6 +98,39 @@ fn srgb(hex: u32) -> Vec4 {
     Vec4::new(channel(16), channel(8), channel(0), 1.0)
 }
 
+/// The river and lakes' water (#124; `apps/web-render` and the browser's
+/// WebGL 2 lane take the same values). The mesh carries the flow plane as
+/// UVs in metres, u downstream, and the local current and the foam its shore
+/// allows as vertex colour ([`crate::mesh`]): a clear stream, fastest
+/// mid-river, slack at the banks and still on the lakes, with small waves,
+/// foam only in the shallowest margins and caustics on the visible bed.
+pub fn water_material() -> WaterMaterial {
+    WaterMaterial {
+        flow: Vec2::new(0.6, 0.0),
+        flow_space: FlowSpace::Uv,
+        vertex_inputs: true,
+        ripple_scale: 0.9,
+        ripple_strength: 0.05,
+        waves: 0.04,
+        wave_length: 0.6,
+        foam: 0.45,
+        foam_depth: 0.15,
+        foam_width: 0.5,
+        caustics: 0.15,
+        caustic_scale: 0.6,
+        fallback_depth: WATER_FALLBACK_DEPTH,
+        ..WaterMaterial::default()
+    }
+}
+
+/// The water's quality tier on `viewport` (#124): the profile's effects, and
+/// local reflections of the banks and trees unless the profile is low.
+pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &ResolvedQuality) {
+    quality.apply_water(viewport);
+    let reflections = (quality.profile != QualityProfile::Low).then(WaterReflections::default);
+    viewport.set_water_reflections(renderer, reflections);
+}
+
 impl Layers {
     fn new(world: &mut World) -> Self {
         let lit = |base_color: Vec4, roughness: f32| StandardMaterial {
@@ -115,18 +148,7 @@ impl Layers {
                     ..lit(srgb(0x4b4a45), 0.98)
                 }),
             ),
-            (
-                Layer::Water,
-                world.add_water_material(&WaterMaterial {
-                    // The river runs along z.
-                    flow: Vec2::new(0.0, 0.5),
-                    flow_space: FlowSpace::World,
-                    ripple_scale: 0.9,
-                    ripple_strength: 0.07,
-                    fallback_depth: WATER_FALLBACK_DEPTH,
-                    ..WaterMaterial::default()
-                }),
-            ),
+            (Layer::Water, world.add_water_material(&water_material())),
             (Layer::Trunk, world.add_material(&lit(srgb(0x5a3b22), 1.0))),
             (Layer::Crown, world.add_material(&lit(srgb(0x245b2c), 0.94))),
             (Layer::Shrub, world.add_material(&lit(srgb(0x3e6f2e), 1.0))),

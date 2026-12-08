@@ -27,6 +27,11 @@ export type ChunkSnapshot = {
   waterPositions: Float32Array;
   waterIndices: Uint32Array;
   waterDepths: Float32Array;
+  /**
+   * Per vertex, u (downstream) and v (across) in metres, the local current and the foam the shore
+   * allows, for drawing the water (#124, `worldgen_core::WATER_ATTRIBUTES`); empty without water.
+   */
+  waterAttributes: Float32Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];

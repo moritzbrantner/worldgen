@@ -20,6 +20,7 @@ export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
     chunk.waterPositions,
     chunk.waterIndices,
     chunk.waterDepths,
+    chunk.waterAttributes,
     chunk.cavePositions,
     chunk.caveIndices,
   ]) {

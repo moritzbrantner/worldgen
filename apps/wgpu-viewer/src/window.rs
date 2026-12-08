@@ -64,7 +64,7 @@ impl Display {
         let renderer = Renderer::new(&device, &queue, config.format);
         let quality = profile.resolve(&renderer.capabilities());
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
-        quality.apply_water(&mut viewport);
+        crate::scene::apply_water(&renderer, &mut viewport, &quality);
         let chunks = ChunkScene::new(&renderer);
         Self {
             window,

@@ -24,6 +24,7 @@ function snapshot(x: number, z: number, resolution: number): ChunkSnapshot {
     waterPositions: new Float32Array(),
     waterIndices: new Uint32Array(),
     waterDepths: new Float32Array(),
+    waterAttributes: new Float32Array(),
     cavePositions: new Float32Array(),
     caveIndices: new Uint32Array(),
     trees: [],

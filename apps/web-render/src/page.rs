@@ -136,7 +136,7 @@ impl App for Page {
     fn init(&mut self, gpu: &Gpu, (width, height): (u32, u32)) -> State {
         let quality = self.profile.resolve(&gpu.renderer.capabilities());
         let mut viewport = Viewport::new(&gpu.renderer, width.max(1), height.max(1));
-        quality.apply_water(&mut viewport);
+        crate::scene::apply_water(&gpu.renderer, &mut viewport, &quality);
         let mut state = State {
             scene: ChunkScene::new(&gpu.renderer),
             viewport,
@@ -269,7 +269,7 @@ impl WorldRenderer {
     }
 
     /// Shows a chunk under `id`, replacing what `id` showed: the page's
-    /// terrain mesh, the snapshot's water and overhang, its trees, shrubs
+    /// terrain mesh, the snapshot's water (with its #124 attributes) and overhang, its trees, shrubs
     /// and rocks packed `x, y, z, rotation, scale`, and its meadow patches
     /// packed by `worldgen-meadow` (#125). Returns the upload's milliseconds
     /// (0 between a device loss and the next device).
@@ -284,6 +284,7 @@ impl WorldRenderer {
         indices: Vec<u32>,
         water_positions: &[f32],
         water_depths: &[f32],
+        water_attributes: &[f32],
         water_indices: &[u32],
         cave_positions: &[f32],
         cave_indices: &[u32],
@@ -299,6 +300,7 @@ impl WorldRenderer {
             indices,
             water_positions,
             water_depths,
+            water_attributes,
             water_indices,
             cave_positions,
             cave_indices,
@@ -480,7 +482,7 @@ impl WorldRenderer {
             page.profile = profile;
             if let Some((gpu, state)) = live {
                 state.quality = profile.resolve(&gpu.renderer.capabilities());
-                state.quality.apply_water(&mut state.viewport);
+                crate::scene::apply_water(&gpu.renderer, &mut state.viewport, &state.quality);
             }
         });
         Ok(())

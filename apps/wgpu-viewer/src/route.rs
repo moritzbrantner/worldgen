@@ -473,7 +473,7 @@ pub fn run(options: &RouteOptions) -> Value {
     }
     let mut viewport = Viewport::new(renderer, options.width, options.height);
     let quality = options.quality.resolve(&renderer.capabilities());
-    quality.apply_water(&mut viewport);
+    crate::scene::apply_water(renderer, &mut viewport, &quality);
     let target = Offscreen::new(device, options.width, options.height);
     // The passes that draw the scene's geometry: shadows, the lit parts and water.
     let mut timer = GpuTimer::new(device, queue, |label| {
@@ -656,9 +656,10 @@ pub fn run(options: &RouteOptions) -> Value {
             peak_rss_kib = peak_rss_kib.max(rss_kib().0);
             peak_vram_mib = peak_vram_mib.max(gpu_memory_mib());
             let memory = viewport.memory();
-            if memory.gpu_buffer_bytes + memory.water_texture_bytes
-                > peak_viewport.gpu_buffer_bytes + peak_viewport.water_texture_bytes
-            {
+            let bytes = |m: &render_engine::renderer::ViewportMemory| {
+                m.gpu_buffer_bytes + m.water_texture_bytes + m.water_reflection_texture_bytes
+            };
+            if bytes(&memory) > bytes(&peak_viewport) {
                 peak_viewport = memory;
             }
         }
@@ -923,6 +924,7 @@ pub fn run(options: &RouteOptions) -> Value {
                 "gpuBufferBytes": peak_viewport.gpu_buffer_bytes,
                 "clusteredLightingBytes": peak_viewport.clustered_lighting_bytes,
                 "waterTextureBytes": peak_viewport.water_texture_bytes,
+                "waterReflectionTextureBytes": peak_viewport.water_reflection_texture_bytes,
             },
             "rssEndKiB": rss_end,
             "rssPeakSampledKiB": peak_rss_kib,

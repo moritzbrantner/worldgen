@@ -95,6 +95,7 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
           terrain.indices,
           snapshot.waterPositions,
           snapshot.waterDepths,
+          snapshot.waterAttributes,
           snapshot.waterIndices,
           snapshot.cavePositions,
           snapshot.caveIndices,

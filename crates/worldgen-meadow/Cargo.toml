@@ -18,4 +18,4 @@ glam = { version = "0.34", optional = true }
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }
 
 [dev-dependencies]
-glam = "0.34"
+glam = "=0.34.3"

@@ -71,11 +71,15 @@ impl ChunkPayload {
             meadow,
             grass,
             grass_cover,
-            terrain: channels(
-                &chunk.positions,
-                &chunk.normals,
-                &chunk.colors,
-                chunk.indices,
+            // Wet banks as the colours' alpha: the ground's wetness mask (#127).
+            terrain: with_alpha(
+                channels(
+                    &chunk.positions,
+                    &chunk.normals,
+                    &chunk.colors,
+                    chunk.indices,
+                ),
+                &chunk.wetness,
             ),
             skirt_triangles: 0,
             overhang: flat_shaded(&chunk.cave_positions, &chunk.cave_indices),
@@ -261,6 +265,14 @@ fn skirt_edges(resolution: u32) -> [Vec<u32>; 4] {
         (0..side).map(|row| row * side).collect(),
         (0..side).map(|row| row * side + resolution).collect(),
     ]
+}
+
+/// `mesh` with `alpha` as its colours' alpha, one per vertex.
+fn with_alpha(mut mesh: MeshData, alpha: &[f32]) -> MeshData {
+    for (color, alpha) in mesh.colors.iter_mut().zip(alpha) {
+        color.w = *alpha;
+    }
+    mesh
 }
 
 #[cfg(test)]

@@ -139,6 +139,10 @@ Use `?debug=biome`, `?debug=temperature`, `?debug=moisture`, or `?debug=continen
 
 Beyond the streamed ring (about 288 m), the native viewer and both browser lanes draw simplified far terrain out to 10.24 km (#150): `worldgen-core`'s `FarTerrain`, a world-aligned clipmap of the same surface in six levels from 32 m to 1 km steps, about 4 600 triangles, with a coarse biome tint, woods as a raised darker canopy (#152) and no scenery or collision. Its finest level fills every cell no shown chunk covers and meets the shown chunks on their own edge vertices, so there is no seam. Natively its own thread builds it; in the browser the generation worker does. Lanes upload only the parts that changed, as compact meshes. `--no-far` and `?far=off` draw the ring alone. See [docs/far-terrain.md](docs/far-terrain.md).
 
+## Ground and rock dressing
+
+The ground, the rocks and the trunks take asset-tooling's tiling detail normals (soil and litter, rough stone, conifer bark) world-mapped and triplanar, the banks a wet sheen from a per-vertex wetness `worldgen-core` gives each chunk, and the rocks damp moss on their tops: render-engine's surface effects, natively and in both browser lanes (#127). Fetch the maps with `apps/web-three/scripts/fetch-surface-detail.sh`; without them nothing else changes. See [docs/ground-dressing.md](docs/ground-dressing.md).
+
 ## Final terrain surface
 
 `worldgen-core`'s `TerrainSurface` is the one sampler of the final, carved ground: chunk vertices, normals, slope, water depth and ground-rooted scenery all read it, at any world-space point and independent of mesh resolution. See [docs/terrain-surface.md](docs/terrain-surface.md) for the contract and the corrections it made.

@@ -31,7 +31,7 @@ use worldgen_outpost::{
     render::{Kit as OutpostKit, KitMaterial, KitPrimitive},
 };
 
-use crate::scene::{ChunkPayload, ChunkScene, Layer, View, frame_scene};
+use crate::scene::{ChunkPayload, ChunkScene, DetailMaps, Layer, View, frame_scene};
 use worldgen_light::SceneLight;
 
 /// The outpost kit (#126) as the page hands it over, piece by piece, then
@@ -125,6 +125,9 @@ struct Page {
     device: serde_json::Value,
     /// The far terrain (#150) per part with its grid (#152), kept for a new device like the chunks.
     far: Vec<Option<(MeshData, f32)>>,
+    /// The surface-detail maps (#127) by name, with tile size and strength, and
+    /// their fade; kept for a new device like the chunks.
+    surface: (DetailMaps, [f32; 2]),
 }
 
 struct State {
@@ -186,6 +189,11 @@ impl App for Page {
                 .as_ref()
                 .map_or((None, 1.0), |(mesh, q)| (Some(mesh), *q));
             state.scene.set_far_part(index, mesh, quantum);
+        }
+        if !self.surface.0.is_empty() {
+            state
+                .scene
+                .set_surface_detail(&self.surface.0, self.surface.1);
         }
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
@@ -312,6 +320,7 @@ impl WorldRenderer {
             failed: None,
             device: serde_json::Value::Null,
             far: Vec::new(),
+            surface: (BTreeMap::new(), [8.0, 24.0]),
         };
         let running = render_engine_web::start(canvas, Options::default(), page)
             .await
@@ -513,6 +522,44 @@ impl WorldRenderer {
     /// The next texture of the outpost kit: its RGBA8 mip chain, level 0
     /// first, levels concatenated; sRGB for colour, linear for data maps.
     /// Returns its index.
+    /// One map of asset-tooling's surface-detail set (#127), as data RGBA8
+    /// with its mip chain packed level after level, with the descriptor's tile
+    /// size, strength and fade; the ground, rocks and trunks take it.
+    #[wasm_bindgen(js_name = setSurfaceDetail)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_surface_detail(
+        &self,
+        name: &str,
+        width: u32,
+        height: u32,
+        texels: &[u8],
+        tile_metres: f32,
+        strength: f32,
+        fade_start: f32,
+        fade_end: f32,
+    ) -> Result<(), JsValue> {
+        let levels = mip_levels(width, height, texels).ok_or_else(|| js_error("short levels"))?;
+        let texture = TextureData {
+            width,
+            height,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            levels,
+            sampler: Sampler::default(),
+        };
+        self.running.with(|page, live| {
+            page.surface
+                .0
+                .insert(name.to_owned(), (texture, tile_metres, strength));
+            page.surface.1 = [fade_start, fade_end];
+            if let Some((_, state)) = live {
+                state
+                    .scene
+                    .set_surface_detail(&page.surface.0, page.surface.1);
+            }
+        });
+        Ok(())
+    }
+
     #[wasm_bindgen(js_name = addOutpostTexture)]
     pub fn add_outpost_texture(
         &self,

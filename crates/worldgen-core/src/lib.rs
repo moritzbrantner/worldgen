@@ -222,6 +222,10 @@ pub struct ChunkSnapshot {
     /// current and the foam the shore allows ([`ShoreSample`]). Empty when the
     /// chunk has no water triangles. Presentation only.
     pub water_attributes: Vec<f32>,
+    /// Per lattice vertex, how wet the ground is in `0..=1` (#127): 1 under
+    /// water, fading over the bank up to a metre above the waterline beside it.
+    /// The renderers read it as render-engine's wetness mask. Presentation only.
+    pub wetness: Vec<f32>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
     /// The chunk's building, if it has one (#126): the renderers assemble
@@ -335,6 +339,7 @@ fn generate_surface_chunk(
     let mut water_positions = Vec::with_capacity(vertex_count * 3);
     let mut water_depths = Vec::with_capacity(vertex_count);
     let mut shores = Vec::with_capacity(vertex_count);
+    let mut wetness = Vec::with_capacity(vertex_count);
     // The mesh is a consumer of the final surface: every vertex, normal,
     // colour and water depth comes from the same sample.
     let mut water = WaterMemo::default();
@@ -371,6 +376,7 @@ fn generate_surface_chunk(
             water_positions.extend_from_slice(&[x, level, z]);
             water_depths.push(depth);
             shores.push(shore);
+            wetness.push(bank_wetness(sample.height, depth, &shore));
         }
     }
 
@@ -437,6 +443,7 @@ fn generate_surface_chunk(
         water_indices,
         water_depths,
         water_attributes,
+        wetness,
         cave_positions,
         cave_indices,
         buildings,
@@ -714,6 +721,16 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 /// The ground's colour where it meets water (#124): the bed is silt, turning
 /// to gravel as it shallows; above the waterline a gravel margin, then wet,
 /// darker soil, both fading within a few metres of the water.
+/// How wet the ground is at a vertex (#127): soaked under water, and on a bank
+/// near water up to a metre above its level, where [`shore_color`] lays wet
+/// gravel and darkens the ground.
+fn bank_wetness(height: f32, water_depth: f32, shore: &ShoreSample) -> f32 {
+    if water_depth > 0.0 {
+        return 1.0;
+    }
+    smoothstep(4.0, 0.5, shore.outside) * smoothstep(1.0, 0.1, height - shore.level)
+}
+
 fn shore_color(color: [f32; 3], height: f32, water_depth: f32, shore: &ShoreSample) -> [f32; 3] {
     if water_depth > 0.0 {
         return mix(SILT, GRAVEL, smoothstep(1.2, 0.2, water_depth));

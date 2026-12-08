@@ -6,6 +6,7 @@ export const SKIRT_DEPTH = 10;
 export type TerrainMesh = {
   positions: Float32Array;
   normals: Float32Array;
+  /** RGBA: the vertex colour, and how wet the ground is as alpha (#127; 0 under `?debug=`). */
   colors: Float32Array;
   indices: Uint32Array;
 };
@@ -44,18 +45,21 @@ export function terrainMesh(world: ChunkSnapshot, debug: string | null): Terrain
   const skirtVertices = 4 * side;
   const positions = new Float32Array((vertexCount + skirtVertices) * 3);
   const normals = new Float32Array((vertexCount + skirtVertices) * 3);
-  const colors = new Float32Array((vertexCount + skirtVertices) * 3);
+  const colors = new Float32Array((vertexCount + skirtVertices) * 4);
   const indices = new Uint32Array(world.indices.length + 4 * resolution * 6);
   positions.set(world.positions);
   normals.set(world.normals);
-  colors.set(world.colors);
+  for (let index = 0; index < vertexCount; index += 1) {
+    colors.set(world.colors.subarray(index * 3, index * 3 + 3), index * 4);
+    colors[index * 4 + 3] = debug ? 0 : (world.wetness[index] ?? 0);
+  }
   indices.set(world.indices);
   if (debug) {
     for (let index = 0; index < world.biomes.length; index += 1) {
       const color = debugColor(world, debug, index);
-      colors[index * 3] = color?.[0] ?? 0;
-      colors[index * 3 + 1] = color?.[1] ?? 0;
-      colors[index * 3 + 2] = color?.[2] ?? 0;
+      colors[index * 4] = color?.[0] ?? 0;
+      colors[index * 4 + 1] = color?.[1] ?? 0;
+      colors[index * 4 + 2] = color?.[2] ?? 0;
     }
   }
 
@@ -77,7 +81,7 @@ export function terrainMesh(world: ChunkSnapshot, debug: string | null): Terrain
       positions[target + 1] = (positions[source + 1] ?? 0) - SKIRT_DEPTH;
       positions[target + 2] = positions[source + 2] ?? 0;
       normals.copyWithin(target, source, source + 3);
-      colors.copyWithin(target, source, source + 3);
+      colors.copyWithin((target / 3) * 4, (source / 3) * 4, (source / 3) * 4 + 4);
       nextVertex += 1;
     }
     for (let step = 0; step < resolution; step += 1) {

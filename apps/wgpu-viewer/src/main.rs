@@ -20,6 +20,7 @@ mod route;
 mod scene;
 mod scheduler;
 mod streaming;
+mod surface_detail;
 mod window;
 
 use std::{

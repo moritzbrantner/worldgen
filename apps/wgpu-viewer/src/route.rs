@@ -502,6 +502,10 @@ pub fn run(options: &RouteOptions) -> Value {
             worldgen_outpost::Tier::of_quality(options.quality.name()),
         );
     }
+    // The ground, rocks and trunks' detail normals (#127).
+    if let Some(set) = river.then(crate::surface_detail::load_or_warn).flatten() {
+        chunks.set_surface_detail(&set);
+    }
     let meadow_kit = river
         .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
         .flatten();

@@ -30,6 +30,7 @@ function chunk(resolution: number): ChunkSnapshot {
     waterIndices: new Uint32Array(6),
     waterDepths: ramp(vertices, 1),
     waterAttributes: new Float32Array(),
+    wetness: ramp(vertices, 0.9),
     cavePositions: new Float32Array(),
     caveIndices: new Uint32Array(),
     trees: [],
@@ -43,7 +44,13 @@ function chunk(resolution: number): ChunkSnapshot {
 function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
   const positions = Array.from(world.positions);
   const normals = Array.from(world.normals);
-  const colors = Array.from(world.colors);
+  // RGBA since #127: the wetness as alpha, none under a debug view.
+  const colors = Array.from({ length: world.biomes.length }, (_, index) => [
+    world.colors[index * 3] ?? 0,
+    world.colors[index * 3 + 1] ?? 0,
+    world.colors[index * 3 + 2] ?? 0,
+    debug ? 0 : (world.wetness[index] ?? 0),
+  ]).flat();
   if (debug) {
     for (let index = 0; index < world.biomes.length; index += 1) {
       const value =
@@ -64,9 +71,9 @@ function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
               [0.42, 0.52, 0.46],
             ][value ?? 0]
           : [((value ?? 0) + 1) / 2, 0.2, 1 - ((value ?? 0) + 1) / 2];
-      colors[index * 3] = color?.[0] ?? 0;
-      colors[index * 3 + 1] = color?.[1] ?? 0;
-      colors[index * 3 + 2] = color?.[2] ?? 0;
+      colors[index * 4] = color?.[0] ?? 0;
+      colors[index * 4 + 1] = color?.[1] ?? 0;
+      colors[index * 4 + 2] = color?.[2] ?? 0;
     }
   }
   const indices = Array.from(world.indices);
@@ -82,7 +89,7 @@ function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
         positions[source + 2] ?? 0,
       );
       normals.push(normals[source] ?? 0, normals[source + 1] ?? 1, normals[source + 2] ?? 0);
-      colors.push(colors[source] ?? 0, colors[source + 1] ?? 0, colors[source + 2] ?? 0);
+      colors.push(...colors.slice(index * 4, index * 4 + 4));
       return next;
     });
     for (let index = 0; index < edge.length - 1; index += 1) {

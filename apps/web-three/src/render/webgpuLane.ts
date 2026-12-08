@@ -16,6 +16,7 @@ import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
 import { packBuildings, type OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
+import type { SurfaceDetail } from "./surfaceDetail";
 
 /** A chunk without meadow patches. */
 const NO_MEADOW = new Float32Array();
@@ -139,6 +140,27 @@ export async function startWebGpuLane(canvas: HTMLCanvasElement): Promise<Render
         );
       }
       return ms;
+    },
+    setSurfaceDetail(detail: SurfaceDetail | null) {
+      if (!detail) return;
+      for (const [name, map] of Object.entries(detail.maps)) {
+        const texels = new Uint8Array(map.levels.reduce((sum, level) => sum + level.length, 0));
+        let offset = 0;
+        for (const level of map.levels) {
+          texels.set(level, offset);
+          offset += level.length;
+        }
+        renderer.setSurfaceDetail(
+          name,
+          map.width,
+          map.height,
+          texels,
+          map.tileMetres,
+          map.strength,
+          detail.fade[0],
+          detail.fade[1],
+        );
+      }
     },
     setBuildings(kit: OutpostKit | null) {
       // The kit goes over once; render-engine-web keeps it for a new device and adds the shown

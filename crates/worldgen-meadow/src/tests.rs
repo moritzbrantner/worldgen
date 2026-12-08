@@ -11,6 +11,10 @@ struct Lattice {
     biomes: Vec<u8>,
     moistures: Vec<f32>,
     water_depths: Vec<f32>,
+    /// Empty (dry) unless a test sets it.
+    wetness: Vec<f32>,
+    /// Empty (open sky) unless a test sets it.
+    shade: Vec<f32>,
 }
 
 impl Lattice {
@@ -32,6 +36,8 @@ impl Lattice {
             biomes: vec![0; side * side],
             moistures: vec![0.6; side * side],
             water_depths: Vec::new(),
+            wetness: Vec::new(),
+            shade: Vec::new(),
         };
         for row in 0..side {
             for column in 0..side {
@@ -59,6 +65,8 @@ impl Lattice {
             biomes: &self.biomes,
             moistures: &self.moistures,
             water_depths: &self.water_depths,
+            wetness: &self.wetness,
+            shade: &self.shade,
             clearings: &[],
         }
     }
@@ -433,4 +441,78 @@ fn no_grass_grows_in_a_buildings_clearing() {
             assert_eq!(*shares, [0; 4], "{x} {z}");
         }
     }
+}
+
+#[test]
+fn grass_fields_close_into_a_sward_and_thin_where_the_ecology_says() {
+    use crate::field::{FieldSpecies, grass_cover};
+    // Open, flat, moist plains: a sward, whatever the stands.
+    let open = Lattice::flat([0, 0], 32);
+    let total = |cover: &[u8; 4]| cover.iter().map(|&c| f32::from(c)).sum::<f32>() / 255.0;
+    let plains = grass_cover(&open.source());
+    assert!(plains.iter().all(|c| total(c) > 0.95), "{:?}", plains[100]);
+    // The forest floor in the open and under a light crown: its short grass
+    // nearly whole. Under a deep shade: clumps.
+    let mut forest = Lattice::flat([0, 0], 32);
+    forest.biomes.fill(1);
+    let side = 33;
+    forest.shade = vec![0.0; side * side];
+    let (light, deep) = (10 * side + 10, 20 * side + 20);
+    forest.shade[light] = 0.35;
+    forest.shade[deep] = 0.9;
+    let floor = grass_cover(&forest.source());
+    let short = |vertex: usize| f32::from(floor[vertex][FieldSpecies::Short as usize]) / 255.0;
+    assert!(
+        short(5 * side + 5) > 0.85 && short(light) > 0.85,
+        "{}",
+        short(light)
+    );
+    assert!((0.05..0.4).contains(&short(deep)), "{}", short(deep));
+    // Thin, dry soil: clumps, not a sward.
+    let mut dry = Lattice::flat([0, 0], 32);
+    dry.moistures.fill(-0.5);
+    assert!(grass_cover(&dry.source()).iter().all(|c| total(c) < 0.5));
+    // Steeper ground thins to clumps, then bare.
+    let mut slope = Lattice::flat([0, 0], 32);
+    for (normal, upright) in slope
+        .normals
+        .chunks_mut(3)
+        .zip([0.97, 0.85, 0.7].iter().cycle())
+    {
+        normal[1] = *upright;
+    }
+    let sloped = grass_cover(&slope.source());
+    let at = |vertex: usize| total(&sloped[vertex]);
+    assert!(at(0) > 0.95 && at(1) < 0.75 && at(1) > 0.2 && at(2) == 0.0);
+    // The wet margin by the water stays bare, banks included.
+    let mut margin = Lattice::new(
+        [0, 0],
+        32,
+        |_, _| 2.0,
+        |x, _| f32::from(u8::from(x < -20.0)),
+    );
+    margin.wetness = margin
+        .positions
+        .chunks(3)
+        .map(|p| {
+            if p[0] < -20.0 {
+                1.0
+            } else {
+                (1.0 - (p[0] + 20.0) / 4.0).max(0.0)
+            }
+        })
+        .collect();
+    let banks = grass_cover(&margin.source());
+    let column = |x: f32| (x + 32.0) as usize / 2;
+    let row = 16 * side;
+    assert_eq!(banks[row + column(-20.0)], [0; 4]);
+    assert_eq!(banks[row + column(-22.0)], [0; 4]);
+    assert!(banks[row + column(-18.0)][FieldSpecies::Bank as usize] > 50);
+    // Rock above 8 m keeps tufts; the pale rock above 12 m none.
+    let rock = |height: f32| {
+        let lattice = Lattice::new([0, 0], 32, move |_, _| height, |_, _| 0.0);
+        grass_cover(&lattice.source())
+    };
+    assert!(rock(10.0).iter().all(|c| total(c) > 0.05 && total(c) < 0.4));
+    assert!(rock(13.0).iter().all(|c| *c == [0; 4]));
 }

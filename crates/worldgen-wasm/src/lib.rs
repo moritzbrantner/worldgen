@@ -149,6 +149,9 @@ pub fn meadow_patches(
         biomes,
         moistures,
         water_depths,
+        // The patches read neither.
+        wetness: &[],
+        shade: &[],
         clearings: &clearings,
     };
     worldgen_meadow::pack(&worldgen_meadow::place(&source))
@@ -177,7 +180,8 @@ pub struct MeadowGrass {
 /// The grass field's cover of one chunk snapshot and whether it grows a
 /// field (#156). The ecology stays in `worldgen-meadow`; the page's
 /// generation worker calls this with the snapshot's own arrays, as it calls
-/// [`meadow_patches`].
+/// [`meadow_patches`], `plants` being the forests' packed plants
+/// (`worldgen_forest::pack`), whose crowns shade the grass (#168).
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn meadow_grass(
@@ -186,6 +190,8 @@ pub fn meadow_grass(
     biomes: &[u8],
     moistures: &[f32],
     water_depths: &[f32],
+    wetness: &[f32],
+    plants: &[f32],
     x: i32,
     z: i32,
     size: f32,
@@ -193,6 +199,12 @@ pub fn meadow_grass(
     buildings: JsValue,
 ) -> MeadowGrass {
     let clearings = clearings(buildings);
+    let plants: Vec<worldgen_forest::Plant> = worldgen_forest::unpack(plants)
+        .into_iter()
+        .flatten()
+        .map(|(_, plant)| plant)
+        .collect();
+    let shade = worldgen_forest::shade(positions, size, resolution, &plants);
     let source = worldgen_meadow::Source {
         coord: [x, z],
         size,
@@ -202,6 +214,8 @@ pub fn meadow_grass(
         biomes,
         moistures,
         water_depths,
+        wetness,
+        shade: &shade,
         clearings: &clearings,
     };
     let cover = worldgen_meadow::field::grass_cover(&source);

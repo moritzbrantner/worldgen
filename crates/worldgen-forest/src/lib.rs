@@ -416,6 +416,105 @@ pub fn canopy(positions: &[f32], trees: &[WorldInstance]) -> Vec<u8> {
         .collect()
 }
 
+/// How much of the light the crown of an entry's model takes at its middle, 0 to 1 (#168):
+/// beeches and spruces cast a deep shade, under which the grass keeps only tufts; birches and
+/// Scots pines a light one, under which it stays lush; oaks and alders between. Young trees'
+/// crowns are thinner than grown ones'. Bushes cast none: the grass grows up through them.
+fn crown_density(entry: u8) -> f32 {
+    match ENTRIES.get(usize::from(entry)).map(|e| e.key) {
+        Some("greyhaven-trees.kit.beech") => 0.9,
+        Some("greyhaven-pines.kit.spruce") => 0.88,
+        Some("greyhaven-trees.kit.beech-young") => 0.7,
+        Some("greyhaven-trees.kit.oak") => 0.65,
+        Some("greyhaven-pines.kit.spruce-young") => 0.6,
+        Some("greyhaven-trees.kit.alder") => 0.6,
+        Some("greyhaven-trees.kit.oak-young") => 0.45,
+        Some("greyhaven-pines.kit.scots-pine") => 0.4,
+        Some("greyhaven-trees.kit.birch") => 0.35,
+        Some("greyhaven-pines.kit.scots-pine-windswept") => 0.35,
+        _ => 0.0,
+    }
+}
+
+/// The share of a crown's reach about its trunk under which its shade is whole; it fades out
+/// smoothly over the rest.
+const SHADE_FULL: f32 = 0.5;
+
+/// The lattice step (m) above which [`shade`] averages each vertex's cell instead of reading the
+/// vertex alone.
+const SHADE_SAMPLE: f32 = 2.0;
+
+/// How much light the crowns of `plants` (their trees; bushes cast none) take at every vertex of
+/// a chunk's lattice, 0 (open sky) to 1 (#168): `1 − Π (1 − density · w)` over the crowns, the
+/// density by species ([`crown_density`]) and `w` 1 within half a crown's reach of its trunk,
+/// falling smoothly to 0 at the reach (the litter's crowns, [`canopy`]). The lattice is the
+/// chunk's, `size` metres across with `resolution + 1` vertices a side at `positions` (x, y, z
+/// each, row-major along +Z). Where its step is coarser than 2 m, each vertex averages the shade
+/// over its cell, so a coarse level's ground sees the crowns' mean shade, not whether a vertex
+/// happens to fall by a trunk. Crowns never reach a chunk's border ([`litter::MAX_REACH`]), so a
+/// vertex on it is open from both chunks.
+pub fn shade(positions: &[f32], size: f32, resolution: u32, plants: &[Plant]) -> Vec<f32> {
+    let crowns = shading_crowns(plants);
+    let lit = |x: f32, z: f32| light_under(&crowns, x, z);
+    let side = resolution as usize + 1;
+    let last = side.saturating_sub(1);
+    let step = if resolution > 0 {
+        size / resolution as f32
+    } else {
+        size
+    };
+    let samples = (step / SHADE_SAMPLE).ceil().max(1.0) as usize;
+    positions
+        .chunks_exact(3)
+        .enumerate()
+        .map(|(vertex, p)| {
+            let (row, column) = (vertex / side, vertex % side);
+            if crowns.is_empty() || row == 0 || column == 0 || row == last || column == last {
+                return 0.0;
+            }
+            let offset = |k: usize| ((k as f32 + 0.5) / samples as f32 - 0.5) * step;
+            let mut sum = 0.0;
+            for i in 0..samples {
+                for j in 0..samples {
+                    sum += lit(p[0] + offset(j), p[2] + offset(i));
+                }
+            }
+            1.0 - sum / (samples * samples) as f32
+        })
+        .collect()
+}
+
+/// A crown that shades the grass: its trunk's x and z, its reach (m) and its density.
+type ShadingCrown = (f32, f32, f32, f32);
+
+/// The crowns of `plants` that shade the grass: the trees', at the litter's reach.
+fn shading_crowns(plants: &[Plant]) -> Vec<ShadingCrown> {
+    plants
+        .iter()
+        .filter(|plant| !plant.model.is_bush())
+        .map(|plant| {
+            let reach = (crown_reach(plant.model.entry) * plant.scale).min(litter::MAX_REACH);
+            let density = crown_density(plant.model.entry);
+            (plant.origin.x, plant.origin.z, reach, density)
+        })
+        .filter(|&(.., density)| density > 0.0)
+        .collect()
+}
+
+/// The share of the light that reaches the ground at `(x, z)` through `crowns`.
+fn light_under(crowns: &[ShadingCrown], x: f32, z: f32) -> f32 {
+    crowns
+        .iter()
+        .fold(1.0f32, |lit, &(cx, cz, reach, density)| {
+            let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();
+            if d >= reach {
+                return lit;
+            }
+            let t = ((reach - d) / (reach * (1.0 - SHADE_FULL))).clamp(0.0, 1.0);
+            lit * (1.0 - density * t * t * (3.0 - 2.0 * t))
+        })
+}
+
 /// `color` (linear RGB) under `canopy` (0..=255) of litter.
 pub fn litter(color: [f32; 3], canopy: u8) -> [f32; 3] {
     let t = f32::from(canopy) / 255.0 * litter::STRENGTH;
@@ -754,5 +853,56 @@ mod tests {
         // The step only grows with the distance across a band.
         let steps: Vec<u8> = (0..=100).map(|i| at(55.0 + i as f32 * 0.05).step).collect();
         assert!(steps.windows(2).all(|w| w[1] >= w[0] || w[1] == 0));
+    }
+
+    /// A flat lattice over the chunk at the origin, 64 m across.
+    fn lattice(resolution: u32) -> Vec<f32> {
+        let step = 64.0 / resolution as f32;
+        (0..=resolution)
+            .flat_map(|row| {
+                (0..=resolution).flat_map(move |column| {
+                    [column as f32 * step - 32.0, 0.0, row as f32 * step - 32.0]
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn crowns_shade_the_grass_by_how_densely_they_leaf() {
+        // A grown beech and a grown birch, apart, and a bush.
+        let trees = [
+            instance([-12.0, 0.0, 0.0], 1.5, Some(TreeSpecies::Beech)),
+            instance([12.0, 0.0, 0.0], 1.5, Some(TreeSpecies::Birch)),
+        ];
+        let shrubs = [instance([0.0, 0.0, 12.0], 0.6, None)];
+        let planted = plants(&trees, &shrubs);
+        let positions = lattice(32);
+        let shaded = shade(&positions, 64.0, 32, &planted);
+        let at =
+            |x: f32, z: f32| shaded[((z + 32.0) / 2.0) as usize * 33 + ((x + 32.0) / 2.0) as usize];
+        // Deep under the beech, light under the birch, open beside and under the bush.
+        assert!(at(-12.0, 0.0) > 0.85, "{}", at(-12.0, 0.0));
+        assert!((0.3..0.4).contains(&at(12.0, 0.0)), "{}", at(12.0, 0.0));
+        assert_eq!(at(0.0, 0.0), 0.0);
+        assert_eq!(at(0.0, 12.0), 0.0);
+        // A coarse lattice sees each cell's mean shade: less than at the trunk, more than none.
+        let coarse = shade(&lattice(8), 64.0, 8, &planted);
+        let beech = coarse[4 * 9 + 2];
+        assert!(beech > 0.1 && beech < at(-12.0, 0.0), "{beech}");
+        // No crown reaches a chunk's border, so the border's vertices, open by rule, are open
+        // in fact, from both chunks.
+        let world = WorldConfig::from_seed_text("green hills");
+        let config = ChunkConfig::new(64.0, 32).unwrap();
+        for x in -2..=0 {
+            let chunk = generate_chunk(world, ChunkCoord::new(x, -1), config).unwrap();
+            let crowns = shading_crowns(&plants(&chunk.trees, &[]));
+            assert!(!crowns.is_empty());
+            for (vertex, p) in chunk.positions.chunks_exact(3).enumerate() {
+                let (row, column) = (vertex / 33, vertex % 33);
+                if row == 0 || column == 0 || row == 32 || column == 32 {
+                    assert_eq!(light_under(&crowns, p[0], p[2]), 1.0);
+                }
+            }
+        }
     }
 }

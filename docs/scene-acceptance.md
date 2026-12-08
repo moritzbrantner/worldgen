@@ -54,6 +54,17 @@ including the page, the wasm, the lane and the start's chunks, and its
 longest animation frame (#157). The script
 polls every 100 ms.
 
+**A review view (#168).** To capture and time one more spot on every lane, pass
+`--view X,Z,YAW,PITCH` to both native runs and `--view=X,Z,YAW,PITCH` to the
+browser script. The route then flies one more still, `view`, after the views
+above. The camera stands at eye height over (X, Z) and looks along YAW and PITCH
+in degrees, with the yaw turning from +x towards +z
+(`worldgen_core::review_view`). The page takes the same view as `?view=`;
+without a route, the player starts there. The native viewer without `--route`
+starts its camera there. `scripts/scene-acceptance.py` leaves the still out of
+its sheets. The owner's forest floor for the grass (#168) is
+`-100,-80,180,-14`.
+
 `scripts/scene-acceptance.py` writes `manifest.json`, `summary.md`,
 `views.jpg` and `flight.jpg`. The manifest pins:
 

@@ -1,0 +1,112 @@
+//! The grass field's coverage by kind of ground (#168), over the chunks around the origin of a
+//! seed's world at a lattice resolution, as the viewers build it (`grass_cover` with the crowns'
+//! shade and the ground's wetness):
+//!
+//!     cargo run --release -p worldgen-meadow --example grass_coverage -- [SEED] [RADIUS] [RESOLUTION]
+//!
+//! Defaults: `green hills`, chunks −6..=6 on both axes (832 m square), resolution 32 (2 m, the
+//! nearest ring's). Per kind: its lattice vertices, their mean coverage (the four species' sum,
+//! at most 1), and the shares at a sward (≥ 0.85) and bare (≤ 0.15). Evidence, not a gate.
+
+use std::collections::BTreeMap;
+
+use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk};
+use worldgen_meadow::{Source, field::grass_cover};
+
+#[derive(Default)]
+struct Kind {
+    vertices: usize,
+    sum: f64,
+    sward: usize,
+    bare: usize,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let seed = args.first().map_or("green hills", String::as_str);
+    let radius: i32 = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(6);
+    let resolution: u32 = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(32);
+    let world = WorldConfig::from_seed_text(seed);
+    let config = ChunkConfig::new(64.0, resolution).expect("a chunk config");
+    let mut kinds: BTreeMap<&str, Kind> = BTreeMap::new();
+    for cz in -radius..=radius {
+        for cx in -radius..=radius {
+            let chunk = generate_chunk(world, ChunkCoord::new(cx, cz), config).expect("a chunk");
+            let clearings: Vec<[f32; 5]> =
+                chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
+            let shade = worldgen_forest::shade(
+                &chunk.positions,
+                config.size,
+                resolution,
+                &worldgen_forest::plants(&chunk.trees, &[]),
+            );
+            let source = Source {
+                coord: [cx, cz],
+                size: config.size,
+                resolution,
+                positions: &chunk.positions,
+                normals: &chunk.normals,
+                biomes: &chunk.biomes,
+                moistures: &chunk.moistures,
+                water_depths: &chunk.water_depths,
+                wetness: &chunk.wetness,
+                shade: &shade,
+                clearings: &clearings,
+            };
+            for (vertex, cover) in grass_cover(&source).iter().enumerate() {
+                if chunk.water_depths[vertex] > 0.0 {
+                    continue;
+                }
+                let total = (cover.iter().map(|&c| f32::from(c)).sum::<f32>() / 255.0).min(1.0);
+                let upright = chunk.normals[vertex * 3 + 1];
+                let height = chunk.positions[vertex * 3 + 1];
+                let (biome, moisture) = (chunk.biomes[vertex], chunk.moistures[vertex]);
+                let (wet, shade) = (chunk.wetness[vertex], shade[vertex]);
+                let flat = upright >= 0.95;
+                let mut add = |name| {
+                    let kind = kinds.entry(name).or_default();
+                    kind.vertices += 1;
+                    kind.sum += f64::from(total);
+                    kind.sward += usize::from(total >= 0.85);
+                    kind.bare += usize::from(total <= 0.15);
+                };
+                add("all dry ground");
+                match biome {
+                    0 if flat && shade < 0.05 && moisture > -0.1 => add("open meadow, moist"),
+                    0 if flat && shade < 0.05 => add("open meadow, dry"),
+                    1 if shade < 0.05 => add("forest floor, open"),
+                    1 if shade < 0.5 => add("forest floor, light crowns"),
+                    1 => add("forest floor, dense crowns"),
+                    2 => add("drylands"),
+                    3 => add("alpine"),
+                    4 => add("tundra"),
+                    _ => {}
+                }
+                if upright < 0.86 {
+                    add("steep (over 31°)");
+                }
+                if wet > 0.5 {
+                    add("wet margin by water");
+                }
+                if height > 8.0 {
+                    add("rock (above 8 m)");
+                }
+            }
+        }
+    }
+    println!("{seed}: chunks -{radius}..={radius}, resolution {resolution}");
+    println!(
+        "{:<28} {:>8} {:>6} {:>6} {:>6}",
+        "ground", "vertices", "mean", "sward", "bare"
+    );
+    for (name, kind) in &kinds {
+        let n = kind.vertices as f64;
+        println!(
+            "{name:<28} {:>8} {:>6.2} {:>5.0}% {:>5.0}%",
+            kind.vertices,
+            kind.sum / n,
+            100.0 * kind.sward as f64 / n,
+            100.0 * kind.bare as f64 / n,
+        );
+    }
+}

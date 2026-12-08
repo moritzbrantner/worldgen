@@ -152,6 +152,15 @@ pub struct Source<'a> {
     pub biomes: &'a [u8],
     pub moistures: &'a [f32],
     pub water_depths: &'a [f32],
+    /// How wet the ground is at each vertex, 0 to 1 (`worldgen_core`'s
+    /// `ChunkSnapshot::wetness`, #127): 1 under water, fading over the bank.
+    /// The grass field leaves the wet margin bare (#168); the kit's patches do
+    /// not read it. Empty: dry ground everywhere.
+    pub wetness: &'a [f32],
+    /// The share of light the trees' crowns take at each vertex, 0 (open sky)
+    /// to 1 (`worldgen_forest::shade`, #168). The grass field thins under dense
+    /// crowns; the kit's patches do not read it. Empty: open sky everywhere.
+    pub shade: &'a [f32],
     /// Ground the chunk's buildings keep clear (#146), as
     /// `worldgen_core::BuildingPlacement::clearing`: centre x and z, half
     /// extents along the plan's x and z, yaw. No grass grows in them.

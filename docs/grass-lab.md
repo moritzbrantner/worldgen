@@ -108,10 +108,9 @@ by default; `--grass-source kit` (`?grassSource=kit` in the page) keeps the
 patches above.
 `worldgen_meadow::field` turns each chunk that carries a meadow into a grass
 field: the drawn lattice's heights and four species' coverage at its vertices,
-from the patches' ecology (biome, moisture, water and slope, thinned between
-the same stands). The patches' coverage is the share of ground their tufts
-cover; blades need more to cover the same share (render-engine sharpens coverage
-around one half into tufts and clearings), so the field takes its square root.
+the share of the ground the blades close over: a sward on open, deep, moist,
+gentle ground, thinning to clumps under dense crowns, on dry soil, slopes, rock
+and the water's wet margin ([below](#a-continuous-sward-168)).
 The biome splits it into plains grass, the forest floor's and alpine short grass
 and the drylands' dry grass; dry ground beside water grows bank grass instead,
 fading out within 6 m. A border vertex looks for water along its own border
@@ -282,6 +281,124 @@ GPU), the grass's placement pass went from 0.50–0.68 ms to 0.55–0.75 ms and 
 lit opaque part (where the blades draw) from 1.81–2.80 ms to 1.90–3.07 ms: the
 volume shading and the taller forest-floor grass. render-engine#341 measures the
 shading itself (within 10 % of the grass at `HIGH`).
+
+### A continuous sward (#168)
+
+After #163 the owner's spot read as green tufts on bare ground: the forest floor
+grew at about half coverage everywhere, because the field took the patches'
+ecology (`√(biome × moisture × stands)`, the forest at 0.55 of the plains, the
+stands taking up to 55 % anywhere), and render-engine's clumps (#340) turn half
+coverage into tufts with clearings between. A meadow like Ghost of Tsushima's
+reads as one sward. The field now has its own ecology (`worldgen_meadow::field`);
+the kit's patches keep theirs, so their placement, like the scatter's, the
+collision and the same-seed digests, is unchanged. At each vertex the sward is
+the product of:
+
+- **The biome**: plains and forest floors whole, the tundra 0.8, the drylands
+  0.85, alpine ground 0.5.
+- **The soil**: it thins with drought, from moisture −0.05 down to −0.45, by up
+  to 55 %. The drylands lie below −0.2, so they grow clumps.
+- **The slope**: whole up to about 22°, clumps to about 42°, bare beyond.
+- **The crowns' shade** (`worldgen_forest::shade`, `Source::shade`): each tree's
+  crown, at the litter's reach (#155), takes a share of the light by species,
+  whole within half its reach. Beeches 0.9, spruces 0.88, oaks 0.65, alders 0.6,
+  Scots pines 0.4, birches 0.35, young trees less, bushes none. The grass keeps
+  its sward where 70 % of the light comes through and 35 % of it in the deepest
+  shade. Light crowns keep a lush floor; beeches and spruces stand in tufts and
+  litter. Crowns never reach a chunk's border, so shared vertices agree. A
+  lattice coarser than 2 m averages each vertex's cell, so the far rings' ground
+  tint sees a forest's mean shade.
+- **The wet margin by the water** (`Source::wetness`, the snapshot's #127
+  wetness): bare where it is soaked (wetness 0.85 and up), clumps as it dries.
+  The bank grass then grows beyond it, in its own stands, within 6 m of the
+  water.
+- **Rock**: the ground worldgen-core colours as rock above 8 m keeps tufts
+  (35 %); the pale rock above 12 m is bare. Under water and in the buildings'
+  clearings nothing grows, as before.
+
+The stands' noise now opens only the marginal ground: a sward `s` keeps between
+`s²` and `s`. A full sward stays whole, and thinner ground breaks into clumps
+and clearings. Without the square root, coverage is the blades' share of the
+ground directly. The native viewer builds the cover from the chunk. Both
+browser lanes get the same cover from the generation worker: `meadow_grass`
+now also takes the snapshot's wetness and the packed plants.
+
+Coverage by ground, over seed `green hills`' 13 × 13 chunks about the origin at
+the nearest ring's 2 m lattice (`cargo run --release -p worldgen-meadow --example
+grass_coverage`): the mean of the four species' sum, and the shares at a sward
+(≥ 0.85) and bare (≤ 0.15). The 4 m ring's lattice gives the same within 0.03.
+
+| Ground | Vertices | Before | After | Sward before → after |
+| --- | ---: | ---: | ---: | ---: |
+| All dry ground | 176 084 | 0.60 | 0.80 | 1 % → 64 % |
+| Open meadow, moist | 26 026 | 0.74 | 0.98 | 4 % → 96 % |
+| Open meadow, dry (moisture ≤ −0.1) | 11 348 | 0.71 | 0.86 | 0 % → 64 % |
+| Forest floor, open | 70 146 | 0.59 | 0.97 | 0 % → 94 % |
+| Forest floor, light crowns (shade < 0.5) | 12 385 | 0.60 | 0.94 | 0 % → 85 % |
+| Forest floor, dense crowns | 14 439 | 0.60 | 0.32 | 0 % → 0 % |
+| Drylands | 19 903 | 0.38 | 0.40 | 0 % → 0 % |
+| Tundra | 15 016 | 0.49 | 0.55 | 0 % → 0 % |
+| Steep (over 31°) | 1 655 | 0.36 | 0.20 | bare 30 % → 50 % |
+| Wet margin (wetness > 0.5) | 795 | 0.66 | 0.09 | bare 0 % → 77 % |
+| Rock (above 8 m) | 299 | 0.54 | 0.43 | bare 5 % → 17 % |
+
+The snapshot and collision digests (`2b7cfe147375b82b`, `e4e6cc76bacd6833`) and
+the kit's patches at every view are unchanged.
+
+**Blade lists.** More ground grows more blades. render-engine's CPU placement
+(`grass::place`) gives the owner's spot about 325 000 far blades in the native
+frustum and 370 000 in the page's wider one, up from 265 000. That is near
+`GrassView::HIGH`'s 400 000 a list, and render-engine drops the blades over a
+list's cap in no set order. `field_view` now keeps half again render-engine's
+lists (high 600 000), which costs 12.8 MB more blade buffers at high and no
+time. The WebGL 2 lane keeps three-lighting's caps. It thins a list over its
+cap evenly: the owner's spot draws 68 % of its 1.2 million near blades there,
+which still reads as a sward.
+
+The owner's spot (`--view -100,-80,180,-14`), main (left) and after (right):
+native, WebGPU, WebGL 2.
+
+![The owner's forest floor, main (left) and after (right): native, WebGPU, WebGL 2](images/grass-sward-owner.jpg)
+
+The river route's `grass`, `landscape`, `rock` and `house` views natively, and
+`grass` and `landscape` on WebGPU and WebGL 2:
+
+![The grass, landscape, rock and house views natively, main (left) and after (right)](images/grass-sward-native.jpg)
+
+![The grass and landscape views on WebGPU and WebGL 2, main (left) and after (right)](images/grass-sward-browser.jpg)
+
+**Cost.** Timed under the machine's GPU lease, with no other compute apps on
+the GPU. Main and after were alternated: three rounds natively, two in the
+browser. The table gives the fastest of each side. Native runs varied by at
+most 0.07 ms per view. WebGPU's varied by 0.06 ms, WebGL 2's by up to 0.8 ms,
+except one 5 ms outlier at main's `landscape`. Setup: RTX 3060 Ti (NVIDIA
+595.112.07), Chromium 159, 1920 × 1080, quality high, daylight, 2026-12-09. The columns are: the frame's GPU time
+natively (median of 120 frames), with its lit opaque part where the blades
+draw; WebGPU's GPU time; WebGL 2's wall time with a 1-pixel read-back.
+
+| View | Native GPU (ms) | Native lit opaque (ms) | WebGPU GPU (ms) | WebGL 2 wall (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `water` | 5.66 → 5.71 | 2.14 → 2.20 | 6.17 → 6.28 | 11.0 → 11.1 |
+| `grass` | 5.91 → 6.19 | 2.35 → 2.60 | 6.43 → 6.67 | 11.6 → 12.1 |
+| `rock` | 7.33 → 7.96 | 3.08 → 3.62 | 8.21 → 8.85 | 15.0 → 15.8 |
+| `house` | 7.00 → 7.25 | 2.90 → 3.16 | 7.80 → 8.08 | 13.2 → 13.7 |
+| `landscape` | 6.90 → 7.64 | 3.14 → 3.81 | 7.39 → 8.25 | 15.5 → 16.8 |
+| owner's `view` | 6.63 → 7.49 | 3.45 → 4.21 | 7.29 → 8.24 | 15.1 → 16.1 |
+
+The grass's placement pass costs the same as before (0.64–0.79 ms, +0.01). The
+cost is drawing the extra blades: 0.05–0.86 ms natively and 0.1–0.95 ms on
+WebGPU where the sward closes, 0.1–1.3 ms on WebGL 2. Over the flight, the
+native GPU median went from 5.85 to 5.89 ms (p95 6.84 → 6.91), and the CPU
+stayed the same. In the browser the frame interval's median stayed the same.
+WebGL 2's CPU p95 rose from 17.3–18.0 to 20.1–22.4 ms, as its workers place
+more blades.
+
+**Review views.** The owner's spot is now one flag away on every lane:
+`--view X,Z,YAW,PITCH` natively (metres and degrees, yaw from +x towards +z; a
+river route flies it last as the still `view`, otherwise the camera starts
+there), `?view=` in the page (the route's last still, or where the player
+starts), and `river-route.py --view=`. The owner's forest floor is
+`-100,-80,180,-14` (`worldgen_core::review_view` stands the eye 1.7 m above it).
 
 ## Quality ladder
 

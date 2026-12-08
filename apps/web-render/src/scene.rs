@@ -1425,7 +1425,7 @@ mod tests {
         assert_eq!((scene.grass_tiles(), scene.grass_view()), (0, None));
         scene.set_grass_field(Some(MeadowQuality::Medium));
         assert_eq!(scene.grass_tiles(), 2);
-        assert_eq!(scene.grass_view(), Some(GrassView::MEDIUM));
+        assert_eq!(scene.grass_view(), Some(field_view(MeadowQuality::Medium)));
         assert!(scene.remove(2));
         assert_eq!(scene.grass_tiles(), 1);
         scene.add(2, &with_grass(64.0, [32, 0]));

@@ -104,6 +104,23 @@ pub fn acceptance_views(seed: &str) -> Vec<f32> {
     .collect()
 }
 
+/// A review view of any spot for a text seed (#168,
+/// `worldgen_core::review_view`), as `[x, y, z, yaw, pitch]`: the eye at
+/// standing height above `(x, z)`, looking along `yaw` and `pitch` (radians).
+#[wasm_bindgen]
+pub fn review_view(seed: &str, x: f32, z: f32, yaw: f32, pitch: f32) -> Vec<f32> {
+    console_error_panic_hook::set_once();
+    let view = worldgen_core::review_view(
+        worldgen_core::WorldConfig::from_seed_text(seed),
+        x,
+        z,
+        yaw,
+        pitch,
+    );
+    let [x, y, z] = view.pose.position;
+    vec![x, y, z, view.pose.yaw, view.pose.pitch]
+}
+
 /// Grass Lab's meadow patches of one chunk snapshot (#125), packed
 /// `worldgen_meadow::PATCH_FLOATS` floats a patch; empty for a chunk too
 /// coarse to carry a meadow. The placement stays in `worldgen-meadow`; the
@@ -132,6 +149,9 @@ pub fn meadow_patches(
         biomes,
         moistures,
         water_depths,
+        // The patches read neither.
+        wetness: &[],
+        shade: &[],
         clearings: &clearings,
     };
     worldgen_meadow::pack(&worldgen_meadow::place(&source))
@@ -160,7 +180,8 @@ pub struct MeadowGrass {
 /// The grass field's cover of one chunk snapshot and whether it grows a
 /// field (#156). The ecology stays in `worldgen-meadow`; the page's
 /// generation worker calls this with the snapshot's own arrays, as it calls
-/// [`meadow_patches`].
+/// [`meadow_patches`], `plants` being the forests' packed plants
+/// (`worldgen_forest::pack`), whose crowns shade the grass (#168).
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn meadow_grass(
@@ -169,6 +190,8 @@ pub fn meadow_grass(
     biomes: &[u8],
     moistures: &[f32],
     water_depths: &[f32],
+    wetness: &[f32],
+    plants: &[f32],
     x: i32,
     z: i32,
     size: f32,
@@ -176,6 +199,12 @@ pub fn meadow_grass(
     buildings: JsValue,
 ) -> MeadowGrass {
     let clearings = clearings(buildings);
+    let plants: Vec<worldgen_forest::Plant> = worldgen_forest::unpack(plants)
+        .into_iter()
+        .flatten()
+        .map(|(_, plant)| plant)
+        .collect();
+    let shade = worldgen_forest::shade(positions, size, resolution, &plants);
     let source = worldgen_meadow::Source {
         coord: [x, z],
         size,
@@ -185,6 +214,8 @@ pub fn meadow_grass(
         biomes,
         moistures,
         water_depths,
+        wetness,
+        shade: &shade,
         clearings: &clearings,
     };
     let cover = worldgen_meadow::field::grass_cover(&source);

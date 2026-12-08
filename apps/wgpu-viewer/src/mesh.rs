@@ -54,6 +54,13 @@ impl ChunkPayload {
     pub fn from_chunk(chunk: ChunkSnapshot) -> Self {
         // The buildings keep their ground clear of grass (#146).
         let clearings: Vec<[f32; 5]> = chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
+        // The grass thins under dense crowns (#168).
+        let shade = worldgen_forest::shade(
+            &chunk.positions,
+            chunk.config.size,
+            chunk.config.resolution,
+            &worldgen_forest::plants(&chunk.trees, &[]),
+        );
         let source = worldgen_meadow::Source {
             coord: [chunk.coord.x, chunk.coord.z],
             size: chunk.config.size,
@@ -63,6 +70,8 @@ impl ChunkPayload {
             biomes: &chunk.biomes,
             moistures: &chunk.moistures,
             water_depths: &chunk.water_depths,
+            wetness: &chunk.wetness,
+            shade: &shade,
             clearings: &clearings,
         };
         let meadow = source

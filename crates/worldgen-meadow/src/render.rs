@@ -382,12 +382,21 @@ pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
 }
 
 /// How far and how densely a meadow quality draws the grass field:
-/// render-engine's views of the same names.
+/// render-engine's views of the same names, with half again their blade
+/// lists (#168). render-engine drops the blades over a list's cap in no set
+/// order, and the fuller sward's forest floor (the owner's spot) places up to
+/// about 370 000 far blades in view on WebGPU, near `HIGH`'s 400 000. The
+/// lists cost memory only (32 bytes a blade), not time. The WebGL 2 lane keeps
+/// three-lighting's caps: it thins a list over its cap evenly.
 pub fn field_view(quality: Quality) -> GrassView {
-    match quality {
+    let view = match quality {
         Quality::Low => GrassView::LOW,
         Quality::Medium => GrassView::MEDIUM,
         Quality::High => GrassView::HIGH,
+    };
+    GrassView {
+        max_blades: view.max_blades * 3 / 2,
+        ..view
     }
 }
 

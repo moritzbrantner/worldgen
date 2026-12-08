@@ -147,13 +147,16 @@ function processNext() {
         chunk.buildings,
       );
       // The grass field (#156): its cover, which tints the ground under it at
-      // every level of detail, and whether the chunk grows one.
+      // every level of detail, and whether the chunk grows one. It thins on
+      // the wet margin by the water and under dense crowns (#168).
       const grass = meadow_grass(
         chunk.positions,
         chunk.normals,
         chunk.biomes,
         chunk.moistures,
         chunk.waterDepths,
+        chunk.wetness,
+        chunk.plants ?? new Float32Array(),
         chunk.coord.x,
         chunk.coord.z,
         chunk.config.size,

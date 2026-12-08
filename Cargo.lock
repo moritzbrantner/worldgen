@@ -3062,6 +3062,8 @@ dependencies = [
  "glam 0.34.3",
  "render-engine",
  "serde_json",
+ "worldgen-core",
+ "worldgen-forest",
 ]
 
 [[package]]

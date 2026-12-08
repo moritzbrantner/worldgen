@@ -55,9 +55,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -125,6 +125,7 @@ impl App {
         meadow_kit: &std::path::Path,
         far: bool,
         forest: bool,
+        view: Option<route::ReviewView>,
     ) -> Self {
         let meadow_kit = valley
             .is_none()
@@ -139,10 +140,21 @@ impl App {
                     streaming::default_worker_count(),
                     scheduler::PoolPolicy::CURRENT,
                 );
-                let camera = Camera {
-                    position: Vec3::new(0.0, spawn_height(&seed) + 24.0, 0.0),
-                    yaw: std::f32::consts::FRAC_PI_4,
-                    pitch: -0.25,
+                // A review view (#168) starts at its spot, else above the origin.
+                let camera = match view {
+                    Some(view) => {
+                        let pose = view.of(world).pose;
+                        Camera {
+                            position: Vec3::from(pose.position),
+                            yaw: pose.yaw,
+                            pitch: pose.pitch,
+                        }
+                    }
+                    None => Camera {
+                        position: Vec3::new(0.0, spawn_height(&seed) + 24.0, 0.0),
+                        yaw: std::f32::consts::FRAC_PI_4,
+                        pitch: -0.25,
+                    },
                 };
                 let far_terrain =
                     far.then(|| FarTerrain::new(TerrainSurface::new(world), FAR_RING, CHUNK_SIZE));
@@ -470,6 +482,8 @@ fn main() {
     let mut grass: Option<Option<MeadowQuality>> = None;
     let mut grass_source = GrassSource::default();
     let mut meadow_kit = meadow_kit::default_dir();
+    // A review view of one spot (#168): x, z, yaw and pitch (degrees).
+    let mut view = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -557,6 +571,23 @@ fn main() {
                     .filter(|&(w, h): &(u32, u32)| w > 0 && h > 0)
                     .unwrap_or_else(|| usage("--size needs WxH"));
             }
+            "--view" => {
+                let text = value("--view");
+                let values: Vec<f32> = text
+                    .split(',')
+                    .map(|v| v.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .unwrap_or_default();
+                let [x, z, yaw, pitch] = values[..] else {
+                    usage("--view needs X,Z,YAW,PITCH (metres, degrees)")
+                };
+                view = Some(route::ReviewView {
+                    x,
+                    z,
+                    yaw: yaw.to_radians(),
+                    pitch: pitch.to_radians(),
+                });
+            }
             "--help" | "-h" => usage(""),
             text if !text.starts_with("--") && seed.is_none() => seed = Some(text.to_owned()),
             other => usage(&format!("unknown argument {other}")),
@@ -602,6 +633,7 @@ fn main() {
             meadow_kit,
             building_shots,
             forest,
+            view,
         });
         println!(
             "{}",
@@ -629,6 +661,7 @@ fn main() {
         &meadow_kit,
         far,
         forest,
+        view,
     );
     event_loop.run_app(&mut app).expect("run event loop");
 }

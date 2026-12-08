@@ -145,6 +145,25 @@ pub struct RouteOptions {
     /// Draws the river route's trees and shrubs from the Greyhaven kits
     /// where they were fetched (#155); without it, the primitive shapes.
     pub forest: bool,
+    /// A review view flown after the river route's views (#168, `--view`).
+    pub view: Option<ReviewView>,
+}
+
+/// A review view of one spot (#168, `--view X,Z,YAW,PITCH`): where it stands
+/// (m) and where it looks (radians, yaw from +x towards +z), at eye height
+/// (`worldgen_core::review_view`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReviewView {
+    pub x: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl ReviewView {
+    pub fn of(self, world: WorldConfig) -> worldgen_core::AcceptanceView {
+        worldgen_core::review_view(world, self.x, self.z, self.yaw, self.pitch)
+    }
 }
 
 impl RouteOptions {
@@ -817,6 +836,8 @@ pub fn run(options: &RouteOptions) -> Value {
                 6,
             ));
         }
+        // A review view of one spot last (#168).
+        views.extend(options.view.map(|view| view.of(world)));
         views
     } else {
         Vec::new()

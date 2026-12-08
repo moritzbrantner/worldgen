@@ -229,6 +229,32 @@ fn clear_of_ground(surface: &TerrainSurface, x: f32, z: f32, height: f32) -> [f3
     [x, ground + height, z]
 }
 
+/// A review view of any spot (#168), named `view`: the eye at standing height
+/// above the ground (or water) at `(x, z)`, looking along `yaw` (radians, from
+/// +x towards +z, as [`RoutePose`]) and `pitch`. The viewers fly it after the
+/// river route's views (natively `--view`, in the browser `?view=`), so a
+/// review captures and times the same spot on every lane; its subject is the
+/// point 20 m ahead.
+pub fn review_view(world: WorldConfig, x: f32, z: f32, yaw: f32, pitch: f32) -> AcceptanceView {
+    let surface = TerrainSurface::new(world);
+    let eye = clear_of_ground(&surface, x, z, EYE);
+    let ahead = [
+        yaw.cos() * pitch.cos(),
+        pitch.sin(),
+        yaw.sin() * pitch.cos(),
+    ];
+    AcceptanceView {
+        name: "view",
+        subject: [0, 1, 2].map(|axis| eye[axis] + 20.0 * ahead[axis]),
+        pose: RoutePose {
+            position: eye,
+            yaw,
+            pitch,
+        },
+        nearby: [0; 3],
+    }
+}
+
 /// The close views of `world`'s river, with `chunk_size` the streaming
 /// chunk size the scenery is placed in (`worldgen_runtime::CHUNK_SIZE`).
 pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceView> {
@@ -567,5 +593,27 @@ mod tests {
         let first = acceptance_views(WorldConfig::from_seed_text("green hills"), CHUNK_SIZE);
         let other = acceptance_views(WorldConfig::from_seed_text("other"), CHUNK_SIZE);
         assert_ne!(first, other);
+    }
+
+    #[test]
+    fn a_review_view_stands_at_eye_height_and_looks_its_way() {
+        // The owner's forest floor (#168): from (−100, −80), west and a little down.
+        let world = WorldConfig::from_seed_text("green hills");
+        let surface = TerrainSurface::new(world);
+        let (yaw, pitch) = (std::f32::consts::PI, -0.25);
+        let view = review_view(world, -100.0, -80.0, yaw, pitch);
+        assert_eq!(view.name, "view");
+        let [x, y, z] = view.pose.position;
+        assert_eq!([x, z], [-100.0, -80.0]);
+        let ground = surface.height(x, z);
+        assert!(
+            y >= ground + EYE - 1e-4 && y < ground + EYE + 1.5,
+            "{y} over {ground}"
+        );
+        assert_eq!((view.pose.yaw, view.pose.pitch), (yaw, pitch));
+        // West: its subject lies 20 m out along −x and below the eye.
+        assert!((view.subject[0] - (x - 20.0 * pitch.cos())).abs() < 1e-3);
+        assert!((view.subject[2] - z).abs() < 1e-3);
+        assert!(view.subject[1] < y);
     }
 }

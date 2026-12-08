@@ -3,7 +3,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
 import { farTerrainLog, grassFieldLog, uploadLog, type FrameWork } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
-import { acceptanceViews, riverRoute } from "../world/loadWorld";
+import { acceptanceViews, reviewView, riverRoute } from "../world/loadWorld";
+import { reviewViewParam } from "../world/reviewView";
 import type { RuntimeDiagnostics, WorldSource } from "../world/types";
 
 /** Floats per pose: x, y, z, yaw, pitch (`worldgen_core::river_route`). */
@@ -19,19 +20,33 @@ export const RIVER_STILLS: readonly (readonly [string, number])[] = [
 ];
 /** The scene acceptance route's close views (#129), after the stills (`worldgen_core::ACCEPTANCE_VIEWS`). */
 export const ACCEPTANCE_VIEWS: readonly string[] = ["water", "grass", "rock", "house", "landscape"];
-/** Every still: the route's, then the acceptance views. */
-const STILL_COUNT = RIVER_STILLS.length + ACCEPTANCE_VIEWS.length;
+/** A review view of one spot (#168, `?view=`), flown last when the page has one. */
+export const REVIEW_VIEW = "view";
 
-/** A still's name and the route frame it shows (`null` for an acceptance view). */
+/** How many stills the route stops at: its own, the acceptance views and a review view. */
+export function stillCount(review: boolean): number {
+  return RIVER_STILLS.length + ACCEPTANCE_VIEWS.length + (review ? 1 : 0);
+}
+
+/** A still's name and the route frame it shows (`null` for an acceptance or review view). */
 export function stillAt(index: number): [string, number | null] {
   const still = RIVER_STILLS[index];
   if (still) return [still[0], still[1]];
-  return [ACCEPTANCE_VIEWS[index - RIVER_STILLS.length] ?? "", null];
+  const view = index - RIVER_STILLS.length;
+  return [ACCEPTANCE_VIEWS[view] ?? (view === ACCEPTANCE_VIEWS.length ? REVIEW_VIEW : ""), null];
 }
 
-/** The stills' poses, packed like the route's: its poses at the still frames, then the views. */
-export function stillPosesOf(route: Float32Array, views: Float32Array): Float32Array {
-  const packed = new Float32Array(STILL_COUNT * POSE_FLOATS);
+/**
+ * The stills' poses, packed like the route's: its poses at the still frames, then the views, then
+ * the review view's (`review`, empty without one).
+ */
+export function stillPosesOf(
+  route: Float32Array,
+  views: Float32Array,
+  review: Float32Array = new Float32Array(),
+): Float32Array {
+  const reviewed = review.length >= POSE_FLOATS;
+  const packed = new Float32Array(stillCount(reviewed) * POSE_FLOATS);
   RIVER_STILLS.forEach(([, frame], index) => {
     packed.set(route.subarray(frame * POSE_FLOATS, (frame + 1) * POSE_FLOATS), index * POSE_FLOATS);
   });
@@ -39,6 +54,12 @@ export function stillPosesOf(route: Float32Array, views: Float32Array): Float32A
     views.subarray(0, ACCEPTANCE_VIEWS.length * POSE_FLOATS),
     RIVER_STILLS.length * POSE_FLOATS,
   );
+  if (reviewed) {
+    packed.set(
+      review.subarray(0, POSE_FLOATS),
+      (RIVER_STILLS.length + ACCEPTANCE_VIEWS.length) * POSE_FLOATS,
+    );
+  }
   return packed;
 }
 
@@ -148,9 +169,10 @@ function place(
 
 /**
  * `?route=river` (#123): the camera flies the river route, the same poses as the native viewer's
- * `--route --river`, one route frame per animation frame, then stops at its four stills to time them
- * (`RenderLane.measure`) and, under `?routeHold=1`, to wait for a capture. The world streams around
- * the camera as it would around the player. The report lands in `window.__worldgenRoute`.
+ * `--route --river`, one route frame per animation frame, then stops at its four stills, the
+ * acceptance views and a `?view=` review view (#168) to time them (`RenderLane.measure`) and, under
+ * `?routeHold=1`, to wait for a capture. The world streams around the camera as it would around the
+ * player. The report lands in `window.__worldgenRoute`.
  */
 export function RiverRoute({
   source,
@@ -192,11 +214,16 @@ export function RiverRoute({
       return;
     }
     let cancelled = false;
-    void Promise.all([riverRoute(source.seed), acceptanceViews(source.seed)]).then(
-      ([route, views]) => {
+    const view = reviewViewParam(window.location.search);
+    void Promise.all([
+      riverRoute(source.seed),
+      acceptanceViews(source.seed),
+      view ? reviewView(source.seed, view) : new Float32Array(),
+    ]).then(
+      ([route, views, review]) => {
         if (cancelled) return;
         poses.current = route;
-        stillPoses.current = stillPosesOf(route, views);
+        stillPoses.current = stillPosesOf(route, views, review);
         phase.current = {
           kind: "settling",
           from: route,
@@ -321,7 +348,7 @@ export function RiverRoute({
         return;
       }
       case "stills": {
-        if (current.index >= STILL_COUNT) {
+        if (current.index * POSE_FLOATS >= stillPoses.current.length) {
           phase.current = { kind: "done" };
           status.phase = "done";
           status.report = report();

@@ -1391,7 +1391,7 @@ mod tests {
         let bare = scene.world().grass_memory();
         scene.set_grass_field(Some(MeadowQuality::High));
         assert_eq!(scene.grass_tiles(), 2);
-        assert_eq!(scene.grass_view(), Some(GrassView::HIGH));
+        assert_eq!(scene.grass_view(), Some(field_view(MeadowQuality::High)));
         assert!(scene.world().grass_memory() > bare);
         // Hidden chunks give their tiles back, shown ones take them again.
         scene.show(&BTreeSet::from([a]));

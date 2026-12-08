@@ -4,6 +4,15 @@ export type WorldInstance = {
   scale: number;
 };
 
+export type BuildingPlacement = {
+  position: [number, number, number];
+  quarter: number;
+  plan: "house" | "farmhouse" | "smithy";
+  roof: "shingle" | "slate";
+  groundRise: number;
+  foundation: number;
+};
+
 export type WorldSnapshot = {
   seed: string;
   spawn: [number, number, number];
@@ -37,6 +46,11 @@ export type ChunkSnapshot = {
   trees: WorldInstance[];
   shrubs: WorldInstance[];
   rocks: WorldInstance[];
+  /**
+   * The chunk's building, if it has one (#126): where it stands (footprint centre on its base),
+   * its quarter turns, plan, roof and foundation. `caveIndices` is its collision massing.
+   */
+  buildings: BuildingPlacement[];
   /**
    * Grass Lab's meadow patches (#125), packed `PATCH_FLOATS` floats each by
    * `worldgen-meadow` in the generation worker; empty for chunks too coarse

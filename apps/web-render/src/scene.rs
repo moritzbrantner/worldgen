@@ -114,7 +114,9 @@ impl Layers {
                 Layer::Overhang,
                 world.add_material(&StandardMaterial {
                     double_sided: true,
-                    ..lit(srgb(0x4b4a45), 0.98)
+                    // The buildings' collision massing (#126), until this lane draws
+                    // the outpost kit.
+                    ..lit(srgb(0xb8ae9c), 0.9)
                 }),
             ),
             (Layer::Water, world.add_water_material(&water_material())),

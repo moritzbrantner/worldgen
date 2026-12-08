@@ -58,6 +58,7 @@ function chunk(x: number, z: number, size: number, resolution: number): ChunkSna
     trees: [],
     shrubs: [],
     rocks: [],
+    buildings: [],
   };
 }
 

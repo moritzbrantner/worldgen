@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use glam::Vec3;
 use render_engine::{
     quality::{QualityProfile, ResolvedQuality},
-    renderer::{EncodeWork, PrepareWork, Viewport},
+    renderer::{EncodeWork, PrepareWork, Viewport, Warmup},
     wgpu,
 };
 use render_engine_web::{App, DeviceLost, Error, FrameInfo, Gpu, Options, Running, now, timing};
@@ -166,6 +166,9 @@ impl App for Page {
     type State = State;
 
     fn init(&mut self, gpu: &Gpu, (width, height): (u32, u32)) -> State {
+        // Material pipelines compile in the background (#157): a draw whose
+        // variant is not ready is skipped, not stalled on.
+        gpu.renderer.set_async_pipelines(true);
         let quality = self.profile.resolve(&gpu.renderer.capabilities());
         let mut viewport = Viewport::new(&gpu.renderer, width.max(1), height.max(1));
         crate::scene::apply_water(&gpu.renderer, &mut viewport, &quality);
@@ -199,6 +202,7 @@ impl App for Page {
         for id in ids {
             self.upload(&mut state, id);
         }
+        warm_up(gpu, &state, &self.light);
         state
     }
 
@@ -276,6 +280,20 @@ impl App for Page {
     fn failed(&mut self, error: &Error) {
         self.failed = Some(error.to_string());
     }
+}
+
+/// Starts compiling every pipeline the scene will draw (#157): its materials,
+/// the water, the dressed ground, rocks and trunks before their maps arrive,
+/// and the sky. With async pipelines the material variants compile in the
+/// background; [`WorldRenderer::pipelines_compiling`] counts them. Variants
+/// already compiled cost nothing, so a kit, light or quality change calls it
+/// again.
+fn warm_up(gpu: &Gpu, state: &State, light: &SceneLight) {
+    let warmup = Warmup {
+        sky: light.sky.is_some() && state.quality.capabilities.sky,
+        ..state.scene.warmup()
+    };
+    gpu.renderer.warm_up(&state.viewport, &warmup);
 }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
@@ -684,12 +702,13 @@ impl WorldRenderer {
                 materials: source.materials,
                 textures: source.textures,
             };
-            if let Some((_, state)) = live {
+            if let Some((gpu, state)) = live {
                 state.scene.set_buildings(&kit).map_err(js_error)?;
                 let ids: Vec<u32> = page.payloads.keys().copied().collect();
                 for id in ids {
                     page.upload(state, id);
                 }
+                warm_up(gpu, state, &page.light);
             }
             page.outpost.kit = Some(kit);
             Ok(())
@@ -727,8 +746,9 @@ impl WorldRenderer {
         };
         self.running.with(|page, live| {
             page.meadow.quality = quality;
-            if let Some((_, state)) = live {
+            if let Some((gpu, state)) = live {
                 page.apply_meadow(state);
+                warm_up(gpu, state, &page.light);
             }
         });
         Ok(())
@@ -740,7 +760,12 @@ impl WorldRenderer {
     pub fn set_lighting(&self, json: &str) -> Result<(), JsValue> {
         let light: SceneLight = serde_json::from_str(json)
             .map_err(|error| js_error(format!("bad scene light: {error}")))?;
-        self.running.with(|page, _| page.light = light);
+        self.running.with(|page, live| {
+            page.light = light;
+            if let Some((gpu, state)) = live {
+                warm_up(gpu, state, &page.light);
+            }
+        });
         Ok(())
     }
 
@@ -760,9 +785,19 @@ impl WorldRenderer {
                     &mut state.viewport,
                     &state.quality,
                 );
+                warm_up(gpu, state, &page.light);
             }
         });
         Ok(())
+    }
+
+    /// Material pipelines still compiling in the background (#157); their
+    /// draws are skipped until they are ready. The river route waits for 0
+    /// before it flies.
+    #[wasm_bindgen(js_name = pipelinesCompiling)]
+    pub fn pipelines_compiling(&self) -> u32 {
+        self.running
+            .with(|_, live| live.map_or(0, |(gpu, _)| gpu.renderer.pipelines_compiling() as u32))
     }
 
     /// The next frame's camera (metres, radians) and presentation time (s).

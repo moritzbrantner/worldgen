@@ -34,7 +34,12 @@ use serde_json::{Value, json};
 use worldgen_core::{FarTerrain, TerrainSurface, ValleyDensityTier, WorldConfig};
 use worldgen_runtime::{FAR_RING, StreamingProfile, WORLD_HORIZON};
 
-use render_engine::{headless::Headless, quality::QualityProfile, renderer::Viewport, wind::Wind};
+use render_engine::{
+    headless::Headless,
+    quality::QualityProfile,
+    renderer::{Viewport, Warmup},
+    wind::Wind,
+};
 use worldgen_meadow::Quality as MeadowQuality;
 
 use crate::{
@@ -532,6 +537,16 @@ pub fn run(options: &RouteOptions) -> Value {
     } else {
         Vec::new()
     };
+    // Every pipeline the route draws, compiled before its first frame (#157).
+    let warm_up_started = Instant::now();
+    let warm_up_pipelines = renderer.warm_up(
+        &viewport,
+        &Warmup {
+            sky: river && light.sky.is_some() && quality.capabilities.sky,
+            ..chunks.warmup()
+        },
+    );
+    let warm_up_ms = warm_up_started.elapsed().as_secs_f64() * 1000.0;
     let target = Offscreen::new(device, options.width, options.height);
     // The passes that draw the scene's geometry: shadows, the lit parts and water.
     let mut timer = GpuTimer::new(device, queue, |label| {
@@ -967,6 +982,7 @@ pub fn run(options: &RouteOptions) -> Value {
         "ringRadius": if options.mode == Mode::Lod { Some(VALLEY_RING) } else { None },
         "detailResolution": (!river).then(|| options.tier().detail_resolution()),
         "sourceTriangles": (!river).then(|| options.tier().source_triangles()),
+        "warmUp": { "ms": round(warm_up_ms), "pipelines": warm_up_pipelines },
         "initialLoad": {
             "wallMs": round(initial_load_ms),
             "coverageMs": coverage_ms.map(round),

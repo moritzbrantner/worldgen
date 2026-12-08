@@ -351,6 +351,7 @@ impl ApplicationHandler for App {
         if let Some(far) = &self.far {
             display.chunks.set_far_terrain(far.clone());
         }
+        display.warm_up(!self.valley && self.light.sky.is_some());
         self.display = Some(display);
         self.last_frame = Instant::now();
     }

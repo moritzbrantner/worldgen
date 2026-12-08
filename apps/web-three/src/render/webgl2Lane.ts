@@ -53,7 +53,7 @@ import {
   type MeadowTile,
 } from "../world/meadow";
 import { terrainMesh } from "../world/terrainMesh";
-import type { ChunkSnapshot, WorldInstance } from "../world/types";
+import type { ChunkSnapshot, FarTerrainMesh, WorldInstance } from "../world/types";
 import { twoSided, type MeadowKit } from "./meadowKit";
 import {
   ShownChunks,
@@ -71,7 +71,7 @@ export const WATER_FALLBACK_DEPTH = 3;
 /** Floats per vertex of a snapshot's `waterAttributes`: u, v, current, foam (#124). */
 const WATER_ATTRIBUTES = 4;
 
-type Layer = "terrain" | "overhang" | "water" | "trunk" | "crown" | "shrub" | "rock";
+type Layer = "terrain" | "overhang" | "water" | "trunk" | "crown" | "shrub" | "rock" | "far";
 
 const QUALITY: QualityProfile = "high";
 
@@ -82,6 +82,8 @@ function layerMaterials(): Record<Layer, Material> {
   return {
     // Terrain colours are the chunk's vertex colours.
     terrain: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
+    // The far terrain's are its coarse biome tint (#150).
+    far: new LitMaterial({ baseColor: [1, 1, 1], perceptualRoughness: 0.92 }),
     // The buildings' collision massing (#126), until this lane draws the outpost kit.
     overhang: lit(0xb8ae9c, 0.9, true),
     // The river and lakes (#124): `apps/web-render`'s `water_material`. The mesh carries the flow
@@ -630,6 +632,8 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
   const root = new Group();
   root.name = "worldgen chunks";
   const chunks = new Map<number, ShownChunk>();
+  // The far terrain beyond the shown chunks (#150).
+  let far: Mesh | null = null;
   let buildingKit: OutpostKit | null = null;
   let buildings: BuildingLayer | null = null;
   const shown = new ShownChunks();
@@ -741,6 +745,28 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         uploadBytes,
       };
     },
+    setFarTerrain(mesh: FarTerrainMesh | null): number {
+      const started = performance.now();
+      if (far) {
+        root.remove(far);
+        far.geometry.dispose();
+        far = null;
+      }
+      if (mesh && mesh.indices.length > 0) {
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+        geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
+        geometry.setAttribute("color", new BufferAttribute(mesh.colors, 3));
+        geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+        geometry.computeBoundingSphere();
+        far = new Mesh(geometry, materials.far);
+        far.name = "far";
+        // It lies beyond the sun's shadow distance.
+        far.userData.notShadowCaster = true;
+        root.add(far);
+      }
+      return performance.now() - started;
+    },
     setBuildings(kit: OutpostKit | null) {
       if (!kit || buildingKit === kit) return;
       buildingKit = kit;
@@ -851,6 +877,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
         lastUploadMs: stats.lastUploadMs,
         maxUploadMs: stats.maxUploadMs,
         shownChunks: chunks.size,
+        farTriangles: far ? (far.geometry.index?.count ?? 0) / 3 : null,
         meadow: { quality: meadow ? meadowQuality : null, patches: meadowPatches },
         scene: {
           chunks: chunks.size,
@@ -901,6 +928,7 @@ export async function startWebGl2Lane(canvas: HTMLCanvasElement): Promise<WebGl2
       if (disposed) return;
       disposed = true;
       for (const id of [...chunks.keys()]) remove(id);
+      far?.geometry.dispose();
       shown.clear();
       for (const geometry of Object.values(shared)) geometry.dispose();
       for (const material of Object.values(materials)) material.dispose();

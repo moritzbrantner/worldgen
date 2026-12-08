@@ -23,6 +23,14 @@ import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
 import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
 import { startWebGpuLane } from "./webgpuLane";
+import { farTerrainEnabled } from "../world/loadWorld";
+
+/**
+ * The camera's far plane (m): past the far terrain's corners (#150, about 14.5 km), or the streamed
+ * ring's reach with margin under `?far=off`.
+ */
+const CAMERA_FAR =
+  typeof window !== "undefined" && !farTerrainEnabled(window.location.search) ? 700 : 16_000;
 
 /** No backend started, or the started one failed for good. */
 export type LaneFailure = {
@@ -220,7 +228,7 @@ export const WorldCanvas = memo(function WorldCanvas({
     <Canvas
       className="absolute inset-0"
       data-world-canvas
-      camera={{ fov: 72, near: 0.1, far: 700, position: world.spawn }}
+      camera={{ fov: 72, near: 0.1, far: CAMERA_FAR, position: world.spawn }}
       dpr={[1, 1.75]}
       gl={async ({ canvas }) => {
         if (!(canvas instanceof HTMLCanvasElement)) {

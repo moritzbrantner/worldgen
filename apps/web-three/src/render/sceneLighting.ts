@@ -5,7 +5,7 @@
  * `Lighting`. Units are render-engine's (Bevy's): lux, cd/m², EV100, linear colour.
  */
 
-import { loadWasm } from "../world/loadWorld";
+import { farTerrainEnabled, loadWasm } from "../world/loadWorld";
 import type { LightPreset } from "./lightPresets";
 
 export { LIGHT_PRESETS, type LightPreset } from "./lightPresets";
@@ -27,7 +27,7 @@ export type SceneLight = {
   /** Linear, exposed. */
   clearColor: Vec3;
   ev100: number;
-  /** The streaming ring's edge fading into what lies beyond it (linear, exposed; metres). */
+  /** The drawn world's edge fading into what lies beyond it (linear, exposed; metres). */
   edgeFade: { color: Vec3; start: number; end: number };
   /** How far the sun casts shadows (m). */
   shadowDistance: number;
@@ -63,5 +63,7 @@ export function clockHour(search: string): number {
 /** The light of `preset` at `hour` (NaN: the preset's own hour). */
 export async function sceneLight(preset: LightPreset, hour: number): Promise<SceneLight> {
   const wasm = await loadWasm();
-  return wasm.scene_light(preset, hour) as SceneLight;
+  // Out to the far terrain's horizon (#150), or the ring's edge without it.
+  const far = farTerrainEnabled(globalThis.location?.search ?? "");
+  return wasm.scene_light(preset, hour, far) as SceneLight;
 }

@@ -408,6 +408,82 @@ impl SeededChunkGenerator {
     }
 }
 
+/// The simplified far terrain beyond the shown chunks (#150,
+/// `worldgen_core::FarTerrain` over `worldgen_runtime::FAR_RING`), kept by the
+/// generation worker so consecutive builds reuse their samples.
+#[wasm_bindgen]
+pub struct FarTerrainBuilder {
+    terrain: worldgen_core::FarTerrain,
+}
+
+#[wasm_bindgen]
+impl FarTerrainBuilder {
+    /// The far terrain of the world of `seed` text.
+    #[wasm_bindgen(constructor)]
+    pub fn new(seed: &str) -> FarTerrainBuilder {
+        console_error_panic_hook::set_once();
+        Self::of(worldgen_core::TerrainSurface::new(
+            worldgen_core::WorldConfig::from_seed_text(seed),
+        ))
+    }
+
+    /// The far terrain of a hierarchical-seed world.
+    #[wasm_bindgen(js_name = fromSpec)]
+    pub fn from_spec(spec_json: &str) -> Result<FarTerrainBuilder, JsValue> {
+        console_error_panic_hook::set_once();
+        let spec: worldgen_core::SeedSpec = parse(spec_json, "seed spec")?;
+        let world = worldgen_core::SeededWorld::new(&spec).map_err(js_error)?;
+        Ok(Self::of(world.surface()))
+    }
+
+    fn of(surface: worldgen_core::TerrainSurface) -> Self {
+        Self {
+            terrain: worldgen_core::FarTerrain::new(
+                surface,
+                worldgen_runtime::FAR_RING,
+                worldgen_runtime::CHUNK_SIZE,
+            ),
+        }
+    }
+
+    /// The far terrain around chunk `(x, z)` with a hole for the `shown`
+    /// chunks, packed `x, z, resolution`: `{ positions, normals, colors,
+    /// indices, sampled }` with typed arrays the worker transfers as they are.
+    pub fn build(&mut self, x: i32, z: i32, shown: &[i32]) -> Result<JsValue, JsValue> {
+        let shown: Vec<worldgen_core::ShownChunk> = shown
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|packed| worldgen_core::ShownChunk {
+                coord: worldgen_core::ChunkCoord::new(packed[0], packed[1]),
+                resolution: packed[2].max(1) as u32,
+            })
+            .collect();
+        let mesh = self
+            .terrain
+            .build(worldgen_core::ChunkCoord::new(x, z), &shown);
+        let object = js_sys::Object::new();
+        for (name, values) in [
+            ("positions", &mesh.positions),
+            ("normals", &mesh.normals),
+            ("colors", &mesh.colors),
+        ] {
+            set(
+                &object,
+                name,
+                &js_sys::Float32Array::from(values.as_slice()),
+            )?;
+        }
+        set(
+            &object,
+            "indices",
+            &js_sys::Uint32Array::from(mesh.indices.as_slice()),
+        )?;
+        set(&object, "sampled", &JsValue::from(mesh.sampled))?;
+        Ok(object.into())
+    }
+}
+
 /// The outpost kit's compositions (#126) for the page's WebGL 2 lane, which
 /// draws the buildings itself: `worldgen-outpost` composes them, as for the
 /// native viewer and the WebGPU lane.
@@ -520,11 +596,12 @@ pub fn outpost_modules(descriptor: &str) -> Result<Vec<String>, JsValue> {
 
 /// The outdoor light (#128) of the preset named `preset` (`daylight`,
 /// `golden-hour` or `overcast`) at `hour`, or at the preset's own hour when
-/// `hour` is not finite, over the world's streaming ring: the values both
-/// browser lanes bind to their renderer (`worldgen_light::SceneLight`), with
-/// `withoutAtmosphere`, its values for a device without render-engine's sky.
+/// `hour` is not finite, out to the far terrain's horizon (#150) or, without
+/// `far`, the streaming ring's edge: the values both browser lanes bind to
+/// their renderer (`worldgen_light::SceneLight`), with `withoutAtmosphere`,
+/// its values for a device without render-engine's sky.
 #[wasm_bindgen]
-pub fn scene_light(preset: &str, hour: f64) -> Result<JsValue, JsValue> {
+pub fn scene_light(preset: &str, hour: f64, far: bool) -> Result<JsValue, JsValue> {
     let preset = worldgen_light::Preset::from_name(preset)
         .ok_or_else(|| JsValue::from_str(&format!("unknown light preset {preset}")))?;
     let hour = if hour.is_finite() {
@@ -532,7 +609,12 @@ pub fn scene_light(preset: &str, hour: f64) -> Result<JsValue, JsValue> {
     } else {
         preset.default_hour()
     };
-    let light = worldgen_light::scene_light(preset, hour, worldgen_runtime::WORLD_FAR);
+    let reach = if far {
+        worldgen_runtime::WORLD_HORIZON
+    } else {
+        worldgen_runtime::WORLD_FAR
+    };
+    let light = worldgen_light::scene_light(preset, hour, reach);
     let json = |light: worldgen_light::SceneLight| {
         serde_json::to_value(light).map_err(|error| JsValue::from_str(&error.to_string()))
     };

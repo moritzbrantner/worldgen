@@ -117,6 +117,8 @@ struct Page {
     failed: Option<String>,
     /// The adapter, device features and capabilities, as JSON.
     device: serde_json::Value,
+    /// The far terrain (#150), kept for a new device like the chunks.
+    far: Option<MeshData>,
 }
 
 struct State {
@@ -173,6 +175,7 @@ impl App for Page {
         {
             self.failed = Some(format!("outpost kit: {error}"));
         }
+        state.scene.set_far(self.far.as_ref());
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
             self.upload(&mut state, id);
@@ -289,7 +292,7 @@ impl WorldRenderer {
             light: worldgen_light::scene_light(
                 worldgen_light::Preset::Daylight,
                 worldgen_light::DAYLIGHT_HOUR,
-                worldgen_runtime::WORLD_FAR,
+                worldgen_runtime::WORLD_HORIZON,
             ),
             time: 0.0,
             profile: QualityProfile::High,
@@ -297,6 +300,7 @@ impl WorldRenderer {
             lost: None,
             failed: None,
             device: serde_json::Value::Null,
+            far: None,
         };
         let running = render_engine_web::start(canvas, Options::default(), page)
             .await
@@ -354,6 +358,33 @@ impl WorldRenderer {
                 Some((_, state)) => {
                     page.upload(state, id);
                     page.stats.last_upload_ms
+                }
+                None => 0.0,
+            }
+        })
+    }
+
+    /// Draws the simplified far terrain beyond the shown chunks (#150) from
+    /// `worldgen-wasm`'s `FarTerrainBuilder` arrays, replacing the one drawn;
+    /// empty `indices` draw none. Returns the upload's milliseconds.
+    #[wasm_bindgen(js_name = setFarTerrain)]
+    pub fn set_far_terrain(
+        &self,
+        positions: &[f32],
+        normals: &[f32],
+        colors: &[f32],
+        indices: Vec<u32>,
+    ) -> f64 {
+        let mesh = (!indices.is_empty())
+            .then(|| crate::scene::channels(positions, normals, colors, indices));
+        self.running.with(|page, live| {
+            page.far = mesh;
+            match live {
+                Some((_, state)) => {
+                    let started = now();
+                    let bytes = state.scene.set_far(page.far.as_ref());
+                    page.stats.upload_bytes += bytes;
+                    now() - started
                 }
                 None => 0.0,
             }
@@ -737,6 +768,7 @@ impl WorldRenderer {
                     "residentBytes": bytes,
                     "instances": instances,
                     "layers": Layer::ALL.iter().map(|layer| layer.name()).collect::<Vec<_>>(),
+                    "farTriangles": state.scene.far_triangles(),
                     "quality": state.quality.profile.name(),
                     "degradations": state.quality.degradations.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>(),
                     "light": {

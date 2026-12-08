@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
-import { uploadLog, type FrameWork } from "../render/lane";
+import { farTerrainLog, uploadLog, type FrameWork } from "../render/lane";
 import { useLane } from "../render/WorldCanvas";
 import { acceptanceViews, riverRoute } from "../world/loadWorld";
 import type { RuntimeDiagnostics, WorldSource } from "../world/types";
@@ -219,7 +219,9 @@ export function RiverRoute({
         status.phase = current.next.kind === "flying" ? "settling" : "still";
         onPosition(place(camera, current.from, current.pose));
         const { missingChunks, inFlightChunks } = streaming();
-        current.settled = missingChunks === 0 && inFlightChunks === 0 ? current.settled + 1 : 0;
+        // Every chunk shown and the far terrain (#150) built around them.
+        const settled = missingChunks === 0 && inFlightChunks === 0 && !farTerrainLog.pending;
+        current.settled = settled ? current.settled + 1 : 0;
         const waited = performance.now() - current.since;
         if (current.settled < SETTLED_FRAMES && waited < SETTLE_LIMIT_MS) return;
         if (current.next.kind === "flying") {
@@ -348,6 +350,13 @@ export function RiverRoute({
           uploads.length > 0
             ? uploads.reduce((sum, upload) => sum + upload.bytes, 0) / uploads.length
             : 0,
+      },
+      farTerrain: {
+        builds: farTerrainLog.buildMs.length,
+        buildMs: quantiles(farTerrainLog.buildMs),
+        uploadMs: quantiles(farTerrainLog.uploadMs),
+        sampled: farTerrainLog.sampled,
+        triangles: farTerrainLog.triangles,
       },
       stills: stills.current,
       lane: laneReport ?? null,

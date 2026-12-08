@@ -34,8 +34,10 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   unchanged one keeps its handles. A regenerated chunk is a new snapshot, so it
   gets a new id.
 - **Layers.** Terrain (vertex colours, with the page's LOD skirts), overhang
-  rock (flat-shaded, double-sided), water through `WaterMaterial` with the
-  depth as vertex alpha for its fallback, and trunks, crowns, shrubs and rocks
+  rock (flat-shaded, double-sided), water through `WaterMaterial` (flow,
+  waves, foam and caustics from the snapshot's `waterAttributes`, the depth as
+  vertex alpha, local reflections on WebGPU only; [river
+  surfaces](river-surfaces.md), #124), and trunks, crowns, shrubs and rocks
   as instances of four meshes the whole world shares. Each layer has one
   material, as in the native viewer's `scene.rs`. Water casts no shadow, and
   shrubs and rocks cast into the two nearest sun cascades only. On WebGPU each

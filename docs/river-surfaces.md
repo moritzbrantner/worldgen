@@ -1,0 +1,126 @@
+# River surfaces and shorelines
+
+The ordinary world's rivers and lakes on render-engine's water (#124): a
+continuous waterline, flow and foam derived from the canonical hydrology, wet
+banks and exposed gravel, and the engine's water effects and reflections.
+Collision and generation are unchanged.
+
+## What generation provides
+
+Everything comes from the final surface's existing water bodies:
+
+- the river corridor along `river_centre_x(z)`, 15 m wide and 2.3 m deep at
+  its centre;
+- the lake of each region;
+- their levels (`WaterSample`).
+
+There is no second hydrology algorithm. Each chunk carries the following water
+channels:
+
+- **`water_positions`.** A wet vertex keeps its body's level. A dry vertex
+  takes the level of the body whose edge is nearest (`TerrainSurface::shore`),
+  but 5 cm under its own ground if that is lower.
+- **`water_indices`.** Every lattice cell with water at any corner. Before,
+  only cells wet at all four corners were drawn, so the water ended a cell
+  short of the bank in lattice-aligned stairs. Now the shore cells are drawn
+  too. Their dry corners lie under the ground, so the ground's depth test cuts
+  the surface along the true waterline: a continuous curve wherever it
+  crosses the cell.
+- **`water_attributes`.** Four floats per vertex, empty without water
+  triangles:
+  - flow-plane u and v in metres. u is world z (downstream) and v is the
+    distance across from the river's centre line, continuous everywhere,
+    lakes included.
+  - the local current, as a share of the river's. It is 1 mid-river and 0.15
+    at the banks, following the corridor's profile, and 0 on lakes and dry
+    ground.
+  - the foam the shore allows: 1 on the river, 0.35 on lakes.
+- **`colors`.** The bed is silt that turns to gravel as it shallows, under
+  1.2 m of water. Above the waterline, within 4 m of the water, there is a
+  gravel margin up to about 0.35 m and then wet, darker soil up to 0.8 m.
+  Ground farther from water keeps its colour.
+
+Every value is a pure function of the world position, as the samplers are.
+Neighbouring chunks of any resolution agree on their shared vertices, and the
+seams stay closed.
+
+**What stays the same.** `positions`, `normals`, `indices`, climate,
+`water_depths`, overhangs and every tree, shrub and rock are unchanged.
+`ground_channels_match_main_before_the_shores` pins them, default and valley,
+to their hashes on `main` before this change. So the collision inputs are
+unchanged: the river route's collision digest is still `496b3bed3e071f87`.
+The meadow's placement reads `water_depths`, so it is unchanged too. The full
+snapshot golden hashes were recaptured for the colours and water channels.
+
+## What the renderers draw
+
+The native viewer (`apps/wgpu-viewer/src/scene.rs`), the browser's WebGPU lane
+(`apps/web-render/src/scene.rs`) and its WebGL 2 lane
+(`apps/web-three/src/render/webgl2Lane.ts`) build the same water mesh.
+
+The mesh carries:
+
+- u and v as UVs (`FlowSpace::Uv`, flow 0.6 m/s along u);
+- the current and the foam allowance as the vertex colour's red and green
+  (`vertex_inputs`);
+- the depth as its alpha, for the fallback depth.
+
+The lanes share one `WaterMaterial`:
+
+| Parameter | Value |
+| --- | --- |
+| Ripples | scale 0.9 m, slope 0.05 |
+| Waves | slope 0.04, wavelength 0.6 m |
+| Foam | 0.45, under 0.15 m of water, within 0.5 m of the bank |
+| Caustics | contrast 0.15, cells 0.6 m |
+
+render-engine derives the depth-dependent colour, refraction, the foam band
+and caustics from the scene's depth behind the surface (`docs/water.md` there).
+
+The quality profile's water tier applies: low draws none of these effects,
+medium draws all but caustics, high draws all. On medium and high, the native
+viewer and the WebGPU lane also turn on local planar reflections
+(`WaterReflections::default()`: half resolution, two planes). The banks and
+trees then show in the water.
+
+| Capability | Native | WebGPU | WebGL 2 |
+| --- | --- | --- | --- |
+| Flow, waves, foam, caustics | yes | yes | yes (three-lighting's port) |
+| Local reflections | yes | yes | no: three-lighting reports them unsupported; the environment reflects |
+| Underwater view | not used | not used | not used |
+
+**Underwater.** render-engine's water volume is an axis-aligned box with a
+flat top. The river's level follows its centre line down the valley, so a box
+would not match it. The routes never go under water, so the volume is not
+set.
+
+## Evidence
+
+The river route ran at 1920 × 1080 on an RTX 3060 Ti (NVIDIA 595.112.07)
+on 2026-12-08: native before and after, in the day (hour 10.5) and at a low sun
+(hour 18.5), and both browser lanes after.
+
+![River route: before (top), after (middle), WebGPU and WebGL 2 after (bottom)](images/river-surfaces.jpg)
+
+Columns, top two rows: `low` and `downstream` in the day, then `low` and
+`rise` at a low sun. Bottom row: `low` on WebGPU and WebGL 2, then
+`downstream` on each.
+
+Native timed runs, alternating before and after, two each. Other agents
+shared the GPU, so medians moved by up to 1 ms between identical runs.
+
+| Native | Before (main) | After |
+| --- | --- | --- |
+| GPU ms per frame, median | 1.29, 2.30 | 1.52, 1.54 |
+| GPU ms per frame, p95 | 4.95, 4.13 | 4.58, 3.94 |
+| Draws per frame, median | 45 | 47 |
+| Water reflection textures | none | 9.9 MiB |
+| Uploaded over the route | 6.25 MB | 6.86 MB (+10 %: shore cells, UVs, colours) |
+| Chunk upload ms (median / p95) | 0.06–0.08 / 0.19–0.20 | 0.06–0.08 / 0.19–0.21 |
+| Collision digest | `496b3bed3e071f87` | `496b3bed3e071f87` |
+
+On WebGPU, the GPU time at the stills after the change is 1.17, 1.57, 0.70 and
+0.60 ms (`low`, `downstream`, `rise`, `overview`). Before #124, on the same
+machine the same day, it was 1.10, 1.46, 0.67 and 0.61 ms. WebGL 2 has no GPU
+timestamps. Its 120-frame wall times are 2.6–5.3 ms. Neither lane had page
+errors.

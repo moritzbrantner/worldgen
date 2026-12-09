@@ -118,6 +118,45 @@ field, which bends in the wind and thins with distance blade by blade
 `?gputime=1` is gone too. GPU time now comes from render-engine's timestamps
 in `RenderLane.measure` (below).
 
+**Anti-aliasing** (#172). The WebGPU lane draws under render-engine's temporal
+anti-aliasing with a single-sampled main pass, as the native viewer does
+(`setAntiAliasing`; [outdoor light](outdoor-light.md)); `?aa=msaa` keeps 4×
+MSAA (`river-route.py --aa msaa`). The page starts the history over when the
+eye jumps by more than 25 m between frames: a route's stills and views, a
+review view. three-lighting has no temporal anti-aliasing yet
+(render-engine#360), so WebGL 2 keeps its 4× MSAA HDR target (`Lighting`)
+and ignores `?aa=`.
+
+Timed on 2026-12-09 under the GPU lease with no other compute apps, Chromium
+on an RTX 3060 Ti at 1920 × 1080: main, `?aa=msaa` and TAA alternated over two
+rounds (WebGL 2 three); the fastest of each.
+
+| WebGPU GPU ms | main | `?aa=msaa` | TAA |
+| --- | ---: | ---: | ---: |
+| low | 4.84 | 5.01 | 4.96 |
+| downstream | 6.75 | 7.10 | 6.98 |
+| rise | 5.03 | 5.22 | 4.82 |
+| overview | 3.78 | 3.92 | 3.69 |
+| water | 6.33 | 6.46 | 6.66 |
+| grass | 6.71 | 6.84 | 6.62 |
+| rock | 8.76 | 9.15 | 9.74 |
+| house | 7.95 | 8.32 | 8.49 |
+| landscape | 8.21 | 8.44 | 8.46 |
+| owner's view | 8.34 | 8.41 | 8.73 |
+
+- **WebGPU.** TAA costs −0.4 to +0.6 ms against 4× MSAA, less than MSAA at the
+  flight's stills and more at the close views (rock +0.6 ms). The flight's
+  frame interval stayed at a 4.0 ms median (main 3.9). The start is slower:
+  6.0 s from navigation to the flight on main, 9.0 s with TAA in the faster of
+  two runs and 16.8 s in the other, which had one 4.0 s frame while pipelines
+  compiled (main's longest, 0.4 s).
+- **WebGL 2.** No TAA; the crown volume costs 0.4 to 1.5 ms of wall time per
+  still (owner's view 15.8 → 17.1 ms; a scratch build without it timed as main).
+
+![The owner's view on all three lanes, main (left) and after (right)](images/render-engine-678b4a8-owner.jpg)
+
+![River route stills on WebGPU and WebGL 2, main (left) and after (right)](images/render-engine-678b4a8-browser.jpg)
+
 ## Fallback smoke
 
 `apps/web-three/scripts/backend-smoke.py` runs against a built app in

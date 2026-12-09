@@ -221,6 +221,7 @@ pub fn run(options: &RouteOptions) -> Value {
             mesh: mesh.expect("every scene chunk"),
             material,
             world_from_local: Mat4::IDENTITY,
+            previous_world_from_local: None,
             skin: None,
             shadow: ShadowCasting::ALL,
             appearance: Default::default(),

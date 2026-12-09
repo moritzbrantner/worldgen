@@ -70,22 +70,6 @@
     "band": 0.08,
     "steps": 16
   },
-  "foliage": {
-    "barkDetailFade": [
-      15.0,
-      40.0
-    ],
-    "barkDetailRepeats": 14.933333,
-    "barkDetailStrength": 2.5,
-    "barkMoss": [
-      0.7,
-      0.55,
-      0.2
-    ],
-    "branch": 0.05,
-    "flutter": 0.03,
-    "swayPerMetre": 0.018
-  },
   "levels": [
     {
       "distance": 0.0,

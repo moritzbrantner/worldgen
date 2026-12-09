@@ -138,6 +138,7 @@ impl BuildingLayer {
                     mesh,
                     material,
                     world_from_local: part.transform,
+                    previous_world_from_local: None,
                     skin: None,
                     shadow: ShadowCasting::ALL,
                     appearance: Default::default(),

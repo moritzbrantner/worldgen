@@ -37,7 +37,7 @@ use worldgen_runtime::{FAR_RING, StreamingProfile, WORLD_HORIZON};
 use render_engine::{
     headless::Headless,
     quality::QualityProfile,
-    renderer::{Viewport, Warmup},
+    renderer::{GrassCounts, Viewport, Warmup},
     wind::Wind,
 };
 use worldgen_meadow::Quality as MeadowQuality;
@@ -147,6 +147,8 @@ pub struct RouteOptions {
     pub forest: bool,
     /// A review view flown after the river route's views (#168, `--view`).
     pub view: Option<ReviewView>,
+    /// How the river route's edges are smoothed (#172, `--aa`).
+    pub anti_aliasing: worldgen_light::AntiAliasing,
 }
 
 /// A review view of one spot (#168, `--view X,Z,YAW,PITCH`): where it stands
@@ -567,7 +569,7 @@ pub fn run(options: &RouteOptions) -> Value {
         light
     };
     let missing_post = if river {
-        worldgen_light::render::apply_post(renderer, &mut viewport, &quality)
+        worldgen_light::render::apply_post(renderer, &mut viewport, &quality, options.anti_aliasing)
     } else {
         Vec::new()
     };
@@ -847,6 +849,8 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut view_levels = Vec::with_capacity(views.len());
     // How many plants each view drew at each level, and how many cross-faded (#155).
     let mut view_forest = Vec::with_capacity(views.len());
+    // The grass field's blades at each view's last frame, and the share each list kept (#172).
+    let mut view_blades: Vec<Option<GrassCounts>> = Vec::with_capacity(views.len());
     let view_time = route.len() as f32 / FPS as f32;
     for (index, view) in views.iter().enumerate() {
         let pose = Pose {
@@ -858,6 +862,9 @@ pub fn run(options: &RouteOptions) -> Value {
         let settle_started = Instant::now();
         settle(&mut chunks, &mut streamer, &mut stats);
         let settle_ms = settle_started.elapsed().as_secs_f64() * 1000.0;
+        // A cut to another spot: temporal anti-aliasing's history starts over.
+        viewport.reset_temporal_history();
+        let mut blades = None;
         let mut frames = Vec::with_capacity(VIEW_FRAMES as usize);
         for step in 0..VIEW_FRAMES {
             let frame = route.len() as u32 + index as u32 * VIEW_FRAMES + step;
@@ -934,8 +941,12 @@ pub fn run(options: &RouteOptions) -> Value {
                     options,
                 );
             }
+            if last {
+                blades = pollster::block_on(renderer.read_grass_counts(&viewport));
+            }
         }
         view_records.push(frames);
+        view_blades.push(blades);
         view_levels.push(chunks.building_levels());
         view_forest.push(chunks.forest_levels());
     }
@@ -990,7 +1001,8 @@ pub fn run(options: &RouteOptions) -> Value {
                 "ev100": light.ev100,
                 "horizontalLux": light.horizontal_illuminance,
                 "atmosphere": light.sky.is_some() && quality.capabilities.sky,
-                "post": format!("{:?}", worldgen_light::render::Post::of(options.quality)),
+                "post": format!("{:?}", worldgen_light::render::Post::of(options.quality, options.anti_aliasing)),
+                "antiAliasing": options.anti_aliasing.name(),
                 "missingPost": missing_post,
                 "quality": options.quality.name(),
                 "degradations": format!("{:?}", quality.degradations),
@@ -1106,7 +1118,7 @@ pub fn run(options: &RouteOptions) -> Value {
                 (view.name.to_string(), json!({ "levels": levels, "crossFading": fading }))
             }).collect::<serde_json::Map<_, _>>(),
         }),
-        "acceptance": river.then(|| views_report(&views, &view_records, &view_levels)),
+        "acceptance": river.then(|| views_report(&views, &view_records, &view_levels, &view_blades)),
         "sameSeed": same_seed,
         "quality": quality_summary(&qualities, options.compare.as_deref()),
         "unavailable": [
@@ -1156,12 +1168,14 @@ fn views_report(
     views: &[worldgen_core::AcceptanceView],
     records: &[Vec<FrameRecord>],
     levels: &[[u32; worldgen_outpost::LEVELS.len()]],
+    blades: &[Option<GrassCounts>],
 ) -> Value {
     let shown = views
         .iter()
         .zip(records)
         .zip(levels)
-        .map(|((view, frames), levels)| {
+        .zip(blades)
+        .map(|(((view, frames), levels), blades)| {
             let median = |pick: fn(&FrameRecord) -> u64| summary_u64(frames.iter().map(pick))["median"].clone();
             json!({
                 "name": view.name,
@@ -1182,6 +1196,12 @@ fn views_report(
                 "meadowPatches": median(|r| u64::from(r.meadow_patches)),
                 "maxMissingChunks": frames.iter().map(|r| r.missing_chunks).max(),
                 "buildingLevels": worldgen_outpost::LEVELS.iter().zip(levels).map(|(name, n)| (name.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
+                "grassBlades": blades.map(|b| json!({
+                    "near": b.near,
+                    "far": b.far,
+                    "nearShare": round(f64::from(b.near_share)),
+                    "farShare": round(f64::from(b.far_share)),
+                })),
             })
         })
         .collect::<Vec<_>>();

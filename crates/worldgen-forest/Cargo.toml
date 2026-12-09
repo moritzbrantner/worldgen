@@ -11,13 +11,16 @@ license.workspace = true
 # WebGPU lane's shared forest layer, with render-engine's foliage treatment. Planting alone (the
 # default) has no renderer types, so `worldgen-wasm` can plant a chunk in the page's generation
 # worker for the WebGL 2 lane.
-render = ["dep:render-engine"]
+render = ["dep:render-engine", "dep:render-engine-kits"]
 
 [dependencies]
 glam = "0.34"
 worldgen-core = { path = "../worldgen-core" }
 # Followed by branch, like the viewer's.
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }
+# Its foliage treatment (#172): render-engine's kit presets, as three-lighting's `kits` module draws
+# them on WebGL 2.
+render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }
 
 [dev-dependencies]
 # The fixture the page's WebGL 2 lane is checked against (#155).

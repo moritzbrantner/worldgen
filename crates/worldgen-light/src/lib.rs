@@ -102,6 +102,35 @@ impl Preset {
     }
 }
 
+/// How the native viewer and the browser's WebGPU lane smooth edges (#172).
+/// The WebGL 2 lane keeps three-lighting's 4× MSAA target: three-lighting has
+/// no temporal anti-aliasing (render-engine#360).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AntiAliasing {
+    /// render-engine's temporal anti-aliasing (render-engine#356, Bevy's) on a
+    /// single-sampled main pass: grass, leaf cards and dithered cross-fades
+    /// stop shimmering in motion.
+    #[default]
+    Temporal,
+    /// render-engine's default 4× MSAA, as before #172.
+    Msaa,
+}
+
+impl AntiAliasing {
+    pub const ALL: [Self; 2] = [Self::Temporal, Self::Msaa];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Temporal => "taa",
+            Self::Msaa => "msaa",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|aa| aa.name() == name)
+    }
+}
+
 /// The sun as a directional light.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

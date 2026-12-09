@@ -18,6 +18,9 @@ synced wall time on WebGL 2) and holds it for this script's capture.
 `--no-forest` draws the trees and shrubs as the primitive shapes instead of the Greyhaven kits
 (#155, `?forest=off`).
 
+`--aa msaa` keeps render-engine's 4× MSAA on WebGPU instead of its temporal anti-aliasing (#172,
+`?aa=`, the native viewer's `--aa`).
+
 `--view X,Z,YAW,PITCH` flies a review view of one spot after the acceptance views, the still
 `view` (#168, `?view=`, the native viewer's `--view`): metres, and degrees with the yaw from +x
 towards +z. The owner's forest floor is `--view=-100,-80,180,-14`.
@@ -124,6 +127,7 @@ def run_lane(
     grass_source=None,
     forest=True,
     view=None,
+    aa=None,
 ):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
@@ -144,6 +148,8 @@ def run_lane(
         query += "&far=off"
     if not forest:
         query += "&forest=off"
+    if aa:
+        query += f"&aa={aa}"
     if view:
         query += f"&view={view}"
     with MemoryPeak() as memory:
@@ -264,6 +270,12 @@ def main():
         metavar="X,Z,YAW,PITCH",
         help="flies a review view of one spot last, the still `view` (#168), with ?view=",
     )
+    parser.add_argument(
+        "--aa",
+        choices=["taa", "msaa"],
+        help="how WebGPU smooths edges (#172) with ?aa=: render-engine's temporal anti-aliasing "
+        "(the page's default) or 4x MSAA; WebGL 2 keeps three-lighting's 4x MSAA",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
@@ -280,6 +292,7 @@ def main():
                 args.grass_source,
                 not args.no_forest,
                 args.view,
+                args.aa,
             )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))

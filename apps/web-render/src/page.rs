@@ -35,9 +35,9 @@ use worldgen_outpost::{
 use crate::scene::{ChunkPayload, ChunkScene, DetailMaps, Layer, View, frame_scene};
 use worldgen_forest::{
     Model,
-    render::{ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
+    render::{Crown, ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
 };
-use worldgen_light::SceneLight;
+use worldgen_light::{AntiAliasing, SceneLight};
 
 /// The outpost kit (#126) as the page hands it over, piece by piece, then
 /// whole; kept on the CPU like the chunks, so a new device gets it again.
@@ -138,6 +138,11 @@ struct Page {
     light: SceneLight,
     time: f32,
     profile: QualityProfile,
+    /// How edges are smoothed (#172): temporal anti-aliasing unless the page
+    /// asks for 4× MSAA.
+    anti_aliasing: AntiAliasing,
+    /// Where the last frame drew from: a jump from there is a camera cut.
+    drawn_eye: Option<Vec3>,
     stats: Stats,
     lost: Option<String>,
     failed: Option<String>,
@@ -204,8 +209,12 @@ impl App for Page {
         let quality = self.profile.resolve(&gpu.renderer.capabilities());
         let mut viewport = Viewport::new(&gpu.renderer, width.max(1), height.max(1));
         crate::scene::apply_water(&gpu.renderer, &mut viewport, &quality);
-        let missing_post =
-            worldgen_light::render::apply_post(&gpu.renderer, &mut viewport, &quality);
+        let missing_post = worldgen_light::render::apply_post(
+            &gpu.renderer,
+            &mut viewport,
+            &quality,
+            self.anti_aliasing,
+        );
         let mut state = State {
             scene: ChunkScene::new(&gpu.renderer),
             viewport,
@@ -257,6 +266,14 @@ impl App for Page {
                 .viewport
                 .resize(&gpu.renderer, info.width.max(1), info.height.max(1));
         }
+        // A jump to another spot (a route's still, a review view) is a camera
+        // cut: temporal anti-aliasing's history starts over (#172).
+        if self.drawn_eye.is_some_and(|eye| {
+            eye.distance(self.view.eye) > worldgen_light::render::CAMERA_CUT_METRES
+        }) {
+            state.viewport.reset_temporal_history();
+        }
+        self.drawn_eye = Some(self.view.eye);
         let scene = frame_scene(self.view, &self.light, self.time, &state.quality);
         let started = now();
         self.stats.meadow = state.scene.update_meadow(self.view.eye);
@@ -374,6 +391,8 @@ impl WorldRenderer {
             ),
             time: 0.0,
             profile: QualityProfile::High,
+            anti_aliasing: AntiAliasing::default(),
+            drawn_eye: None,
             stats: Stats::default(),
             lost: None,
             failed: None,
@@ -829,11 +848,31 @@ impl WorldRenderer {
                 .kit
                 .models
                 .entry(model)
-                .or_insert_with(|| KitModel {
-                    levels: Vec::new(),
-                    switch: Vec::new(),
-                })
+                .or_insert_with(KitModel::default)
                 .switch = switch;
+        });
+    }
+
+    /// The crown (an ellipsoid's centre and half-axes, m, in the entry's
+    /// frame) the kit's descriptor declares for model `entry`, `individual`
+    /// (asset-tooling#1023); without one the layer fits one to its cards.
+    #[wasm_bindgen(js_name = setForestCrown)]
+    pub fn set_forest_crown(&self, entry: u8, individual: u8, center: &[f32], radii: &[f32]) {
+        let (Ok(center), Ok(radii)) = (<[f32; 3]>::try_from(center), <[f32; 3]>::try_from(radii))
+        else {
+            return;
+        };
+        let model = Model { entry, individual };
+        self.running.with(|page, _| {
+            page.forest
+                .kit
+                .models
+                .entry(model)
+                .or_insert_with(KitModel::default)
+                .crown = Some(Crown {
+                center: Vec3::from_array(center),
+                radii: Vec3::from_array(radii),
+            });
         });
     }
 
@@ -892,10 +931,7 @@ impl WorldRenderer {
                 .kit
                 .models
                 .entry(model)
-                .or_insert_with(|| KitModel {
-                    levels: Vec::new(),
-                    switch: Vec::new(),
-                })
+                .or_insert_with(KitModel::default)
                 .levels;
             let level = level as usize;
             if levels.len() <= level {
@@ -1006,6 +1042,26 @@ impl WorldRenderer {
         Ok(())
     }
 
+    /// How the lane smooths edges (#172): `taa` (render-engine's temporal
+    /// anti-aliasing, the default) or `msaa` (4×).
+    #[wasm_bindgen(js_name = setAntiAliasing)]
+    pub fn set_anti_aliasing(&self, name: &str) -> Result<(), JsValue> {
+        let anti_aliasing = AntiAliasing::from_name(name)
+            .ok_or_else(|| js_error(format!("unknown anti-aliasing {name}")))?;
+        self.running.with(|page, live| {
+            page.anti_aliasing = anti_aliasing;
+            if let Some((gpu, state)) = live {
+                state.missing_post = worldgen_light::render::apply_post(
+                    &gpu.renderer,
+                    &mut state.viewport,
+                    &state.quality,
+                    anti_aliasing,
+                );
+            }
+        });
+        Ok(())
+    }
+
     /// render-engine's quality profile: `low`, `medium` or `high`.
     #[wasm_bindgen(js_name = setQuality)]
     pub fn set_quality(&self, name: &str) -> Result<(), JsValue> {
@@ -1024,6 +1080,7 @@ impl WorldRenderer {
                     &gpu.renderer,
                     &mut state.viewport,
                     &state.quality,
+                    page.anti_aliasing,
                 );
                 warm_up(gpu, state, &page.light);
             }
@@ -1160,7 +1217,8 @@ impl WorldRenderer {
                         "hour": page.light.hour,
                         "ev100": page.light.ev100,
                         "atmosphere": page.light.sky.is_some() && state.quality.capabilities.sky,
-                        "post": format!("{:?}", worldgen_light::render::Post::of(state.quality.profile)),
+                        "post": format!("{:?}", worldgen_light::render::Post::of(state.quality.profile, page.anti_aliasing)),
+                        "antiAliasing": page.anti_aliasing.name(),
                         "missingPost": state.missing_post,
                     },
                 })

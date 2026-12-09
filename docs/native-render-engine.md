@@ -100,7 +100,9 @@ After the flight the route settles at the five
 [scene acceptance](scene-acceptance.md) views (`water`, `grass`, `rock`,
 `house`, `landscape`, #129), times 120 frames at each and, in a capture run,
 writes each as a still. The report's `acceptance` section holds their poses,
-GPU and CPU times, draws, instances and triangles.
+GPU and CPU times, draws, instances and triangles, and the grass field's
+blades at each view's last frame with the share each list kept
+(`grassBlades`, render-engine's `GrassCounts`, #172).
 
 **Same-seed check.** The report's `sameSeed` regenerates every chunk the
 world's runtime plans along the route: 426 chunks, of which 85 are
@@ -108,6 +110,46 @@ near-field collision chunks. It hashes every snapshot channel, and
 separately every collision input: the heightfield's lattice and
 triangulation and the overhang trimesh. It does not depend on the renderer or
 on streaming timing.
+
+## Anti-aliasing (#172)
+
+The ordinary world draws under render-engine's temporal anti-aliasing
+(render-engine#356, Bevy's, `TemporalAntiAliasing::DEFAULT`) with a
+single-sampled main pass instead of 4× MSAA, on every quality profile
+([outdoor light](outdoor-light.md)). `--aa msaa` keeps 4× MSAA. Every
+instance the viewer draws is retained and stands still, so
+`Instance::previous_world_from_local` is `None` throughout; the wind and the
+grass carry their own motion. The route starts the history over at each view.
+
+Timed on 2026-12-09 under the GPU lease with no other compute apps: main
+(`b6527e6`, 4× MSAA), this update with `--aa msaa` and with TAA, alternated
+over three rounds; the fastest of each, GPU ms, RTX 3060 Ti at 1920 × 1080,
+quality high. Each view varied by at most 0.12 ms between rounds.
+
+| View | main | `--aa msaa` | TAA | TAA resolve |
+| --- | ---: | ---: | ---: | ---: |
+| water | 5.70 | 5.87 | 5.72 | 0.23 |
+| grass | 6.18 | 6.32 | 5.96 | 0.25 |
+| rock | 8.03 | 8.15 | 8.01 | 0.26 |
+| house | 7.28 | 7.40 | 7.43 | 0.23 |
+| landscape | 7.67 | 7.80 | 7.76 | 0.24 |
+| owner's view | 7.51 | 7.60 | 7.62 | 0.24 |
+| flight (median) | 5.62 | 5.73 | 5.55 | |
+
+TAA costs what 4× MSAA did or less (−0.36 to +0.03 ms): its resolve is paid
+for by the samples it drops. Against main, the update with MSAA costs 0.09 to
+0.17 ms more per view, mostly in the lit pass, where the forests' crown volume
+shades (render-engine#342, [forests](forests.md)).
+
+**Startup.** TAA's single-sampled, motion-writing pipelines take longer to
+compile. The route's warm-up compiled 36 pipelines on main, 37 with
+`--aa msaa` (the crown volume's) and 39 with TAA, in 2.0, 4.7 and 8.1 s (the
+fastest of three rounds; other work on the CPU made the others up to three
+times slower). The frames after it are unaffected.
+
+![The owner's view and the river route natively, main (left) and after (right)](images/render-engine-678b4a8-native.jpg)
+
+![Under 4× MSAA (left) and TAA (right): the owner's view natively and on WebGPU](images/render-engine-678b4a8-taa.jpg)
 
 ## Evidence
 

@@ -1,9 +1,11 @@
 import {
-  FOLIAGE_CARD_FADE,
-  FOLIAGE_TRANSLUCENCY,
+  crownFromBounds,
+  crownVolume,
   LitMaterial,
+  type FoliageVolume,
   type LitMaterialParameters,
 } from "@moritzbrantner/three-lighting";
+import { foliage } from "@moritzbrantner/three-lighting/kits";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -14,7 +16,6 @@ import {
   type DataTexture,
 } from "three";
 import {
-  FOLIAGE,
   FOREST_ENTRIES,
   levelDraws,
   levelsAt,
@@ -23,13 +24,14 @@ import {
   type LevelState,
   type PackedPlant,
 } from "./forest";
-import type { ForestKit, ForestMaterial } from "./forestKit";
+import type { ForestKit, ForestMaterial, ForestModel } from "./forestKit";
 
 /**
  * The forests on WebGL 2 (#155): the Greyhaven kits' models on three-lighting's `LitMaterial` with
- * render-engine's foliage treatment (alpha-to-coverage cards with translucency, the edge-on card
- * fade and both faces lit alike; wind from the kits' `_wind`; bark detail normals and moss), as
- * `worldgen-forest`'s layer draws them on WebGPU and natively. One `InstancedMesh` per model level
+ * render-engine's foliage treatment (three-lighting's `foliage` preset: alpha-to-coverage cards
+ * with translucency, the edge-on card fade and both faces lit alike; wind from the kits' `_wind`;
+ * bark detail normals and moss; the crown volume, #172), as `worldgen-forest`'s layer draws them
+ * on WebGPU and natively. One `InstancedMesh` per model level
  * part for the whole lane: each frame where a plant's level or cross-fade step changed, every shown
  * plant's instances are written again, with its tint (`setColorAt`) and its dithered fade
  * (`instanceFade`).
@@ -83,7 +85,30 @@ type MaterialInputs = {
   attribute: boolean;
   detailed: boolean;
   kitName: ForestKitName;
+  crown: FoliageVolume | null;
 };
+
+/**
+ * A model's crown volume (`worldgen_forest::render`'s rule): the one its kit declares, else the
+ * ellipsoid inscribed in the box of its finest level's cards (the bushes), else none.
+ */
+export function crownOf(model: ForestModel, materials: ForestMaterial[]): FoliageVolume | null {
+  if (model.crown) return crownVolume(model.crown.center, model.crown.radii);
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const part of model.levels[0] ?? []) {
+    if ((materials[part.material]?.alphaCutoff ?? null) === null) continue;
+    for (let at = 0; at + 2 < part.positions.length; at += 3) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        const v = part.positions[at + axis] ?? 0;
+        min[axis] = Math.min(min[axis] ?? v, v);
+        max[axis] = Math.max(max[axis] ?? v, v);
+      }
+    }
+  }
+  if (!((min[0] ?? Infinity) <= (max[0] ?? -Infinity))) return null;
+  return crownFromBounds(min, max);
+}
 
 function barkOf(bark: Bark, kit: ForestKitName): DataTexture | null {
   if (kit === "greyhaven-trees") return bark.broadleaf;
@@ -93,56 +118,28 @@ function barkOf(bark: Bark, kit: ForestKitName): DataTexture | null {
 
 /** The kit material with the foliage treatment (`worldgen_forest::render::foliage_material`). */
 function foliageParameters(
-  { kit, height, attribute, detailed, kitName }: MaterialInputs,
+  { kit, height, attribute, detailed, kitName, crown }: MaterialInputs,
   texture: DataTexture | null,
   bark: Bark,
 ): LitMaterialParameters {
-  const wind = {
-    sway: FOLIAGE.swayPerMetre * height,
-    height,
-    branch: FOLIAGE.branch,
-    flutter: attribute ? FOLIAGE.flutter : 0,
-    weights: attribute ? ("attribute" as const) : ("height" as const),
-  };
   const base: LitMaterialParameters = {
     baseColor: [kit.baseColor[0], kit.baseColor[1], kit.baseColor[2]],
     baseColorTexture: texture,
     metallic: kit.metallic,
     perceptualRoughness: kit.roughness,
-    instanceFade: true,
-  };
-  if (kit.alphaCutoff !== null) {
-    return {
-      ...base,
-      alphaMode: "alphaToCoverage",
-      doubleSided: true,
-      backFaceNormals: "keep",
-      translucency: FOLIAGE_TRANSLUCENCY,
-      cardFade: FOLIAGE_CARD_FADE,
-      wind: { ...wind, flutter: FOLIAGE.flutter },
-    };
-  }
-  const detail = detailed ? barkOf(bark, kitName) : null;
-  return {
-    ...base,
     doubleSided: kit.doubleSided,
-    wind,
-    detailNormal: detail
-      ? {
-          texture: detail,
-          uvScale: FOLIAGE.barkDetailRepeats,
-          strength: FOLIAGE.barkDetailStrength,
-          fadeStart: FOLIAGE.barkDetailFade[0],
-          fadeEnd: FOLIAGE.barkDetailFade[1],
-        }
-      : null,
-    moss: detail ? { ...FOLIAGE.barkMoss } : null,
+    instanceFade: true,
+    ...(kit.alphaCutoff === null
+      ? {}
+      : { alphaMode: "mask" as const, alphaCutoff: kit.alphaCutoff }),
   };
+  const weights = attribute ? ("attribute" as const) : ("height" as const);
+  return foliage(base, { height, weights, crown }, detailed ? barkOf(bark, kitName) : null);
 }
 
 /**
  * The materials the forests draw with, for three-lighting's `prepareMaterials` before the kits
- * arrive (#157): leaf cards and bark, with `_wind` weights, on a stand-in bark map.
+ * arrive (#157): leaf cards and bark in a crown, with `_wind` weights, on a stand-in bark map.
  */
 export function declaredForest(
   standIn: DataTexture,
@@ -156,10 +153,18 @@ export function declaredForest(
     doubleSided: alphaCutoff !== null,
   });
   const bark = { broadleaf: standIn, conifer: standIn };
+  const crown = crownVolume([0, 7, 0], [3, 3, 3]);
   return [kit(0.5), kit(null)].map((m) => ({
     material: new LitMaterial(
       foliageParameters(
-        { kit: m, height: 10, attribute: true, detailed: true, kitName: "greyhaven-trees" },
+        {
+          kit: m,
+          height: 10,
+          attribute: true,
+          detailed: true,
+          kitName: "greyhaven-trees",
+          crown,
+        },
         standIn,
         bark,
       ),
@@ -219,6 +224,7 @@ export class ForestLayer {
           height = Math.max(height, part.positions[at] ?? 0);
       }
       const attribute = finest.some((part) => part.wind.length > 0);
+      const crown = crownOf(model, kit.materials);
       const bush = entry.kit === "greyhaven-nature";
       const count = model.levels.length;
       const levels = model.levels.map((parts, level) =>
@@ -227,7 +233,8 @@ export class ForestLayer {
           if (!kitMaterial) return [];
           // The last level is a hull and the trunk, beyond the detail's fade.
           const detailed = level + 1 < Math.max(count, 2);
-          const key = `${part.material}|${Math.round(height * 100)}|${attribute}|${detailed}`;
+          // Per model, as its crown is its own.
+          const key = `${part.material}|${model.entry}|${model.individual}|${detailed}`;
           let index = materialIndex.get(key);
           if (index === undefined) {
             const inputs: MaterialInputs = {
@@ -236,6 +243,7 @@ export class ForestLayer {
               attribute,
               detailed,
               kitName: entry.kit,
+              crown,
             };
             const texture =
               kitMaterial.baseColorTexture === null

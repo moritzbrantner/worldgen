@@ -55,9 +55,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH] [--aa taa|msaa]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--aa taa|msaa] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -106,6 +106,9 @@ struct App {
     /// Draws the trees and shrubs from the Greyhaven kits (#155) unless
     /// `--no-forest`.
     forest: bool,
+    /// How the ordinary world's edges are smoothed (#172): temporal
+    /// anti-aliasing unless `--aa msaa`.
+    anti_aliasing: worldgen_light::AntiAliasing,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -126,6 +129,7 @@ impl App {
         far: bool,
         forest: bool,
         view: Option<route::ReviewView>,
+        anti_aliasing: worldgen_light::AntiAliasing,
     ) -> Self {
         let meadow_kit = valley
             .is_none()
@@ -214,6 +218,7 @@ impl App {
             valley: valley.is_some(),
             far: far_terrain,
             forest,
+            anti_aliasing,
             camera,
             pressed: HashSet::new(),
             looking: false,
@@ -354,7 +359,12 @@ impl ApplicationHandler for App {
         let window = event_loop
             .create_window(Window::default_attributes().with_title("worldgen"))
             .expect("create window");
-        let mut display = Display::new(instance, Arc::new(window), self.quality, !self.valley);
+        let mut display = Display::new(
+            instance,
+            Arc::new(window),
+            self.quality,
+            (!self.valley).then_some(self.anti_aliasing),
+        );
         if !self.valley {
             // Before the grass: its wind blows through the foliage too.
             if self.forest
@@ -478,6 +488,8 @@ fn main() {
     let mut far = true;
     // The trees and shrubs from the Greyhaven kits where fetched (#155).
     let mut forest = true;
+    // Temporal anti-aliasing in place of 4× MSAA (#172).
+    let mut anti_aliasing = worldgen_light::AntiAliasing::default();
     // The meadow follows the quality profile unless `--grass` says otherwise.
     let mut grass: Option<Option<MeadowQuality>> = None;
     let mut grass_source = GrassSource::default();
@@ -554,6 +566,11 @@ fn main() {
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
             "--no-forest" => forest = false,
+            "--aa" => {
+                let name = value("--aa");
+                anti_aliasing = worldgen_light::AntiAliasing::from_name(&name)
+                    .unwrap_or_else(|| usage(&format!("unknown anti-aliasing {name}")));
+            }
             "--hour" => {
                 hour = Some(
                     value("--hour")
@@ -634,6 +651,7 @@ fn main() {
             building_shots,
             forest,
             view,
+            anti_aliasing,
         });
         println!(
             "{}",
@@ -662,6 +680,7 @@ fn main() {
         far,
         forest,
         view,
+        anti_aliasing,
     );
     event_loop.run_app(&mut app).expect("run event loop");
 }

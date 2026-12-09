@@ -321,6 +321,52 @@ Run `target/release/examples/access_route candidate-erosion request.json`. In th
 
 The caller supplies land-use exclusions. Road width, curve radii, bridge freeboard, traffic, grading and approval of a settled site need their own evidence. The proposal does not change the terrain, place art, or establish game navigation.
 
+### Allocate roadside building footprints
+
+Run the corridor proposal first and pass its JSON and original request to the
+offline parcel experiment on the same eroded candidate.
+
+```sh
+target/release/examples/access_route candidate-erosion site-route-request.json > site-route.json
+target/release/examples/access_route parcels candidate-erosion site-route-request.json site-route.json buildings.json
+```
+
+The allocator opens the verified erosion body and replays the route's ordered
+edges, including bridge banks, against the request and final surface. It checks
+the digest, endpoints, exclusions, grades and total cost. Route feasibility is
+sufficient for parcel allocation.
+
+For Delving Heights, use this route request and building demand:
+
+```json
+{"terrainDigest":"b762d0350805f100","start":[117,219],"end":[131,219],"excluded":[],"maxGradePermille":250,"maxWaterCells":6,"bridgePenaltyMm":5000,"risePenalty":3}
+```
+
+```json
+{"maxGradePermille":250,"searchNodes":100000,"buildings":[{"id":"mill","frontage":3,"depth":2},{"id":"workshop","frontage":2,"depth":2},{"id":"cottage","frontage":2,"depth":3}]}
+```
+
+Frontage and depth count samples. A plot is an inclusive lattice rectangle,
+with its entrance at the middle frontage sample (lower coordinate for even
+widths), one cardinal step from a dry road sample on a ground segment.
+Every sample in the rectangle is dry, outside the protected class, clear of
+route cells and caller exclusions, and clear of the other plots. Every
+four-neighbor edge within the rectangle and the entrance-to-road edge meet the
+building demand's grade limit.
+
+The objective is to place as many requested buildings as possible. The result
+includes candidate counts in demand order, expanded search nodes and an upper
+bound on placements. `optimal` means the placement count is proven for the
+enumerated rectangles. `feasible` means the search budget stopped the search
+before it proved optimality. Candidate enumeration runs before that budget
+applies.
+
+The 4 m terrain produced three placements in three expanded nodes, with a
+bridge from `[121,219]` to `[123,219]` on the 83,941 mm-equivalent route. The
+mill, workshop and cottage entrances were `[117,220]`, `[127,220]` and
+`[129,220]`. This models sample-level footprints along a centreline. Building
+geometry, setbacks, foundations and route width are outside the experiment.
+
 ### Reproduce the drainage reference
 
 The Rust tests replay sixteen integer DEMs filled by RichDEM's D8 depression-fill implementation. Both models use all boundary samples as outlets. RichDEM supplies the unperturbed spill elevation. Worldgen adds at most one routing epsilon per traversed flat cell, so the comparison uses a one-sided tolerance bounded by the sample count times that epsilon. An exhaustive threshold-connectivity test checks all 81 three-level assignments of a four-cell basin interior. A planar rainfall case checks the separate multiple-flow-direction accumulation rule. These tests cover drainage semantics, not the physical calibration of erosion.

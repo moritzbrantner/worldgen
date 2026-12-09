@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, env, fs, path::Path};
 use worldgen_core::{EROSION_WATER, ErodedArtifact, SampleLattice};
 
+#[path = "support/roadside.rs"]
+mod roadside;
+
 type Cell = [u32; 2];
 
 #[derive(Deserialize)]
@@ -43,7 +46,7 @@ impl<'a> Ground<'a> {
         i32::from_le_bytes(self.heights[i..i + 4].try_into().unwrap())
     }
 
-    fn route(&self, r: &Request) -> Result<Value, String> {
+    fn validate_request(&self, r: &Request) -> Result<(), String> {
         if [r.start, r.end]
             .iter()
             .chain(&r.excluded)
@@ -72,45 +75,49 @@ impl<'a> Ground<'a> {
         {
             return Err("route cost exceeds supported integer range".into());
         }
+        Ok(())
+    }
+
+    fn edge(&self, origin: Cell, dx: i32, dz: i32, r: &Request) -> Option<(Cell, u64)> {
+        let mut p = origin;
+        let mut water = 0u32;
+        loop {
+            p = [p[0].checked_add_signed(dx)?, p[1].checked_add_signed(dz)?];
+            if !self.contains(p) || r.excluded.contains(&p) {
+                return None;
+            }
+            if self.wet(p) {
+                if water == r.max_water_cells {
+                    return None;
+                }
+                water += 1;
+                continue;
+            }
+            let run = self.step_mm * (1 + u64::from(water));
+            let rise = u64::from(self.height(origin).abs_diff(self.height(p)));
+            return (u128::from(rise) * 1000 <= u128::from(run) * u128::from(r.max_grade_permille))
+                .then(|| {
+                    (
+                        p,
+                        run + rise * u64::from(r.rise_penalty)
+                            + u64::from(water) * u64::from(r.bridge_penalty_mm),
+                    )
+                });
+        }
+    }
+
+    fn route(&self, r: &Request) -> Result<Value, String> {
+        self.validate_request(r)?;
         let mut expanded = 0u64;
         let path = astar(
             r.start,
             |p| *p == r.end,
             |&origin| {
                 expanded += 1;
-                let mut edges = Vec::with_capacity(4);
-                for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
-                    let mut p = origin;
-                    let mut water = 0u32;
-                    while let (Some(x), Some(z)) =
-                        (p[0].checked_add_signed(dx), p[1].checked_add_signed(dz))
-                    {
-                        p = [x, z];
-                        if !self.contains(p) || r.excluded.contains(&p) {
-                            break;
-                        }
-                        if self.wet(p) {
-                            if water == r.max_water_cells {
-                                break;
-                            }
-                            water += 1;
-                            continue;
-                        }
-                        let run = self.step_mm * (1 + u64::from(water));
-                        let rise = u64::from(self.height(origin).abs_diff(self.height(p)));
-                        if u128::from(rise) * 1000
-                            <= u128::from(run) * u128::from(r.max_grade_permille)
-                        {
-                            edges.push((
-                                p,
-                                run + rise * u64::from(r.rise_penalty)
-                                    + u64::from(water) * u64::from(r.bridge_penalty_mm),
-                            ));
-                        }
-                        break;
-                    }
-                }
-                edges
+                [(1, 0), (0, 1), (-1, 0), (0, -1)]
+                    .into_iter()
+                    .filter_map(|(dx, dz)| self.edge(origin, dx, dz, r))
+                    .collect::<Vec<_>>()
             },
             |p| {
                 (u64::from(p[0].abs_diff(r.end[0])) + u64::from(p[1].abs_diff(r.end[1])))
@@ -138,8 +145,10 @@ impl<'a> Ground<'a> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [directory, request] = args.as_slice() else {
-        return Err("access_route ERODED_DIR REQUEST.json".into());
+    let (directory, request, parcels) = match args.as_slice() {
+        [dir, req] => (dir, req, None),
+        [op, dir, req, route, plots] if op == "parcels" => (dir, req, Some((route, plots))),
+        _ => return Err("access_route ERODED_DIR REQUEST.json | parcels ERODED_DIR ROUTE_REQUEST ROUTE_RESULT PARCEL_REQUEST".into()),
     };
     let directory = Path::new(directory);
     let r: Request = serde_json::from_slice(&fs::read(request)?)?;
@@ -152,7 +161,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         heights: artifact.height_bytes(),
         class: artifact.classes(),
     };
-    println!("{}", serde_json::to_string_pretty(&ground.route(&r)?)?);
+    let proposal = if let Some((route, plots)) = parcels {
+        let route = serde_json::from_slice(&fs::read(route)?)?;
+        let plots = serde_json::from_slice(&fs::read(plots)?)?;
+        roadside::allocate(&ground, &r, &route, &plots)?
+    } else {
+        ground.route(&r)?
+    };
+    println!("{}", serde_json::to_string_pretty(&proposal)?);
     Ok(())
 }
 

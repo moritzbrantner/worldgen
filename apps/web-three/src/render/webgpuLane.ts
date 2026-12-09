@@ -80,6 +80,14 @@ function standIn(canvas: HTMLCanvasElement, renderer: WorldRenderer) {
 }
 
 /**
+ * How the lane smooths edges (#172): `?aa=msaa` keeps render-engine's 4× MSAA, else its temporal
+ * anti-aliasing (the native viewer's `--aa`). WebGL 2 keeps three-lighting's 4× MSAA target.
+ */
+export function antiAliasing(search: string): "taa" | "msaa" {
+  return new URLSearchParams(search).get("aa") === "msaa" ? "msaa" : "taa";
+}
+
+/**
  * render-engine on WebGPU (#123): `apps/web-render`'s `WorldRenderer` on the page's canvas. Rejects
  * when the browser has no usable adapter, device or canvas surface, so `selectBackend` falls
  * through to WebGL 2. It draws the grass field from the start where `meadow` asks for it.
@@ -93,6 +101,8 @@ export async function startWebGpuLane(
   // The grass field (#156) and the ground under it.
   let field = fieldQuality(meadow);
   renderer.setGrassField(field ?? "off");
+  // render-engine's temporal anti-aliasing in place of 4× MSAA (#172), unless `?aa=msaa`.
+  renderer.setAntiAliasing(antiAliasing(window.location.search));
   const ground = new GroundTint(field !== null);
   const shown = new ShownChunks();
   const debug = terrainDebug(window.location.search);
@@ -277,6 +287,13 @@ export async function startWebGpuLane(
       }
       for (const model of kit.models) {
         renderer.setForestSwitch(model.entry, model.individual, new Float32Array(model.switch));
+        if (model.crown)
+          renderer.setForestCrown(
+            model.entry,
+            model.individual,
+            new Float32Array(model.crown.center),
+            new Float32Array(model.crown.radii),
+          );
         model.levels.forEach((parts, level) => {
           for (const part of parts) {
             renderer.addForestPart(

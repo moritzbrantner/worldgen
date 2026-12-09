@@ -118,6 +118,15 @@ field, which bends in the wind and thins with distance blade by blade
 `?gputime=1` is gone too. GPU time now comes from render-engine's timestamps
 in `RenderLane.measure` (below).
 
+**Anti-aliasing** (#172). The WebGPU lane draws under render-engine's temporal
+anti-aliasing with a single-sampled main pass, as the native viewer does
+(`setAntiAliasing`; [outdoor light](outdoor-light.md)); `?aa=msaa` keeps 4×
+MSAA (`river-route.py --aa msaa`). The page starts the history over when the
+eye jumps by more than 25 m between frames: a route's stills and views, a
+review view. three-lighting has no temporal anti-aliasing yet
+(render-engine#360), so WebGL 2 keeps its 4× MSAA HDR target (`Lighting`)
+and ignores `?aa=`.
+
 ## Fallback smoke
 
 `apps/web-three/scripts/backend-smoke.py` runs against a built app in

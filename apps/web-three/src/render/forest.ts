@@ -126,20 +126,6 @@ export function levelDraws({ level, step }: LevelState): [number, number][] {
     : [[level, 1]];
 }
 
-/**
- * render-engine's foliage treatment as the forests draw it (`worldgen_forest::foliage`): wind,
- * bark detail and moss. Translucency and the card fade are three-lighting's `FOLIAGE_*` presets.
- */
-export const FOLIAGE = {
-  swayPerMetre: 0.018,
-  branch: 0.05,
-  flutter: 0.03,
-  barkDetailRepeats: 7 / (480 / 1024),
-  barkDetailStrength: 2.5,
-  barkDetailFade: [15, 40] as [number, number],
-  barkMoss: { amount: 0.7, facing: 0.55, softness: 0.2 },
-} as const;
-
 /** Leaf litter under the crowns (`worldgen_forest::litter`): linear RGB and its strength. */
 export const LITTER = { color: [0.075, 0.05, 0.028], strength: 0.7 } as const;
 

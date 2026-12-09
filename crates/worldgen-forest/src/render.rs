@@ -1,27 +1,27 @@
 //! The forests drawn through render-engine (#155): the native viewer's and the browser's WebGPU
 //! lane's shared forest layer. Each consumer reads the kits its own way (files and `basisu`
 //! natively, the page's fetch in the browser) into a [`ForestKit`]; [`ForestLayer`] uploads it
-//! once with render-engine's foliage treatment, as its vegetation benchmark draws the same kits
-//! (`examples/vegetation.rs`'s `after_material`), and [`ShownForest`] keeps a shown chunk's
-//! plants as retained instances at their levels of detail.
+//! once with render-engine's foliage treatment (`render_engine_kits::presets::foliage`, #172), as
+//! its vegetation benchmark draws the same kits, and [`ShownForest`] keeps a shown chunk's plants
+//! as retained instances at their levels of detail.
 
 use std::collections::BTreeMap;
 
 use glam::{Vec3, Vec4};
 use render_engine::{
-    material::{
-        AlphaMode, BackFaceNormals, CardFade, DetailNormal, Moss, StandardMaterial, TextureData,
-        Translucency,
-    },
+    material::{AlphaMode, FoliageVolume, StandardMaterial, TextureData},
     mesh::MeshData,
-    wind::{FoliageWind, WindWeights},
+    wind::WindWeights,
     world::{
         Appearance, CoarserLevel, Instance, InstanceId, MaterialId, MeshId, ShadowCasting,
         TextureId, World,
     },
 };
+use render_engine_kits::presets;
 
-use crate::{KitName, LevelState, Model, Plant, foliage, levels_at};
+pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
+
+use crate::{KitName, LevelState, Model, Plant, levels_at};
 
 /// One material of a kit: its base colour texture by index into [`ForestKit::textures`].
 #[derive(Debug, Clone, PartialEq)]
@@ -43,12 +43,14 @@ pub struct KitPart {
     pub material: usize,
 }
 
-/// One kit model as a consumer read it: its levels, finest first, and the distances where each
-/// coarser one takes over for an unscaled instance (the descriptor's `referenceMaxDistance`s).
-#[derive(Debug)]
+/// One kit model as a consumer read it: its levels, finest first, the distances where each
+/// coarser one takes over for an unscaled instance (the descriptor's `referenceMaxDistance`s)
+/// and the crown its descriptor declares (asset-tooling#1023), if it does.
+#[derive(Debug, Default)]
 pub struct KitModel {
     pub levels: Vec<Vec<KitPart>>,
     pub switch: Vec<f32>,
+    pub crown: Option<Crown>,
 }
 
 /// The kits as a consumer read them: the models of [`Model::all`] it found, by [`Model`].
@@ -76,107 +78,57 @@ impl Bark {
     }
 }
 
-pub use crate::foliage::BARK_DETAIL_REPEATS;
-
-/// A model's crown as a sphere in the model's frame: the bounds of its finest level's leaf or
-/// needle cards.
+/// A model's crown (render-engine#342): an ellipsoid in the model's frame, as the tree kits'
+/// descriptors declare it (asset-tooling#1023) or as fitted to its leaves.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Crown {
     pub center: Vec3,
-    pub radius: f32,
+    /// Its half-axes along the model's x, y and z.
+    pub radii: Vec3,
 }
 
 impl Crown {
-    /// The sphere round `positions` (their bounding box's), `None` without any.
+    /// The ellipsoid inscribed in the box round `positions`, `None` without any: the crown of a
+    /// model whose kit declares none (the nature kit's bushes), from its finest level's leaf or
+    /// needle cards, as render-engine's kit reader fits one (`FoliageVolume::from_bounds`).
     pub fn around<'a>(positions: impl IntoIterator<Item = &'a Vec3>) -> Option<Self> {
         let (min, max) = positions.into_iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
             |(min, max), p| (min.min(*p), max.max(*p)),
         );
-        (min.x <= max.x).then(|| Self {
-            center: (min + max) * 0.5,
-            radius: (max - min).length() * 0.5,
+        (min.x <= max.x).then(|| {
+            let volume = FoliageVolume::from_bounds(min, max);
+            Self {
+                center: volume.centre,
+                radii: volume.radii,
+            }
         })
+    }
+
+    /// render-engine's crown volume for it, as its vegetation benchmark tunes one.
+    pub fn volume(self) -> FoliageVolume {
+        FoliageVolume::crown(self.center, self.radii)
     }
 }
 
-/// What a model's foliage treatment depends on beyond its kit material.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FoliagePlant {
-    /// The model's height (m): where its wind's main bend is full.
-    pub height: f32,
-    /// Where its branch and leaf weights come from: the kits' `_WIND`, else its height.
-    pub weights: WindWeights,
-    /// Its crown. The hook for render-engine#342 (crown-volume normals, interior shade and leaf
-    /// sheen, which shade a card by where it lies in its crown): [`foliage_material`] is the one
-    /// place every foliage material of every lane is made, so a lock update that brings them sets
-    /// them there from this.
-    pub crown: Crown,
-}
-
-/// The kit material with render-engine's foliage treatment, as its vegetation benchmark draws the
-/// kits: leaf and needle cards alpha-to-coverage with Bevy's diffuse transmission and a forward
-/// scatter, both faces lit alike, fading as they turn edge-on, fluttering; the whole plant in
-/// the wind, by the kits' `_WIND` weights where it has them (else by height); bark with the
-/// shared tiling bark normals and moss on the tops of limbs.
+/// The kit material with render-engine's foliage treatment (`render_engine_kits::presets::foliage`,
+/// three-lighting's `foliage` on WebGL 2), as its vegetation benchmark draws the kits: leaf and
+/// needle cards alpha-to-coverage with Bevy's diffuse transmission and a forward scatter, both
+/// faces lit alike, fading as they turn edge-on, fluttering; the whole plant in the wind, by the
+/// kits' `_WIND` weights where it has them (else by height); bark with the shared tiling bark
+/// normals and moss on the tops of limbs. With the plant's crown (#172) the cards and the last
+/// level's hull take its normals, interior shade, sheen and the sun's rim through it, the bark
+/// of the nearer levels its shade alone.
 pub fn foliage_material(
     material: &StandardMaterial,
     plant: &FoliagePlant,
     bark: Option<TextureId>,
 ) -> StandardMaterial {
-    let FoliagePlant {
-        height,
-        weights,
-        // render-engine#342 reads the crown here once the lock has it.
-        crown: _,
-    } = *plant;
-    let wind = FoliageWind {
-        sway: foliage::SWAY_PER_METRE * height,
-        height,
-        branch: foliage::BRANCH,
-        // By height the trunk would flutter too; `_WIND` keeps the flutter to the leaves.
-        flutter: if weights == WindWeights::Attribute {
-            foliage::FLUTTER
-        } else {
-            0.0
-        },
-        weights,
-    };
-    match material.alpha_mode {
-        AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage => StandardMaterial {
-            alpha_mode: AlphaMode::AlphaToCoverage,
-            double_sided: true,
-            back_face_normals: BackFaceNormals::Keep,
-            translucency: Some(Translucency::FOLIAGE),
-            card_fade: Some(CardFade::FOLIAGE),
-            wind: Some(FoliageWind {
-                flutter: foliage::FLUTTER,
-                ..wind
-            }),
-            ..*material
-        },
-        _ => StandardMaterial {
-            wind: Some(wind),
-            // Trees are seen from farther than the ground the set's 8–24 m fade is for.
-            detail_normal: bark.map(|texture| DetailNormal {
-                strength: foliage::BARK_DETAIL_STRENGTH,
-                fade_start: foliage::BARK_DETAIL_FADE[0],
-                fade_end: foliage::BARK_DETAIL_FADE[1],
-                ..DetailNormal::new(texture, BARK_DETAIL_REPEATS)
-            }),
-            moss: bark.map(|_| Moss {
-                amount: foliage::BARK_MOSS.amount,
-                facing: foliage::BARK_MOSS.facing,
-                softness: foliage::BARK_MOSS.softness,
-                ..Moss::FOREST
-            }),
-            ..*material
-        },
-    }
+    presets::foliage(material, plant, bark)
 }
 
 /// The materials the forests draw with, declared before the kits arrive (render-engine
-/// `Warmup::materials`, #322): leaf cards and bark, with and without `_WIND`.
+/// `Warmup::materials`, #322): leaf cards and bark in a crown, with and without `_WIND`.
 pub fn declared_materials() -> Vec<StandardMaterial> {
     let card = StandardMaterial {
         alpha_mode: AlphaMode::Mask(0.5),
@@ -184,13 +136,17 @@ pub fn declared_materials() -> Vec<StandardMaterial> {
         ..StandardMaterial::default()
     };
     let bark = StandardMaterial::default();
+    let crown = Crown {
+        center: Vec3::new(0.0, 7.0, 0.0),
+        radii: Vec3::splat(3.0),
+    };
     [WindWeights::Attribute, WindWeights::Height]
         .into_iter()
         .flat_map(|weights| {
             let plant = FoliagePlant {
                 height: 10.0,
                 weights,
-                crown: Crown::default(),
+                crown: Some(crown.volume()),
             };
             [
                 foliage_material(&card, &plant, None),
@@ -321,10 +277,14 @@ impl ForestLayer {
                         .is_some_and(|m| m.alpha_cutoff.is_some())
                 })
                 .flat_map(|part| &part.mesh.positions);
+            // The crown its kit declares, else one round its cards; none without cards.
             let plant = FoliagePlant {
                 height,
                 weights,
-                crown: Crown::around(cards).unwrap_or_default(),
+                crown: source
+                    .crown
+                    .or_else(|| Crown::around(cards))
+                    .map(Crown::volume),
             };
             let count = source.levels.len();
             let kit_name = model.entry().kit;
@@ -452,6 +412,7 @@ impl ForestLayer {
                     mesh: part.mesh,
                     material: self.materials[part.material].id,
                     world_from_local: plant.world_from_local,
+                    previous_world_from_local: None,
                     skin: None,
                     shadow: part.shadow,
                     appearance: Appearance {
@@ -586,7 +547,7 @@ mod tests {
     use super::*;
     use crate::{ENTRIES, FADE_BAND, KitName};
     use glam::{Mat4, Vec2};
-    use render_engine::{headless::Headless, mesh::Shape};
+    use render_engine::{headless::Headless, material::BackFaceNormals, mesh::Shape};
 
     fn part(mesh: MeshData, material: usize) -> KitPart {
         KitPart { mesh, material }
@@ -621,6 +582,7 @@ mod tests {
                 vec![part(trunk.clone(), 0)],
             ],
             switch: vec![60.0, 200.0],
+            crown: None,
         };
         ForestKit {
             models: BTreeMap::from([(
@@ -667,10 +629,14 @@ mod tests {
 
     #[test]
     fn the_foliage_treatment_is_the_benchmarks() {
+        let crown = Crown {
+            center: Vec3::new(0.0, 6.0, 0.0),
+            radii: Vec3::new(3.0, 2.5, 3.0),
+        };
         let plant = FoliagePlant {
             height: 12.0,
             weights: WindWeights::Attribute,
-            crown: Crown::default(),
+            crown: Some(crown.volume()),
         };
         let card = foliage_material(
             &StandardMaterial {
@@ -684,10 +650,16 @@ mod tests {
         assert!(card.double_sided && card.translucency.is_some() && card.card_fade.is_some());
         assert_eq!(card.back_face_normals, BackFaceNormals::Keep);
         assert_eq!(card.wind.unwrap().weights, WindWeights::Attribute);
+        // The cards shade by the crown: its normals, interior shade, sheen and rim.
+        assert_eq!(card.foliage_volume, Some(crown.volume()));
+        assert!(card.foliage_volume.unwrap().far_share > 0.0);
         let bark = foliage_material(&StandardMaterial::default(), &plant, None);
         assert_eq!(bark.alpha_mode, AlphaMode::Opaque);
         assert!(bark.detail_normal.is_none() && bark.moss.is_none());
         assert_eq!(bark.wind.unwrap().flutter, 0.03);
+        // The hull, without bark detail, takes the whole crown (render-engine's preset gives
+        // detailed bark inside it only the shade).
+        assert_eq!(bark.foliage_volume, Some(crown.volume()));
         assert!(
             declared_materials()
                 .iter()
@@ -703,6 +675,35 @@ mod tests {
         };
         let mut world = World::new(headless.renderer());
         let layer = ForestLayer::new(&mut world, &kit(), Bark::default(), 1.0);
+        // Without a declared crown, the cards' box (x −2..2, y 2..6, z 0) fits one.
+        let fitted = Crown {
+            center: Vec3::new(0.0, 4.0, 0.0),
+            radii: Vec3::new(2.0, 2.0, 1e-3),
+        };
+        assert!(
+            layer
+                .materials
+                .iter()
+                .all(|m| m.plant.crown == Some(fitted.volume()))
+        );
+        // A declared one wins.
+        let declared = Crown {
+            center: Vec3::new(0.0, 5.0, 0.0),
+            radii: Vec3::new(3.0, 2.0, 3.0),
+        };
+        let mut with_crown = kit();
+        with_crown
+            .models
+            .values_mut()
+            .for_each(|m| m.crown = Some(declared));
+        let other = ForestLayer::new(&mut world, &with_crown, Bark::default(), 1.0);
+        assert!(
+            other
+                .materials
+                .iter()
+                .all(|m| m.plant.crown == Some(declared.volume()))
+        );
+        other.remove(&mut world);
         // Its third individual is not in the kit: the first draws it.
         let plants = [oak(1, Vec3::ZERO), oak(3, Vec3::new(10.0, 0.0, 0.0))];
         assert!(plants.iter().all(|p| layer.draws(p)));

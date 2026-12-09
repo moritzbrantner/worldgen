@@ -24,42 +24,6 @@ use worldgen_core::{TreeSpecies, WorldInstance};
 #[cfg(feature = "render")]
 pub mod render;
 
-/// render-engine's foliage treatment as the forests draw it (render-engine's vegetation
-/// benchmark's values): what `render::foliage_material` sets on WebGPU and natively, and the
-/// WebGL 2 lane hands three-lighting's `LitMaterial` (`apps/web-three/src/render/forest.ts`,
-/// checked against `fixtures/forest.json`). Translucency and the card fade are render-engine's
-/// `FOLIAGE` presets.
-pub mod foliage {
-    /// The main bend: how far a plant's top leans per metre of its height.
-    pub const SWAY_PER_METRE: f32 = 0.018;
-    /// Branch motion.
-    pub const BRANCH: f32 = 0.05;
-    /// Leaf flutter, on the cards; bark flutters only by `_WIND`'s leaf weight.
-    pub const FLUTTER: f32 = 0.03;
-    /// Detail repeats per bark cell of the tree kits' 2 × 2 bark atlas (1024 px cells of 480 px
-    /// inside 16 px gutters): a whole number of repeats around a branch, so the detail wraps
-    /// without a seam.
-    pub const BARK_DETAIL_REPEATS: f32 = 7.0 / (480.0 / 1024.0);
-    /// The bark detail's strength, and its fade (m): trees are seen from farther than the ground
-    /// the set's 8–24 m fade is for.
-    pub const BARK_DETAIL_STRENGTH: f32 = 2.5;
-    pub const BARK_DETAIL_FADE: [f32; 2] = [15.0, 40.0];
-
-    /// Moss on the bark: render-engine's `Moss::FOREST` with these.
-    pub struct BarkMoss {
-        pub amount: f32,
-        pub facing: f32,
-        pub softness: f32,
-    }
-
-    /// Moss on the tops of limbs and on the root flare.
-    pub const BARK_MOSS: BarkMoss = BarkMoss {
-        amount: 0.7,
-        facing: 0.55,
-        softness: 0.2,
-    };
-}
-
 /// The kits the forests draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KitName {
@@ -699,12 +663,6 @@ mod tests {
             serde_json::json!({ "canopy": c, "tinted": super::litter([0.3, 0.4, 0.2], c).map(round) })
         });
         let lod_scales = ["low", "medium", "high"].map(|p| serde_json::json!([p, lod_scale(p)]));
-        let moss = [
-            foliage::BARK_MOSS.amount,
-            foliage::BARK_MOSS.facing,
-            foliage::BARK_MOSS.softness,
-        ]
-        .map(round);
         serde_json::json!({
             "entries": ENTRIES.iter().map(|e| serde_json::json!({
                 "kit": e.kit.release(),
@@ -715,15 +673,6 @@ mod tests {
             "fade": { "band": round(FADE_BAND), "steps": FADE_STEPS },
             "switch": { "tree": TREE_SWITCH, "bush": BUSH_SWITCH },
             "lodScale": lod_scales,
-            "foliage": {
-                "swayPerMetre": round(foliage::SWAY_PER_METRE),
-                "branch": round(foliage::BRANCH),
-                "flutter": round(foliage::FLUTTER),
-                "barkDetailRepeats": round(foliage::BARK_DETAIL_REPEATS),
-                "barkDetailStrength": round(foliage::BARK_DETAIL_STRENGTH),
-                "barkDetailFade": foliage::BARK_DETAIL_FADE,
-                "barkMoss": moss,
-            },
             "switchAt": switch,
             "levels": levels,
             "litter": {
@@ -738,7 +687,7 @@ mod tests {
     /// (`apps/web-three/tests/forest.test.ts`) holds these values; `WORLDGEN_WRITE_FIXTURES=1`
     /// rewrites it.
     #[test]
-    fn the_forest_fixture_holds_the_entries_levels_and_foliage() {
+    fn the_forest_fixture_holds_the_entries_and_levels() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/forest.json");
         let expected = forest_fixture();
         if std::env::var_os("WORLDGEN_WRITE_FIXTURES").is_some() {

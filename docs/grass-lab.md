@@ -355,6 +355,12 @@ time. The WebGL 2 lane keeps three-lighting's caps. It thins a list over its
 cap evenly: the owner's spot draws 68 % of its 1.2 million near blades there,
 which still reads as a sward.
 
+**The default caps again (#172).** render-engine now thins a list over its cap
+evenly too (render-engine#365, `GrassCounts`'s shares), so `field_view` is
+render-engine's views again (high 400 000 a list). Natively the owner's spot
+places 257 000 near and 318 000 far blades on the GPU, and both lists keep
+every blade.
+
 The owner's spot (`--view -100,-80,180,-14`), main (left) and after (right):
 native, WebGPU, WebGL 2.
 

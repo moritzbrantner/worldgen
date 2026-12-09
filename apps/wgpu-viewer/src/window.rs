@@ -28,13 +28,13 @@ pub struct Display {
 }
 
 impl Display {
-    /// `outdoor` sets the outdoor light's post effects (#128); the valley
-    /// benchmark draws without them.
+    /// `outdoor` sets the outdoor light's post effects (#128) with its
+    /// anti-aliasing (#172); the valley benchmark draws without them.
     pub fn new(
         instance: &wgpu::Instance,
         window: Arc<Window>,
         profile: QualityProfile,
-        outdoor: bool,
+        outdoor: Option<worldgen_light::AntiAliasing>,
     ) -> Self {
         let surface = instance
             .create_surface(Arc::clone(&window))
@@ -78,8 +78,13 @@ impl Display {
         let quality = profile.resolve(&renderer.capabilities());
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
         crate::scene::apply_water(&renderer, &mut viewport, &quality);
-        if outdoor {
-            for missing in worldgen_light::render::apply_post(&renderer, &mut viewport, &quality) {
+        if let Some(anti_aliasing) = outdoor {
+            for missing in worldgen_light::render::apply_post(
+                &renderer,
+                &mut viewport,
+                &quality,
+                anti_aliasing,
+            ) {
                 eprintln!("worldgen: {missing}");
             }
         }
@@ -88,7 +93,11 @@ impl Display {
             chunks.set_buildings(&kit, worldgen_outpost::Tier::of_quality(profile.name()));
         }
         // The ground, rocks and trunks' detail normals (#127).
-        if let Some(set) = outdoor.then(crate::surface_detail::load_or_warn).flatten() {
+        if let Some(set) = outdoor
+            .is_some()
+            .then(crate::surface_detail::load_or_warn)
+            .flatten()
+        {
             chunks.set_surface_detail(&set);
         }
         Self {

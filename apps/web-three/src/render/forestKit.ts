@@ -14,7 +14,7 @@ import { fetchOk, nodeMatrix, read, transcode, type Gltf, type OutpostTexture } 
  * model `worldgen-forest` draws (each tree entry's three individuals, the bushes), each level's
  * primitives with their node transforms baked in, the tint in `COLOR_0` and the wind weights of
  * `_WIND`, the kits' materials and their base colour atlases as RGBA8 mip chains, and each model's
- * switch distances from the tree kits' descriptor. The page serves the kits from
+ * switch distances and crown from the tree kits' descriptor. The page serves the kits from
  * `public/kits/<release>` (`scripts/fetch-forest-kits.sh`); the native viewer reads the same files
  * (`apps/wgpu-viewer/src/forest_kit.rs`).
  */
@@ -38,7 +38,12 @@ export type ForestModel = {
   levels: ForestPart[][];
   /** Where each coarser level takes over for an unscaled instance (m). */
   switch: number[];
+  /** The crown its descriptor declares (asset-tooling#1023), in its frame; null without. */
+  crown: Crown | null;
 };
+
+/** A crown as the tree kits' descriptors declare it: an ellipsoid's centre and half-axes (m). */
+export type Crown = { center: [number, number, number]; radii: [number, number, number] };
 
 export type ForestMaterial = {
   /** Linear RGBA (glTF `baseColorFactor`). */
@@ -70,8 +75,21 @@ type ForestGltf = Gltf & {
 };
 
 type Descriptor = {
-  assets?: { key?: string; lods?: { levels?: { referenceMaxDistance?: number | null }[] } }[];
+  assets?: {
+    key?: string;
+    lods?: { levels?: { referenceMaxDistance?: number | null }[] };
+    crown?: { center?: unknown; radii?: unknown };
+  }[];
 };
+
+/** What a tree kit's descriptor says of one asset (`forest_kit.rs`'s `Declared`). */
+type Declared = { switch: number[] | null; crown: Crown | null };
+
+function vec3(value: unknown): [number, number, number] | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const [x, y, z] = value as unknown[];
+  return typeof x === "number" && typeof y === "number" && typeof z === "number" ? [x, y, z] : null;
+}
 
 /** Shares textures and materials across models: the kits' models reuse their atlases. */
 class Loader {
@@ -193,27 +211,33 @@ class Loader {
   }
 }
 
-/** Each asset's switch distances from a tree kit's descriptor, by entry key. */
-async function descriptorSwitches(base: URL): Promise<Map<string, number[]>> {
-  const switches = new Map<string, number[]>();
+/** Each asset's switch distances and crown from a kit's descriptor, by entry key. */
+async function descriptorEntries(base: URL): Promise<Map<string, Declared>> {
+  const declared = new Map<string, Declared>();
   // The nature kit has none; a static server may answer a missing file with its page.
   const response = await fetch(new URL("descriptor.json", base));
-  if (!response.ok) return switches;
+  if (!response.ok) return declared;
   let descriptor: Descriptor;
   try {
     descriptor = (await response.json()) as Descriptor;
   } catch {
-    return switches;
+    return declared;
   }
   for (const asset of descriptor.assets ?? []) {
+    if (!asset.key) continue;
     const distances: number[] = [];
     for (const level of asset.lods?.levels ?? []) {
       if (typeof level.referenceMaxDistance !== "number") break;
       distances.push(level.referenceMaxDistance);
     }
-    if (asset.key && distances.length > 0) switches.set(asset.key, distances);
+    const center = vec3(asset.crown?.center);
+    const radii = vec3(asset.crown?.radii);
+    declared.set(asset.key, {
+      switch: distances.length > 0 ? distances : null,
+      crown: center && radii && Math.min(...radii) > 0 ? { center, radii } : null,
+    });
   }
-  return switches;
+  return declared;
 }
 
 /** The kits under `root` (the page's `kits/` URL); a kit not fetched leaves its plants primitive. */
@@ -236,7 +260,7 @@ export async function loadForestKit(root: URL): Promise<ForestKit> {
       continue;
     }
     kits.push(kit);
-    const switches = await descriptorSwitches(base);
+    const declared = await descriptorEntries(base);
     const fallback = kit === "greyhaven-nature" ? BUSH_SWITCH : TREE_SWITCH;
     const loaded = await Promise.all(
       FOREST_ENTRIES.flatMap((entry, index) =>
@@ -245,7 +269,8 @@ export async function loadForestKit(root: URL): Promise<ForestKit> {
           : Array.from({ length: entry.individuals }, async (_, i) => {
               const individual = i + 1;
               const key = modelKey(index, individual);
-              const switchAt = switches.get(key) ?? [...fallback];
+              const declares = declared.get(key);
+              const switchAt = declares?.switch ?? [...fallback];
               const levels: ForestPart[][] = [];
               for (let level = 0; level <= switchAt.length; level += 1) {
                 const file = level === 0 ? "default.gltf" : `lod${level}.gltf`;
@@ -258,7 +283,13 @@ export async function loadForestKit(root: URL): Promise<ForestKit> {
                   break;
                 }
               }
-              return { entry: index, individual, levels, switch: switchAt } satisfies ForestModel;
+              return {
+                entry: index,
+                individual,
+                levels,
+                switch: switchAt,
+                crown: declares?.crown ?? null,
+              } satisfies ForestModel;
             }),
       ),
     );

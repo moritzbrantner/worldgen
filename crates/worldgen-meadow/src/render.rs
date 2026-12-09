@@ -146,6 +146,7 @@ impl MeadowLayer {
             mesh: self.meshes[patch.species as usize][usize::from(!detailed)],
             material: self.materials[usize::from(patch.tint)],
             world_from_local: glam::Mat4::from_cols_array(&patch.world_from_local()),
+            previous_world_from_local: None,
             skin: None,
             appearance: Default::default(),
             shadow: if cascades == 0 {
@@ -382,21 +383,16 @@ pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
 }
 
 /// How far and how densely a meadow quality draws the grass field:
-/// render-engine's views of the same names, with half again their blade
-/// lists (#168). render-engine drops the blades over a list's cap in no set
-/// order, and the fuller sward's forest floor (the owner's spot) places up to
-/// about 370 000 far blades in view on WebGPU, near `HIGH`'s 400 000. The
-/// lists cost memory only (32 bytes a blade), not time. The WebGL 2 lane keeps
-/// three-lighting's caps: it thins a list over its cap evenly.
+/// render-engine's views of the same names, their blade caps included. A list
+/// over its cap thins evenly on every lane (render-engine#365, as
+/// three-lighting's on WebGL 2), so the field keeps the default caps again
+/// (#172; #168 had raised them by half, when blades over the cap dropped in no
+/// set order).
 pub fn field_view(quality: Quality) -> GrassView {
-    let view = match quality {
+    match quality {
         Quality::Low => GrassView::LOW,
         Quality::Medium => GrassView::MEDIUM,
         Quality::High => GrassView::HIGH,
-    };
-    GrassView {
-        max_blades: view.max_blades * 3 / 2,
-        ..view
     }
 }
 

@@ -27,13 +27,15 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   quality profile (`low` 0.5, `medium` 0.7, `high` 1). Over the last 8 % before each switch the
   outgoing level dissolves into the incoming one: render-engine's dithered `Appearance::fade`
   (three-lighting's `instanceFade`), in 16 steps, so a camera standing still edits nothing.
-- **Materials** (`worldgen_forest::render::foliage_material`). Leaf and needle cards draw
+- **Materials** (`worldgen_forest::render::foliage_material`). render-engine's kit preset
+  (`render_engine_kits::presets::foliage`, #172; three-lighting's `foliage` on WebGL 2), so the
+  values live in render-engine and both ports keep them in step. Leaf and needle cards draw
   alpha-to-coverage with Bevy's diffuse transmission and a forward scatter
   (`Translucency::FOLIAGE`), fade as they turn edge-on (`CardFade::FOLIAGE`), keep their authored
   normal on both faces and flutter; the whole plant moves in the wind from the kits' `_WIND`
   weights (`WindWeights::Attribute`). Bark takes the surface-detail set's tiling bark normals
-  (`bark-broadleaf`, `bark-conifer`) and moss on the tops of limbs. One material per kit material,
-  model height and level kind.
+  (`bark-broadleaf`, `bark-conifer`) and moss on the tops of limbs (`DetailNormal::bark`,
+  `Moss::BARK`). One material per kit material, model and level kind.
 - **Shadows.** A tree casts itself into the two nearest sun cascades and, from the third on
   (about 27 m of the default four over 200 m), through its last level's trunk and crown shell
   (render-engine `ShadowCasting::proxies`); its cards cast into the near ones only. Fewer, smoother
@@ -46,10 +48,15 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   crown's reach, at most 5.5 m so it never crosses a chunk's border), before the grass field's
   ground tint: the trees sit in their own shade and fall. Where the grass is dense its tint covers
   most of it.
-- **Crown hook.** Every foliage material of every lane is made by one function
-  (`worldgen_forest::render::foliage_material`, three-lighting's in `forestLayer.ts`), which gets
-  the model's crown (the bounds of its finest cards) for render-engine#342's crown-volume normals,
-  interior shade and leaf sheen once the lock brings them.
+- **Crown volume** (#172, render-engine#342: `StandardMaterial::foliage_volume`, three-lighting's
+  `foliageVolume`). Each model's crown is the ellipsoid its kit's descriptor declares
+  (asset-tooling#1023, `crown`), else the one inscribed in its finest cards' box (the nature kit's
+  bushes declare none). The cards lean towards the crown's normal with distance, so a crown lights
+  as one mass; its interior takes less sky light; the sun's path through it makes the rim glow
+  and the core dark against a low sun; a faint sheen lies on its sunlit side. The last level's
+  hull takes the same; the bark of the nearer levels takes only the interior's shade. Natively and
+  on WebGPU `forest_kit.rs` and the page's `forestKit.ts` read the declared crowns
+  (`setForestCrown`); on WebGL 2 `forestLayer.ts`'s `crownOf` applies the same rule.
 - **Far woods** (#152) keep their simplified canopy beyond the streamed ring.
 
 ## Lanes
@@ -63,16 +70,22 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   (`src/render/forestKit.ts`) and hands them over piece by piece (`addForestPart`,
   `finishForestKit`); the generation worker plants each chunk (`worldgen-wasm` packs
   `ChunkSnapshot.plants`, `worldgen_forest::pack`).
-- **WebGL 2** (`src/render/forestLayer.ts`): three-lighting's `LitMaterial` with the same foliage
-  values, one `InstancedMesh` per model level part for the whole lane, written again when a plant's
-  level or fade step changes, the shells as far cascades' `shadowGeometry`. Its mirror of the
-  crate's levels, foliage values and litter is checked against
+- **WebGL 2** (`src/render/forestLayer.ts`): three-lighting's `LitMaterial` with its `foliage`
+  preset (`@moritzbrantner/three-lighting/kits`), one `InstancedMesh` per model level part for the
+  whole lane, written again when a plant's level or fade step changes, the shells as far cascades'
+  `shadowGeometry`. Its mirror of the crate's levels and litter is checked against
   `crates/worldgen-forest/fixtures/forest.json` (`tests/forest.test.ts`). Shadows draw whole under
   the fade; the water has no reflections on WebGL 2. The fallback switches levels at the medium
   profile's distances: it has no masked depth prepass, and at the high profile's its flight frames
   took 9.7 ms (p50) against 2.5 with the primitives, at the medium's 6.0.
 
 `?forest=off` keeps the primitives in both browser lanes.
+
+**The kit reader** (#172). worldgen takes render-engine's shared kit reader (`render-engine-kits`,
+render-engine#347) for its presets only. The kits are still read by `forest_kit.rs` natively and
+by `forestKit.ts` in the page: both fill one CPU-side `ForestKit` that the shared layer uploads,
+and the page's reader feeds the WebGL 2 lane as well, while the reader's `Loader` uploads into a
+`World` itself and would bring the kits' normal maps to one lane only.
 
 ## Evidence
 

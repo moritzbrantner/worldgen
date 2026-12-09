@@ -4,7 +4,6 @@ import {
   BUSH_SWITCH,
   FADE_BAND,
   FADE_STEPS,
-  FOLIAGE,
   FOREST_ENTRIES,
   forestEnabled,
   levelDraws,
@@ -17,6 +16,8 @@ import {
   TREE_SWITCH,
   unpackPlants,
 } from "../src/render/forest";
+import { crownOf } from "../src/render/forestLayer";
+import type { ForestMaterial, ForestModel } from "../src/render/forestKit";
 
 /** `worldgen-forest`'s values, which its own test keeps in step with the Rust (#155). */
 const fixture = JSON.parse(
@@ -30,15 +31,6 @@ const fixture = JSON.parse(
   fade: { band: number; steps: number };
   switch: { tree: number[]; bush: number[] };
   lodScale: [string, number][];
-  foliage: {
-    swayPerMetre: number;
-    branch: number;
-    flutter: number;
-    barkDetailRepeats: number;
-    barkDetailStrength: number;
-    barkDetailFade: number[];
-    barkMoss: number[];
-  };
   switchAt: number[];
   litter: { color: number[]; strength: number; samples: { canopy: number; tinted: number[] }[] };
   levels: {
@@ -74,20 +66,6 @@ describe("the forests' mirror of worldgen-forest (#155)", () => {
     }
   });
 
-  test("draws the foliage with the crate's values", () => {
-    const f = fixture.foliage;
-    expect(FOLIAGE.swayPerMetre).toBeCloseTo(f.swayPerMetre, 6);
-    expect(FOLIAGE.branch).toBeCloseTo(f.branch, 6);
-    expect(FOLIAGE.flutter).toBeCloseTo(f.flutter, 6);
-    expect(FOLIAGE.barkDetailRepeats).toBeCloseTo(f.barkDetailRepeats, 4);
-    expect(FOLIAGE.barkDetailStrength).toBeCloseTo(f.barkDetailStrength, 6);
-    expect([...FOLIAGE.barkDetailFade]).toEqual(f.barkDetailFade);
-    const moss = FOLIAGE.barkMoss;
-    [moss.amount, moss.facing, moss.softness].forEach((v, i) =>
-      expect(v).toBeCloseTo(f.barkMoss[i] ?? NaN, 6),
-    );
-  });
-
   test("lays the crate's leaf litter", () => {
     LITTER.color.forEach((c, i) => expect(c).toBeCloseTo(fixture.litter.color[i] ?? NaN, 6));
     expect(LITTER.strength).toBeCloseTo(fixture.litter.strength, 6);
@@ -113,5 +91,50 @@ describe("the forests' mirror of worldgen-forest (#155)", () => {
     expect(plants[0]?.scale).toBeCloseTo(1.1, 6);
     expect(forestEnabled("?forest=off")).toBe(false);
     expect(forestEnabled("?grassSource=kit")).toBe(true);
+  });
+});
+
+describe("crown volume (#172)", () => {
+  const material = (alphaCutoff: number | null): ForestMaterial => ({
+    baseColor: [1, 1, 1, 1],
+    baseColorTexture: null,
+    metallic: 0,
+    roughness: 1,
+    alphaCutoff,
+    doubleSided: alphaCutoff !== null,
+  });
+  const part = (positions: number[], materialIndex: number) => ({
+    positions: new Float32Array(positions),
+    normals: new Float32Array(positions.length),
+    uvs: new Float32Array((positions.length / 3) * 2),
+    colors: new Float32Array(0),
+    wind: new Uint8Array(0),
+    indices: new Uint32Array([0, 1, 2]),
+    material: materialIndex,
+  });
+  // A trunk (opaque) and a card crown spanning x -2..2, y 2..6, z -1..1.
+  const model = (crown: ForestModel["crown"]): ForestModel => ({
+    entry: 0,
+    individual: 1,
+    levels: [[part([0, 0, 0, 0, 8, 0, 0.3, 0, 0], 0), part([-2, 2, -1, 2, 6, 1, 0, 4, 0], 1)]],
+    switch: [],
+    crown,
+  });
+  const materials = [material(null), material(0.5)];
+
+  test("takes the kit's declared crown", () => {
+    const crown = crownOf(model({ center: [0, 5, 0], radii: [3, 2, 3] }), materials);
+    expect(crown?.centre).toEqual([0, 5, 0]);
+    expect(crown?.radii).toEqual([3, 2, 3]);
+  });
+
+  test("else fits one in its cards' box", () => {
+    const crown = crownOf(model(null), materials);
+    expect(crown?.centre).toEqual([0, 4, 0]);
+    expect(crown?.radii).toEqual([2, 2, 1]);
+  });
+
+  test("has none without cards", () => {
+    expect(crownOf(model(null), [material(null), material(null)])).toBeNull();
   });
 });

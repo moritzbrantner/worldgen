@@ -35,6 +35,16 @@ browser. Otherwise each preset uses its own hour.
   pass's depth (render-engine #301). A restrained bloom (half of
   `Bloom::EMISSIVE`) blooms only exposed light above 1: the sun's disc and its
   glints on the water. Debanding is on.
+- **Anti-aliasing** (#172). On every profile, natively and on WebGPU, the main
+  pass draws one sample a pixel under render-engine's temporal anti-aliasing
+  (`TemporalAntiAliasing::DEFAULT`, render-engine#356) instead of 4× MSAA, so
+  grass, leaf cards and cross-fades stop shimmering in motion. `--aa msaa`
+  natively and `?aa=msaa` in the page keep 4× MSAA
+  (`worldgen_light::AntiAliasing`). A jump of the eye by more than 25 m between
+  two frames starts the history over (`CAMERA_CUT_METRES`); the route does so at
+  each view. WebGL 2 keeps three-lighting's 4× MSAA target: three-lighting has
+  no temporal anti-aliasing yet (render-engine#360). Evidence:
+  [native viewer](native-render-engine.md#anti-aliasing-172).
 - **The world's edge.** The ordinary world is a ring of 7 × 7 chunks of 64 m
   (`worldgen_runtime::WORLD_FAR`, 288 m), and beyond it the
   [far terrain](far-terrain.md) out to 10.24 km

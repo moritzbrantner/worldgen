@@ -18,7 +18,7 @@ use render_engine::{material::TextureData, mesh::MeshData};
 use serde_json::Value;
 use worldgen_forest::{
     BUSH_SWITCH, KitName, Model, TREE_SWITCH,
-    render::{ForestKit, KitMaterial, KitModel, KitPart},
+    render::{Crown, ForestKit, KitMaterial, KitModel, KitPart},
 };
 
 use crate::{
@@ -69,11 +69,27 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Each asset's switch distances from a tree kit's descriptor: the `referenceMaxDistance` of
-/// every level but the last, for an unscaled instance at 60°.
-fn descriptor_switches(dir: &Path) -> BTreeMap<String, Vec<f32>> {
+/// What a tree kit's descriptor says of one asset: its switch distances (the
+/// `referenceMaxDistance` of every level but the last, for an unscaled instance at 60°) and its
+/// crown (asset-tooling#1023), where it declares them.
+#[derive(Default)]
+struct Declared {
+    switch: Option<Vec<f32>>,
+    crown: Option<Crown>,
+}
+
+/// Each asset's [`Declared`] values from a kit's descriptor, by key; none without a descriptor.
+fn descriptor(dir: &Path) -> BTreeMap<String, Declared> {
     let Ok(descriptor) = read_json(&dir.join("descriptor.json")) else {
         return BTreeMap::new();
+    };
+    let vec3 = |value: &Value| -> Option<Vec3> {
+        let v: Vec<f32> = value
+            .as_array()?
+            .iter()
+            .map(|c| c.as_f64().map(|c| c as f32))
+            .collect::<Option<_>>()?;
+        (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
     };
     descriptor["assets"]
         .as_array()
@@ -81,12 +97,21 @@ fn descriptor_switches(dir: &Path) -> BTreeMap<String, Vec<f32>> {
         .flatten()
         .filter_map(|asset| {
             let key = asset["key"].as_str()?.to_owned();
-            let switch: Vec<f32> = asset["lods"]["levels"]
-                .as_array()?
-                .iter()
-                .map_while(|level| level["referenceMaxDistance"].as_f64().map(|d| d as f32))
-                .collect();
-            (!switch.is_empty()).then_some((key, switch))
+            let switch: Option<Vec<f32>> = asset["lods"]["levels"].as_array().map(|levels| {
+                levels
+                    .iter()
+                    .map_while(|level| level["referenceMaxDistance"].as_f64().map(|d| d as f32))
+                    .collect()
+            });
+            let crown = &asset["crown"];
+            let declared = Declared {
+                switch: switch.filter(|s| !s.is_empty()),
+                crown: vec3(&crown["center"])
+                    .zip(vec3(&crown["radii"]))
+                    .filter(|(_, radii)| radii.min_element() > 0.0)
+                    .map(|(center, radii)| Crown { center, radii }),
+            };
+            Some((key, declared))
         })
         .collect()
 }
@@ -105,7 +130,7 @@ impl Loader {
         if !dir.join("scenes").is_dir() {
             return Err(format!("{} not fetched", dir.display()));
         }
-        let switches = descriptor_switches(dir);
+        let declared = descriptor(dir);
         let mut found = 0;
         for model in Model::all().filter(|m| m.entry().kit == name) {
             let key = model.key();
@@ -113,7 +138,8 @@ impl Loader {
             if !scene.is_dir() {
                 continue;
             }
-            let switch = switches.get(&key).cloned().unwrap_or_else(|| {
+            let declares = declared.get(&key);
+            let switch = declares.and_then(|d| d.switch.clone()).unwrap_or_else(|| {
                 match name {
                     KitName::Nature => BUSH_SWITCH,
                     _ => TREE_SWITCH,
@@ -139,7 +165,15 @@ impl Loader {
             if levels.is_empty() {
                 continue;
             }
-            kit.models.insert(model, KitModel { levels, switch });
+            let crown = declares.and_then(|d| d.crown);
+            kit.models.insert(
+                model,
+                KitModel {
+                    levels,
+                    switch,
+                    crown,
+                },
+            );
             found += 1;
         }
         if found == 0 {
@@ -376,6 +410,9 @@ mod tests {
             }
             if !model.is_bush() {
                 assert_eq!(source.switch, vec![90.0, 300.0], "{model:?}");
+                // The tree kits declare each crown (asset-tooling#1023), above the ground.
+                let crown = source.crown.expect("declared crown");
+                assert!(crown.center.y - crown.radii.y > 0.0, "{model:?} {crown:?}");
             }
         }
         assert!(

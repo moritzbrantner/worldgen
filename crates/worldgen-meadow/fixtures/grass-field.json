@@ -32,6 +32,7 @@
       "broadBlades": 0.06,
       "clumpSize": 0.45,
       "clumping": 0.6,
+      "coverClumping": 1.0,
       "curvature": 0.55,
       "density": 800.0,
       "dryColor": [
@@ -67,6 +68,7 @@
       "broadBlades": 0.0,
       "clumpSize": 0.4,
       "clumping": 0.4,
+      "coverClumping": 0.8,
       "curvature": 0.35,
       "density": 1100.0,
       "dryColor": [
@@ -102,6 +104,7 @@
       "broadBlades": 0.03,
       "clumpSize": 0.6,
       "clumping": 0.75,
+      "coverClumping": 1.0,
       "curvature": 0.7,
       "density": 320.0,
       "dryColor": [
@@ -137,6 +140,7 @@
       "broadBlades": 0.06,
       "clumpSize": 0.55,
       "clumping": 0.7,
+      "coverClumping": 1.0,
       "curvature": 0.65,
       "density": 450.0,
       "dryColor": [

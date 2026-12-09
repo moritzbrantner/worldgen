@@ -325,6 +325,8 @@ pub fn field_tile(field: &GrassField) -> GrassTile {
         samples: field.samples,
         heights: field.heights.clone(),
         coverage: field.coverage.clone(),
+        // Nothing scattered through the field (render-engine#368).
+        scatter: Vec::new(),
         split: TileSplit::AntiDiagonal,
     }
 }
@@ -486,6 +488,7 @@ mod tests {
                     "lean": round(s.lean),
                     "clumpSize": round(s.clump_size),
                     "clumping": round(s.clumping),
+                    "coverClumping": round(s.cover_clumping),
                     "rootColor": rgb(s.root_color),
                     "tipColor": rgb(s.tip_color),
                     "dryColor": rgb(s.dry_color),

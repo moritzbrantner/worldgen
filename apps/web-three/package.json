@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@moritzbrantner/settings-browser": "github:moritzbrantner/settings#browser-dist",
-    "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#main",
+    "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#dist/three-lighting",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
     "@react-three/rapier": "2.2.0",

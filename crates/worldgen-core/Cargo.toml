@@ -18,5 +18,6 @@ noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch
 point-process-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 
 [dev-dependencies]
+graph-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 serde_json.workspace = true
 worldgen-core = { path = ".", features = ["synthetic"] }

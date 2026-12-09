@@ -290,3 +290,43 @@ by RMS 60 mm, with sinks falling from 53,280 to 50,400.
 - GPU acceleration. The CPU bake takes seconds offline, so no benchmark
   justifies it.
 - Runtime erosion and automatic adoption.
+
+### Run refinement as separate offline operations
+
+`terrain_stage` runs one whole-window operation per process. Its input ports are existing geography, settings and authored-constraint files. Its output ports are the same `amplified.json/bin` and `eroded.json/bin` candidates used by the workbenches. A host can pass directory references between operations. The eroded body contains height, protection, flow direction and accumulation bands at the header's lattice. Each invocation reserves a new candidate directory and writes its JSON header last.
+
+```sh
+cargo build --release -p worldgen-core --example terrain_stage --example access_route
+target/release/examples/terrain_stage amplify fixture.json amplify-settings.json - candidate-amp
+target/release/examples/terrain_stage erode fixture.json amplify-settings.json - candidate-amp erosion-settings.json candidate-erosion
+```
+
+A dash requests the existing defaults. An amplification settings file contains the complete `AmplifySettings` object, as exported in an amplified header's `settings`. For example, take that object and set `subdivision` to 1 to run at the source resolution. The constraints argument takes `AuthoredConstraints`. Erosion settings use the existing workbench format.
+
+The input must declare the Greyhaven centimetre frame and vertical datum. Erosion rebuilds the source context for authored ground, protection and hydrology. It reads the stored amplification samples and verifies their complete header against the requested fixture, settings, overrides, algorithm revision, seeds, grid and body digest. An upstream change requires a new amplification artifact. Changing only erosion settings allows the host to reuse that artifact. Whole-window routing and the thermal halo requirements above still apply.
+
+On the 425 × 356 Delving Heights fixture at 4 m spacing (content revision `bfdb690bdb851790`), two independent operation runs produced identical bodies. The split and sequential workbenches produced identical erosion headers and bodies. All 4,924 protected samples retained their height, with zero introduced sinks or uphill links. On one local release build amplification took 0.14–0.15 s at approximately 47 MiB peak RSS, and erosion took 2.46–2.49 s at approximately 52 MiB. The bodies occupied 756,500 and 1,513,000 bytes. Halving fine iterations from 40 to 20 changed the erosion body while reading the same amplification. This comparison uses erosion revision 2. The historical revision 1 candidate used a different derived seed and has a different digest.
+
+### Propose an access corridor on the eroded surface
+
+`access_route` reads that candidate without rebaking it. The request names its terrain digest, two dry lattice samples (`[column,row]`), excluded samples, a maximum grade in parts per thousand, permitted consecutive water samples, a bridge surcharge per water sample in mm and a cost multiplier per mm of absolute rise. The output supplies ordered dry cells and the bank pairs of proposed bridges. Convert cells to world centimetres using the header's origin and spacing. For the Delving Heights run above:
+
+```json
+{"terrainDigest":"b762d0350805f100","start":[117,218],"end":[128,218],"excluded":[],"maxGradePermille":250,"maxWaterCells":6,"bridgePenaltyMm":5000,"risePenalty":3}
+```
+
+Run `target/release/examples/access_route candidate-erosion request.json`. In this example the route cost is 69,330 mm-equivalent, with a bank pair at `[121,218]` and `[124,218]`. This is a feasibility and cost result for a four-neighbor centreline. A straight bridge can span water between dry banks if its deck grade is admissible. Every excluded sample blocks ground or bridge traversal. Grade on dry ground uses the final millimetre heights. Manhattan distance is an admissible A* lower bound because each edge costs at least its horizontal length. The implementation uses the existing graph-kernels search and an independent all-pairs edge construction plus Bellman–Ford on 512 tiny terrain requests.
+
+The caller supplies land-use exclusions. Road width, curve radii, bridge freeboard, traffic, grading and approval of a settled site need their own evidence. The proposal does not change the terrain, place art, or establish game navigation.
+
+### Reproduce the drainage reference
+
+The Rust tests replay sixteen integer DEMs filled by RichDEM's D8 depression-fill implementation. Both models use all boundary samples as outlets. RichDEM supplies the unperturbed spill elevation. Worldgen adds at most one routing epsilon per traversed flat cell, so the comparison uses a one-sided tolerance bounded by the sample count times that epsilon. An exhaustive threshold-connectivity test checks all 81 three-level assignments of a four-cell basin interior. A planar rainfall case checks the separate multiple-flow-direction accumulation rule. These tests cover drainage semantics, not the physical calibration of erosion.
+
+To regenerate the reference data, use a checkout of [RichDEM at bf2b575](https://github.com/r-barnes/richdem/tree/bf2b575d3e59c1d3ed9afcff98957ad94e6bd963), a C++17 compiler and Python:
+
+```sh
+c++ -O2 -std=c++17 -I/path/to/richdem/include scripts/oracles/fill-dem.cpp -o /tmp/fill-dem
+python3 scripts/oracles/drainage-fixtures.py /tmp/fill-dem
+cargo test -p worldgen-core spill_elevations_match_richdem_d8_fill
+```

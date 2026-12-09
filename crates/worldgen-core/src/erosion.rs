@@ -418,17 +418,18 @@ impl ErodedTerrain {
 
     /// A stable hash of the lattice and the body.
     pub fn digest(&self) -> u64 {
+        Self::artifact_digest(self.lattice, &self.body_bytes())
+    }
+
+    /// Digest for readers of the persisted whole-window body, without a second bake.
+    pub fn artifact_digest(lattice: SampleLattice, body: &[u8]) -> u64 {
         let mut hash = StableHash::new("worldgen.eroded-output.v1");
-        for value in [
-            self.lattice.origin[0],
-            self.lattice.origin[1],
-            self.lattice.step,
-        ] {
+        for value in [lattice.origin[0], lattice.origin[1], lattice.step] {
             hash.bytes(&value.to_le_bytes());
         }
-        hash.u32(self.lattice.columns);
-        hash.u32(self.lattice.rows);
-        hash.bytes(&self.body_bytes());
+        hash.u32(lattice.columns);
+        hash.u32(lattice.rows);
+        hash.bytes(body);
         hash.finish()
     }
 
@@ -1817,6 +1818,98 @@ mod tests {
                 c == 0 || r == 0 || c + 1 == shape.columns || r + 1 == shape.rows
             })
             .collect()
+    }
+
+    #[test]
+    fn spill_elevations_match_richdem_d8_fill() {
+        #[derive(Deserialize)]
+        struct Basin {
+            seed: u32,
+            columns: usize,
+            rows: usize,
+            heights: Vec<f64>,
+            spill: Vec<f64>,
+        }
+        let cases: Vec<Basin> =
+            serde_json::from_str(include_str!("../fixtures/d8-spill.json")).unwrap();
+        for b in cases {
+            let shape = shape(b.columns, b.rows);
+            let routing = route(&b.heights, &border(shape), shape);
+            assert_eq!(b.spill.len(), shape.len());
+            for (ours, reference) in routing.level.iter().zip(b.spill) {
+                let extra = ours - reference;
+                assert!(
+                    (0.0..=ROUTING_EPSILON * shape.len() as f64).contains(&extra),
+                    "seed {}",
+                    b.seed
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn planar_rainfall_splits_by_squared_gradient_and_conserves_area() {
+        // Only the central sample contributes upstream rain. Its east, NE and SE
+        // drops are equal, at runs of 1, sqrt(2) and sqrt(2), so their shares
+        // are 1/2, 1/4 and 1/4. Each sample has four square metres of its own.
+        let s = Shape {
+            columns: 3,
+            rows: 3,
+            step: 2.0,
+        };
+        let heights = [2., 1., 0., 2., 1., 0., 2., 1., 0.];
+        let routed = route(&heights, &border(s), s);
+        let area = accumulate(&routed, 4.);
+        for (actual, expected) in area.iter().zip([4., 4., 5., 4., 4., 6., 4., 4., 5.]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+        assert_eq!(routed.receiver[4], 5);
+    }
+
+    #[test]
+    fn filled_levels_match_exhaustive_threshold_connectivity_on_small_basins() {
+        let s = shape(4, 4);
+        let outlets = border(s);
+        // Every assignment of low, middle and high terrain to the four interior samples.
+        // The least threshold admitting an eight-connected path to an outlet is
+        // the minimax spill elevation. The production flood adds epsilon over flats.
+        for code in 0..81 {
+            let mut heights = vec![2.; 16];
+            heights[0] = 0.;
+            for (shift, idx) in [5, 6, 9, 10].into_iter().enumerate() {
+                heights[idx] = f64::from(code / 3_i32.pow(shift as u32) % 3);
+            }
+            let routing = route(&heights, &outlets, s);
+            for start in [5, 6, 9, 10] {
+                let spill = (0..=2)
+                    .find(|&threshold| {
+                        let mut reached = [false; 16];
+                        reached[start] = heights[start] <= f64::from(threshold);
+                        for _ in 0..16 {
+                            for i in 0usize..16 {
+                                if !reached[i] {
+                                    continue;
+                                }
+                                for j in 0..16 {
+                                    if (i % 4).abs_diff(j % 4) <= 1
+                                        && (i / 4).abs_diff(j / 4) <= 1
+                                        && heights[j] <= f64::from(threshold)
+                                    {
+                                        reached[j] = true;
+                                    }
+                                }
+                            }
+                        }
+                        reached.iter().zip(&outlets).any(|(a, b)| *a && *b)
+                    })
+                    .unwrap();
+                let difference = routing.level[start] - f64::from(spill);
+                assert!(
+                    (0.0..=16.0 * ROUTING_EPSILON).contains(&difference),
+                    "{code}, {start}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -58,8 +58,8 @@ use point_process_kernels::{DartThrowing, Window, priority_dart_throwing};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AmplifiedGrid, AmplifiedTerrain, EROSION_WATER, ErodedTerrain, FixtureRiver, FixtureRoad,
-    FixtureWindow, Protection, SampleLattice, derive_seed, seeds::StableHash,
+    AmplifiedGrid, AmplifiedTerrain, EROSION_WATER, ErodedArtifact, ErodedTerrain, FixtureRiver,
+    FixtureRoad, FixtureWindow, Protection, SampleLattice, derive_seed, seeds::StableHash,
 };
 
 /// The candidate's format name.
@@ -1090,20 +1090,51 @@ pub struct ScatterGround {
 impl ScatterGround {
     /// The eroded candidate's final surface, water and drainage.
     pub fn from_eroded(eroded: &ErodedTerrain) -> Self {
+        Self::from_final_surface(
+            eroded.surface,
+            eroded.lattice,
+            eroded.heights.clone(),
+            &eroded.class,
+            eroded.area.clone(),
+            eroded.digest(),
+        )
+    }
+
+    /// Recover the same ground from a persisted erosion bake, including fractional drainage.
+    pub fn from_eroded_artifact(artifact: &ErodedArtifact<'_>) -> Result<Self, String> {
+        let heights = artifact
+            .height_bytes()
+            .chunks_exact(4)
+            .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        Ok(Self::from_final_surface(
+            artifact.surface(),
+            artifact.lattice(),
+            heights,
+            artifact.classes(),
+            artifact.drainage_area()?,
+            artifact.digest(),
+        ))
+    }
+
+    fn from_final_surface(
+        surface: crate::InputSurface,
+        lattice: SampleLattice,
+        heights: Vec<i32>,
+        class: &[u8],
+        area: Vec<f64>,
+        digest: u64,
+    ) -> Self {
         Self {
-            source: match eroded.surface {
+            source: match surface {
                 crate::InputSurface::Amplified => GroundSource::ErodedAmplified,
                 crate::InputSurface::Unamplified => GroundSource::ErodedUnamplified,
             },
-            lattice: eroded.lattice,
-            heights: eroded.heights.clone(),
-            water: eroded
-                .class
-                .iter()
-                .map(|class| class & EROSION_WATER != 0)
-                .collect(),
-            drainage: Some(eroded.area.clone()),
-            digest: eroded.digest(),
+            lattice,
+            heights,
+            water: class.iter().map(|c| c & EROSION_WATER != 0).collect(),
+            drainage: Some(area),
+            digest,
         }
     }
 

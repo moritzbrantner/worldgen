@@ -39,9 +39,9 @@ pub use buildings::{
 pub use erosion::{
     CatchmentStage, D8, ERODED_FORMAT, ERODED_VERSION, EROSION_BOUNDARY, EROSION_CHANGED,
     EROSION_CHANNEL, EROSION_CORRECTED, EROSION_FREE, EROSION_PROTECTED, EROSION_REVISION,
-    EROSION_WATER, EROSION_WEIGHTED, ErodedHeader, ErodedTerrain, ErodedTile, ErosionChecks,
-    ErosionError, ErosionProfile, ErosionProfileOverride, ErosionSettings, ErosionSource,
-    ErosionWorkbench, FLOW_OUTLET, InputSurface, KeptDepression,
+    EROSION_WATER, EROSION_WEIGHTED, ErodedArtifact, ErodedArtifactHeader, ErodedHeader,
+    ErodedTerrain, ErodedTile, ErosionChecks, ErosionError, ErosionProfile, ErosionProfileOverride,
+    ErosionSettings, ErosionSource, ErosionWorkbench, FLOW_OUTLET, InputSurface, KeptDepression,
 };
 pub use far::{
     CANOPY_COLOR, FAR_WATER_COLOR, FarKey, FarRing, FarTerrain, FarTerrainMesh, ShownChunk,

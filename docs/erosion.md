@@ -307,6 +307,8 @@ The input must declare the Greyhaven centimetre frame and vertical datum. Erosio
 
 On the 425 × 356 Delving Heights fixture at 4 m spacing (content revision `bfdb690bdb851790`), two independent operation runs produced identical bodies. The split and sequential workbenches produced identical erosion headers and bodies. All 4,924 protected samples retained their height, with zero introduced sinks or uphill links. On one local release build amplification took 0.14–0.15 s at approximately 47 MiB peak RSS, and erosion took 2.46–2.49 s at approximately 52 MiB. The bodies occupied 756,500 and 1,513,000 bytes. Halving fine iterations from 40 to 20 changed the erosion body while reading the same amplification. This comparison uses erosion revision 2. The historical revision 1 candidate used a different derived seed and has a different digest.
 
+The [offline scatter operation](scatter.md#run-scatter-from-a-saved-erosion-candidate) uses the same eroded candidate to place vegetation and generate grass coverage.
+
 ### Propose an access corridor on the eroded surface
 
 `access_route` reads that candidate without rebaking it. The request names its terrain digest, two dry lattice samples (`[column,row]`), excluded samples, a maximum grade in parts per thousand, permitted consecutive water samples, a bridge surcharge per water sample in mm and a cost multiplier per mm of absolute rise. The output supplies ordered dry cells and the bank pairs of proposed bridges. Convert cells to world centimetres using the header's origin and spacing. For the Delving Heights run above:

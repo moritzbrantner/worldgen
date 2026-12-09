@@ -6,6 +6,29 @@ result is a reviewable candidate with stable world-space identities. It never
 writes over accepted content, nothing is adopted automatically, and the
 seed-only demo profile's chunk scatter (`generate_chunk`) is unchanged.
 
+## Run scatter from a saved erosion candidate
+
+The `terrain_stage scatter` operation reads an amplified-surface erosion candidate and the geography fixture that supplied its terrain and authored ecology guides. Supply the expected upstream digest from the producing operation, the original amplification settings and constraints, scatter settings, an optional set of accepted placements and a fresh output directory. A dash selects defaults or an empty accepted set. For the 4 m Delving Heights example in [the erosion workbench](erosion.md#run-refinement-as-separate-offline-operations), run
+
+```sh
+cargo build --release --locked -p worldgen-core --example terrain_stage
+target/release/examples/terrain_stage scatter fixture.json amplify-settings.json - candidate-erosion b762d0350805f100 - - candidate-scatter
+```
+
+The operation verifies the upstream raster digest, units, lattice, geography identity and amplification fingerprint. The saved drainage band contains rounded, potentially saturated square metres. Scatter restores the fractional areas by routing the final millimetre heights to the saved water and boundary outlets and applying the erosion model's multiple-flow-direction accumulation once. It checks the resulting directions and rounded areas against the saved bands. Amplification, incision, relaxation and drainage correction can all be reused through the saved candidate.
+
+`scatter.json` contains the scatter workbench header and its canonical placements, including species, transforms, identities and collision references. `scatter.bin` contains one linear UNORM8 grass coverage byte per ground lattice sample in row-major order. Pass an array of accepted placement records in the penultimate argument to retain authored choices during regeneration. The scatter workbench validates the resulting candidate before either output is published.
+
+On Delving Heights, the in-memory and saved-surface paths agreed on every fractional area, all 8,470 placements (2,919 solids and 5,551 cosmetic instances), all 151,300 grass coverage bytes and the candidate header. The scatter digest was `3f8588f8e2ae0f26` for erosion digest `b762d0350805f100`. These checks concern reproducibility and placement constraints. Regional art and species suitability still need visual and ecological review.
+
+Single local release runs of the complete scatter operation took 5.99 s and 50.5 MiB peak RSS for the 425 × 356 lattice at 4 m spacing, and 8.17 s and 166.0 MiB for 1,697 × 1,421 at 1 m spacing over the same region. The runs include JSON input and output, drainage recovery, scatter and validation. Both resolutions reproduced their files byte for byte on repeat. The finer terrain changes slope and moisture inputs and produced its own candidate.
+
+To replay the comparison for another measured candidate, set `WORLDGEN_FIXTURE`, `WORLDGEN_AMPLIFY_SETTINGS`, `WORLDGEN_EROSION_SETTINGS`, `WORLDGEN_ERODED_DIR`, `WORLDGEN_ERODED_DIGEST` and `WORLDGEN_SCATTER_OUT` (a new directory), then run
+
+```sh
+cargo test --release --locked -p worldgen-core --example terrain_stage replay_persisted_scatter -- --ignored
+```
+
 ## One authority per profile
 
 | Profile | Scatter |

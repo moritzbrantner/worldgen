@@ -44,6 +44,9 @@ use crate::{
     seeds::StableHash,
 };
 
+mod artifact;
+pub use artifact::{ErodedArtifact, ErodedArtifactHeader};
+
 /// Format of an eroded-terrain candidate.
 pub const ERODED_FORMAT: &str = "worldgen.eroded-terrain";
 /// Version of [`ERODED_FORMAT`].
@@ -493,7 +496,7 @@ pub struct ErodedHeader {
     pub body_bytes: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErosionSource {
     /// The producer's fingerprint of the geography fixture.
@@ -511,6 +514,23 @@ struct Shape {
     rows: usize,
     /// Metres.
     step: f64,
+}
+
+impl From<SampleLattice> for Shape {
+    fn from(lattice: SampleLattice) -> Self {
+        Shape {
+            columns: lattice.columns as usize,
+            rows: lattice.rows as usize,
+            step: lattice.step as f64 / 100.0,
+        }
+    }
+}
+
+fn outlet_mask(class: &[u8]) -> Vec<bool> {
+    class
+        .iter()
+        .map(|c| c & (EROSION_WATER | EROSION_BOUNDARY) != 0)
+        .collect()
 }
 
 impl Shape {
@@ -583,11 +603,7 @@ impl<'a> ErosionWorkbench<'a> {
             0 => subdivision,
             stride => stride as usize,
         };
-        let shape = Shape {
-            columns: lattice.columns as usize,
-            rows: lattice.rows as usize,
-            step: lattice.step as f64 / 100.0,
-        };
+        let shape = Shape::from(lattice);
         if shape.columns < 3 || shape.rows < 3 {
             return Err(ErosionError::Settings(
                 "the window needs at least 3 × 3 samples".to_string(),
@@ -831,11 +847,7 @@ impl<'a> ErosionWorkbench<'a> {
             talus[index] = self.talus[index] * hardness[index];
         }
         let erodible: Vec<bool> = self.permission.iter().map(|p| *p > 0.0).collect();
-        let outlet: Vec<bool> = self
-            .class
-            .iter()
-            .map(|class| class & (EROSION_WATER | EROSION_BOUNDARY) != 0)
-            .collect();
+        let outlet: Vec<bool> = outlet_mask(&self.class);
 
         let mut fine = heights.clone();
         if self.stride > 1 && self.settings.coarse_iterations > 0 {
@@ -998,11 +1010,7 @@ impl<'a> ErosionWorkbench<'a> {
         let settings = &self.settings;
         let input: Vec<i64> = stage.input.iter().map(|h| i64::from(*h)).collect();
         let erodible: Vec<bool> = self.permission.iter().map(|p| *p > 0.0).collect();
-        let outlet: Vec<bool> = self
-            .class
-            .iter()
-            .map(|class| class & (EROSION_WATER | EROSION_BOUNDARY) != 0)
-            .collect();
+        let outlet: Vec<bool> = outlet_mask(&self.class);
         let mut output: Vec<i64> = (0..count)
             .map(|index| {
                 if !erodible[index] {

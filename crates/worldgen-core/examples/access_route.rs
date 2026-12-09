@@ -4,9 +4,7 @@ use graph_kernels::astar;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, env, fs, path::Path};
-use worldgen_core::{
-    ERODED_FORMAT, ERODED_VERSION, EROSION_REVISION, EROSION_WATER, ErodedTerrain, SampleLattice,
-};
+use worldgen_core::{EROSION_WATER, ErodedArtifact, SampleLattice};
 
 type Cell = [u32; 2];
 
@@ -23,18 +21,6 @@ struct Request {
     rise_penalty: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Surface {
-    format: String,
-    version: u32,
-    revision: u32,
-    height_unit: String,
-    lattice: SampleLattice,
-    digest: String,
-    body_bytes: usize,
-}
-
 struct Ground<'a> {
     lattice: SampleLattice,
     step_mm: u64,
@@ -43,38 +29,6 @@ struct Ground<'a> {
 }
 
 impl<'a> Ground<'a> {
-    fn open(header: &Surface, body: &'a [u8], expected: &str) -> Result<Self, String> {
-        let lattice = header.lattice;
-        let size = (lattice.columns as usize)
-            .checked_mul(lattice.rows as usize)
-            .and_then(|n| n.checked_mul(10));
-        if header.format != ERODED_FORMAT
-            || header.version != ERODED_VERSION
-            || header.revision != EROSION_REVISION
-            || header.height_unit != "mm"
-            || lattice.rows == 0
-            || lattice.columns == 0
-            || size != Some(body.len())
-            || header.body_bytes != body.len()
-            || header.digest != expected
-            || format!("{:016x}", ErodedTerrain::artifact_digest(lattice, body)) != expected
-        {
-            return Err("stale or incompatible eroded terrain".into());
-        }
-        let step_mm = u64::try_from(lattice.step)
-            .ok()
-            .and_then(|cm| cm.checked_mul(10))
-            .filter(|&mm| mm > 0)
-            .ok_or("invalid terrain spacing")?;
-        let n = lattice.len();
-        Ok(Self {
-            lattice,
-            step_mm,
-            heights: &body[..4 * n],
-            class: &body[4 * n..5 * n],
-        })
-    }
-
     fn contains(&self, [x, z]: Cell) -> bool {
         x < self.lattice.columns && z < self.lattice.rows
     }
@@ -191,7 +145,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let r: Request = serde_json::from_slice(&fs::read(request)?)?;
     let header = serde_json::from_slice(&fs::read(directory.join("eroded.json"))?)?;
     let body = fs::read(directory.join("eroded.bin"))?;
-    let ground = Ground::open(&header, &body, &r.terrain_digest)?;
+    let artifact = ErodedArtifact::open(&header, &body, &r.terrain_digest)?;
+    let ground = Ground {
+        lattice: artifact.lattice(),
+        step_mm: artifact.step_mm(),
+        heights: artifact.height_bytes(),
+        class: artifact.classes(),
+    };
     println!("{}", serde_json::to_string_pretty(&ground.route(&r)?)?);
     Ok(())
 }

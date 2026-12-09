@@ -141,6 +141,16 @@ for by the samples it drops. Against main, the update with MSAA costs 0.09 to
 0.17 ms more per view, mostly in the lit pass, where the forests' crown volume
 shades (render-engine#342, [forests](forests.md)).
 
+**Startup.** TAA's single-sampled, motion-writing pipelines take longer to
+compile. The route's warm-up compiled 36 pipelines on main, 37 with
+`--aa msaa` (the crown volume's) and 39 with TAA, in 2.0, 4.7 and 8.1 s (the
+fastest of three rounds; other work on the CPU made the others up to three
+times slower). The frames after it are unaffected.
+
+![The owner's view and the river route natively, main (left) and after (right)](images/render-engine-678b4a8-native.jpg)
+
+![Under 4× MSAA (left) and TAA (right): the owner's view natively and on WebGPU](images/render-engine-678b4a8-taa.jpg)
+
 ## Evidence
 
 The route ran once on the old pipeline (the parent of the change) and once

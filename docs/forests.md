@@ -56,7 +56,10 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   and the core dark against a low sun; a faint sheen lies on its sunlit side. The last level's
   hull takes the same; the bark of the nearer levels takes only the interior's shade. Natively and
   on WebGPU `forest_kit.rs` and the page's `forestKit.ts` read the declared crowns
-  (`setForestCrown`); on WebGL 2 `forestLayer.ts`'s `crownOf` applies the same rule.
+  (`setForestCrown`); on WebGL 2 `forestLayer.ts`'s `crownOf` applies the same rule. It costs
+  0.1 to 0.2 ms of GPU time per view natively, 0.1 to 0.4 on WebGPU and 0.4 to 1.5 ms of wall
+  time on WebGL 2, likely because without a masked depth prepass there every overdrawn leaf
+  fragment pays for it ([browser](browser-render-engine.md#capability-boundaries)).
 - **Far woods** (#152) keep their simplified canopy beyond the streamed ring.
 
 ## Lanes

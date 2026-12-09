@@ -10,9 +10,9 @@ use worldgen_core::EROSION_PROTECTED;
 pub(crate) struct Route {
     terrain_digest: String,
     status: String,
-    cells: Vec<Cell>,
-    bridge_banks: Vec<[Cell; 2]>,
-    cost_mm: u64,
+    pub(crate) cells: Vec<Cell>,
+    pub(crate) bridge_banks: Vec<[Cell; 2]>,
+    pub(crate) cost_mm: u64,
 }
 
 #[derive(Deserialize)]
@@ -32,10 +32,10 @@ struct Building {
 }
 
 /// Inclusive bounds in lattice samples. The door occupies a boundary sample.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-struct Plot {
-    min: Cell,
-    max: Cell,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+pub(crate) struct Plot {
+    pub(crate) min: Cell,
+    pub(crate) max: Cell,
     door: Cell,
     road: Cell,
 }

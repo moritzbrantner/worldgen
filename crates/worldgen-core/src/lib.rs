@@ -64,10 +64,10 @@ pub use scatter::{
     GrassSpeciesCoverage, GrassSpeciesSettings, GroundSource, GuideBridge, GuideEdit,
     GuideHydrology, GuideLayer, GuidePoint, GuideProtection, GuideRule, GuideRuleLayer, GuideSite,
     LayerDiff, LayerSeeds, LayerSettings, Placement, PlacementKind, PlacementOrigin, PointKind,
-    SCATTER_FORMAT, SCATTER_REVISION, SCATTER_SETTINGS_VERSION, SCATTER_VERSION, ScatterCandidate,
-    ScatterChecks, ScatterConflict, ScatterError, ScatterGround, ScatterGuideSource, ScatterGuides,
-    ScatterHeader, ScatterRect, ScatterSettings, ScatterSource, ScatterWorkbench, SpeciesSettings,
-    placement_diff, sort_placements,
+    SCATTER_FORMAT, SCATTER_REVISION, SCATTER_SETTINGS_VERSION, SCATTER_UNITS, SCATTER_VERSION,
+    ScatterCandidate, ScatterChecks, ScatterConflict, ScatterError, ScatterGround,
+    ScatterGuideSource, ScatterGuides, ScatterHeader, ScatterRect, ScatterSettings, ScatterSource,
+    ScatterWorkbench, SpeciesSettings, placement_diff, sort_placements,
 };
 pub use seeds::{
     ARTIFACT_REVISION, ArtifactKey, Bounds, ChangedRegion, Fingerprint, Layer, ResolvedNode,

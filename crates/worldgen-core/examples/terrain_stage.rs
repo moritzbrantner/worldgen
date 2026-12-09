@@ -18,6 +18,9 @@ use worldgen_core::{
 mod access;
 use access::{Cell, Ground, Request, roadside};
 
+#[path = "support/settlement_report/mod.rs"]
+mod settlement_report;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn read<T: DeserializeOwned>(path: &str) -> Result<T> {
@@ -131,63 +134,76 @@ struct Site {
     parcel_result: Value,
 }
 
+#[derive(Deserialize)]
+struct BuildingPlot {
+    building: String,
+    plot: roadside::Plot,
+}
+
 impl Site {
-    fn occupancy(&self, artifact: &ErodedArtifact<'_>, digest: &str) -> Result<Vec<ScatterRect>> {
-        if self.route_request.terrain_digest != digest {
+    fn verify(
+        &self,
+        artifact: &ErodedArtifact<'_>,
+        saved_route: Option<&Value>,
+    ) -> Result<(roadside::Route, Vec<BuildingPlot>)> {
+        if self.route_request.terrain_digest != format!("{:016x}", artifact.digest()) {
             return Err("site route request names a different eroded terrain".into());
         }
         let ground = Ground::from_artifact(artifact);
-        let route = serde_json::from_value(ground.route(&self.route_request)?)?;
+        let replayed = ground.route(&self.route_request)?;
+        if saved_route.is_some_and(|saved| *saved != replayed) {
+            return Err("route result differs from the verified replay".into());
+        }
+        let route = serde_json::from_value(replayed)?;
         let verified =
             roadside::allocate(&ground, &self.route_request, &route, &self.parcel_request)?;
         if verified != self.parcel_result {
             return Err("site parcel result differs from the verified replay".into());
         }
         #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
         struct Layout {
-            route_cells: Vec<Cell>,
             plots: Vec<BuildingPlot>,
         }
-        #[derive(Deserialize)]
-        struct BuildingPlot {
-            plot: Bounds,
-        }
-        #[derive(Deserialize)]
-        struct Bounds {
-            min: Cell,
-            max: Cell,
-        }
-        let Layout { route_cells, plots } = serde_json::from_value(verified)?;
-        let l = artifact.lattice();
-        let lower = l.step / 2;
-        let upper = l.step - lower;
-        let rect = |min: Cell, max: Cell| ScatterRect {
-            min: [
-                l.x(i64::from(min[0])) - lower,
-                l.z(i64::from(min[1])) - lower,
-            ],
-            max: [
-                l.x(i64::from(max[0])) + upper,
-                l.z(i64::from(max[1])) + upper,
-            ],
-        };
-        let mut occupied: Vec<_> = plots
-            .into_iter()
-            .map(|p| rect(p.plot.min, p.plot.max))
-            .collect();
-        if let [point] = route_cells.as_slice() {
-            occupied.push(rect(*point, *point));
-        }
-        // Every route edge is cardinal. Its rectangle includes any water
-        // samples traversed by a bridge between the two dry banks.
-        occupied.extend(route_cells.windows(2).map(|p| {
-            let min = std::array::from_fn(|axis| p[0][axis].min(p[1][axis]));
-            let max = std::array::from_fn(|axis| p[0][axis].max(p[1][axis]));
-            rect(min, max)
-        }));
-        Ok(occupied)
+        Ok((route, serde_json::from_value::<Layout>(verified)?.plots))
     }
+
+    fn occupancy(&self, artifact: &ErodedArtifact<'_>) -> Result<Vec<ScatterRect>> {
+        let (route, plots) = self.verify(artifact, None)?;
+        Ok(occupancy(artifact, &route, &plots))
+    }
+}
+
+fn occupancy(
+    artifact: &ErodedArtifact<'_>,
+    route: &roadside::Route,
+    plots: &[BuildingPlot],
+) -> Vec<ScatterRect> {
+    let route_cells = &route.cells;
+    let l = artifact.lattice();
+    let lower = l.step / 2;
+    let upper = l.step - lower;
+    let rect = |min: Cell, max: Cell| ScatterRect {
+        min: [
+            l.x(i64::from(min[0])) - lower,
+            l.z(i64::from(min[1])) - lower,
+        ],
+        max: [
+            l.x(i64::from(max[0])) + upper,
+            l.z(i64::from(max[1])) + upper,
+        ],
+    };
+    let mut occupied: Vec<_> = plots.iter().map(|p| rect(p.plot.min, p.plot.max)).collect();
+    if let [point] = route_cells.as_slice() {
+        occupied.push(rect(*point, *point));
+    }
+    // Every route edge is cardinal. Its rectangle includes any water
+    // samples traversed by a bridge between the two dry banks.
+    occupied.extend(route_cells.windows(2).map(|p| {
+        let min = std::array::from_fn(|axis| p[0][axis].min(p[1][axis]));
+        let max = std::array::from_fn(|axis| p[0][axis].max(p[1][axis]));
+        rect(min, max)
+    }));
+    occupied
 }
 
 fn scatter(
@@ -215,7 +231,7 @@ fn scatter(
     }
     let guides = if let Some(path) = site {
         let site: Site = read(path)?;
-        guides.with_settlement(site.occupancy(&artifact, expected)?)?
+        guides.with_settlement(site.occupancy(&artifact)?)?
     } else {
         guides
     };
@@ -248,6 +264,18 @@ fn scatter(
     )
 }
 
+struct InspectPaths<'a> {
+    source: &'a str,
+    amplify: &'a str,
+    constraints: &'a str,
+    input: &'a str,
+    guide: &'a str,
+    route: &'a str,
+    parcels: &'a str,
+    scatter: &'a str,
+    out: &'a str,
+}
+
 fn run(args: &[String]) -> Result<()> {
     match args {
         [op, source, amplify, constraints, out] if op == "amplify" => {
@@ -266,8 +294,10 @@ fn run(args: &[String]) -> Result<()> {
             scatter(source, amplify, constraints, Path::new(input), expected, config, accepted, None, Path::new(out)),
         [op, source, amplify, constraints, input, expected, config, accepted, site, out] if op == "scatter" =>
             scatter(source, amplify, constraints, Path::new(input), expected, config, accepted, Some(site), Path::new(out)),
+        [op, source, amplify, constraints, input, guide, route, parcels, scatter, out] if op == "inspect" =>
+            settlement_report::write(&InspectPaths {source, amplify, constraints, input, guide, route, parcels, scatter, out}),
         _ => Err(Error::new(ErrorKind::InvalidInput,
-            "terrain_stage amplify FIXTURE AMPLIFY_SETTINGS CONSTRAINTS NEW_DIR | erode FIXTURE AMPLIFY_SETTINGS CONSTRAINTS AMP_DIR EROSION_SETTINGS NEW_DIR | scatter FIXTURE AMPLIFY_SETTINGS CONSTRAINTS ERODED_DIR EXPECTED_ERODED_DIGEST SCATTER_SETTINGS ACCEPTED_PLACEMENTS [SITE] NEW_DIR; use - for defaults").into()),
+            "terrain_stage amplify FIXTURE AMPLIFY_SETTINGS CONSTRAINTS NEW_DIR | erode FIXTURE AMPLIFY_SETTINGS CONSTRAINTS AMP_DIR EROSION_SETTINGS NEW_DIR | scatter FIXTURE AMPLIFY_SETTINGS CONSTRAINTS ERODED_DIR EXPECTED_ERODED_DIGEST SCATTER_SETTINGS ACCEPTED_PLACEMENTS [SITE] NEW_DIR | inspect FIXTURE AMPLIFY_SETTINGS CONSTRAINTS ERODED_DIR SITE ROUTE_RESULT PARCEL_RESULT SCATTER_DIR NEW_HTML; use - for defaults").into()),
     }
 }
 
@@ -469,7 +499,7 @@ mod tests {
         let terrain_body = fs::read(eroded_dir.join("eroded.bin"))?;
         let terrain_header = serde_json::from_value(eroded_header.clone())?;
         let artifact = ErodedArtifact::open(&terrain_header, &terrain_body, digest)?;
-        let occupied = read::<Site>(site_path)?.occupancy(&artifact, digest)?;
+        let occupied = read::<Site>(site_path)?.occupancy(&artifact)?;
         assert!(
             ScatterGuides::from_fixture(authored)?
                 .with_settlement(occupied)
@@ -511,6 +541,51 @@ mod tests {
                 .iter()
                 .all(|p| p["id"] != accepted_placement.id)
         );
+
+        let saved_route = root.join("route.json");
+        let saved_parcels = root.join("parcels.json");
+        let valid_route = Ground::from_artifact(&artifact)
+            .route(&serde_json::from_value(site["routeRequest"].clone())?)?;
+        fs::write(&saved_route, serde_json::to_vec(&valid_route)?)?;
+        fs::write(&saved_parcels, serde_json::to_vec(&site["parcelResult"])?)?;
+        let html = root.join("settlement.html");
+        let mut paths = InspectPaths {
+            source: path,
+            amplify: "-",
+            constraints: "-",
+            input: eroded_dir.to_str().unwrap(),
+            guide: site_path,
+            route: saved_route.to_str().unwrap(),
+            parcels: saved_parcels.to_str().unwrap(),
+            scatter: with_site.to_str().unwrap(),
+            out: html.to_str().unwrap(),
+        };
+        settlement_report::write(&paths)?;
+        let rendered = fs::read_to_string(&html)?;
+        assert!(rendered.contains(&format!(r#""terrainDigest":"{digest}""#)));
+        assert!(settlement_report::write(&paths).is_err());
+        assert_eq!(fs::read_to_string(&html)?, rendered);
+
+        let invalid = root.join("invalid.html");
+        paths.out = invalid.to_str().unwrap();
+        paths.scatter = baseline.to_str().unwrap();
+        assert!(
+            settlement_report::write(&paths)
+                .unwrap_err()
+                .to_string()
+                .contains("verified site")
+        );
+        paths.scatter = with_site.to_str().unwrap();
+        let mut altered_route = valid_route;
+        altered_route["costMm"] = json!(1);
+        fs::write(&saved_route, serde_json::to_vec(&altered_route)?)?;
+        assert!(
+            settlement_report::write(&paths)
+                .unwrap_err()
+                .to_string()
+                .contains("route result")
+        );
+        assert!(!invalid.exists());
 
         let accepted_file = root.join("accepted.json");
         fs::write(&accepted_file, serde_json::to_vec(&[accepted_placement])?)?;

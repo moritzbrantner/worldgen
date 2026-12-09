@@ -378,3 +378,33 @@ c++ -O2 -std=c++17 -I/path/to/richdem/include scripts/oracles/fill-dem.cpp -o /t
 python3 scripts/oracles/drainage-fixtures.py /tmp/fill-dem
 cargo test -p worldgen-core spill_elevations_match_richdem_d8_fill
 ```
+
+### Inspect a settlement offline
+
+Generate a standalone HTML map from the saved terrain, route, parcels and
+[settlement-aware scatter](scatter.md#run-scatter-from-a-saved-erosion-candidate).
+Pass the same fixture, amplification settings and constraints used for the bake.
+
+```sh
+cargo build --release -p worldgen-core --example terrain_stage
+target/release/examples/terrain_stage inspect fixture.json amplify-settings.json - \
+  candidate-erosion site-guide.json site-route.json site-parcels.json candidate-scatter settlement.html
+```
+
+Open `settlement.html` directly in a browser. The map opens at the settlement.
+Drag to pan, scroll to zoom, or use **Fit terrain** to see the erosion window.
+Turn layers on and off, click a footprint or bridge, or choose one from the
+inspection list. The terrain readout uses the nearest lattice sample, and the
+grass layer shows the stored coverage weight. Parcel clearance is the nearest
+scatter footprint edge in plan view. Bridge clearance is the minimum vertical
+gap between the straight line joining the banks and the eroded terrain at
+interior lattice samples. Water-surface elevation and structural freeboard
+require separate measurements.
+
+The command checks the erosion body against the site request, replays the
+route and parcel outputs, and verifies the scatter body and its terrain,
+lattice and combined guide identity. It checks vegetation against the same
+occupied rectangles used during scatter. A parcel result with a bounded-search
+`feasible` status displays its upper bound in **Artifact details**. The report
+is written only after these checks pass. Choose a new output filename to keep
+an earlier report.

@@ -68,6 +68,9 @@ pub const SCATTER_FORMAT: &str = "worldgen.scatter-candidate";
 pub const SCATTER_VERSION: u32 = 1;
 /// Bumped whenever the same inputs would scatter differently.
 pub const SCATTER_REVISION: u32 = 3;
+/// Coordinate and transform units used by persisted placements.
+pub const SCATTER_UNITS: &str =
+    "centimetres; +x east, +z south; yaw 65536 per turn; scale thousandths";
 /// The settings' saved version.
 pub const SCATTER_SETTINGS_VERSION: u32 = 2;
 
@@ -1014,7 +1017,8 @@ impl ScatterGuides {
         Ok(self)
     }
 
-    fn on_settlement(&self, x: i64, z: i64, radius: i64) -> bool {
+    /// Whether a root or footprint intrudes into the occupied settlement.
+    pub fn on_settlement(&self, x: i64, z: i64, radius: i64) -> bool {
         self.settlement_bounds.is_some_and(|bounds| {
             bounds.touches_disc(x, z, radius)
                 && self.settlement.iter().any(|r| r.touches_disc(x, z, radius))
@@ -1111,7 +1115,7 @@ impl ScatterGuides {
 // Ground
 
 /// Which final surface the scatter stands on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GroundSource {
     /// The eroded candidate (`worldgen.eroded-terrain`) of the amplified terrain.
@@ -1334,7 +1338,7 @@ fn hash_placements(hash: &mut StableHash, placements: &[Placement]) {
 
 /// The invariants of a candidate, counted by brute force independently of the
 /// generator. [`ScatterChecks::holds`] must be true.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScatterChecks {
     pub placements: usize,
@@ -1433,7 +1437,7 @@ pub struct ScatterHeader {
     pub digest: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScatterSource {
     pub fixture_fingerprint: String,
@@ -3062,7 +3066,7 @@ impl ScatterWorkbench {
             settings: self.settings.clone(),
             seeds: self.layer_seeds(),
             ground_lattice: self.ground.lattice,
-            units: "centimetres; +x east, +z south; yaw 65536 per turn; scale thousandths",
+            units: SCATTER_UNITS,
             counts,
             checks: candidate.checks.clone(),
             digest: format!("{:016x}", candidate.digest()),

@@ -17,7 +17,7 @@ target/release/examples/terrain_stage scatter fixture.json amplify-settings.json
 
 The operation verifies the upstream raster digest, units, lattice, geography identity and amplification fingerprint. The saved drainage band contains rounded, potentially saturated square metres. Scatter restores the fractional areas by routing the final millimetre heights to the saved water and boundary outlets and applying the erosion model's multiple-flow-direction accumulation once. It checks the resulting directions and rounded areas against the saved bands. Amplification, incision, relaxation and drainage correction can all be reused through the saved candidate.
 
-`scatter.json` contains the scatter workbench header and its canonical placements, including species, transforms, identities and collision references. `scatter.bin` contains one linear UNORM8 grass coverage byte per ground lattice sample in row-major order. Pass an array of accepted placement records in the penultimate argument to retain authored choices during regeneration. The scatter workbench validates the resulting candidate before either output is published.
+`scatter.json` contains the scatter workbench header and its canonical placements, including species, transforms, identities and collision references. `scatter.bin` contains one linear UNORM8 grass coverage byte per ground lattice sample in row-major order. Pass an array of accepted placement records in the accepted placements argument to retain authored choices during regeneration. The scatter workbench validates the resulting candidate before either output is published.
 
 On Delving Heights, the in-memory and saved-surface paths agreed on every fractional area, all 8,470 placements (2,919 solids and 5,551 cosmetic instances), all 151,300 grass coverage bytes and the candidate header. The scatter digest was `3f8588f8e2ae0f26` for erosion digest `b762d0350805f100`. These checks concern reproducibility and placement constraints. Regional art and species suitability still need visual and ecological review.
 
@@ -28,6 +28,40 @@ To replay the comparison for another measured candidate, set `WORLDGEN_FIXTURE`,
 ```sh
 cargo test --release --locked -p worldgen-core --example terrain_stage replay_persisted_scatter -- --ignored
 ```
+
+### Clear a proposed settlement
+
+To run scatter with a [roadside parcel proposal](erosion.md#allocate-roadside-building-footprints),
+bundle the original route request, building demand and the parcel command's
+JSON report. Pass the bundle after the accepted placements argument.
+
+```sh
+jq -n --slurpfile route site-route-request.json --slurpfile demand buildings.json \
+  --slurpfile report site-parcels.json \
+  '{routeRequest:$route[0], parcelRequest:$demand[0], parcelResult:$report[0]}' > site-guide.json
+target/release/examples/terrain_stage scatter fixture.json amplify-settings.json - candidate-erosion b762d0350805f100 - - site-guide.json candidate-scatter-with-site
+```
+
+The operation verifies the erosion artifact, replays routing and parcel
+allocation, and requires the report to equal the replay. It excludes the
+sample squares occupied by the road centreline, bridge spans and building
+footprints. Grass is zero at occupied samples, and generated placements whose
+footprint intersects the occupied area are filtered. A conflict with an
+authored edit's recorded position or an accepted placement's footprint aborts
+publication. The geometry contributes to the guides digest and scatter
+fingerprint. The terrain, fixture and artifact formats stay in place.
+
+Cross-layer clearance and optional canopy shading can carry changes into
+neighboring samples. Their existing local dependence determines the extent
+of that effect. In a Delving Heights replay using `[117,220]` and
+`[131,220]` as route endpoints, the three plots and the route occupied 31
+samples. An independent rectangle/footprint scan found one overlapping
+generated tree. It was removed, every other placement matched, and 26 grass
+bytes changed to zero with every byte outside the site preserved. The
+repeat on the second erosion export was byte-identical. Marking that tree
+accepted refused the site, and a distant accepted record was retained.
+The terrain digest stayed `b762d0350805f100`, and the scatter fingerprint
+changed from `5d612292c172198c` to `2d906ab9a92a0a4a`.
 
 ## One authority per profile
 

@@ -7,7 +7,7 @@ use worldgen_core::EROSION_PROTECTED;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Route {
+pub(crate) struct Route {
     terrain_digest: String,
     status: String,
     cells: Vec<Cell>,
@@ -17,7 +17,7 @@ pub(super) struct Route {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Demand {
+pub(crate) struct Demand {
     buildings: Vec<Building>,
     max_grade_permille: u32,
     search_nodes: u64,
@@ -193,7 +193,7 @@ impl Search<'_> {
     }
 }
 
-pub(super) fn allocate(
+pub(crate) fn allocate(
     g: &Ground,
     r: &Request,
     path: &Route,

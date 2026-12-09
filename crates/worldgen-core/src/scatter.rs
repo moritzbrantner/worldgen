@@ -672,6 +672,7 @@ pub enum ConflictKind {
     OutsideWindow,
     ExactProtection,
     Water,
+    Settlement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -808,6 +809,8 @@ pub struct ScatterGuides {
     rules: Vec<(u32, String, Protection, Protection)>,
     points: Vec<GuidePoint>,
     corridors: Vec<Corridor>,
+    settlement: Vec<ScatterRect>,
+    settlement_bounds: Option<ScatterRect>,
     fingerprint: String,
     digest: u64,
 }
@@ -974,11 +977,48 @@ impl ScatterGuides {
             rules,
             points,
             corridors,
+            settlement: Vec::new(),
+            settlement_bounds: None,
             fingerprint: source.fingerprint,
             digest: 0,
         };
         guides.digest = guides.compute_digest();
         Ok(guides)
+    }
+
+    /// Exclude occupied settlement rectangles in world centimetres, preserving
+    /// the authored guide fields and their density and blend semantics.
+    pub fn with_settlement(mut self, occupied: Vec<ScatterRect>) -> Result<Self, ScatterError> {
+        if occupied
+            .iter()
+            .any(|r| (0..2).any(|axis| r.min[axis] >= r.max[axis]))
+        {
+            return Err(ScatterError::Guides("empty settlement rectangle".into()));
+        }
+        self.settlement_bounds = occupied.iter().copied().reduce(|a, b| ScatterRect {
+            min: std::array::from_fn(|axis| a.min[axis].min(b.min[axis])),
+            max: std::array::from_fn(|axis| a.max[axis].max(b.max[axis])),
+        });
+        self.settlement = occupied;
+        if let Some(point) = self
+            .points
+            .iter()
+            .find(|p| p.kind == PointKind::Placement && self.on_settlement(p.at[0], p.at[1], 0))
+        {
+            return Err(ScatterError::Guides(format!(
+                "settlement overlaps authored placement {} at {:?}",
+                point.id, point.at
+            )));
+        }
+        self.digest = self.compute_digest();
+        Ok(self)
+    }
+
+    fn on_settlement(&self, x: i64, z: i64, radius: i64) -> bool {
+        self.settlement_bounds.is_some_and(|bounds| {
+            bounds.touches_disc(x, z, radius)
+                && self.settlement.iter().any(|r| r.touches_disc(x, z, radius))
+        })
     }
 
     fn compute_digest(&self) -> u64 {
@@ -1013,6 +1053,15 @@ impl ScatterGuides {
             for point in &corridor.points {
                 hash.bytes(&point[0].to_le_bytes());
                 hash.bytes(&point[1].to_le_bytes());
+            }
+        }
+        if !self.settlement.is_empty() {
+            hash.str("worldgen.scatter-settlement.v1");
+            hash.u64(self.settlement.len() as u64);
+            for rect in &self.settlement {
+                for coordinate in rect.min.into_iter().chain(rect.max) {
+                    hash.bytes(&coordinate.to_le_bytes());
+                }
             }
         }
         hash.finish()
@@ -1204,6 +1253,20 @@ impl ScatterRect {
         x >= self.min[0] && x < self.max[0] && z >= self.min[1] && z < self.max[1]
     }
 
+    fn touches_disc(&self, x: i64, z: i64, radius: i64) -> bool {
+        if self.contains(x, z) {
+            return true;
+        }
+        let axis_distance = |point: i64, axis: usize| {
+            let point = i128::from(point);
+            (i128::from(self.min[axis]) - point)
+                .max(point - i128::from(self.max[axis]))
+                .max(0)
+        };
+        let (dx, dz, radius) = (axis_distance(x, 0), axis_distance(z, 1), i128::from(radius));
+        dx < radius && dz < radius && dx * dx + dz * dz < radius * radius
+    }
+
     pub fn grow(&self, by: i64) -> Self {
         Self {
             min: [self.min[0] - by, self.min[1] - by],
@@ -1283,7 +1346,7 @@ pub struct ScatterChecks {
     pub spacing_violations: usize,
     /// Generated placements closer to an earlier layer than its clearance.
     pub clearance_violations: usize,
-    /// Roots (or solid footprints) on exact protection of an obeyed layer.
+    /// Exact protection intrusions and footprints inside a proposed settlement.
     pub protected_intrusions: usize,
     /// Roots or footprints on authored water or inside a road or river corridor.
     pub corridor_intrusions: usize,
@@ -2135,6 +2198,11 @@ impl ScatterWorkbench {
                 conflicts.push(conflict(ConflictKind::ExactProtection));
             } else if self.on_water(at[0], at[1], footprint) {
                 conflicts.push(conflict(ConflictKind::Water));
+            } else if self
+                .guides
+                .on_settlement(at[0], at[1], i64::from(placement.footprint))
+            {
+                conflicts.push(conflict(ConflictKind::Settlement));
             }
         }
         if conflicts.is_empty() {
@@ -2527,7 +2595,10 @@ impl ScatterWorkbench {
         let (x, z) = (placement.position[0], placement.position[2]);
         let footprint = i64::from(placement.footprint);
         let tested = self.footprint_for(placement);
-        if self.on_exact(layer, x, z, tested) || self.on_water(x, z, tested) {
+        if self.on_exact(layer, x, z, tested)
+            || self.on_water(x, z, tested)
+            || self.guides.on_settlement(x, z, footprint)
+        {
             return true;
         }
         // Blend: survive with the local weight, from the scatter stream.
@@ -2767,6 +2838,7 @@ impl ScatterWorkbench {
                 let (x, z) = (l.x(c), l.z(r));
                 let i = r as usize * l.columns as usize + c as usize;
                 if self.ground.water[i]
+                    || self.guides.on_settlement(x, z, 0)
                     || obeyed.iter().any(|g| {
                         self.guides.protection(*g)[self.nearest_source(x, z)] == Protection::Exact
                     })
@@ -2893,7 +2965,7 @@ impl ScatterWorkbench {
             let settings = &self.settings.layers[layer];
             let tested = self.footprint_for(p);
             let footprint = i64::from(p.footprint);
-            if self.on_exact(layer, x, z, tested) {
+            if self.on_exact(layer, x, z, tested) || self.guides.on_settlement(x, z, footprint) {
                 checks.protected_intrusions += 1;
             }
             let road = metres_cm(settings.road_clearance) + footprint;

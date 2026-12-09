@@ -11,8 +11,12 @@ use serde_json::Value;
 use worldgen_core::{
     AmplifiedGrid, AmplifiedTerrain, AmplifySettings, AuthoredConstraints, ErodedArtifact,
     ErosionSettings, ErosionWorkbench, GeographyFixture, ImportedGeography, InputSurface,
-    ScatterGround, ScatterGuideSource, ScatterGuides, ScatterWorkbench,
+    ScatterGround, ScatterGuideSource, ScatterGuides, ScatterRect, ScatterWorkbench,
 };
+
+#[path = "support/access/mod.rs"]
+mod access;
+use access::{Cell, Ground, Request, roadside};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -119,6 +123,73 @@ fn publish(out: &Path, name: &str, header: Vec<u8>, body: Vec<u8>) -> Result<()>
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Site {
+    route_request: Request,
+    parcel_request: roadside::Demand,
+    parcel_result: Value,
+}
+
+impl Site {
+    fn occupancy(&self, artifact: &ErodedArtifact<'_>, digest: &str) -> Result<Vec<ScatterRect>> {
+        if self.route_request.terrain_digest != digest {
+            return Err("site route request names a different eroded terrain".into());
+        }
+        let ground = Ground::from_artifact(artifact);
+        let route = serde_json::from_value(ground.route(&self.route_request)?)?;
+        let verified =
+            roadside::allocate(&ground, &self.route_request, &route, &self.parcel_request)?;
+        if verified != self.parcel_result {
+            return Err("site parcel result differs from the verified replay".into());
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Layout {
+            route_cells: Vec<Cell>,
+            plots: Vec<BuildingPlot>,
+        }
+        #[derive(Deserialize)]
+        struct BuildingPlot {
+            plot: Bounds,
+        }
+        #[derive(Deserialize)]
+        struct Bounds {
+            min: Cell,
+            max: Cell,
+        }
+        let Layout { route_cells, plots } = serde_json::from_value(verified)?;
+        let l = artifact.lattice();
+        let lower = l.step / 2;
+        let upper = l.step - lower;
+        let rect = |min: Cell, max: Cell| ScatterRect {
+            min: [
+                l.x(i64::from(min[0])) - lower,
+                l.z(i64::from(min[1])) - lower,
+            ],
+            max: [
+                l.x(i64::from(max[0])) + upper,
+                l.z(i64::from(max[1])) + upper,
+            ],
+        };
+        let mut occupied: Vec<_> = plots
+            .into_iter()
+            .map(|p| rect(p.plot.min, p.plot.max))
+            .collect();
+        if let [point] = route_cells.as_slice() {
+            occupied.push(rect(*point, *point));
+        }
+        // Every route edge is cardinal. Its rectangle includes any water
+        // samples traversed by a bridge between the two dry banks.
+        occupied.extend(route_cells.windows(2).map(|p| {
+            let min = std::array::from_fn(|axis| p[0][axis].min(p[1][axis]));
+            let max = std::array::from_fn(|axis| p[0][axis].max(p[1][axis]));
+            rect(min, max)
+        }));
+        Ok(occupied)
+    }
+}
+
 fn scatter(
     source: &str,
     amplify: &str,
@@ -127,6 +198,7 @@ fn scatter(
     expected: &str,
     scatter_settings: &str,
     accepted: &str,
+    site: Option<&str>,
     out: &Path,
 ) -> Result<()> {
     // Read one fixture snapshot for both the terrain context and the authored ecology guides.
@@ -141,6 +213,12 @@ fn scatter(
     if artifact.surface() != InputSurface::Amplified || !artifact.matches_terrain(&terrain) {
         return Err("eroded artifact does not match the requested amplified terrain".into());
     }
+    let guides = if let Some(path) = site {
+        let site: Site = read(path)?;
+        guides.with_settlement(site.occupancy(&artifact, expected)?)?
+    } else {
+        guides
+    };
     let workbench = ScatterWorkbench::new(
         &terrain,
         ScatterGround::from_eroded_artifact(&artifact)?,
@@ -185,9 +263,11 @@ fn run(args: &[String]) -> Result<()> {
             publish(Path::new(out), "eroded", serde_json::to_vec_pretty(&workbench.header(&result))?, result.body_bytes())
         }
         [op, source, amplify, constraints, input, expected, config, accepted, out] if op == "scatter" =>
-            scatter(source, amplify, constraints, Path::new(input), expected, config, accepted, Path::new(out)),
+            scatter(source, amplify, constraints, Path::new(input), expected, config, accepted, None, Path::new(out)),
+        [op, source, amplify, constraints, input, expected, config, accepted, site, out] if op == "scatter" =>
+            scatter(source, amplify, constraints, Path::new(input), expected, config, accepted, Some(site), Path::new(out)),
         _ => Err(Error::new(ErrorKind::InvalidInput,
-            "terrain_stage amplify FIXTURE AMPLIFY_SETTINGS CONSTRAINTS NEW_DIR | erode FIXTURE AMPLIFY_SETTINGS CONSTRAINTS AMP_DIR EROSION_SETTINGS NEW_DIR | scatter FIXTURE AMPLIFY_SETTINGS CONSTRAINTS ERODED_DIR EXPECTED_ERODED_DIGEST SCATTER_SETTINGS ACCEPTED_PLACEMENTS NEW_DIR; use - for defaults").into()),
+            "terrain_stage amplify FIXTURE AMPLIFY_SETTINGS CONSTRAINTS NEW_DIR | erode FIXTURE AMPLIFY_SETTINGS CONSTRAINTS AMP_DIR EROSION_SETTINGS NEW_DIR | scatter FIXTURE AMPLIFY_SETTINGS CONSTRAINTS ERODED_DIR EXPECTED_ERODED_DIGEST SCATTER_SETTINGS ACCEPTED_PLACEMENTS [SITE] NEW_DIR; use - for defaults").into()),
     }
 }
 
@@ -224,7 +304,7 @@ mod tests {
         let workbench =
             ScatterWorkbench::new(&terrain, ground, guides, Default::default(), vec![])?;
         let candidate = workbench.candidate();
-        scatter(source, amplify, "-", input, expected, "-", "-", out)?;
+        scatter(source, amplify, "-", input, expected, "-", "-", None, out)?;
         let mut result: Value = serde_json::from_slice(&fs::read(out.join("scatter.json"))?)?;
         let placements = result
             .as_object_mut()
@@ -353,10 +433,123 @@ mod tests {
             serde_json::to_vec(&eroded_header)?,
             baked.body_bytes(),
         )?;
-        compare_scatter(path, "-", "-", &eroded_dir, digest, &root.join("scatter"))?;
+        let baseline = root.join("scatter");
+        compare_scatter(path, "-", "-", &eroded_dir, digest, &baseline)?;
+        let base_grass = fs::read(baseline.join("scatter.bin"))?;
+        let base_header: Value = read(baseline.join("scatter.json").to_str().unwrap())?;
+        let base_placements: Vec<worldgen_core::Placement> =
+            serde_json::from_value(base_header["placements"].clone())?;
+        let l = baked.lattice;
+        // Put a single-sample road under an existing generated root on green
+        // ground. Compute that cell independently from the placement position.
+        let (cell, accepted_placement) = base_placements
+            .iter()
+            .find_map(|p| {
+                let col = (p.position[0] - l.origin[0] + l.step / 2).div_euclid(l.step) as u32;
+                let row = (p.position[2] - l.origin[1] + l.step / 2).div_euclid(l.step) as u32;
+                let grass = *base_grass.get((row * l.columns + col) as usize)?;
+                (grass != 0 && col < l.columns && row < l.rows).then_some(([col, row], p))
+            })
+            .unwrap();
+        let route_request = json!({"terrainDigest":digest,"start":cell,"end":cell,"excluded":[],
+            "maxGradePermille":250,"maxWaterCells":0,"bridgePenaltyMm":0,"risePenalty":0});
+        let parcel_request = json!({"buildings":[],"maxGradePermille":250,"searchNodes":0});
+        let report = json!({"terrainDigest":digest,"routeCells":[cell],"routeCostMm":0,
+            "status":"optimal","placed":0,"upperBound":0,"searchNodes":0,"candidateCounts":[],"plots":[]});
+        let site = json!({"routeRequest":route_request,"parcelRequest":parcel_request,"parcelResult":report});
+        let site_file = root.join("site.json");
+        fs::write(&site_file, serde_json::to_vec(&site)?)?;
+        let site_path = site_file.to_str().unwrap();
+        let mut authored: ScatterGuideSource = read(path)?;
+        authored.edits.push(worldgen_core::GuideEdit {
+            id: "hand-kept".into(),
+            at: [l.x(i64::from(cell[0])), l.z(i64::from(cell[1]))],
+            source: String::new(),
+        });
+        let terrain_body = fs::read(eroded_dir.join("eroded.bin"))?;
+        let terrain_header = serde_json::from_value(eroded_header.clone())?;
+        let artifact = ErodedArtifact::open(&terrain_header, &terrain_body, digest)?;
+        let occupied = read::<Site>(site_path)?.occupancy(&artifact, digest)?;
+        assert!(
+            ScatterGuides::from_fixture(authored)?
+                .with_settlement(occupied)
+                .unwrap_err()
+                .to_string()
+                .contains("authored placement hand-kept")
+        );
+        let apply_site = |accepted: &str, out: &Path| {
+            scatter(
+                path,
+                "-",
+                "-",
+                &eroded_dir,
+                digest,
+                "-",
+                accepted,
+                Some(site_path),
+                out,
+            )
+        };
+        let with_site = root.join("with-site");
+        apply_site("-", &with_site)?;
+        let result: Value = read(with_site.join("scatter.json").to_str().unwrap())?;
+        assert_ne!(
+            base_header["source"]["guidesDigest"],
+            result["source"]["guidesDigest"]
+        );
+        assert_eq!(
+            base_header["source"]["groundDigest"],
+            result["source"]["groundDigest"]
+        );
+        let mut expected = base_grass;
+        expected[(cell[1] * l.columns + cell[0]) as usize] = 0;
+        assert_eq!(fs::read(with_site.join("scatter.bin"))?, expected);
+        assert!(
+            result["placements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["id"] != accepted_placement.id)
+        );
+
+        let accepted_file = root.join("accepted.json");
+        fs::write(&accepted_file, serde_json::to_vec(&[accepted_placement])?)?;
         let rejected = root.join("rejected");
+        assert!(
+            apply_site(accepted_file.to_str().unwrap(), &rejected)
+                .unwrap_err()
+                .to_string()
+                .contains("Settlement")
+        );
+        let mut forged = site;
+        forged["parcelResult"]["routeCells"] = json!([[cell[0] + 1, cell[1]]]);
+        fs::write(&site_file, serde_json::to_vec(&forged)?)?;
+        assert!(
+            apply_site("-", &rejected)
+                .unwrap_err()
+                .to_string()
+                .contains("verified replay")
+        );
+        forged["routeRequest"]["terrainDigest"] = json!("stale");
+        fs::write(&site_file, serde_json::to_vec(&forged)?)?;
+        assert!(
+            apply_site("-", &rejected)
+                .unwrap_err()
+                .to_string()
+                .contains("different eroded terrain")
+        );
         let try_scatter = |amplify: &str, pin: &str| {
-            scatter(path, amplify, "-", &eroded_dir, pin, "-", "-", &rejected)
+            scatter(
+                path,
+                amplify,
+                "-",
+                &eroded_dir,
+                pin,
+                "-",
+                "-",
+                None,
+                &rejected,
+            )
         };
         assert!(try_scatter("-", "stale").is_err());
         for (field, invalid) in [

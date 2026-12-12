@@ -230,6 +230,11 @@ pub struct ChunkSnapshot {
     /// water, fading over the bank up to a metre above the waterline beside it.
     /// The renderers read it as render-engine's wetness mask. Presentation only.
     pub wetness: Vec<f32>,
+    /// Per lattice vertex, two bytes in `0..=255` (#127): how much of the
+    /// ground is exposed rock, then how much is bank gravel, from the slope,
+    /// height and shore its colour comes from ([`ground_layers`]). The
+    /// renderers blend the terrain's textures by them. Presentation only.
+    pub ground: Vec<u8>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
     /// The chunk's building, if it has one (#126): the renderers assemble
@@ -393,6 +398,7 @@ fn generate_surface_chunk(
     let mut water_depths = Vec::with_capacity(vertex_count);
     let mut shores = Vec::with_capacity(vertex_count);
     let mut wetness = Vec::with_capacity(vertex_count);
+    let mut ground = Vec::with_capacity(vertex_count * 2);
     // The mesh is a consumer of the final surface: every vertex, normal,
     // colour and water depth comes from the same sample.
     let mut water = WaterMemo::default();
@@ -430,6 +436,10 @@ fn generate_surface_chunk(
             water_depths.push(depth);
             shores.push(shore);
             wetness.push(bank_wetness(sample.height, depth, &shore));
+            ground.extend(
+                ground_layers(sample.height, gradient.slope, depth, &shore)
+                    .map(|share| (share * 255.0).round() as u8),
+            );
         }
     }
 
@@ -497,6 +507,7 @@ fn generate_surface_chunk(
         water_depths,
         water_attributes,
         wetness,
+        ground,
         cave_positions,
         cave_indices,
         buildings,
@@ -968,6 +979,22 @@ fn bank_wetness(height: f32, water_depth: f32, shore: &ShoreSample) -> f32 {
         return 1.0;
     }
     smoothstep(4.0, 0.5, shore.outside) * smoothstep(1.0, 0.1, height - shore.level)
+}
+
+/// What the ground at a vertex is made of besides soil and grass (#127), each
+/// in `0..=1`: exposed rock where [`terrain_color`] paints rock (steep slopes
+/// and the heights), and bank gravel where [`shore_color`] lays gravel (the
+/// bed, the waterline) and on the low beaches, each softened across its
+/// threshold so the textures blend.
+fn ground_layers(height: f32, slope: f32, water_depth: f32, shore: &ShoreSample) -> [f32; 2] {
+    if water_depth > 0.0 {
+        return [0.0, 1.0];
+    }
+    let rock = smoothstep(1.0, 1.4, slope).max(smoothstep(7.0, 8.5, height));
+    let near = smoothstep(4.0, 0.5, shore.outside);
+    let gravel = smoothstep(0.5, 0.05, height - shore.level) * near;
+    let bank = gravel.max(smoothstep(-1.5, -2.5, height));
+    [rock * (1.0 - bank), bank]
 }
 
 fn shore_color(color: [f32; 3], height: f32, water_depth: f32, shore: &ShoreSample) -> [f32; 3] {

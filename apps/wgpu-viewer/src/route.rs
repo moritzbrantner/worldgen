@@ -145,6 +145,9 @@ pub struct RouteOptions {
     /// Draws the river route's trees and shrubs from the Greyhaven kits
     /// where they were fetched (#155); without it, the primitive shapes.
     pub forest: bool,
+    /// Keeps the river route's ground in its vertex colours (`--plain-ground`):
+    /// without the terrain kit's textures (#127).
+    pub plain_ground: bool,
     /// A review view flown after the river route's views (#168, `--view`).
     pub view: Option<ReviewView>,
     /// How the river route's edges are smoothed (#172, `--aa`).
@@ -536,6 +539,13 @@ pub fn run(options: &RouteOptions) -> Value {
     // The ground, rocks and trunks' detail normals (#127).
     if let Some(set) = river.then(crate::surface_detail::load_or_warn).flatten() {
         chunks.set_surface_detail(&set);
+    }
+    // The textured ground (#127).
+    if let Some(kit) = (river && !options.plain_ground)
+        .then(crate::terrain_kit::load_or_warn)
+        .flatten()
+    {
+        chunks.set_terrain_kit(&kit);
     }
     // The trees and shrubs from the Greyhaven kits (#155).
     let forest_started = Instant::now();

@@ -51,6 +51,10 @@ pub struct ChunkPayload {
     /// and dead wood on the drawn ground, drawn from their kits only; empty for valley chunks
     /// and the coarsest ring.
     pub understory: Vec<worldgen_forest::Plant>,
+    /// Per terrain vertex, its exposed rock and bank gravel (#127,
+    /// `ChunkSnapshot::ground`), which the textured ground blends by; empty
+    /// for valley chunks.
+    pub ground: Vec<u8>,
 }
 
 impl ChunkPayload {
@@ -106,6 +110,7 @@ impl ChunkPayload {
             grass_cover,
             canopy,
             understory,
+            ground: chunk.ground,
             // Wet banks as the colours' alpha: the ground's wetness mask (#127).
             terrain: with_alpha(
                 channels(

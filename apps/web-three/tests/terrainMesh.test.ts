@@ -31,6 +31,7 @@ function chunk(resolution: number): ChunkSnapshot {
     waterDepths: ramp(vertices, 1),
     waterAttributes: new Float32Array(),
     wetness: ramp(vertices, 0.9),
+    ground: Uint8Array.from({ length: vertices * 2 }, (_, index) => (index * 37) % 256),
     cavePositions: new Float32Array(),
     caveIndices: new Uint32Array(),
     trees: [],
@@ -51,6 +52,12 @@ function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
     world.colors[index * 3 + 2] ?? 0,
     debug ? 0 : (world.wetness[index] ?? 0),
   ]).flat();
+  // The textured ground's masks since #127: rock as green, bank gravel as blue, none under debug.
+  const masks = Array.from({ length: world.biomes.length }, (_, index) =>
+    debug
+      ? [0, 0, 0, 0]
+      : [0, world.ground?.[index * 2] ?? 0, world.ground?.[index * 2 + 1] ?? 0, 0],
+  ).flat();
   if (debug) {
     for (let index = 0; index < world.biomes.length; index += 1) {
       const value =
@@ -90,6 +97,7 @@ function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
       );
       normals.push(normals[source] ?? 0, normals[source + 1] ?? 1, normals[source + 2] ?? 0);
       colors.push(...colors.slice(index * 4, index * 4 + 4));
+      masks.push(...masks.slice(index * 4, index * 4 + 4));
       return next;
     });
     for (let index = 0; index < edge.length - 1; index += 1) {
@@ -112,6 +120,7 @@ function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     colors: new Float32Array(colors),
+    surfaceMask: new Uint8Array(masks),
     indices: new Uint32Array(indices),
   };
 }

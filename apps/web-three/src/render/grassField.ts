@@ -217,6 +217,8 @@ export class GroundTint {
             if (grass) tintGround(colors, grass);
           }
         : undefined,
+      // The same litter masks the textured ground's forest layer (#127).
+      canopy,
     );
     if (cover && cover.length > 0) this.#borders.set(id, borderColors(snapshot, mesh.colors));
     else this.#borders.delete(id);

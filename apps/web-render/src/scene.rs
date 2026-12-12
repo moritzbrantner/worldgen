@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
+    layered::{Cover, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
     material::{
         Channel, DetailNormal, FlowSpace, Mapping, Moss, Sampling, StandardMaterial, SurfaceMask,
         TextureData, WaterMaterial, WaterReflections, Wetness,
@@ -222,13 +223,19 @@ fn world_mapped(detail: Option<Detail>) -> (Option<Sampling>, Option<DetailNorma
 /// values): the chunk's vertex colours, soil and litter detail, and wet
 /// banks from the vertex alpha (`ChunkSnapshot::wetness`). Wet ground is
 /// already darkened in the colours, so wetness only smooths it to a sheen.
-pub fn terrain_material(detail: Option<Detail>) -> StandardMaterial {
-    let (sampling, detail_normal) = world_mapped(detail);
+/// With the terrain kit's layers (`ground`), the ground is textured instead:
+/// the layers bring their own normals, so it takes no detail normal.
+pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -> StandardMaterial {
+    let (sampling, detail_normal) = match ground {
+        Some(_) => (None, None),
+        None => world_mapped(detail),
+    };
     StandardMaterial {
         base_color: Vec4::ONE,
         perceptual_roughness: 0.92,
         sampling,
         detail_normal,
+        layered: ground.map(|ground| ground.surface),
         wetness: Some(Wetness {
             darkening: 0.0,
             perceptual_roughness: 0.3,
@@ -236,6 +243,77 @@ pub fn terrain_material(detail: Option<Detail>) -> StandardMaterial {
             ..Wetness::SOAKED
         }),
         ..StandardMaterial::default()
+    }
+}
+
+/// The textured ground (#127), as the native viewer's `scene.rs` and the
+/// WebGL 2 lane's `terrainKit.ts` blend it: asset-tooling's scanned ground
+/// materials as render-engine layers, mapped in the world. Grass lies
+/// everywhere; the forests' litter covers by each vertex's red mask, the
+/// banks' gravel by its blue and exposed rock by its green.
+#[derive(Clone, Copy, Debug)]
+pub struct GroundLayers {
+    pub surface: LayeredSurface,
+    /// Each layer's mean colour (linear), in the blend's order.
+    pub means: [Vec3; 4],
+}
+
+impl GroundLayers {
+    /// Grass, forest litter, gravel and rock (`terrainKit.ts`'s order).
+    pub fn new(layers: [SurfaceLayer; 4], means: [Vec3; 4]) -> Self {
+        let [grass, forest, gravel, rock] = layers;
+        let overlay = |layer, channel| {
+            Some(Overlay {
+                layer,
+                cover: Cover::mask(channel),
+            })
+        };
+        Self {
+            surface: LayeredSurface {
+                overlays: [
+                    overlay(forest, Channel::R),
+                    overlay(gravel, Channel::B),
+                    overlay(rock, Channel::G),
+                ],
+                projection: LayerProjection::World,
+                ..LayeredSurface::new(grass)
+            },
+            means,
+        }
+    }
+
+    /// The vertex colour `color` as a tint of the layers: the colour over the
+    /// mean colour the blend has there. The textured ground keeps its colour
+    /// on average, so it meets the far terrain, which draws the colours alone.
+    pub fn tint(&self, color: Vec4, mask: [u8; 4]) -> Vec4 {
+        let mask = Vec4::from_array(mask.map(|m| f32::from(m) / 255.0));
+        let mean = self
+            .surface
+            .shares(mask, Vec3::Y)
+            .color(self.means, Vec3::ONE);
+        (color.truncate() / mean.max(Vec3::splat(0.01))).extend(color.w)
+    }
+
+    /// `terrain` with its masks (RGBA8 a vertex, `terrainMesh.ts`'s
+    /// `surfaceMask`) and its colours as tints; vertices past `mask` mask
+    /// nothing.
+    pub fn dress(&self, terrain: &MeshData, mask: &[u8]) -> MeshData {
+        let surface_mask: Vec<[u8; 4]> = (0..terrain.positions.len())
+            .map(|vertex| {
+                std::array::from_fn(|channel| mask.get(vertex * 4 + channel).copied().unwrap_or(0))
+            })
+            .collect();
+        let colors = terrain
+            .colors
+            .iter()
+            .zip(&surface_mask)
+            .map(|(color, mask)| self.tint(*color, *mask))
+            .collect();
+        MeshData {
+            colors,
+            surface_mask,
+            ..terrain.clone()
+        }
     }
 }
 
@@ -278,7 +356,10 @@ impl Layers {
         };
         let materials = BTreeMap::from([
             // Terrain colours are the chunk's vertex colours.
-            (Layer::Terrain, world.add_material(&terrain_material(None))),
+            (
+                Layer::Terrain,
+                world.add_material(&terrain_material(None, None)),
+            ),
             // The far terrain's are its coarse biome tint (#150).
             (Layer::Far, world.add_material(&lit(Vec4::ONE, 0.92))),
             (
@@ -373,9 +454,20 @@ pub struct ChunkPayload {
     /// Its trees and shrubs as the kits' plants (#155), from the generation
     /// worker ([`Self::with_plants`]).
     pub plants: Vec<(Source, Plant)>,
+    /// The textured ground's masks (#127), RGBA8 a terrain vertex
+    /// (`terrainMesh.ts`'s `surfaceMask`, [`Self::with_surface_mask`]).
+    pub surface_mask: Vec<u8>,
 }
 
 impl ChunkPayload {
+    /// With the terrain's masks for the textured ground (#127).
+    pub fn with_surface_mask(self, mask: &[u8]) -> Self {
+        Self {
+            surface_mask: mask.to_vec(),
+            ..self
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn from_arrays(
         positions: &[f32],
@@ -415,6 +507,7 @@ impl ChunkPayload {
             grass: None,
             buildings: worldgen_outpost::unpack(buildings),
             plants: Vec::new(),
+            surface_mask: Vec::new(),
         }
     }
 
@@ -699,7 +792,14 @@ pub struct ChunkScene {
     /// The rock kits (`docs/rocks.md`), once the page has handed them over;
     /// until then each piece's stand-in is drawn.
     rocks: Option<RockLayer>,
+    /// The textured ground's layers (#127), once the page has handed the
+    /// terrain kit over; until then the ground keeps its vertex colours.
+    ground: Option<GroundLayers>,
 }
+
+/// One terrain kit layer as the page hands it over: its colour (sRGB) and
+/// normal map, metres per repeat, roughness and mean colour (linear).
+pub type TerrainLayerData = (TextureData, TextureData, f32, f32, Vec3);
 
 impl ChunkScene {
     pub fn new(renderer: &Renderer) -> Self {
@@ -719,7 +819,25 @@ impl ChunkScene {
             dressing: Dressing::default(),
             forest: None,
             rocks: None,
+            ground: None,
         }
+    }
+
+    /// Textures the ground with the terrain kit's four layers (#127), in
+    /// `terrainKit.ts`'s order. Chunks added before keep their plain colours:
+    /// the page adds them again.
+    pub fn set_terrain_layers(&mut self, layers: [&TerrainLayerData; 4]) {
+        let surface = layers.map(|(color, normal, tile_metres, roughness, _)| SurfaceLayer {
+            normal: Some(self.world.add_texture(normal)),
+            perceptual_roughness: *roughness,
+            ..SurfaceLayer::new(self.world.add_texture(color), *tile_metres)
+        });
+        let ground = GroundLayers::new(surface, layers.map(|layer| layer.4));
+        self.world.set_material(
+            self.layers.materials[&Layer::Terrain],
+            &terrain_material(self.dressing.terrain, Some(&ground)),
+        );
+        self.ground = Some(ground);
     }
 
     /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`:
@@ -736,7 +854,7 @@ impl ChunkScene {
         } = self.dressing;
         let warmup = Warmup::of(&self.world)
             .materials(&[
-                terrain_material(terrain),
+                terrain_material(terrain, self.ground.as_ref()),
                 rock_material(rock),
                 trunk_material(trunk),
             ])
@@ -776,7 +894,10 @@ impl ChunkScene {
             rocks.set_detail(&mut self.world, self.dressing.rock.map(Detail::rocks));
         }
         let materials = [
-            (Layer::Terrain, terrain_material(self.dressing.terrain)),
+            (
+                Layer::Terrain,
+                terrain_material(self.dressing.terrain, self.ground.as_ref()),
+            ),
             (Layer::Rock, rock_material(self.dressing.rock)),
             (Layer::Trunk, trunk_material(self.dressing.trunk)),
         ];
@@ -1112,6 +1233,11 @@ impl ChunkScene {
                 continue;
             }
             let handle = match layer {
+                // The textured ground (#127): its masks, and its colours as
+                // the layers' tints. Compact vertices carry no masks.
+                Layer::Terrain if let Some(ground) = &self.ground => self
+                    .world
+                    .add_mesh(&ground.dress(mesh, &payload.surface_mask)),
                 // Compact vertices where the chunk fits the quantum's range.
                 Layer::Terrain => self
                     .world

@@ -23,6 +23,7 @@ mod scene;
 mod scheduler;
 mod streaming;
 mod surface_detail;
+mod terrain_kit;
 mod window;
 
 use std::{
@@ -58,7 +59,7 @@ const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH] [--aa taa|msaa]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--aa taa|msaa] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -497,6 +498,7 @@ fn main() {
     let mut far = true;
     // The trees and shrubs from the Greyhaven kits where fetched (#155).
     let mut forest = true;
+    let mut plain_ground = false;
     // Temporal anti-aliasing in place of 4× MSAA (#172).
     let mut anti_aliasing = worldgen_light::AntiAliasing::default();
     // The meadow follows the quality profile unless `--grass` says otherwise.
@@ -575,6 +577,7 @@ fn main() {
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
             "--no-forest" => forest = false,
+            "--plain-ground" => plain_ground = true,
             "--aa" => {
                 let name = value("--aa");
                 anti_aliasing = worldgen_light::AntiAliasing::from_name(&name)
@@ -659,6 +662,7 @@ fn main() {
             meadow_kit,
             building_shots,
             forest,
+            plain_ground,
             view,
             anti_aliasing,
         });

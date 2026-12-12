@@ -128,6 +128,7 @@ def run_lane(
     forest=True,
     view=None,
     aa=None,
+    textured_ground=True,
 ):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
@@ -152,6 +153,8 @@ def run_lane(
         query += f"&aa={aa}"
     if view:
         query += f"&view={view}"
+    if not textured_ground:
+        query += "&ground=plain"
     with MemoryPeak() as memory:
         navigated = time.monotonic()
         startup_ms = None
@@ -276,6 +279,12 @@ def main():
         help="how WebGPU smooths edges (#172) with ?aa=: render-engine's temporal anti-aliasing "
         "(the page's default) or 4x MSAA; WebGL 2 keeps three-lighting's 4x MSAA",
     )
+    parser.add_argument(
+        "--plain-ground",
+        action="store_true",
+        help="keeps the ground in its vertex colours, without the terrain kit's layers (#127), "
+        "with ?ground=plain",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
@@ -293,6 +302,7 @@ def main():
                 not args.no_forest,
                 args.view,
                 args.aa,
+                not args.plain_ground,
             )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))

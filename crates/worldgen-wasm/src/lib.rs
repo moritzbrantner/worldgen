@@ -353,6 +353,12 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
         "biomes",
         &js_sys::Uint8Array::from(chunk.biomes.as_slice()),
     )?;
+    // The ground's exposed rock and bank gravel (#127), which the textured ground blends by.
+    set(
+        &object,
+        "ground",
+        &js_sys::Uint8Array::from(chunk.ground.as_slice()),
+    )?;
     // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
     // trees and under the understory's pieces, where the grass gives way.
     let understory =

@@ -805,6 +805,30 @@ mod tests {
         panic!("the reference seed must cross water near the origin");
     }
 
+    /// #127: the ground's layers are two bytes a vertex; the bed is all bank
+    /// gravel, and dry ground far from water is never gravel.
+    #[test]
+    fn the_ground_layers_follow_the_water() {
+        let config = ChunkConfig::new(64.0, 32).unwrap();
+        let chunk = wet_chunk(config);
+        assert_eq!(chunk.ground.len(), chunk.water_depths.len() * 2);
+        for (vertex, layers) in chunk.ground.as_chunks::<2>().0.iter().enumerate() {
+            if chunk.water_depths[vertex] > 0.0 {
+                assert_eq!(*layers, [0, 255]);
+            }
+            if chunk.wetness[vertex] == 0.0 && chunk.positions[vertex * 3 + 1] > -1.5 {
+                assert_eq!(layers[1], 0, "gravel at a dry vertex {vertex}");
+            }
+        }
+        let again = generate_chunk(
+            WorldConfig::from_seed_text("same seed"),
+            chunk.coord,
+            config,
+        )
+        .unwrap();
+        assert_eq!(again.ground, chunk.ground);
+    }
+
     /// #124: the water mesh covers every cell with water at a corner, so the
     /// ground, not the lattice, draws the waterline; its dry corners sit
     /// under their ground; wet ones keep the body's level.

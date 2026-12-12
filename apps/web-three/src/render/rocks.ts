@@ -66,7 +66,7 @@ export function rockMatrix(packed: Float32Array, rock: PackedRock): Float32Array
 }
 
 /**
- * `worldgen_rocks::render::level_at`: the level of a piece drawn `distance` from the eye for an
+ * `worldgen_scene::rocks::level_at`: the level of a piece drawn `distance` from the eye for an
  * unscaled instance, the first whose switch lies beyond it, else the last.
  */
 export function rockLevel(switches: readonly number[], levels: number, distance: number): number {

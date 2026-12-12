@@ -28,7 +28,7 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   quality profile (`low` 0.5, `medium` 0.7, `high` 1). Over the last 8 % before each switch the
   outgoing level dissolves into the incoming one: render-engine's dithered `Appearance::fade`
   (three-lighting's `instanceFade`), in 16 steps, so a camera standing still edits nothing.
-- **Materials** (`worldgen_forest::render::foliage_material`). render-engine's kit preset
+- **Materials** (`worldgen_scene::forest::foliage_material`). render-engine's kit preset
   (`render_engine_kits::presets::foliage`, #172; three-lighting's `foliage` on WebGL 2), so the
   values live in render-engine and both ports keep them in step. Leaf and needle cards draw
   alpha-to-coverage with Bevy's diffuse transmission and a forward scatter

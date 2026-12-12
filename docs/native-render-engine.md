@@ -44,13 +44,13 @@ use the shapes and placements of the browser's scenery. Small scenery casts
 only into the two nearest sun cascades. Where the Greyhaven tree, pine and
 nature kits are fetched, the trees and shrubs are their models instead, by
 species, individual and level of detail with dithered cross-fades and
-render-engine's foliage treatment (`worldgen-forest`'s `render` layer,
+render-engine's foliage treatment (`worldgen-scene`'s forest layer,
 `ChunkScene::update_forest` each frame; [forests](forests.md), #155);
 `--no-forest` keeps the primitives.
 
 The meadow ([grass lab](grass-lab.md), #125) is the kit's patches, placed on
 the generation threads with the rest of a chunk's payload
-(`worldgen-meadow`) and drawn by its `render` layer: one material per tint,
+(`worldgen-meadow`) and drawn by `worldgen-scene`'s meadow layer: one material per tint,
 and per shown chunk the retained instances its tiles keep for the camera
 (`ChunkScene::update_meadow`, each frame after `show`). `--grass
 off|low|medium|high` picks the rung (by default the one named like

@@ -13,14 +13,16 @@ crate-type = ["cdylib", "rlib"]
 glam = "0.34"
 # Followed by branch, like the native viewer's.
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
-# Grass Lab's meadow (#125): the native viewer's meadow layer, shared.
-worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
-# The buildings (#126), the native viewer's building layer, shared.
-worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
-# The forests (#155), the native viewer's forest layer, shared.
-worldgen-forest = { path = "../../crates/worldgen-forest", features = ["render"] }
-# The rocks (docs/rocks.md), the native viewer's rock layer, shared.
-worldgen-rocks = { path = "../../crates/worldgen-rocks", features = ["render"] }
+# Grass Lab's meadow (#125).
+worldgen-meadow = { path = "../../crates/worldgen-meadow" }
+# The buildings (#126).
+worldgen-outpost = { path = "../../crates/worldgen-outpost" }
+# The forests (#155).
+worldgen-forest = { path = "../../crates/worldgen-forest" }
+# The rocks (docs/rocks.md).
+worldgen-rocks = { path = "../../crates/worldgen-rocks" }
+# The scene composition (#193): the native viewer's layers, materials and kits' layers, shared.
+worldgen-scene = { path = "../../crates/worldgen-scene" }
 # The outdoor light presets (#128): the native viewer's, bound to render-engine alike.
 worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 

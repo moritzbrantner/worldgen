@@ -16,10 +16,8 @@ use std::{
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use render_engine::{material::TextureData, mesh::MeshData};
 use serde_json::Value;
-use worldgen_forest::{
-    BUSH_SWITCH, KitName, Model, TREE_SWITCH,
-    render::{Crown, ForestKit, KitMaterial, KitModel, KitPart},
-};
+use worldgen_forest::{BUSH_SWITCH, KitName, Model, TREE_SWITCH};
+use worldgen_scene::forest::{Crown, ForestKit, KitMaterial, KitModel, KitPart};
 
 use crate::{
     meadow_kit::{elements, floats, indices, transcode_as},
@@ -178,10 +176,10 @@ impl Loader {
                 continue;
             }
             // One switch fewer than levels: the last level drawn stays, unless the kit says
-            // the piece ends ([`worldgen_forest::render::KitModel::end_at`]).
+            // the piece ends ([`worldgen_scene::forest::KitModel::end_at`]).
             switch.truncate(levels.len() - 1);
             if let Some(max) = declares.and_then(|d| d.max_distance) {
-                worldgen_forest::render::KitModel::end_at(&mut levels, &mut switch, max);
+                worldgen_scene::forest::KitModel::end_at(&mut levels, &mut switch, max);
             }
             let crown = declares.and_then(|d| d.crown);
             kit.models.insert(

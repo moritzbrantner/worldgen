@@ -23,27 +23,21 @@ use render_engine::{
     material::{Sampler, TextureData},
     mesh::MeshData,
 };
-use worldgen_meadow::{
-    Quality as MeadowQuality, Species,
-    render::{Kit, MeadowWork},
-};
-use worldgen_outpost::{
-    Compositions,
-    render::{Kit as OutpostKit, KitMaterial, KitPrimitive},
+use worldgen_meadow::{Quality as MeadowQuality, Species};
+use worldgen_outpost::Compositions;
+use worldgen_scene::{
+    forest::{Crown, ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
+    meadow::{Kit, MeadowWork},
+    outpost::{Kit as OutpostKit, KitMaterial, KitPrimitive},
+    rocks::{KitPart as RockPart, RockKit, RockMaterial},
 };
 
 use crate::scene::{
     ChunkPayload, ChunkScene, DetailMaps, Layer, TerrainLayerData, View, frame_scene,
 };
-use worldgen_forest::{
-    Model,
-    render::{Crown, ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
-};
+use worldgen_forest::Model;
 use worldgen_light::{AntiAliasing, SceneLight};
-use worldgen_rocks::{
-    KitName,
-    render::{KitPart as RockPart, RockKit, RockMaterial},
-};
+use worldgen_rocks::KitName;
 
 /// The outpost kit (#126) as the page hands it over, piece by piece, then
 /// whole; kept on the CPU like the chunks, so a new device gets it again.

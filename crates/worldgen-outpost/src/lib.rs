@@ -3,8 +3,8 @@
 //! stands, its plan, turn, roof and collision; this crate owns how the kit's
 //! compositions assemble it there and the stone foundation under it on a
 //! slope. Every renderer composes buildings here: the native viewer and the
-//! browser's WebGPU lane through the [`render`] layer, the WebGL 2 lane
-//! through `worldgen-wasm`. Presentation only.
+//! browser's WebGPU lane through `worldgen-scene`'s building layer, the
+//! WebGL 2 lane through `worldgen-wasm`. Presentation only.
 
 use std::collections::BTreeMap;
 
@@ -13,9 +13,6 @@ use serde::Serialize;
 use serde_json::Value;
 use worldgen_core::MAX_TREADS;
 pub use worldgen_core::{BuildingPlacement, BuildingPlan, RoofVariant};
-
-#[cfg(feature = "render")]
-pub mod render;
 
 /// A composition item: which module (and variant) stands where in the
 /// plan's frame.

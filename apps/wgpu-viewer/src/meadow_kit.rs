@@ -16,7 +16,8 @@ use render_engine::{
     mesh::MeshData,
 };
 use serde_json::Value;
-use worldgen_meadow::{Species, VARIANTS, render::Kit};
+use worldgen_meadow::{Species, VARIANTS};
+use worldgen_scene::meadow::Kit;
 
 /// Where the fetch script puts the kit.
 pub fn default_dir() -> PathBuf {

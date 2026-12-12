@@ -8,15 +8,7 @@ use render_engine::{grass::GrassTile, mesh::MeshData};
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh, WorldInstance};
 use worldgen_meadow::MeadowChunk;
 
-/// Grid quantum of compact terrain positions, metres: a power of two, so a
-/// world coordinate on the grid is exact in `f32` and neighbouring chunks,
-/// which share border vertices, keep sharing them in render-engine's compact
-/// vertices (#76).
-pub const POSITION_QUANTUM: f32 = 1.0 / 128.0;
-
-/// Water depth, metres, at which a water vertex's alpha reaches 1: the water
-/// material reads `fallback_depth × alpha` where nothing is drawn behind it.
-pub const WATER_FALLBACK_DEPTH: f32 = 3.0;
+pub use worldgen_scene::layers::{POSITION_QUANTUM, WATER_FALLBACK_DEPTH};
 
 /// One generated chunk as the scene uploads it.
 #[derive(Debug, Default)]
@@ -96,7 +88,7 @@ impl ChunkPayload {
         let grass_cover = worldgen_meadow::field::grass_cover(&source);
         let canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory);
         let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
-            worldgen_meadow::render::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
+            worldgen_scene::meadow::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
                 source.coord,
                 source.size,
                 source.resolution,

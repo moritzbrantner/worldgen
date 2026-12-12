@@ -21,7 +21,7 @@ use render_engine_kits::presets;
 
 pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
 
-use crate::{KitName, LevelState, Model, Plant, Role, levels_at};
+use worldgen_forest::{KitName, LevelState, Model, Plant, Role, levels_at};
 
 /// One material of a kit: its base colour texture by index into [`ForestKit::textures`].
 #[derive(Debug, Clone, PartialEq)]
@@ -292,7 +292,7 @@ fn link_levels(world: &mut World, model: Model, levels: &mut [Vec<LayerPart>]) {
 pub struct ForestLayer {
     models: BTreeMap<Model, LayerModel>,
     materials: Vec<LayerMaterial>,
-    /// The scale of every switch distance (`crate::lod_scale`).
+    /// The scale of every switch distance (`worldgen_forest::lod_scale`).
     lod_scale: f32,
 }
 
@@ -414,7 +414,7 @@ impl ForestLayer {
         self.resolve(plant.model).is_some()
     }
 
-    /// Switches levels at the kits' distances times `lod_scale` (`crate::lod_scale` of another
+    /// Switches levels at the kits' distances times `lod_scale` (`worldgen_forest::lod_scale` of another
     /// quality profile) from the next update on.
     pub fn set_lod_scale(&mut self, lod_scale: f32) {
         self.lod_scale = lod_scale;
@@ -596,9 +596,9 @@ impl ShownForest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ENTRIES, FADE_BAND, KitName};
     use glam::{Mat4, Vec2};
     use render_engine::{headless::Headless, material::BackFaceNormals, mesh::Shape};
+    use worldgen_forest::{ENTRIES, FADE_BAND, KitName};
 
     fn part(mesh: MeshData, material: usize) -> KitPart {
         KitPart { mesh, material }

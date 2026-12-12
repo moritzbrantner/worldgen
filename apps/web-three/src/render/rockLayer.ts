@@ -19,7 +19,7 @@ import {
 
 /**
  * The rocks on WebGL 2 (`docs/rocks.md`): the rock kits' pieces on three-lighting's `LitMaterial`
- * with the rocks' treatment (`worldgen_rocks::render::rock_material`: the kit's colour, normal and
+ * with the rocks' treatment (`worldgen_scene::rocks::rock_material`: the kit's colour, normal and
  * roughness maps, the `stone-rough` detail normals at the kit's metres per UV, moss on the
  * limestone and crag tops), at the levels of detail the camera's distance keeps, as
  * `worldgen-rocks`' layer draws them on WebGPU and natively. One `InstancedMesh` per piece level
@@ -37,7 +37,7 @@ export type RockDetail = {
 };
 
 /**
- * `worldgen_rocks::render::metres_per_uv`: the metres one UV unit covers on `parts`' surface, the
+ * `worldgen_scene::rocks::metres_per_uv`: the metres one UV unit covers on `parts`' surface, the
  * square root of their area over their UV area; null without UV area.
  */
 export function metresPerUv(
@@ -62,10 +62,10 @@ export function metresPerUv(
   return uvArea > 1e-9 ? Math.sqrt(area / uvArea) : null;
 }
 
-/** Moss on the bare limestone and crag tops (`worldgen_rocks::render::rock_material`). */
+/** Moss on the bare limestone and crag tops (`worldgen_scene::rocks::rock_material`). */
 const ROCK_MOSS = { amount: 0.4, facing: 0.84, softness: 0.12 };
 
-/** `worldgen_rocks::render::rock_material`'s values for a kit material. */
+/** `worldgen_scene::rocks::rock_material`'s values for a kit material. */
 export function rockParameters(
   material: RockMaterial,
   textures: readonly DataTexture[],

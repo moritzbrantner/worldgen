@@ -49,7 +49,7 @@ type Part = {
   mesh: InstancedMesh;
   fade: InstancedBufferAttribute;
   count: number;
-  /** How it casts: `worldgen_forest::render`'s rule (`shadowFor`). */
+  /** How it casts: `worldgen_scene::forest`'s rule (`shadowFor`). */
   shadow: Shadow;
 };
 
@@ -60,7 +60,7 @@ type Shadow = { cascades?: number; geometry?: BufferGeometry[] };
 const FAR_SHADOW_CASCADE = 2;
 
 /**
- * `worldgen_forest::render`'s shadow rule: a part casts itself into the near cascades and, from
+ * `worldgen_scene::forest`'s shadow rule: a part casts itself into the near cascades and, from
  * {@link FAR_SHADOW_CASCADE} on, through the same part of the last level (the trunk and crown
  * shell), or not at all where that level has none (the cards); bushes only into the near ones.
  */
@@ -91,7 +91,7 @@ type MaterialInputs = {
 };
 
 /**
- * A model's crown volume (`worldgen_forest::render`'s rule): the one its kit declares, else the
+ * A model's crown volume (`worldgen_scene::forest`'s rule): the one its kit declares, else the
  * ellipsoid inscribed in the box of its finest level's cards (the bushes), else none.
  */
 export function crownOf(model: ForestModel, materials: ForestMaterial[]): FoliageVolume | null {
@@ -112,7 +112,7 @@ export function crownOf(model: ForestModel, materials: ForestMaterial[]): Foliag
   return crownFromBounds(min, max);
 }
 
-/** A kit's bark detail (`worldgen_forest::render::Bark::of`). */
+/** A kit's bark detail (`worldgen_scene::forest::Bark::of`). */
 function barkOf(bark: Bark, kit: ForestKitName): DataTexture | null {
   if (kit === "greyhaven-trees" || kit === "greyhaven-old-growth" || kit === "greyhaven-deadwood")
     return bark.broadleaf;
@@ -121,7 +121,7 @@ function barkOf(bark: Bark, kit: ForestKitName): DataTexture | null {
 }
 
 /**
- * The kit material by role (`worldgen_forest::render::material_for`): trees and bushes with the
+ * The kit material by role (`worldgen_scene::forest::material_for`): trees and bushes with the
  * foliage treatment, ground cover's cards alike but its opaque parts still, dead wood as bark
  * without wind.
  */

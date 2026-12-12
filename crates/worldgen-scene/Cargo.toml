@@ -1,0 +1,23 @@
+[package]
+name = "worldgen-scene"
+description = "The scene composition (#193, docs/ownership.md): what every generated thing draws with in render-engine (layers, materials, tints, the kits' layers and their shown instances), written once for the native viewer and the browser's WebGPU lane; owns no generation rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+glam = "0.34"
+# Followed by branch, like the viewers'.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+# render-engine's kit reader: the foliage treatment (#172) and the kits' conventions.
+render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+worldgen-core = { path = "../worldgen-core" }
+worldgen-forest = { path = "../worldgen-forest" }
+worldgen-meadow = { path = "../worldgen-meadow" }
+worldgen-outpost = { path = "../worldgen-outpost" }
+worldgen-rocks = { path = "../worldgen-rocks" }
+
+[dev-dependencies]
+# The grass field fixture the page's WebGL 2 lane is checked against (#156).
+serde_json.workspace = true

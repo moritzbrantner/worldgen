@@ -15,14 +15,17 @@ serde_json.workspace = true
 wgpu = "30"
 winit = "0.30"
 worldgen-core = { path = "../../crates/worldgen-core" }
-# Grass Lab's meadow (#125), drawn through render-engine.
-worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"] }
+# Grass Lab's meadow (#125).
+worldgen-meadow = { path = "../../crates/worldgen-meadow" }
 # The buildings (#126): the outpost kit composed on worldgen-core's placements.
-worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
-# The forests (#155): the Greyhaven tree, pine and nature kits with render-engine's foliage treatment.
-worldgen-forest = { path = "../../crates/worldgen-forest", features = ["render"] }
+worldgen-outpost = { path = "../../crates/worldgen-outpost" }
+# The forests (#155): the Greyhaven tree, pine and nature kits.
+worldgen-forest = { path = "../../crates/worldgen-forest" }
 # The rocks (docs/rocks.md): asset-tooling's rock kits on worldgen-core's geology-aware placements.
-worldgen-rocks = { path = "../../crates/worldgen-rocks", features = ["render"] }
+worldgen-rocks = { path = "../../crates/worldgen-rocks" }
+# The scene composition (#193): the layers, materials and kits' layers the browser's WebGPU lane
+# draws too.
+worldgen-scene = { path = "../../crates/worldgen-scene" }
 # render-engine's kit reader, which reads the rock kits natively. Followed by branch.
 render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
 # The meadow kit's KTX2 (Basis Universal) atlas, as the MMORPG's native client reads it.

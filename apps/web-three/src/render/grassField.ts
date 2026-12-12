@@ -1,13 +1,13 @@
 /**
  * The meadow's grass as a field of blades (#142 natively, #156 in the page): render-engine's
- * procedural grass on WebGPU (`apps/web-render`, `worldgen_meadow::render`) and three-lighting's
+ * procedural grass on WebGPU (`apps/web-render`, `worldgen_scene::meadow`) and three-lighting's
  * `GrassField` on WebGL 2, from the chunks' cover the generation worker computes
  * (`worldgen-wasm`'s `meadow_grass`). The kit then draws only its flowers.
  *
  * This module holds what both lanes share on the page: the source switch, the WebGL 2 lane's mirror
  * of the field's species and views (`field_species`, `field_view`), and the ground under the grass
  * ({@link GroundTint}): the terrain both lanes draw is built here, tinted towards the blades' colour
- * as `worldgen_meadow::render::tint_ground` does, and the far terrain takes the tinted colour where
+ * as `worldgen_scene::meadow::tint_ground` does, and the far terrain takes the tinted colour where
  * it meets a chunk, as the native viewer's scene does (#150). `tests/grassField.test.ts` checks the
  * mirror against `crates/worldgen-meadow/fixtures/grass-field.json`, which the crate's own test
  * keeps in step with the Rust values.
@@ -40,7 +40,7 @@ export function grassSource(search: string): GrassSource {
 
 /**
  * The grass field's species in `worldgen_meadow::field::FieldSpecies` order (plains, short, dry,
- * bank), as `worldgen_meadow::render::field_species` builds them from render-engine's presets.
+ * bank), as `worldgen_scene::meadow::field_species` builds them from render-engine's presets.
  */
 export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
   GrassSpecies.MEADOW,
@@ -79,7 +79,7 @@ export function fieldView(quality: MeadowQuality): GrassViewParams {
 /**
  * A chunk's grass field as a tile of three-lighting's `GrassField` (#156): the chunk's own lattice
  * with `cover` as coverage, split along its triangles' diagonal, as
- * `worldgen_meadow::render::field_tile` builds render-engine's natively.
+ * `worldgen_scene::meadow::field_tile` builds render-engine's natively.
  */
 export function fieldTile(snapshot: ChunkSnapshot, cover: Uint8Array): GrassTile {
   const { size, resolution } = snapshot.config;
@@ -113,7 +113,7 @@ const GROUNDS = FIELD_SPECIES.map((species) => grassGroundColor(species));
 /**
  * Tints RGBA terrain colours (linear, `stride` floats a vertex) towards the field's ground colour by
  * the grass's cover at each vertex (four bytes a vertex, one per species), as
- * `worldgen_meadow::render::tint_ground` does: the blades stand on ground of their own colour and
+ * `worldgen_scene::meadow::tint_ground` does: the blades stand on ground of their own colour and
  * hand over to the terrain beyond the field's reach without a line. Under grass the ground takes the
  * grass's hue most of the way already at half cover, keeps its own brightness only as value around
  * the grass's, and darkens where the grass is dense (#163).

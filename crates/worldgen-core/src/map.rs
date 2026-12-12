@@ -1,0 +1,382 @@
+//! The map tile of a chunk (#195): a small top-down picture of the ground the
+//! page's minimap and `M` map show, drawn from the same surface, scenery
+//! lattice and building the chunk's snapshot comes from.
+//!
+//! A tile is a pure function of the world, the chunk address, the chunk size
+//! and the pixel count; it does not depend on a chunk's level of detail, so
+//! the map agrees with every level the world streams. Pixel `(column, row)`
+//! is the ground at the centre of its square: rows run north to south (+z),
+//! columns west to east (+x).
+
+use serde::Serialize;
+
+use crate::{
+    Biome, BuildingPlacement, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant,
+    TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, generate_building,
+    lattice_plant, mix, shore_color, surface::WaterMemo, vertex_world_coordinate,
+};
+
+/// Pixels along each side of the page's map tiles: 2 m a pixel on its 64 m
+/// chunks (`worldgen_runtime::CHUNK_SIZE`).
+pub const MAP_TILE_PIXELS: u32 = 32;
+
+/// The light the map's hillshade falls from: the north-west, high.
+const SUN: [f32; 3] = [-0.48, 0.73, -0.48];
+
+const SHALLOW_WATER: [f32; 3] = [0.33, 0.60, 0.70];
+const DEEP_WATER: [f32; 3] = [0.09, 0.25, 0.45];
+const BROADLEAF_CROWN: [f32; 3] = [0.10, 0.27, 0.10];
+const CONIFER_CROWN: [f32; 3] = [0.05, 0.19, 0.12];
+const SHINGLE_ROOF: [f32; 3] = [0.62, 0.32, 0.22];
+const SLATE_ROOF: [f32; 3] = [0.30, 0.33, 0.40];
+
+/// The map's ground colour of a biome where its ground is not bare: the
+/// grass the world grows over it, as it reads from above, where the mesh's
+/// vertex colour is the soil under the grass (the drylands' grass is dry,
+/// not sand).
+fn map_biome_color(biome: Biome) -> [f32; 3] {
+    match biome {
+        Biome::Plains => [0.38, 0.56, 0.26],
+        Biome::Forest => [0.24, 0.44, 0.21],
+        Biome::Drylands => [0.55, 0.54, 0.30],
+        Biome::Alpine => [0.44, 0.47, 0.41],
+        Biome::Tundra => [0.50, 0.57, 0.50],
+    }
+}
+
+/// A tree crown's radius on the map per unit of the tree's scale, metres:
+/// small enough that crowns stay inside their chunk (the lattice keeps trees
+/// 2.5 m or more from its edges).
+const CROWN_PER_SCALE: f32 = 1.4;
+
+/// What the map shows at one pixel, besides its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[repr(u8)]
+pub enum MapCover {
+    Ground = 0,
+    Water = 1,
+    Forest = 2,
+    Building = 3,
+}
+
+/// One chunk's map tile: `pixels × pixels` RGBA bytes, row-major from the
+/// north-west corner, and what each pixel shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapTile {
+    pub coord: ChunkCoord,
+    pub pixels: u32,
+    pub rgba: Vec<u8>,
+    pub cover: Vec<MapCover>,
+}
+
+impl MapTile {
+    /// The world position (x, z) of pixel `(column, row)`'s centre in a tile
+    /// of `pixels` for chunk `coord` of `size`: vertex `2 × index + 1` of the
+    /// chunk's lattice at resolution `2 × pixels`, bit for bit.
+    pub fn pixel_centre(
+        coord: ChunkCoord,
+        size: f32,
+        pixels: u32,
+        [column, row]: [u32; 2],
+    ) -> [f32; 2] {
+        let resolution = pixels * 2;
+        let step = size / resolution as f32;
+        [
+            vertex_world_coordinate(coord.x, column * 2 + 1, resolution, step, size),
+            vertex_world_coordinate(coord.z, row * 2 + 1, resolution, step, size),
+        ]
+    }
+
+    pub fn cover_at(&self, [column, row]: [u32; 2]) -> MapCover {
+        self.cover[(row * self.pixels + column) as usize]
+    }
+}
+
+/// The map tile of chunk `coord` of a single-seed world.
+pub fn map_tile(world: WorldConfig, coord: ChunkCoord, size: f32, pixels: u32) -> MapTile {
+    TerrainSurface::new(world).map_tile(coord, size, pixels)
+}
+
+impl TerrainSurface {
+    /// The map tile of chunk `coord` of `size` metres, `pixels` a side
+    /// (at least one): the ground by the rules the chunk's mesh colours it by
+    /// (rock, snow and sand from height and slope, the shore's gravel, the
+    /// biome elsewhere, in the map's grass colours), shaded by its slope;
+    /// water where the snapshot has water; the crowns of the chunk's trees
+    /// and its building's roof.
+    pub fn map_tile(&self, coord: ChunkCoord, size: f32, pixels: u32) -> MapTile {
+        let pixels = pixels.max(1);
+        let config = ChunkConfig {
+            size,
+            resolution: pixels,
+        };
+        let count = (pixels * pixels) as usize;
+        let mut rgba = Vec::with_capacity(count * 4);
+        let mut cover = Vec::with_capacity(count);
+        let mut memo = WaterMemo::default();
+        let building = generate_building(coord, config, self);
+        let trees = chunk_trees(self, coord, config, building.as_ref(), &mut memo);
+        // Every tree covers at least its own pixel: half the pixel's diagonal.
+        let least_crown = size / pixels as f32 * 0.75;
+        for row in 0..pixels {
+            for column in 0..pixels {
+                let [x, z] = MapTile::pixel_centre(coord, size, pixels, [column, row]);
+                let (color, what) =
+                    self.map_pixel(x, z, building.as_ref(), &trees, least_crown, &mut memo);
+                rgba.extend(color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8));
+                rgba.push(255);
+                cover.push(what);
+            }
+        }
+        MapTile {
+            coord,
+            pixels,
+            rgba,
+            cover,
+        }
+    }
+
+    fn map_pixel(
+        &self,
+        x: f32,
+        z: f32,
+        building: Option<&BuildingPlacement>,
+        trees: &[WorldInstance],
+        least_crown: f32,
+        memo: &mut WaterMemo,
+    ) -> ([f32; 3], MapCover) {
+        if let Some(building) = building.filter(|building| building.clears(x, z, 0.0)) {
+            let roof = match building.roof {
+                RoofVariant::Shingle => SHINGLE_ROOF,
+                RoofVariant::Slate => SLATE_ROOF,
+            };
+            return (roof, MapCover::Building);
+        }
+        let sample = self.sample_with(x, z, memo);
+        let depth = sample.water_depth();
+        if depth > 0.0 {
+            let deep = (depth / 3.0).clamp(0.0, 1.0);
+            return (mix(SHALLOW_WATER, DEEP_WATER, deep), MapCover::Water);
+        }
+        let gradient = self.gradient_with(x, z, memo);
+        let shore = self.shore_with(x, z, memo);
+        let ground = shore_color(
+            bare_ground_color(sample.height, gradient.slope)
+                .unwrap_or_else(|| map_biome_color(sample.biome)),
+            sample.height,
+            depth,
+            &shore,
+        );
+        let [nx, ny, nz] = gradient.normal;
+        let light = (nx * SUN[0] + ny * SUN[1] + nz * SUN[2]).max(0.0);
+        // Flat ground keeps its colour; slopes facing the sun lighten, the
+        // others darken.
+        let shade = 0.55 + 0.45 * light / SUN[1];
+        let ground = ground.map(|channel| channel * shade);
+        let crown = trees.iter().find(|tree| {
+            let [tx, _, tz] = tree.position;
+            let radius = (CROWN_PER_SCALE * tree.scale).max(least_crown);
+            (x - tx).powi(2) + (z - tz).powi(2) <= radius * radius
+        });
+        match crown {
+            Some(tree) => {
+                let conifer = tree.species.is_some_and(|species| species.is_conifer());
+                let crown = if conifer {
+                    CONIFER_CROWN
+                } else {
+                    BROADLEAF_CROWN
+                };
+                (
+                    mix(ground, crown.map(|c| c * shade), 0.85),
+                    MapCover::Forest,
+                )
+            }
+            None => (ground, MapCover::Ground),
+        }
+    }
+}
+
+/// The trees of chunk `coord`: the trees of its snapshot, from the same
+/// scenery lattice ([`crate::generate_instances`] without its shrubs and
+/// rocks).
+fn chunk_trees(
+    surface: &TerrainSurface,
+    coord: ChunkCoord,
+    config: ChunkConfig,
+    building: Option<&BuildingPlacement>,
+    memo: &mut WaterMemo,
+) -> Vec<WorldInstance> {
+    let cells = PlantLattice::cells(config);
+    let mut trees = Vec::new();
+    for row in 0..cells {
+        for column in 0..cells {
+            if let Some(LatticePlant::Tree(tree)) =
+                lattice_plant(coord, config, surface, building, [column, row], memo)
+            {
+                trees.push(tree);
+            }
+        }
+    }
+    trees
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generate_chunk;
+
+    const SIZE: f32 = 64.0;
+
+    fn world() -> WorldConfig {
+        WorldConfig::from_seed_text("green hills")
+    }
+
+    #[test]
+    fn tiles_are_exactly_deterministic() {
+        let coord = ChunkCoord::new(2, -3);
+        let first = map_tile(world(), coord, SIZE, MAP_TILE_PIXELS);
+        let second = map_tile(world(), coord, SIZE, MAP_TILE_PIXELS);
+        assert_eq!(first, second);
+        assert_eq!(
+            first.rgba.len(),
+            (MAP_TILE_PIXELS * MAP_TILE_PIXELS * 4) as usize
+        );
+        assert!(first.rgba.chunks(4).all(|pixel| pixel[3] == 255));
+        // Another seed draws another map.
+        let other = map_tile(
+            WorldConfig::from_seed_text("other"),
+            coord,
+            SIZE,
+            MAP_TILE_PIXELS,
+        );
+        assert_ne!(first.rgba, other.rgba);
+    }
+
+    #[test]
+    fn tiles_do_not_depend_on_the_order_they_are_drawn_in() {
+        let coords = [
+            ChunkCoord::new(0, 0),
+            ChunkCoord::new(-4, 1),
+            ChunkCoord::new(3, 3),
+        ];
+        let forward: Vec<_> = coords
+            .iter()
+            .map(|&coord| map_tile(world(), coord, SIZE, MAP_TILE_PIXELS))
+            .collect();
+        let backward: Vec<_> = coords
+            .iter()
+            .rev()
+            .map(|&coord| map_tile(world(), coord, SIZE, MAP_TILE_PIXELS))
+            .collect();
+        assert_eq!(forward, backward.into_iter().rev().collect::<Vec<_>>());
+    }
+
+    /// The chunk at resolution `2 × pixels`, whose odd vertices are the
+    /// tile's pixel centres.
+    fn snapshot(coord: ChunkCoord) -> crate::ChunkSnapshot {
+        generate_chunk(
+            world(),
+            coord,
+            ChunkConfig::new(SIZE, MAP_TILE_PIXELS * 2).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn pixel_of(coord: ChunkCoord, [x, z]: [f32; 2]) -> [u32; 2] {
+        let step = SIZE / MAP_TILE_PIXELS as f32;
+        let origin = [coord.x, coord.z].map(|c| c as f32 * SIZE - SIZE * 0.5);
+        [(x - origin[0]) / step, (z - origin[1]) / step]
+            .map(|p| (p.floor() as u32).min(MAP_TILE_PIXELS - 1))
+    }
+
+    #[test]
+    fn tiles_show_water_exactly_where_the_snapshot_has_water() {
+        let side = (MAP_TILE_PIXELS * 2 + 1) as usize;
+        let mut wet = 0;
+        let mut dry = 0;
+        for coord in (-6..=6).flat_map(|x| (-6..=6).map(move |z| ChunkCoord::new(x, z))) {
+            let tile = map_tile(world(), coord, SIZE, MAP_TILE_PIXELS);
+            // Dry chunks are cheap to check from the tile alone.
+            if !tile.cover.contains(&MapCover::Water) && dry > 4 {
+                continue;
+            }
+            let chunk = snapshot(coord);
+            for row in 0..MAP_TILE_PIXELS {
+                for column in 0..MAP_TILE_PIXELS {
+                    let vertex = (row as usize * 2 + 1) * side + column as usize * 2 + 1;
+                    let [x, z] = MapTile::pixel_centre(coord, SIZE, MAP_TILE_PIXELS, [column, row]);
+                    assert_eq!(chunk.positions[vertex * 3], x);
+                    assert_eq!(chunk.positions[vertex * 3 + 2], z);
+                    let cover = tile.cover_at([column, row]);
+                    if cover == MapCover::Building {
+                        continue;
+                    }
+                    let water = chunk.water_depths[vertex] > 0.0;
+                    assert_eq!(
+                        cover == MapCover::Water,
+                        water,
+                        "chunk {coord:?} pixel {column},{row}"
+                    );
+                    if water {
+                        wet += 1;
+                    }
+                }
+            }
+            dry += 1;
+        }
+        assert!(wet > 100, "the area holds water: {wet} wet pixels");
+    }
+
+    #[test]
+    fn tiles_show_the_snapshots_trees_and_buildings() {
+        let mut trees = 0;
+        let mut buildings = 0;
+        for coord in (-5..=5).flat_map(|x| (-5..=5).map(move |z| ChunkCoord::new(x, z))) {
+            let tile = map_tile(world(), coord, SIZE, MAP_TILE_PIXELS);
+            let chunk = snapshot(coord);
+            for tree in &chunk.trees {
+                let [x, _, z] = tree.position;
+                assert_eq!(
+                    tile.cover_at(pixel_of(coord, [x, z])),
+                    MapCover::Forest,
+                    "tree at {x}, {z} in {coord:?}"
+                );
+                trees += 1;
+            }
+            for building in &chunk.buildings {
+                let [x, _, z] = building.position;
+                assert_eq!(tile.cover_at(pixel_of(coord, [x, z])), MapCover::Building);
+                buildings += 1;
+            }
+            if chunk.buildings.is_empty() {
+                assert!(!tile.cover.contains(&MapCover::Building), "{coord:?}");
+            }
+            if chunk.trees.is_empty() {
+                assert!(!tile.cover.contains(&MapCover::Forest), "{coord:?}");
+            }
+        }
+        assert!(trees > 50, "{trees} trees");
+        assert!(buildings > 0, "{buildings} buildings");
+    }
+
+    #[test]
+    fn neighbouring_tiles_meet_without_a_seam() {
+        // The east column of one tile and the west column of the next are
+        // 2 m apart on the same ground: their colours stay close.
+        let west = map_tile(world(), ChunkCoord::new(0, 0), SIZE, MAP_TILE_PIXELS);
+        let east = map_tile(world(), ChunkCoord::new(1, 0), SIZE, MAP_TILE_PIXELS);
+        let mut differing = 0;
+        for row in 0..MAP_TILE_PIXELS {
+            let at = |tile: &MapTile, column: u32| {
+                let index = ((row * MAP_TILE_PIXELS + column) * 4) as usize;
+                tile.rgba[index..index + 3].to_vec()
+            };
+            let (a, b) = (at(&west, MAP_TILE_PIXELS - 1), at(&east, 0));
+            if a.iter().zip(&b).any(|(a, b)| a.abs_diff(*b) > 40) {
+                differing += 1;
+            }
+        }
+        assert!(differing <= MAP_TILE_PIXELS / 4, "{differing} rows differ");
+    }
+}

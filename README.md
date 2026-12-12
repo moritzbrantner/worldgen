@@ -115,6 +115,10 @@ render-engine draws the browser's world (#123). render-engine's `selectBackend` 
 
 `?renderer=webgl2` forces WebGL 2, `?renderer=webgpu` WebGPU or an error, and `?renderer=auto` (the default) prefers WebGPU. `?light=daylight|golden-hour|overcast` (or the settings menu's Outdoor light) picks the [outdoor light preset](docs/outdoor-light.md), `?hour=H` or `?time=0.0…1.0` sets the clock. The linear canvas modes (`?color=`) were a three.js node-material path and are not drawn under render-engine; Grass Lab's meadow is (its grass as render-engine's grass field, `?grassSource=kit` for the kit's patches). See [docs/browser-render-engine.md](docs/browser-render-engine.md) for who owns what, the fallback smoke and the river route measured in Chromium.
 
+## Map
+
+A north-up minimap in the corner shows the terrain the player has explored, and `M` opens a large map to pan and zoom (`M` or `Esc` closes it). Rust draws its tiles from the same generation the world streams: ground by biome and rock, water, tree crowns, buildings and hillshade. The page remembers the explored chunks per seed in `localStorage`. See [docs/minimap.md](docs/minimap.md).
+
 ## Settings
 
 The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.

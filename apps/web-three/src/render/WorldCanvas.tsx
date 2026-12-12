@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import type { Group, PerspectiveCamera } from "three";
 import type { BenchmarkRoute } from "../player/benchmarkRoutes";
+import { MapPose } from "../map/MapPose";
 import { World } from "../world/World";
 import type {
   WorldDiagnostics,
@@ -353,6 +354,7 @@ export const WorldCanvas = memo(function WorldCanvas({
     >
       <LaneContext.Provider value={holder}>
         <LaneObjects />
+        <MapPose />
         <Suspense fallback={null}>
           <Physics gravity={[0, -24, 0]} timeStep={1 / 60} colliders={false}>
             <World

@@ -86,6 +86,29 @@ pub fn river_route(seed: &str) -> Vec<f32> {
         .collect()
 }
 
+/// The map tile of chunk `(x, z)` of a text seed's world (#195,
+/// `worldgen_core::MapTile`): `pixels × pixels` RGBA bytes from the
+/// north-west corner, for the page's minimap and `M` map.
+#[wasm_bindgen]
+pub fn map_tile(seed: &str, x: i32, z: i32, size: f32, pixels: u32) -> Vec<u8> {
+    console_error_panic_hook::set_once();
+    let world = worldgen_core::WorldConfig::from_seed_text(seed);
+    worldgen_core::map_tile(world, worldgen_core::ChunkCoord::new(x, z), size, pixels).rgba
+}
+
+/// `worldgen_core::MAP_TILE_PIXELS`: the page's tiles a side.
+#[wasm_bindgen]
+pub fn map_tile_pixels() -> u32 {
+    worldgen_core::MAP_TILE_PIXELS
+}
+
+/// `worldgen_runtime::CHUNK_SIZE`: the streamed chunks' side, metres, which
+/// the page's map tiles cover one each.
+#[wasm_bindgen]
+pub fn map_chunk_size() -> f32 {
+    worldgen_runtime::CHUNK_SIZE
+}
+
 /// The scene acceptance route's close views for a text seed (#129), as
 /// `[x, y, z, yaw, pitch]` per view in `worldgen_core::ACCEPTANCE_VIEWS`
 /// order, placed in the runtime's streaming chunks.
@@ -531,6 +554,14 @@ impl SeededChunkGenerator {
             .generate_chunk(coordinate, config)
             .map_err(js_error)?;
         chunk_to_js(&chunk)
+    }
+
+    /// The map tile of chunk `(x, z)` of this world, like [`map_tile`].
+    pub fn map_tile(&self, x: i32, z: i32, size: f32, pixels: u32) -> Vec<u8> {
+        self.world
+            .surface()
+            .map_tile(worldgen_core::ChunkCoord::new(x, z), size, pixels)
+            .rgba
     }
 }
 

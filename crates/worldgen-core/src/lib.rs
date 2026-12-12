@@ -9,6 +9,7 @@ mod ecology;
 mod erosion;
 mod far;
 mod imported;
+mod map;
 mod review;
 mod rocks;
 mod route;
@@ -53,6 +54,7 @@ pub use imported::{
     GEOGRAPHY_FIXTURE_FORMAT, GEOGRAPHY_FIXTURE_VERSION, GeographyFixture, ImportError,
     ImportedGeography, Protection,
 };
+pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
 pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, EditReview, ImpactChange, ImpactEntry, PlanEntry,
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
@@ -1012,15 +1014,25 @@ fn shore_color(color: [f32; 3], height: f32, water_depth: f32, shore: &ShoreSamp
 }
 
 fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
+    bare_ground_color(height, slope).unwrap_or_else(|| biome_ground_color(biome))
+}
+
+/// The colour of ground no biome covers: snow on the heights, rock on them
+/// and on steep slopes, sand below the low beaches.
+fn bare_ground_color(height: f32, slope: f32) -> Option<[f32; 3]> {
     if height > 12.0 {
-        return [0.72, 0.73, 0.70];
+        return Some([0.72, 0.73, 0.70]);
     }
     if height > 8.0 || slope > 1.35 {
-        return [0.39, 0.38, 0.34];
+        return Some([0.39, 0.38, 0.34]);
     }
     if height < -2.0 {
-        return [0.56, 0.52, 0.34];
+        return Some([0.56, 0.52, 0.34]);
     }
+    None
+}
+
+fn biome_ground_color(biome: Biome) -> [f32; 3] {
     match biome {
         Biome::Plains => [0.32, 0.52, 0.22],
         Biome::Forest => [0.12, 0.36, 0.16],

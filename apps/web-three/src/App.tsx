@@ -7,6 +7,9 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { MapOverlay } from "./map/MapOverlay";
+import { mapPose, type MapPoseState } from "./map/pose";
+import { WorldMap } from "./map/worldMap";
 import { parseBenchmarkRoute } from "./player/benchmarkRoutes";
 import {
   attemptsText,
@@ -45,6 +48,10 @@ declare global {
   interface Window {
     /** The drawing lane, for the backend smoke and route scripts (`scripts/`). */
     __worldgenLane?: { lane: RenderLane; attempts: readonly Attempt[] };
+    /** The explored map (#195), for the map smoke script (`scripts/map-smoke.py`). */
+    __worldgenMap?: WorldMap;
+    /** The camera's ground position and heading the maps draw (#195). */
+    __worldgenMapPose?: MapPoseState;
   }
 }
 
@@ -94,6 +101,15 @@ function meadowLine(report: LaneReport | undefined): string {
   const field = meadow?.field?.quality ? `field ${meadow.field.quality}, ` : "";
   if (!meadow?.quality) return field ? `${field}no kit` : "off";
   return `${field}${meadow.quality}, ${String(meadow.patches ?? 0)} patches`;
+}
+
+/** The explored map (#195): tiles drawn of the explored chunks, and the worker's cost per tile. */
+function mapLine(map: WorldMap | undefined): string {
+  if (!map) return "off";
+  const sorted = [...map.tileMs].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const cost = median === undefined ? "" : `, ${median.toFixed(1)} ms/tile`;
+  return `${map.tileCount}/${map.explored.size} tiles${cost}`;
 }
 
 function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: boolean): string {
@@ -173,6 +189,22 @@ export function App() {
   // A new key starts a new world; applying an edit to the same spec does not.
   const sourceKey = source.kind === "spec" ? `spec:${source.id}` : `seed:${source.seed}`;
   const worldLabel = activeSpec ? activeSpec.name : activeSeed;
+
+  // The explored map of this world (#195): one per world key, kept in `localStorage` (not in
+  // benchmark runs, like the other saved preferences). A seed edit keeps the exploration and
+  // draws the tiles again.
+  const [worldMap, setWorldMap] = useState<WorldMap>();
+  const latestSource = useRef(source);
+  latestSource.current = source;
+  useEffect(() => {
+    const storage = isBenchmark(window.location.search) ? null : browserStorage();
+    const next = new WorldMap(sourceKey, latestSource.current, storage);
+    setWorldMap(next);
+    window.__worldgenMap = next;
+    window.__worldgenMapPose = mapPose;
+    return () => next.dispose();
+  }, [sourceKey]);
+  useEffect(() => worldMap?.setSource(source), [worldMap, source]);
 
   const setActiveSpec = useCallback(
     (id: string) => {
@@ -388,7 +420,7 @@ export function App() {
           </form>
 
           <p className="mt-2 text-xs text-slate-400">
-            WASD · mouse · Shift sprint · Space jump · Esc unlock
+            WASD · mouse · Shift sprint · Space jump · M map · Esc unlock
           </p>
         </div>
 
@@ -406,7 +438,7 @@ export function App() {
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 max-w-[calc(100vw-2rem)] whitespace-pre-wrap break-words rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
-          {`backend: ${backend} (asked ${preference}${fallback ? `, after: ${fallback.reason}` : ""})${attempts.length > 0 ? `\nnot started: ${attemptsText(attempts)}` : ""}\n${laneLines(laneFrame)}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration/upload: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)}/${diagnostics.uploadMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\ngrass: ${meadowLine(laneFrame?.report)}${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${riverRoute ? "\nroute: river" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
+          {`backend: ${backend} (asked ${preference}${fallback ? `, after: ${fallback.reason}` : ""})${attempts.length > 0 ? `\nnot started: ${attemptsText(attempts)}` : ""}\n${laneLines(laneFrame)}\nchunk: ${diagnostics.playerChunk.x}, ${diagnostics.playerChunk.z}\nframe: ${diagnostics.frameMs.toFixed(1)} ms\nvisible/desired/cache/queue: ${diagnostics.activeChunks}/${diagnostics.desiredChunks}/${diagnostics.cachedChunks}/${diagnostics.queueDepth}\nlod fallback/missing: ${diagnostics.fallbackChunks}/${diagnostics.missingChunks}\nworker/integration/upload: ${diagnostics.workerGenerationMs.toFixed(1)}/${diagnostics.integrationMs.toFixed(1)}/${diagnostics.uploadMs.toFixed(1)} ms\ntriangles: ${diagnostics.triangles}\nterrain colliders: ${diagnostics.terrainColliders}\ngrass: ${meadowLine(laneFrame?.report)}\nmap: ${mapLine(worldMap)}${benchmark ? `\nbenchmark: ${benchmark} route` : ""}${riverRoute ? "\nroute: river" : ""}${physicsProbeLines(diagnostics, physicsProbe)}`}
         </pre>
       )}
 
@@ -415,6 +447,10 @@ export function App() {
           Click the world to capture the mouse
         </div>
       </div>
+
+      {world && worldMap?.world === sourceKey && (
+        <MapOverlay map={worldMap} worldLabel={worldLabel} />
+      )}
 
       {loading && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">

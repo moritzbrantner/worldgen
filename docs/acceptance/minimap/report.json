@@ -1,0 +1,34 @@
+[
+  {
+    "backend": "webgpu",
+    "ok": true,
+    "still": "house",
+    "exploredAtStart": 56,
+    "exploredAtStill": 146,
+    "exploredAfterReload": 146,
+    "exploredOnNewSeed": 25,
+    "tileMs": {
+      "count": 128,
+      "median": 5.299999998882413,
+      "p90": 7.199999999254942,
+      "max": 9.900000000372529
+    },
+    "pageErrors": []
+  },
+  {
+    "backend": "webgl2",
+    "ok": true,
+    "still": "house",
+    "exploredAtStart": 50,
+    "exploredAtStill": 146,
+    "exploredAfterReload": 146,
+    "exploredOnNewSeed": 25,
+    "tileMs": {
+      "count": 128,
+      "median": 5.4500000001862645,
+      "p90": 10.400000000372529,
+      "max": 23.100000001490116
+    },
+    "pageErrors": []
+  }
+]

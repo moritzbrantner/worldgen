@@ -413,12 +413,14 @@ fn scenery(
         placements.push((Layer::Crown, upright(tree, 2.5)));
     }
     for shrub in &payload.shrubs {
-        if let Some(plant) = drawn(Some(plant_shrub(shrub))) {
+        if let Some(plant) = drawn(Some(plant_shrub(shrub, &payload.trees))) {
             plants.push(plant);
             continue;
         }
         placements.push((Layer::Shrub, upright(shrub, 0.0)));
     }
+    // The understory has no primitive: it is drawn from its kits or not at all.
+    plants.extend(payload.understory.iter().filter_map(|p| drawn(Some(*p))));
     // Rocks whose kit is fetched are the kits' pieces, which follow the
     // camera; the rest stand in as primitives fitted to their piece.
     let mut stand_ins = Vec::new();

@@ -12,13 +12,18 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 releases=("$@")
-[ ${#releases[@]} -gt 0 ] || releases=(greyhaven-trees greyhaven-pines greyhaven-nature)
+[ ${#releases[@]} -gt 0 ] || releases=(greyhaven-trees greyhaven-pines greyhaven-nature woodland-bushes
+  greyhaven-old-growth greyhaven-forest-floor greyhaven-deadwood)
 
 for release in "${releases[@]}"; do
   case "$release" in
     greyhaven-trees) tar=greyhaven-trees.kit.tar ;;
     greyhaven-pines) tar=greyhaven-pines.kit.tar ;;
     greyhaven-nature) tar=greyhaven.nature.tar ;;
+    woodland-bushes) tar=woodland-bushes.kit.tar ;;
+    greyhaven-old-growth) tar=greyhaven-old-growth.kit.tar ;;
+    greyhaven-forest-floor) tar=greyhaven-forest-floor.kit.tar ;;
+    greyhaven-deadwood) tar=greyhaven-deadwood.kit.tar ;;
     *)
       echo "unknown kit $release" >&2
       exit 2

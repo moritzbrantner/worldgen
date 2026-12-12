@@ -8,20 +8,59 @@
  */
 
 /** A kit the forests draw from, by release (its directory under `public/kits`). */
-export type ForestKitName = "greyhaven-trees" | "greyhaven-pines" | "greyhaven-nature";
+export type ForestKitName =
+  | "greyhaven-trees"
+  | "greyhaven-pines"
+  | "greyhaven-nature"
+  | "woodland-bushes"
+  | "greyhaven-old-growth"
+  | "greyhaven-forest-floor"
+  | "greyhaven-deadwood";
 
 export const FOREST_KITS: readonly ForestKitName[] = [
   "greyhaven-trees",
   "greyhaven-pines",
   "greyhaven-nature",
+  "woodland-bushes",
+  "greyhaven-old-growth",
+  "greyhaven-forest-floor",
+  "greyhaven-deadwood",
 ];
 
-/** One kit entry the forests draw (`worldgen_forest::ENTRIES`), by index. */
-export type ForestEntry = { kit: ForestKitName; key: string; individuals: number };
+/**
+ * What a model is in the forest (`worldgen_forest::Role`): a tree (crown, far shell shadows), a
+ * bush (crown, near shadows), ground cover (no crown; cards flutter, the rest stays still) or dead
+ * wood (bark without wind).
+ */
+export type ForestRole = "tree" | "bush" | "cover" | "wood";
 
-const tree = (key: string): ForestEntry => ({ kit: "greyhaven-trees", key, individuals: 3 });
-const pine = (key: string): ForestEntry => ({ kit: "greyhaven-pines", key, individuals: 3 });
-const bush = (key: string): ForestEntry => ({ kit: "greyhaven-nature", key, individuals: 1 });
+/** One kit entry the forests draw (`worldgen_forest::ENTRIES`), by index. */
+export type ForestEntry = {
+  kit: ForestKitName;
+  key: string;
+  individuals: number;
+  role: ForestRole;
+};
+
+const entry = (kit: ForestKitName, key: string, individuals: number, role: ForestRole) => ({
+  kit,
+  key,
+  individuals,
+  role,
+});
+const tree = (key: string): ForestEntry => entry("greyhaven-trees", key, 3, "tree");
+const pine = (key: string): ForestEntry => entry("greyhaven-pines", key, 3, "tree");
+const bush = (key: string): ForestEntry => entry("greyhaven-nature", key, 1, "bush");
+const woodland = (kind: string): ForestEntry[] =>
+  [1, 2].map((v) => entry("woodland-bushes", `woodland-bushes.kit.${kind}-${v}`, 1, "bush"));
+const ancient = (piece: string): ForestEntry =>
+  entry("greyhaven-old-growth", `greyhaven-old-growth.kit.${piece}`, 1, "tree");
+const oldGrowth = (piece: string): ForestEntry =>
+  entry("greyhaven-old-growth", `greyhaven-old-growth.kit.${piece}`, 1, "cover");
+const floor = (piece: string): ForestEntry =>
+  entry("greyhaven-forest-floor", `greyhaven-forest-floor.kit.${piece}`, 1, "cover");
+const wood = (piece: string): ForestEntry =>
+  entry("greyhaven-deadwood", `greyhaven-deadwood.kit.${piece}`, 1, "wood");
 
 export const FOREST_ENTRIES: readonly ForestEntry[] = [
   tree("greyhaven-trees.kit.oak"),
@@ -37,7 +76,44 @@ export const FOREST_ENTRIES: readonly ForestEntry[] = [
   bush("greyhaven.nature.bush.1"),
   bush("greyhaven.nature.bush.2"),
   bush("greyhaven.nature.bush.3"),
+  ...["hazel", "holly", "bramble", "hawthorn", "juniper", "elder"].flatMap(woodland),
+  ...["ancient-oak", "ancient-beech", "ancient-yew"].map(ancient),
+  ...[
+    "roots-trunk-ring",
+    "roots-sprawl",
+    "branches-mossy",
+    "fern-hartstongue",
+    "fern-hartstongue-small",
+    "fern-polypody",
+  ].map(oldGrowth),
+  ...["fern", "fern-large", "bracken", "bluebells", "wood-anemone", "mushrooms", "leaf-litter"].map(
+    floor,
+  ),
+  ...[
+    "log-oak",
+    "log-pine",
+    "log-hollow",
+    "stump-oak",
+    "stump-pine",
+    "root-plate",
+    "branch-pile",
+    "branches-scatter",
+  ].map(wood),
 ];
+
+/**
+ * Ends a scatter piece at `max` metres (its kit's `maxDistance`;
+ * `worldgen_forest::render::KitModel::end_at`): levels that would only start there are dropped
+ * and an empty last level takes over at `max`. `switchAt` has one distance fewer than `levels`.
+ */
+export function endAt<P>(levels: P[][], switchAt: number[], max: number): void {
+  while (switchAt.length > 0 && (switchAt[switchAt.length - 1] ?? 0) >= max) {
+    switchAt.pop();
+    levels.pop();
+  }
+  switchAt.push(max);
+  levels.push([]);
+}
 
 /** A model's kit entry key: the entry's for the first individual, `<key>-<n>` for the others. */
 export function modelKey(entry: number, individual: number): string {
@@ -50,7 +126,7 @@ export const PLANT_FLOATS = 24;
 
 /** One packed plant (`worldgen_forest::pack`). */
 export type PackedPlant = {
-  /** 0 a tree, 1 a shrub, and its index among the chunk's trees or shrubs. */
+  /** 0 a tree, 1 a shrub, 2 understory, and its index among the chunk's trees, shrubs or understory. */
   source: number;
   index: number;
   entry: number;
@@ -127,7 +203,7 @@ export function levelDraws({ level, step }: LevelState): [number, number][] {
 }
 
 /** Leaf litter under the crowns (`worldgen_forest::litter`): linear RGB and its strength. */
-export const LITTER = { color: [0.075, 0.05, 0.028], strength: 0.7 } as const;
+export const LITTER = { color: [0.075, 0.05, 0.028], strength: 0.88 } as const;
 
 /**
  * Tints `colors` (`stride` floats a vertex, RGB first) towards the litter by each vertex's `canopy`

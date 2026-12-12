@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use glam::{Vec3, Vec4};
 use render_engine::{
-    material::{AlphaMode, FoliageVolume, StandardMaterial, TextureData},
+    material::{AlphaMode, DetailNormal, FoliageVolume, StandardMaterial, TextureData},
     mesh::MeshData,
     wind::WindWeights,
     world::{
@@ -21,7 +21,7 @@ use render_engine_kits::presets;
 
 pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
 
-use crate::{KitName, LevelState, Model, Plant, levels_at};
+use crate::{KitName, LevelState, Model, Plant, Role, levels_at};
 
 /// One material of a kit: its base colour texture by index into [`ForestKit::textures`].
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +53,21 @@ pub struct KitModel {
     pub crown: Option<Crown>,
 }
 
+impl KitModel {
+    /// Ends a scatter piece at `max` metres (its kit's `maxDistance`, for an unscaled
+    /// instance): levels that would only start there are dropped, and an empty last level takes
+    /// over at `max`, so the piece dissolves over the cross-fade band before it and is not drawn
+    /// beyond. `switch` has one distance fewer than `levels`, before and after.
+    pub fn end_at<P>(levels: &mut Vec<Vec<P>>, switch: &mut Vec<f32>, max: f32) {
+        while switch.last().is_some_and(|&s| s >= max) {
+            switch.pop();
+            levels.pop();
+        }
+        switch.push(max);
+        levels.push(Vec::new());
+    }
+}
+
 /// The kits as a consumer read them: the models of [`Model::all`] it found, by [`Model`].
 #[derive(Debug, Default)]
 pub struct ForestKit {
@@ -69,11 +84,14 @@ pub struct Bark {
 }
 
 impl Bark {
+    /// The bark detail of a kit's opaque parts: the broadleaf's for the ancient trees, their
+    /// roots and the deadwood (its pine logs' bark is grey and furrowed as well); none for the
+    /// bushes and the forest floor, whose opaque parts are leaf cores and stems.
     fn of(self, kit: KitName) -> Option<TextureId> {
         match kit {
-            KitName::Trees => self.broadleaf,
+            KitName::Trees | KitName::OldGrowth | KitName::Deadwood => self.broadleaf,
             KitName::Pines => self.conifer,
-            KitName::Nature => None,
+            KitName::Nature | KitName::WoodlandBushes | KitName::ForestFloor => None,
         }
     }
 }
@@ -127,6 +145,25 @@ pub fn foliage_material(
     presets::foliage(material, plant, bark)
 }
 
+/// A material of `role`: trees and bushes take the foliage treatment ([`foliage_material`]);
+/// ground cover its cards alike, but its opaque parts (roots, stems, mushrooms) stay still; dead
+/// wood is bark without wind. Neither has a crown.
+pub fn material_for(
+    role: Role,
+    material: &StandardMaterial,
+    plant: &FoliagePlant,
+    bark: Option<TextureId>,
+) -> StandardMaterial {
+    let detail = bark.map(|t| DetailNormal::bark(t, BARK_DETAIL_REPEATS));
+    match role {
+        Role::Tree | Role::Bush => foliage_material(material, plant, bark),
+        Role::Cover if material.alpha_mode != AlphaMode::Opaque => {
+            foliage_material(material, plant, None)
+        }
+        Role::Cover | Role::Wood => material.clone().bark(None, detail),
+    }
+}
+
 /// The materials the forests draw with, declared before the kits arrive (render-engine
 /// `Warmup::materials`, #322): leaf cards and bark in a crown, with and without `_WIND`.
 pub fn declared_materials() -> Vec<StandardMaterial> {
@@ -139,6 +176,12 @@ pub fn declared_materials() -> Vec<StandardMaterial> {
     let crown = Crown {
         center: Vec3::new(0.0, 7.0, 0.0),
         radii: Vec3::splat(3.0),
+    };
+    // The understory's: cover cards in the wind without a crown, and still bark.
+    let cover = FoliagePlant {
+        height: 1.0,
+        weights: WindWeights::Height,
+        crown: None,
     };
     [WindWeights::Attribute, WindWeights::Height]
         .into_iter()
@@ -153,6 +196,10 @@ pub fn declared_materials() -> Vec<StandardMaterial> {
                 foliage_material(&bark, &plant, None),
             ]
         })
+        .chain([
+            material_for(Role::Cover, &card, &cover, None),
+            material_for(Role::Wood, &bark, &cover, None),
+        ])
         .collect()
 }
 
@@ -172,7 +219,7 @@ fn casting(
     kit_material: usize,
 ) -> ShadowCasting {
     let mut shadow = ShadowCasting::ALL;
-    if model.is_bush() {
+    if !model.is_tree() {
         shadow.sun_cascades = FAR_SHADOW_CASCADE as u8;
         return shadow;
     }
@@ -209,6 +256,7 @@ struct LayerMaterial {
     base: StandardMaterial,
     plant: FoliagePlant,
     kit: KitName,
+    role: Role,
     /// Whether it is a level that takes the bark detail (all but the last).
     detailed: bool,
 }
@@ -277,13 +325,15 @@ impl ForestLayer {
                         .is_some_and(|m| m.alpha_cutoff.is_some())
                 })
                 .flat_map(|part| &part.mesh.positions);
-            // The crown its kit declares, else one round its cards; none without cards.
+            let role = model.role();
+            // The crown its kit declares, else one round its cards; none without cards, and
+            // none for ground cover or dead wood.
             let plant = FoliagePlant {
                 height,
                 weights,
-                crown: source
-                    .crown
-                    .or_else(|| Crown::around(cards))
+                crown: matches!(role, Role::Tree | Role::Bush)
+                    .then(|| source.crown.or_else(|| Crown::around(cards)))
+                    .flatten()
                     .map(Crown::volume),
             };
             let count = source.levels.len();
@@ -314,12 +364,13 @@ impl ForestLayer {
                                 };
                                 let detail = bark.of(kit_name).filter(|_| detailed);
                                 let id =
-                                    world.add_material(&foliage_material(&base, &plant, detail));
+                                    world.add_material(&material_for(role, &base, &plant, detail));
                                 materials.push(LayerMaterial {
                                     id,
                                     base,
                                     plant,
                                     kit: kit_name,
+                                    role,
                                     detailed,
                                 });
                                 materials.len() - 1
@@ -382,7 +433,7 @@ impl ForestLayer {
                 continue;
             }
             let detail = bark.of(m.kit).filter(|_| m.detailed);
-            world.set_material(m.id, &foliage_material(&m.base, &m.plant, detail));
+            world.set_material(m.id, &material_for(m.role, &m.base, &m.plant, detail));
         }
     }
 

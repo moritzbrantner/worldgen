@@ -3,67 +3,296 @@
     {
       "individuals": 3,
       "key": "greyhaven-trees.kit.oak",
-      "kit": "greyhaven-trees"
+      "kit": "greyhaven-trees",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-trees.kit.oak-young",
-      "kit": "greyhaven-trees"
+      "kit": "greyhaven-trees",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-trees.kit.beech",
-      "kit": "greyhaven-trees"
+      "kit": "greyhaven-trees",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-trees.kit.beech-young",
-      "kit": "greyhaven-trees"
+      "kit": "greyhaven-trees",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-trees.kit.alder",
-      "kit": "greyhaven-trees"
+      "kit": "greyhaven-trees",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-trees.kit.birch",
-      "kit": "greyhaven-trees"
+      "kit": "greyhaven-trees",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-pines.kit.scots-pine",
-      "kit": "greyhaven-pines"
+      "kit": "greyhaven-pines",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-pines.kit.scots-pine-windswept",
-      "kit": "greyhaven-pines"
+      "kit": "greyhaven-pines",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-pines.kit.spruce",
-      "kit": "greyhaven-pines"
+      "kit": "greyhaven-pines",
+      "role": "tree"
     },
     {
       "individuals": 3,
       "key": "greyhaven-pines.kit.spruce-young",
-      "kit": "greyhaven-pines"
+      "kit": "greyhaven-pines",
+      "role": "tree"
     },
     {
       "individuals": 1,
       "key": "greyhaven.nature.bush.1",
-      "kit": "greyhaven-nature"
+      "kit": "greyhaven-nature",
+      "role": "bush"
     },
     {
       "individuals": 1,
       "key": "greyhaven.nature.bush.2",
-      "kit": "greyhaven-nature"
+      "kit": "greyhaven-nature",
+      "role": "bush"
     },
     {
       "individuals": 1,
       "key": "greyhaven.nature.bush.3",
-      "kit": "greyhaven-nature"
+      "kit": "greyhaven-nature",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.hazel-1",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.hazel-2",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.holly-1",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.holly-2",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.bramble-1",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.bramble-2",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.hawthorn-1",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.hawthorn-2",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.juniper-1",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.juniper-2",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.elder-1",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "woodland-bushes.kit.elder-2",
+      "kit": "woodland-bushes",
+      "role": "bush"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.ancient-oak",
+      "kit": "greyhaven-old-growth",
+      "role": "tree"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.ancient-beech",
+      "kit": "greyhaven-old-growth",
+      "role": "tree"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.ancient-yew",
+      "kit": "greyhaven-old-growth",
+      "role": "tree"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.roots-trunk-ring",
+      "kit": "greyhaven-old-growth",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.roots-sprawl",
+      "kit": "greyhaven-old-growth",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.branches-mossy",
+      "kit": "greyhaven-old-growth",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.fern-hartstongue",
+      "kit": "greyhaven-old-growth",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.fern-hartstongue-small",
+      "kit": "greyhaven-old-growth",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-old-growth.kit.fern-polypody",
+      "kit": "greyhaven-old-growth",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.fern",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.fern-large",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.bracken",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.bluebells",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.wood-anemone",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.mushrooms",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-forest-floor.kit.leaf-litter",
+      "kit": "greyhaven-forest-floor",
+      "role": "cover"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.log-oak",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.log-pine",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.log-hollow",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.stump-oak",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.stump-pine",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.root-plate",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.branch-pile",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "greyhaven-deadwood.kit.branches-scatter",
+      "kit": "greyhaven-deadwood",
+      "role": "wood"
     }
   ],
   "fade": {
@@ -578,29 +807,29 @@
       {
         "canopy": 64,
         "tinted": [
-          0.260471,
-          0.33851,
-          0.169782
+          0.250306,
+          0.322698,
+          0.162012
         ]
       },
       {
         "canopy": 128,
         "tinted": [
-          0.220941,
-          0.27702,
-          0.139564
+          0.200612,
+          0.245396,
+          0.124023
         ]
       },
       {
         "canopy": 255,
         "tinted": [
-          0.1425,
-          0.155,
-          0.0796
+          0.102,
+          0.092,
+          0.04864
         ]
       }
     ],
-    "strength": 0.7
+    "strength": 0.88
   },
   "lodScale": [
     [

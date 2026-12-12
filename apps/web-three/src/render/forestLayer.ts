@@ -5,7 +5,7 @@ import {
   type FoliageVolume,
   type LitMaterialParameters,
 } from "@moritzbrantner/three-lighting";
-import { foliage } from "@moritzbrantner/three-lighting/kits";
+import { bark as barkMaterial, barkDetail, foliage } from "@moritzbrantner/three-lighting/kits";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -21,6 +21,7 @@ import {
   levelsAt,
   unpackPlants,
   type ForestKitName,
+  type ForestRole,
   type LevelState,
   type PackedPlant,
 } from "./forest";
@@ -63,8 +64,8 @@ const FAR_SHADOW_CASCADE = 2;
  * {@link FAR_SHADOW_CASCADE} on, through the same part of the last level (the trunk and crown
  * shell), or not at all where that level has none (the cards); bushes only into the near ones.
  */
-function shadowFor(levels: Part[][], level: number, part: Part, bush: boolean): Shadow {
-  if (bush) return { cascades: FAR_SHADOW_CASCADE };
+function shadowFor(levels: Part[][], level: number, part: Part, tree: boolean): Shadow {
+  if (!tree) return { cascades: FAR_SHADOW_CASCADE };
   const last = levels.length - 1;
   if (level === last) return {};
   const shell = levels[last]?.find((p) => p.kitMaterial === part.kitMaterial);
@@ -73,7 +74,7 @@ function shadowFor(levels: Part[][], level: number, part: Part, bush: boolean): 
   return { geometry: [...own, shell.geometry] };
 }
 
-type Model = { levels: Part[][]; switch: number[]; bush: boolean };
+type Model = { levels: Part[][]; switch: number[] };
 
 /** A shown chunk's plants the layer draws, and the level state each was shown at. */
 export type ForestChunk = { packed: Float32Array; plants: PackedPlant[]; states: LevelState[] };
@@ -85,6 +86,7 @@ type MaterialInputs = {
   attribute: boolean;
   detailed: boolean;
   kitName: ForestKitName;
+  role: ForestRole;
   crown: FoliageVolume | null;
 };
 
@@ -110,15 +112,21 @@ export function crownOf(model: ForestModel, materials: ForestMaterial[]): Foliag
   return crownFromBounds(min, max);
 }
 
+/** A kit's bark detail (`worldgen_forest::render::Bark::of`). */
 function barkOf(bark: Bark, kit: ForestKitName): DataTexture | null {
-  if (kit === "greyhaven-trees") return bark.broadleaf;
+  if (kit === "greyhaven-trees" || kit === "greyhaven-old-growth" || kit === "greyhaven-deadwood")
+    return bark.broadleaf;
   if (kit === "greyhaven-pines") return bark.conifer;
   return null;
 }
 
-/** The kit material with the foliage treatment (`worldgen_forest::render::foliage_material`). */
+/**
+ * The kit material by role (`worldgen_forest::render::material_for`): trees and bushes with the
+ * foliage treatment, ground cover's cards alike but its opaque parts still, dead wood as bark
+ * without wind.
+ */
 function foliageParameters(
-  { kit, height, attribute, detailed, kitName, crown }: MaterialInputs,
+  { kit, height, attribute, detailed, kitName, role, crown }: MaterialInputs,
   texture: DataTexture | null,
   bark: Bark,
 ): LitMaterialParameters {
@@ -134,7 +142,11 @@ function foliageParameters(
       : { alphaMode: "mask" as const, alphaCutoff: kit.alphaCutoff }),
   };
   const weights = attribute ? ("attribute" as const) : ("height" as const);
-  return foliage(base, { height, weights, crown }, detailed ? barkOf(bark, kitName) : null);
+  const detail = detailed ? barkOf(bark, kitName) : null;
+  if (role === "tree" || role === "bush") return foliage(base, { height, weights, crown }, detail);
+  if (role === "cover" && kit.alphaCutoff !== null)
+    return foliage(base, { height, weights, crown: null }, null);
+  return barkMaterial(base, null, detail ? barkDetail(detail) : null);
 }
 
 /**
@@ -154,21 +166,38 @@ export function declaredForest(
   });
   const bark = { broadleaf: standIn, conifer: standIn };
   const crown = crownVolume([0, 7, 0], [3, 3, 3]);
-  return [kit(0.5), kit(null)].map((m) => ({
-    material: new LitMaterial(
-      foliageParameters(
-        {
-          kit: m,
-          height: 10,
-          attribute: true,
-          detailed: true,
-          kitName: "greyhaven-trees",
-          crown,
-        },
-        standIn,
-        bark,
-      ),
-    ),
+  const trees: MaterialInputs[] = [kit(0.5), kit(null)].map((m) => ({
+    kit: m,
+    height: 10,
+    attribute: true,
+    detailed: true,
+    kitName: "greyhaven-trees",
+    role: "tree",
+    crown,
+  }));
+  // The understory's: cover cards in the wind without a crown, and still bark.
+  const understory: MaterialInputs[] = [
+    {
+      kit: kit(0.5),
+      height: 1,
+      attribute: false,
+      detailed: true,
+      kitName: "greyhaven-forest-floor",
+      role: "cover",
+      crown: null,
+    },
+    {
+      kit: kit(null),
+      height: 1,
+      attribute: false,
+      detailed: true,
+      kitName: "greyhaven-deadwood",
+      role: "wood",
+      crown: null,
+    },
+  ];
+  return [...trees, ...understory].map((inputs) => ({
+    material: new LitMaterial(foliageParameters(inputs, standIn, bark)),
     instanced: true,
   }));
 }
@@ -224,8 +253,9 @@ export class ForestLayer {
           height = Math.max(height, part.positions[at] ?? 0);
       }
       const attribute = finest.some((part) => part.wind.length > 0);
-      const crown = crownOf(model, kit.materials);
-      const bush = entry.kit === "greyhaven-nature";
+      const role = entry.role;
+      // Ground cover and dead wood have no crown.
+      const crown = role === "tree" || role === "bush" ? crownOf(model, kit.materials) : null;
       const count = model.levels.length;
       const levels = model.levels.map((parts, level) =>
         parts.flatMap((part) => {
@@ -243,6 +273,7 @@ export class ForestLayer {
               attribute,
               detailed,
               kitName: entry.kit,
+              role,
               crown,
             };
             const texture =
@@ -289,17 +320,13 @@ export class ForestLayer {
       );
       levels.forEach((parts, level) => {
         for (const part of parts) {
-          part.shadow = shadowFor(levels, level, part, bush);
+          part.shadow = shadowFor(levels, level, part, role === "tree");
           if (part.shadow.cascades !== undefined)
             part.mesh.userData.shadowCascades = part.shadow.cascades;
           if (part.shadow.geometry) part.mesh.userData.shadowGeometry = part.shadow.geometry;
         }
       });
-      this.#models.set(`${model.entry}:${model.individual}`, {
-        levels,
-        switch: model.switch,
-        bush,
-      });
+      this.#models.set(`${model.entry}:${model.individual}`, { levels, switch: model.switch });
     }
     this.bytes = bytes;
   }

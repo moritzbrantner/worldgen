@@ -7,9 +7,10 @@ a cone and every shrub a sphere, four meshes the whole world shared.
 
 - **Kits.** `greyhaven-trees` (broadleaves grown by space colonisation with twig-cluster crowns,
   asset-tooling#1015, #1020), `greyhaven-pines` (whorled conifers with sprig sprays, #1016) and
-  `greyhaven-nature`'s bushes. `apps/web-three/scripts/fetch-forest-kits.sh` fetches their rolling
-  releases into `public/kits/<release>`, which the page serves and the native viewer reads. A kit
-  that is not fetched leaves its trees or bushes to the primitive shapes.
+  `greyhaven-nature`'s bushes (now woodland bushes, below).
+  `apps/web-three/scripts/fetch-forest-kits.sh` fetches their rolling releases into
+  `public/kits/<release>`, which the page serves and the native viewer reads. A kit that is not
+  fetched leaves its trees or bushes to the primitive shapes (the understory to nothing).
 - **Species.** `worldgen_core::tree_species` gives each tree a species from the ground's ecology:
   conifers on thin soil (steep or rugged ground), in the cold, the mountains and the drylands;
   broadleaves on deeper soil. Scots pines take the dry and thinnest ground, spruces the cold and
@@ -19,7 +20,7 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   plains' trees and 77 % of those on steep ground. Placement, scale and collision are unchanged
   (the golden hashes hold).
 - **Plants** (`crates/worldgen-forest`). Each species maps to a kit entry, its young or windswept
-  entry for the smallest trees; shrubs are one of the three bushes. A hash of the placement picks
+  entry for the smallest trees; shrubs are woodland bushes (below). A hash of the placement picks
   one of the entry's three individuals and a lighter or darker, warmer or cooler tint; the kit's
   model is scaled 0.8 to 1.15 by worldgen-core's tree scale.
 - **Levels of detail.** Each level switches at its descriptor's `referenceMaxDistance` (90 and
@@ -61,6 +62,52 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   time on WebGL 2, likely because without a masked depth prepass there every overdrawn leaf
   fragment pays for it ([browser](browser-render-engine.md#capability-boundaries)).
 - **Far woods** (#152) keep their simplified canopy beyond the streamed ring.
+
+## Bushes, old growth and the forest floor
+
+Four more of asset-tooling's kits fill what the tree kits leave out: the owner judged the
+forest "2005" quality, an empty, uniform floor under trees all the same size
+(asset-tooling#974).
+
+- **Kits.** `woodland-bushes` (hazel, holly, bramble, hawthorn, juniper and elder, two
+  variants each), `greyhaven-old-growth` (ancient oak, beech and yew; surface roots, mossy
+  branches, hart's-tongue and polypody ferns), `greyhaven-forest-floor` (ferns, bracken,
+  bluebells, wood anemones, mushrooms, leaf litter) and `greyhaven-deadwood` (logs, stumps, a
+  root plate, branch piles). `fetch-forest-kits.sh` fetches them with the others. The old-growth
+  kit's boulders, mossy stones and pebbles are left to the rocks.
+- **Bushes by their trees** (`worldgen_forest::plant_shrub`). Each shrub takes the bush of the
+  nearest tree within 9 m: juniper or holly under conifers, elder or hazel by alders (damp
+  ground), hazel or bramble by birches, holly or hazel under oaks and beeches, and hawthorn,
+  bramble or elder in the open. The nature kit's bushes stay entries but no shrub takes them.
+- **Ancient trees** (`plant_tree`). About one in six of the largest fifth of oaks and beeches is
+  an ancient oak, beech or (a third of the beeches) yew, drawn at 0.62 to 0.82 of the kit's
+  16–25 m so its crown stands among its neighbours'. Their levels come from the kit's
+  `lodChain` (90, 300 and 450 m, the impostor left out); they shade the grass as deeply as
+  beeches and spruces. Placement, scale and collision stay worldgen-core's.
+- **Understory** (`worldgen_forest::understory`). Per tree, a hash of its position lays two or
+  three cover patches 1.2 to 4.5 m from the trunk by species (spring flowers, litter and ferns
+  under oaks and beeches; big ferns and hart's-tongue by alders; bracken by birches; big ferns,
+  bracken and polypody under conifers), surface roots round the foot of two grown broadleaves
+  in five, and for one tree in eight a log, stump, root plate or branches, oak or pine by the
+  tree. Pieces are set on the chunk's drawn ground (its lattice, split along the `b`–`c`
+  diagonal like the indices and the heightfield): litter, roots, branches and logs tilt with
+  it, the rest stand upright. None lie on steep ground, more than 1.2 m below their tree's
+  foot, or in a building's clearing. Only the two nearer rings' chunks (lattice step up to 4 m)
+  carry an understory; ground cover ends at the kits' 60 m anyway.
+- **The grass gives way.** Each piece clears the core (60 %) of its footprint of grass
+  (`floor_clearings`, the buildings' clearing rule), and lays full leaf litter there, fading
+  out over 1.7 times its extents (`floor_canopy`, never on a chunk's border, so neighbours
+  agree). Without it the knee-high sward hid every fern and log. The litter is a little
+  stronger than before (0.88 of the ground's colour, was 0.7) so the cleared ground reads as
+  litter, not bare sand.
+- **How they draw** (`worldgen_forest::Role`). Trees keep the foliage treatment above; bushes
+  their crown volume and near shadows. Ground cover has no crown: its cards flutter on the
+  height bend, its roots, stems and mushrooms stay still. Dead wood is bark without wind, with
+  the broadleaf bark detail and moss. Both cast into the near cascades only. A scatter piece
+  whose kit gives a `maxDistance` (60 m) ends there: an empty last level takes over, so it
+  dissolves over the cross-fade band and is not drawn beyond (`KitModel::end_at`, `endAt`).
+- **Collision.** None, as for the trees in the browser (`docs/terrain-collision.md`): the
+  deadwood kit's `collisionMesh`es are a follow-up.
 
 ## Lanes
 
@@ -128,6 +175,33 @@ model and draws the shown chunks again.
 **Downloads.** The fetch script's tars are 31.1 MB (trees 9.9, pines 12.0, nature 9.2); the page
 fetches the 203 files the forests draw, 15.1 MB (trees 9.3, pines 4.9, bushes 0.4, descriptors
 0.4).
+
+### Bushes, old growth and the forest floor
+
+Seed `green hills`, 1920 × 1080, quality high, daylight, RTX 3060 Ti, Chromium through
+`scripts/river-route.py`, `main` against this change in alternating runs under the GPU timing
+lease. A review view on an ancient beech, `--view=46.5,-7.9,255,10`, WebGPU above and WebGL 2
+below, before left and after right
+([`acceptance/understory/forest-view.jpg`](acceptance/understory/forest-view.jpg)); the route's
+grass, rock, house and landscape views on WebGPU, before above and after below
+([`acceptance/understory/views.jpg`](acceptance/understory/views.jpg)).
+
+- **Plants shown** at the route's views: 1 250–1 550 before (all trees and shrubs), 2 340–3 190
+  after; at full detail 98–153 → 230–314. Ground cover past 60 m is in its empty last level and
+  draws no instances.
+- **WebGPU GPU time** at the views and stills is unchanged within run-to-run noise
+  (rock 9.19 → 9.18 ms, landscape 8.93 → 8.78–8.93, the forest view 8.67 → 8.66–8.69). The
+  understory is small and ends at 60 m.
+- **WebGL 2** wall times (CPU and GPU in series, no timestamps) varied by up to 2× between the
+  two after runs, too noisy on the shared machine to state a difference.
+- **Contaminated.** Another session's native viewer was on the GPU when the baseline run
+  started; the timings are indicative only.
+- **Downloads.** The four new kits are 10.4 MB of tars (bushes 3.6, old growth 5.0, forest
+  floor 0.6, deadwood 1.2).
+
+The change is modest at the route's views: the sward still covers most of the floor in the
+open, and the ground under the litter is untextured vertex colour. Textured ground (#127) is
+what makes a forest floor read as leaf litter and soil.
 
 **Not done here.** Height fog and light shafts (#279) for depth: worldgen's presets are metered
 against Bevy's atmosphere, which already adds aerial perspective, so a haze layer needs its

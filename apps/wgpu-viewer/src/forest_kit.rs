@@ -76,6 +76,8 @@ fn read_json(path: &Path) -> Result<Value, String> {
 struct Declared {
     switch: Option<Vec<f32>>,
     crown: Option<Crown>,
+    /// The scatter kits' `maxDistance` (m): beyond it the piece is not drawn at all.
+    max_distance: Option<f32>,
 }
 
 /// Each asset's [`Declared`] values from a kit's descriptor, by key; none without a descriptor.
@@ -97,12 +99,18 @@ fn descriptor(dir: &Path) -> BTreeMap<String, Declared> {
         .flatten()
         .filter_map(|asset| {
             let key = asset["key"].as_str()?.to_owned();
-            let switch: Option<Vec<f32>> = asset["lods"]["levels"].as_array().map(|levels| {
-                levels
-                    .iter()
-                    .map_while(|level| level["referenceMaxDistance"].as_f64().map(|d| d as f32))
-                    .collect()
-            });
+            // The kits' `lods` (nature bundle format), else their `lodChain` (the old-growth
+            // kit's), whose impostor level the forests do not draw.
+            let switch: Option<Vec<f32>> = asset["lods"]["levels"]
+                .as_array()
+                .or_else(|| asset["lodChain"]["levels"].as_array())
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .take_while(|level| level["variant"].as_str() != Some("impostor"))
+                        .map_while(|level| level["referenceMaxDistance"].as_f64().map(|d| d as f32))
+                        .collect()
+                });
             let crown = &asset["crown"];
             let declared = Declared {
                 switch: switch.filter(|s| !s.is_empty()),
@@ -110,6 +118,10 @@ fn descriptor(dir: &Path) -> BTreeMap<String, Declared> {
                     .zip(vec3(&crown["radii"]))
                     .filter(|(_, radii)| radii.min_element() > 0.0)
                     .map(|(center, radii)| Crown { center, radii }),
+                max_distance: asset["maxDistance"]
+                    .as_f64()
+                    .map(|d| d as f32)
+                    .filter(|d| *d > 0.0),
             };
             Some((key, declared))
         })
@@ -139,7 +151,7 @@ impl Loader {
                 continue;
             }
             let declares = declared.get(&key);
-            let switch = declares.and_then(|d| d.switch.clone()).unwrap_or_else(|| {
+            let mut switch = declares.and_then(|d| d.switch.clone()).unwrap_or_else(|| {
                 match name {
                     KitName::Nature => BUSH_SWITCH,
                     _ => TREE_SWITCH,
@@ -164,6 +176,12 @@ impl Loader {
             }
             if levels.is_empty() {
                 continue;
+            }
+            // One switch fewer than levels: the last level drawn stays, unless the kit says
+            // the piece ends ([`worldgen_forest::render::KitModel::end_at`]).
+            switch.truncate(levels.len() - 1);
+            if let Some(max) = declares.and_then(|d| d.max_distance) {
+                worldgen_forest::render::KitModel::end_at(&mut levels, &mut switch, max);
             }
             let crown = declares.and_then(|d| d.crown);
             kit.models.insert(
@@ -404,15 +422,31 @@ mod tests {
                         .iter()
                         .all(|&i| (i as usize) < mesh.positions.len())
                 );
-                if !model.is_bush() {
+                if matches!(model.entry().kit, KitName::Trees | KitName::Pines) {
                     assert_eq!(mesh.wind.len(), mesh.positions.len(), "{model:?}");
                 }
             }
-            if !model.is_bush() {
-                assert_eq!(source.switch, vec![90.0, 300.0], "{model:?}");
-                // The tree kits declare each crown (asset-tooling#1023), above the ground.
-                let crown = source.crown.expect("declared crown");
-                assert!(crown.center.y - crown.radii.y > 0.0, "{model:?} {crown:?}");
+            match model.entry().kit {
+                KitName::Trees | KitName::Pines => {
+                    assert_eq!(source.switch[..2], [90.0, 300.0], "{model:?}");
+                    // The tree kits declare each crown (asset-tooling#1023), above the ground.
+                    let crown = source.crown.expect("declared crown");
+                    assert!(crown.center.y - crown.radii.y > 0.0, "{model:?} {crown:?}");
+                }
+                // Ground cover ends at 60 m: an empty level from there on.
+                KitName::ForestFloor => {
+                    assert_eq!(source.switch, vec![40.0, 60.0], "{model:?}");
+                    assert!(source.levels.last().is_some_and(Vec::is_empty));
+                }
+                KitName::OldGrowth if !model.is_tree() => {
+                    assert_eq!(source.switch.last(), Some(&60.0), "{model:?}");
+                    assert!(source.levels.last().is_some_and(Vec::is_empty));
+                }
+                // The ancient trees' lod chain, without its impostor.
+                KitName::OldGrowth => {
+                    assert_eq!(source.switch, vec![90.0, 300.0, 450.0], "{model:?}");
+                }
+                _ => assert!(source.levels.iter().all(|l| !l.is_empty()), "{model:?}"),
             }
         }
         assert!(

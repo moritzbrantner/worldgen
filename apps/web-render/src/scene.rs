@@ -434,6 +434,8 @@ impl ChunkPayload {
             match *source {
                 Source::Tree(i) => drawn_trees.insert(i),
                 Source::Shrub(i) => drawn_shrubs.insert(i),
+                // The understory has no primitive: it is drawn from its kit or not at all.
+                Source::Cover(_) => false,
             };
             plants.push(*plant);
         }

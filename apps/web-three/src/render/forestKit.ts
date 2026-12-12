@@ -238,8 +238,9 @@ async function descriptorEntries(base: URL): Promise<Map<string, Declared>> {
   }
   for (const asset of descriptor.assets ?? []) {
     if (!asset.key) continue;
-    // The forests draw no impostors.
-    const listed = (asset.lods?.levels ?? asset.lodChain?.levels ?? []).filter(
+    // The forests draw no impostors. The chain first, as render-engine's kit reader reads it
+    // (`LodChain`), so both lanes switch alike.
+    const listed = (asset.lodChain?.levels ?? asset.lods?.levels ?? []).filter(
       (level) => level.variant !== "impostor",
     );
     const distances: number[] = [];

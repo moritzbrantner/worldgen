@@ -1,54 +1,38 @@
 //! The forests drawn through render-engine (#155): the native viewer's and the browser's WebGPU
-//! lane's shared forest layer. Each consumer reads the kits its own way (files and `basisu`
-//! natively, the page's fetch in the browser) into a [`ForestKit`]; [`ForestLayer`] uploads it
-//! once with render-engine's foliage treatment (`render_engine_kits::presets::foliage`, #172), as
-//! its vegetation benchmark draws the same kits, and [`ShownForest`] keeps a shown chunk's plants
-//! as retained instances at their levels of detail.
+//! lane's shared forest layer. [`ForestKit::load`] reads the tree, pine, bush, forest-floor,
+//! old-growth and deadwood kits through render-engine's kit reader into the `World` (each level
+//! a glTF scene with its materials as the kit states them: base colour, normal and occlusion
+//! maps, `TEXCOORD_1`, object-space normals, `_WIND`); [`ForestLayer`] draws them with
+//! render-engine's foliage treatment (`render_engine_kits::presets::foliage`, #172), as its
+//! vegetation benchmark draws the same kits, and [`ShownForest`] keeps a shown chunk's plants as
+//! retained instances at their levels of detail.
 
 use std::collections::BTreeMap;
 
-use glam::{Vec3, Vec4};
+use glam::Vec3;
 use render_engine::{
-    material::{AlphaMode, DetailNormal, FoliageVolume, StandardMaterial, TextureData},
-    mesh::MeshData,
+    material::{AlphaMode, DetailNormal, FoliageVolume, StandardMaterial},
     wind::WindWeights,
     world::{
         Appearance, CoarserLevel, Instance, InstanceId, MaterialId, MeshId, ShadowCasting,
         TextureId, World,
     },
 };
-use render_engine_kits::presets;
+use render_engine_kits::{Files, Kit, Loader, Model as KitScene, presets};
 
 pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
 
 use worldgen_forest::{KitName, LevelState, Model, Plant, Role, levels_at};
 
-/// One material of a kit: its base colour texture by index into [`ForestKit::textures`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct KitMaterial {
-    pub base_color: Vec4,
-    pub base_color_texture: Option<usize>,
-    pub metallic: f32,
-    pub roughness: f32,
-    /// glTF `MASK`'s cutoff; `None` for an opaque material.
-    pub alpha_cutoff: Option<f32>,
-    pub double_sided: bool,
-}
+use crate::kits::{Kits, forest_levels};
 
-/// One primitive of a model level, in the entry's frame: positions, normals, UVs, the tint in
-/// `COLOR_0` and, from the tree kits, the wind weights of `_WIND` (`MeshData::wind`).
-#[derive(Debug)]
-pub struct KitPart {
-    pub mesh: MeshData,
-    pub material: usize,
-}
-
-/// One kit model as a consumer read it: its levels, finest first, the distances where each
-/// coarser one takes over for an unscaled instance (the descriptor's `referenceMaxDistance`s)
-/// and the crown its descriptor declares (asset-tooling#1023), if it does.
+/// One kit model in the world: its levels, finest first, as render-engine's kit reader added
+/// them, the distances where each coarser one takes over for an unscaled instance (the
+/// descriptor's `referenceMaxDistance`s) and the crown its descriptor declares
+/// (asset-tooling#1023), if it does.
 #[derive(Debug, Default)]
 pub struct KitModel {
-    pub levels: Vec<Vec<KitPart>>,
+    pub levels: Vec<KitScene>,
     pub switch: Vec<f32>,
     pub crown: Option<Crown>,
 }
@@ -58,22 +42,104 @@ impl KitModel {
     /// instance): levels that would only start there are dropped, and an empty last level takes
     /// over at `max`, so the piece dissolves over the cross-fade band before it and is not drawn
     /// beyond. `switch` has one distance fewer than `levels`, before and after.
-    pub fn end_at<P>(levels: &mut Vec<Vec<P>>, switch: &mut Vec<f32>, max: f32) {
+    pub fn end_at<P>(levels: &mut Vec<P>, switch: &mut Vec<f32>, max: f32, empty: P) {
         while switch.last().is_some_and(|&s| s >= max) {
             switch.pop();
             levels.pop();
         }
         switch.push(max);
-        levels.push(Vec::new());
+        levels.push(empty);
     }
 }
 
-/// The kits as a consumer read them: the models of [`Model::all`] it found, by [`Model`].
+/// The forests' kits in a `World`: the models of [`Model::all`] their kits ship, by [`Model`].
 #[derive(Debug, Default)]
 pub struct ForestKit {
     pub models: BTreeMap<Model, KitModel>,
-    pub materials: Vec<KitMaterial>,
-    pub textures: Vec<TextureData>,
+}
+
+/// An empty level: a scatter piece beyond its kit's `maxDistance`.
+fn nothing() -> KitScene {
+    KitScene {
+        parts: Vec::new(),
+        min: Vec3::ZERO,
+        max: Vec3::ZERO,
+        triangles: 0,
+    }
+}
+
+impl ForestKit {
+    /// Every model of `kits`' forest releases in `world` (textures once per kit through
+    /// `loader`), and the models or kits that could not be read, with why. A kit that is not
+    /// there leaves its plants to the primitives.
+    pub fn load(world: &mut World, loader: &mut Loader, kits: &Kits) -> (Self, Vec<String>) {
+        let mut forest = Self::default();
+        let mut failed = Vec::new();
+        for name in KitName::ALL {
+            let Some(kit) = kits.get(name.release()) else {
+                continue;
+            };
+            let mut found = 0;
+            for model in Model::all().filter(|m| m.entry().kit == name) {
+                match Self::model(world, loader, kit, model) {
+                    Ok(Some(loaded)) => {
+                        forest.models.insert(model, loaded);
+                        found += 1;
+                    }
+                    Ok(None) => {}
+                    Err(error) => failed.push(format!("{}: {error}", model.key())),
+                }
+            }
+            if found == 0 {
+                failed.push(format!("{}: none of the forests' entries", name.release()));
+            }
+        }
+        (forest, failed)
+    }
+
+    fn model<F: Files>(
+        world: &mut World,
+        loader: &mut Loader,
+        kit: &Kit<F>,
+        model: Model,
+    ) -> Result<Option<KitModel>, String> {
+        let key = model.key();
+        let Some(declared) = forest_levels(kit, model) else {
+            return Ok(None);
+        };
+        let mut levels = Vec::with_capacity(declared.variants.len() + 1);
+        for variant in &declared.variants {
+            let level = loader
+                .model(world, kit, &key, variant)
+                .map_err(|e| e.to_string())?;
+            // The layer draws its own treatment of each kit material: until the reader can add
+            // a scene without its materials (render-engine#555), they go again.
+            for part in &level.parts {
+                world.remove_material(part.material);
+            }
+            levels.push(level);
+        }
+        if levels.is_empty() {
+            return Ok(None);
+        }
+        let mut switch = declared.switch;
+        if let Some(max) = declared.max_distance {
+            KitModel::end_at(&mut levels, &mut switch, max, nothing());
+        }
+        let crown = kit
+            .piece(&key)
+            .and_then(|p| p.crown())
+            .map(|c| Crown {
+                center: c.center,
+                radii: c.radii,
+            })
+            .filter(|c| c.radii.min_element() > 0.0);
+        Ok(Some(KitModel {
+            levels,
+            switch,
+            crown,
+        }))
+    }
 }
 
 /// asset-tooling's shared tiling bark normals (its `surface-detail` set), already in the world.
@@ -297,94 +363,85 @@ pub struct ForestLayer {
 }
 
 impl ForestLayer {
-    pub fn new(world: &mut World, kit: &ForestKit, bark: Bark, lod_scale: f32) -> Self {
-        let textures: Vec<TextureId> = kit.textures.iter().map(|t| world.add_texture(t)).collect();
-        let texture = |index: Option<usize>| index.and_then(|i| textures.get(i).copied());
+    /// Draws `kit`'s models, whose meshes it takes over (they go with [`Self::remove`]).
+    pub fn new(world: &mut World, kit: ForestKit, bark: Bark, lod_scale: f32) -> Self {
         let mut materials = Vec::new();
-        // Per kit material, model and level kind: the uploaded one.
-        let mut shared: BTreeMap<(usize, Model, bool), usize> = BTreeMap::new();
+        // Per model, level kind and kit material (its name and maps): the uploaded one.
+        type Shared = (Model, bool, String, [Option<TextureId>; 3]);
+        let mut shared: BTreeMap<Shared, usize> = BTreeMap::new();
         let mut models = BTreeMap::new();
-        for (&model, source) in &kit.models {
+        for (model, source) in kit.models {
             let Some(finest) = source.levels.first() else {
                 continue;
             };
-            let height = finest
-                .iter()
-                .flat_map(|part| &part.mesh.positions)
-                .fold(0.5f32, |high, p| high.max(p.y));
-            let weights = if finest.iter().any(|part| !part.mesh.wind.is_empty()) {
-                WindWeights::Attribute
-            } else {
-                WindWeights::Height
+            let card = |p: &&render_engine_kits::ModelPart| {
+                matches!(
+                    p.standard.alpha_mode,
+                    AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage
+                )
             };
             let cards = finest
+                .parts
                 .iter()
-                .filter(|part| {
-                    kit.materials
-                        .get(part.material)
-                        .is_some_and(|m| m.alpha_cutoff.is_some())
-                })
-                .flat_map(|part| &part.mesh.positions);
+                .filter(card)
+                .flat_map(|part| [&part.min, &part.max]);
             let role = model.role();
             // The crown its kit declares, else one round its cards; none without cards, and
             // none for ground cover or dead wood.
             let plant = FoliagePlant {
-                height,
-                weights,
                 crown: matches!(role, Role::Tree | Role::Bush)
                     .then(|| source.crown.or_else(|| Crown::around(cards)))
                     .flatten()
                     .map(Crown::volume),
+                ..FoliagePlant::of(finest, finest)
             };
             let count = source.levels.len();
             let kit_name = model.entry().kit;
-            let mut levels: Vec<Vec<LayerPart>> = source
-                .levels
-                .iter()
-                .enumerate()
-                .map(|(level, parts)| {
-                    parts
-                        .iter()
-                        .filter_map(|part| {
-                            let m = kit.materials.get(part.material)?;
-                            // The last level is a hull and the trunk, beyond the detail's fade.
-                            let detailed = level + 1 < count.max(2);
-                            let key = (part.material, model, detailed);
-                            let index = *shared.entry(key).or_insert_with(|| {
-                                let base = StandardMaterial {
-                                    base_color: m.base_color,
-                                    base_color_texture: texture(m.base_color_texture),
-                                    metallic: m.metallic,
-                                    perceptual_roughness: m.roughness,
-                                    alpha_mode: m
-                                        .alpha_cutoff
-                                        .map_or(AlphaMode::Opaque, AlphaMode::Mask),
-                                    double_sided: m.double_sided,
-                                    ..StandardMaterial::default()
-                                };
-                                let detail = bark.of(kit_name).filter(|_| detailed);
-                                let id =
-                                    world.add_material(&material_for(role, &base, &plant, detail));
-                                materials.push(LayerMaterial {
-                                    id,
-                                    base,
-                                    plant,
-                                    kit: kit_name,
-                                    role,
-                                    detailed,
-                                });
-                                materials.len() - 1
+            // The kit's material names, the same on every level of a piece.
+            let mut names: Vec<&str> = Vec::new();
+            let mut levels: Vec<Vec<LayerPart>> = Vec::with_capacity(count);
+            for (level, scene) in source.levels.iter().enumerate() {
+                let mut parts = Vec::with_capacity(scene.parts.len());
+                for part in &scene.parts {
+                    // The last level is a hull and the trunk, beyond the detail's fade.
+                    let detailed = level + 1 < count.max(2);
+                    let base = part.standard;
+                    let maps = [
+                        base.base_color_texture,
+                        base.normal_map_texture,
+                        base.occlusion_texture,
+                    ];
+                    let key = (model, detailed, part.name.clone(), maps);
+                    let index = *shared.entry(key).or_insert_with(|| {
+                        let detail = bark.of(kit_name).filter(|_| detailed);
+                        let id = world.add_material(&material_for(role, &base, &plant, detail));
+                        materials.push(LayerMaterial {
+                            id,
+                            base,
+                            plant,
+                            kit: kit_name,
+                            role,
+                            detailed,
+                        });
+                        materials.len() - 1
+                    });
+                    let kit_material =
+                        names
+                            .iter()
+                            .position(|n| *n == part.name)
+                            .unwrap_or_else(|| {
+                                names.push(&part.name);
+                                names.len() - 1
                             });
-                            Some(LayerPart {
-                                mesh: world.add_mesh(&part.mesh),
-                                material: index,
-                                kit_material: part.material,
-                                shadow: ShadowCasting::ALL,
-                            })
-                        })
-                        .collect()
-                })
-                .collect();
+                    parts.push(LayerPart {
+                        mesh: part.mesh,
+                        material: index,
+                        kit_material,
+                        shadow: ShadowCasting::ALL,
+                    });
+                }
+                levels.push(parts);
+            }
             link_levels(world, model, &mut levels);
             models.insert(
                 model,
@@ -597,15 +654,49 @@ impl ShownForest {
 mod tests {
     use super::*;
     use glam::{Mat4, Vec2};
-    use render_engine::{headless::Headless, material::BackFaceNormals, mesh::Shape};
+    use render_engine::{
+        headless::Headless,
+        material::BackFaceNormals,
+        mesh::{MeshData, Shape},
+    };
+    use render_engine_kits::ModelPart;
     use worldgen_forest::{ENTRIES, FADE_BAND, KitName};
 
-    fn part(mesh: MeshData, material: usize) -> KitPart {
-        KitPart { mesh, material }
+    /// A level of `parts` (mesh, material, glTF name) in `world`, as render-engine's kit reader
+    /// adds one.
+    fn level(world: &mut World, parts: &[(&MeshData, StandardMaterial, &str)]) -> KitScene {
+        let parts: Vec<ModelPart> = parts
+            .iter()
+            .map(|(mesh, standard, name)| {
+                let (min, max) = mesh
+                    .positions
+                    .iter()
+                    .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
+                        (lo.min(*p), hi.max(*p))
+                    });
+                ModelPart {
+                    mesh: world.add_mesh(mesh),
+                    material: world.add_material(standard),
+                    standard: *standard,
+                    name: (*name).to_owned(),
+                    wind_weights: !mesh.wind.is_empty(),
+                    min,
+                    max,
+                }
+            })
+            .collect();
+        let min = parts.iter().fold(Vec3::MAX, |lo, p| lo.min(p.min));
+        let max = parts.iter().fold(Vec3::MIN, |hi, p| hi.max(p.max));
+        KitScene {
+            triangles: 0,
+            parts,
+            min,
+            max,
+        }
     }
 
     /// A kit of the first oak only: a trunk and a card crown per level, three levels.
-    fn kit() -> ForestKit {
+    fn kit(world: &mut World) -> ForestKit {
         let mut trunk = MeshData::shape(Shape::Sphere {
             radius: 0.5,
             sectors: 6,
@@ -625,12 +716,23 @@ mod tests {
             ..MeshData::default()
         };
         card.wind = vec![[255, 255, 0, 0]; card.positions.len()];
+        let bark = StandardMaterial {
+            metallic: 0.0,
+            ..StandardMaterial::default()
+        };
+        let leaves = StandardMaterial {
+            metallic: 0.0,
+            alpha_mode: AlphaMode::Mask(0.5),
+            double_sided: true,
+            ..StandardMaterial::default()
+        };
+        let full = [(&trunk, bark, "bark"), (&card, leaves, "leaves")];
         let model = KitModel {
             // The last level is the trunk alone, as the kits' shells are.
             levels: vec![
-                vec![part(trunk.clone(), 0), part(card.clone(), 1)],
-                vec![part(trunk.clone(), 0), part(card.clone(), 1)],
-                vec![part(trunk.clone(), 0)],
+                level(world, &full),
+                level(world, &full),
+                level(world, &full[..1]),
             ],
             switch: vec![60.0, 200.0],
             crown: None,
@@ -643,25 +745,6 @@ mod tests {
                 },
                 model,
             )]),
-            materials: vec![
-                KitMaterial {
-                    base_color: Vec4::ONE,
-                    base_color_texture: None,
-                    metallic: 0.0,
-                    roughness: 1.0,
-                    alpha_cutoff: None,
-                    double_sided: false,
-                },
-                KitMaterial {
-                    base_color: Vec4::ONE,
-                    base_color_texture: None,
-                    metallic: 0.0,
-                    roughness: 1.0,
-                    alpha_cutoff: Some(0.5),
-                    double_sided: true,
-                },
-            ],
-            textures: Vec::new(),
         }
     }
 
@@ -725,7 +808,8 @@ mod tests {
             return;
         };
         let mut world = World::new(headless.renderer());
-        let layer = ForestLayer::new(&mut world, &kit(), Bark::default(), 1.0);
+        let first = kit(&mut world);
+        let layer = ForestLayer::new(&mut world, first, Bark::default(), 1.0);
         // Without a declared crown, the cards' box (x −2..2, y 2..6, z 0) fits one.
         let fitted = Crown {
             center: Vec3::new(0.0, 4.0, 0.0),
@@ -742,12 +826,12 @@ mod tests {
             center: Vec3::new(0.0, 5.0, 0.0),
             radii: Vec3::new(3.0, 2.0, 3.0),
         };
-        let mut with_crown = kit();
+        let mut with_crown = kit(&mut world);
         with_crown
             .models
             .values_mut()
             .for_each(|m| m.crown = Some(declared));
-        let other = ForestLayer::new(&mut world, &with_crown, Bark::default(), 1.0);
+        let other = ForestLayer::new(&mut world, with_crown, Bark::default(), 1.0);
         assert!(
             other
                 .materials

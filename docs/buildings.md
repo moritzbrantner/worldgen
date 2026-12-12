@@ -75,18 +75,19 @@ comes from `apps/web-three/public/kits/outpost`, which
 `apps/web-three/scripts/fetch-outpost-kit.sh` fills. The Pages build fetches
 it too.
 
-- **Native** (`apps/wgpu-viewer/src/outpost_kit.rs`). The viewer reads every
-  module and roof variant the compositions place, with node transforms baked
-  in, and the kit's materials (KTX2 base colour, normal and
-  metallic-roughness maps, transcoded by `basisu`). A shown chunk retains its
+- **Native and WebGPU** (`worldgen-scene`'s `BuildingLayer::load`, #193).
+  render-engine's kit reader reads every module and roof variant the
+  compositions place, with node transforms baked in, and the kit's materials
+  as the kit states them (KTX2 base colour, normal and metallic-roughness
+  maps): natively from the fetched directory, on WebGPU in the wasm over the
+  files the page fetched as it asked (`kitNeeds`). A shown chunk retains its
   buildings' instances at their level of detail, like the meadow's.
-- **Browser** (`apps/web-three/src/render/outpostKit.ts`). The page fetches the
+- **WebGL 2** (`apps/web-three/src/render/outpostKit.ts`). The page fetches the
   same files once. It asks `worldgen-wasm` (`outpost_modules`) which scenes to
   load, bakes their node transforms and transcodes the textures to RGBA8 with
-  three's KTX2 loader. The WebGPU lane hands the kit to `apps/web-render`
-  (`setOutpostDescriptor`, `addOutpostTexture`, `addOutpostMaterial`,
-  `addOutpostPrimitive`, `finishOutpostKit`). A chunk's buildings cross packed
-  with it (`worldgen_outpost::pack`). The WebGL 2 lane composes through
+  three's KTX2 loader, until the lane draws `worldgen-scene`'s composition
+  (#193 part 3). A chunk's buildings cross packed with it
+  (`worldgen_outpost::pack`). The WebGL 2 lane composes through
   `worldgen-wasm`'s `OutpostCompositions`, the same code. It draws one
   `InstancedMesh` per module primitive per chunk with three-lighting's
   `LitMaterial` (base colour, normal and metallic-roughness maps, the kit's

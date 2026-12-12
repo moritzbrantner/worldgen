@@ -17,6 +17,7 @@ worldgen-forest = { path = "../worldgen-forest" }
 worldgen-meadow = { path = "../worldgen-meadow" }
 worldgen-outpost = { path = "../worldgen-outpost" }
 worldgen-rocks = { path = "../worldgen-rocks" }
+serde_json.workspace = true
 
 [dev-dependencies]
 # The grass field fixture the page's WebGL 2 lane is checked against (#156).

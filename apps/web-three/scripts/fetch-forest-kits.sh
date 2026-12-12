@@ -46,6 +46,12 @@ for release in "${releases[@]}"; do
   tar -xf "$tmp/kit.tar" -C "$out"
   # The tree kits' descriptor: individuals, wind weights and each level's switch distance.
   curl -fsSL -o "$out/descriptor.json" "$base/descriptor.json" 2>/dev/null || rm -f "$out/descriptor.json"
+  # A release without one (greyhaven-nature): the manifest's descriptor attachment, which
+  # render-engine's kit reader reads, so the WebGL 2 lane's loader reads the same.
+  if [ ! -f "$out/descriptor.json" ]; then
+    attachment=$(jq -r '[.assets[].attachments[]? | select(.mediaType == "application/json") | select(((.name // "") | endswith("descriptor")) or ((.source.kind // "") | endswith("descriptor"))) | .path][0] // empty' "$out/manifest.json")
+    if [ -n "$attachment" ]; then cp "$out/$attachment" "$out/descriptor.json"; fi
+  fi
   rm -rf "$tmp"
   echo "$release ($actual, $(du -k "$out" | tail -1 | cut -f1) KiB) in $out"
 done

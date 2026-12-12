@@ -35,17 +35,14 @@ use std::{
 
 use glam::{Vec3, Vec4};
 use render_engine::{
-    layered::SurfaceLayer,
     mesh::MeshData,
     quality::ResolvedQuality,
     renderer::Renderer,
     scene::{Ambient, Camera, Scene, ShadowFilter, ShadowMapSizes, Sun, Tonemapping},
 };
 use worldgen_core::{ChunkCoord, FarKey, FarTerrain, FarTerrainMesh, ShownChunk};
-use worldgen_outpost::Tier;
 use worldgen_runtime::{ChunkKey, PlannedChunk};
-pub use worldgen_scene::layers::{Detail, GroundLayers, Layer, apply_water};
-use worldgen_scene::{layers::Dressing, outpost::Kit as OutpostKit};
+pub use worldgen_scene::layers::{Layer, apply_water};
 
 use crate::mesh::{ChunkPayload, vectors};
 
@@ -181,21 +178,6 @@ impl ChunkScene {
             scene: worldgen_scene::chunks::ChunkScene::new(renderer),
             far: None,
         }
-    }
-
-    /// Textures the ground with `kit`'s layers (#127). Set it before chunks
-    /// are accepted: chunks accepted earlier keep their plain colours.
-    pub fn set_terrain_kit(&mut self, kit: &crate::terrain_kit::TerrainKit) {
-        let world = self.scene.world_mut();
-        let mut layers = kit.layers.iter().map(|layer| SurfaceLayer {
-            normal: Some(world.add_texture(&layer.normal)),
-            perceptual_roughness: layer.roughness,
-            ..SurfaceLayer::new(world.add_texture(&layer.color), layer.tile_metres)
-        });
-        let layers = std::array::from_fn(|_| layers.next().expect("the kit's four layers"));
-        let mut means = kit.layers.iter().map(|layer| layer.mean);
-        let means = std::array::from_fn(|_| means.next().expect("the kit's four layers"));
-        self.scene.set_ground(GroundLayers::new(layers, means));
     }
 
     /// Draws `terrain` beyond the shown chunks (#150), from the next
@@ -336,30 +318,6 @@ impl ChunkScene {
     /// The far terrain's builds and mesh, when it is drawn.
     pub fn far_stats(&self) -> Option<FarStats> {
         self.far.as_ref().map(|far| far.stats)
-    }
-
-    /// Draws the ground, rocks and trunks with `set`'s detail normal maps
-    /// (#127). Materials change in place, so chunks drawn before take them too.
-    pub fn set_surface_detail(&mut self, set: &crate::surface_detail::SurfaceDetail) {
-        let world = self.scene.world_mut();
-        let dressing = Dressing::from_maps(|name| {
-            let map = &set.maps[name];
-            Some(Detail {
-                texture: world.add_texture(&map.texture),
-                tile_metres: map.tile_metres,
-                strength: map.strength,
-                fade: set.fade,
-            })
-        });
-        self.scene.set_dressing(dressing);
-    }
-
-    /// Draws the buildings from `kit` (#126). Set it before chunks are
-    /// accepted: chunks accepted earlier keep what they drew.
-    pub fn set_buildings(&mut self, kit: &OutpostKit, tier: Tier) {
-        if let Err(error) = self.scene.set_buildings(kit, tier) {
-            eprintln!("buildings: massing only ({error})");
-        }
     }
 
     /// Shows the shown chunks' buildings at their levels of detail seen
@@ -625,14 +583,15 @@ mod tests {
                 .collect(),
             materials: vec![RockMaterial {
                 kit: worldgen_rocks::KitName::Limestone,
-                base_color: Vec4::ONE,
+                name: "limestone".into(),
+                material: render_engine::material::StandardMaterial {
+                    metallic: 0.0,
+                    ..Default::default()
+                },
                 base_color_texture: None,
                 metallic_roughness_texture: None,
                 normal_texture: None,
-                object_space: false,
-                metallic: 0.0,
-                roughness: 1.0,
-                double_sided: false,
+                occlusion_texture: None,
             }],
             textures: Vec::new(),
         };

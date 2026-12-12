@@ -1,62 +1,23 @@
-//! The buildings drawn through render-engine (#126): the native viewer's and
-//! the browser's WebGPU lane's shared building layer. Each consumer reads
-//! the kit its own way (files and `basisu` natively, the page's fetch and
-//! three's KTX2 transcoder in the browser) into a [`Kit`]; this layer
-//! uploads it once and gives every building its instances.
+//! The buildings drawn through render-engine (#126): the native viewer's and the browser's
+//! WebGPU lane's shared building layer. [`BuildingLayer::load`] reads the outpost kit through
+//! render-engine's kit reader into the `World`: the descriptor's compositions and every module
+//! they place, each a glTF scene whose primitives keep the kit's PBR materials as the kit states
+//! them (base colour, normal and metallic-roughness maps, KTX2); every building then gets its
+//! instances.
 
 use std::collections::BTreeMap;
 
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec2, Vec3};
 use render_engine::{
-    material::{StandardMaterial, TextureData},
     mesh::MeshData,
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
 };
+use render_engine_kits::{Files, Kit, Loader};
 use worldgen_core::BuildingPlacement;
 
 use worldgen_outpost::{Compositions, ModuleKey, Tier, foundation};
 
-/// One material of the kit: textures by index into [`Kit::textures`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct KitMaterial {
-    pub name: String,
-    pub base_color: Vec4,
-    pub base_color_texture: Option<usize>,
-    pub normal_texture: Option<usize>,
-    pub metallic_roughness_texture: Option<usize>,
-    pub metallic: f32,
-    pub roughness: f32,
-}
-
-/// One primitive of a module: its mesh in the module's frame and its
-/// material.
-#[derive(Debug)]
-pub struct KitPrimitive {
-    pub mesh: MeshData,
-    pub material: usize,
-}
-
-/// The kit as a consumer read it.
-#[derive(Debug)]
-pub struct Kit {
-    pub compositions: Compositions,
-    /// Per module key and variant, its primitives.
-    pub modules: BTreeMap<ModuleKey, Vec<KitPrimitive>>,
-    pub materials: Vec<KitMaterial>,
-    pub textures: Vec<TextureData>,
-}
-
-impl Kit {
-    /// The material foundations are drawn in: the kit's plinth stone.
-    pub fn stone(&self) -> Option<usize> {
-        self.materials
-            .iter()
-            .position(|m| m.name == "outpost-stone")
-    }
-}
-
-/// The kit in a [`World`]: every module primitive as a mesh and material,
-/// uploaded once.
+/// The kit in a [`World`]: every module primitive as a mesh and material, uploaded once.
 pub struct BuildingLayer {
     modules: BTreeMap<ModuleKey, Vec<(MeshId, MaterialId)>>,
     compositions: Compositions,
@@ -76,47 +37,52 @@ pub struct LodView {
 }
 
 impl BuildingLayer {
-    pub fn new(world: &mut World, kit: &Kit) -> Result<Self, String> {
-        let stone = kit.stone().ok_or("no outpost-stone material")?;
-        let textures: Vec<_> = kit.textures.iter().map(|t| world.add_texture(t)).collect();
-        let texture = |index: Option<usize>| index.and_then(|i| textures.get(i).copied());
-        let materials: Vec<MaterialId> = kit
-            .materials
-            .iter()
-            .map(|m| {
-                world.add_material(&StandardMaterial {
-                    base_color: m.base_color,
-                    base_color_texture: texture(m.base_color_texture),
-                    normal_map_texture: texture(m.normal_texture),
-                    metallic_roughness_texture: texture(m.metallic_roughness_texture),
-                    metallic: m.metallic,
-                    perceptual_roughness: m.roughness,
-                    ..StandardMaterial::default()
-                })
-            })
-            .collect();
-        let modules = kit
-            .modules
-            .iter()
-            .map(|(key, primitives)| {
-                let meshes = primitives
-                    .iter()
-                    .filter_map(|p| Some((world.add_mesh(&p.mesh), *materials.get(p.material)?)))
-                    .collect();
-                (key.clone(), meshes)
-            })
-            .collect();
-        let named = |name: &str| {
-            kit.materials
+    /// The outpost kit's compositions and every module they place in `world` (textures once
+    /// through `loader`); one material per kit material (by its glTF name), as the kit names
+    /// them.
+    pub fn load<F: Files>(
+        world: &mut World,
+        loader: &mut Loader,
+        kit: &Kit<F>,
+    ) -> Result<Self, String> {
+        let compositions =
+            Compositions::from_descriptor(kit.descriptor().ok_or("the kit has no descriptor")?)?;
+        let mut named: BTreeMap<String, MaterialId> = BTreeMap::new();
+        let mut modules = BTreeMap::new();
+        for key in compositions.modules() {
+            if !kit.has(&key.0, &key.1) {
+                continue;
+            }
+            let model = loader
+                .model(world, kit, &key.0, &key.1)
+                .map_err(|e| e.to_string())?;
+            let parts = model
+                .parts
                 .iter()
-                .position(|m| m.name == name)
-                .map(|i| materials[i])
-        };
+                .map(|part| {
+                    // The kit's modules share its materials: one each in the world, until the
+                    // reader keeps one per kit material itself (render-engine#555).
+                    let material = *named.entry(part.name.clone()).or_insert(part.material);
+                    if material != part.material {
+                        world.remove_material(part.material);
+                    }
+                    (part.mesh, material)
+                })
+                .collect();
+            modules.insert(key, parts);
+        }
+        let stone = *named
+            .get("outpost-stone")
+            .ok_or("no outpost-stone material")?;
+        let shingle_to_slate = named
+            .get("outpost-shingle")
+            .copied()
+            .zip(named.get("outpost-slate").copied());
         Ok(Self {
             modules,
-            compositions: kit.compositions.clone(),
-            stone: materials[stone],
-            shingle_to_slate: named("outpost-shingle").zip(named("outpost-slate")),
+            compositions,
+            stone,
+            shingle_to_slate,
         })
     }
 

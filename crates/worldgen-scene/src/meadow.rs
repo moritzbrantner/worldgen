@@ -18,8 +18,12 @@ use render_engine::{
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
 
+use render_engine_kits::{
+    Files, Kit as ReadKit,
+    texture::{self, Encoding},
+};
 use worldgen_meadow::{
-    Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView,
+    Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView, VARIANTS,
     field::{FieldSpecies, GrassField},
 };
 
@@ -48,6 +52,46 @@ pub fn two_sided(mesh: &mut MeshData) {
 }
 
 impl Kit {
+    /// The `greyhaven-meadow` kit through render-engine's kit reader: every species' pieces in
+    /// [`worldgen_meadow::VARIANTS`] (one glTF scene of one mesh each: positions, normals, UVs
+    /// and `COLOR_0`) and the atlas they share (KTX2, transcoded to RGBA8 with its mips).
+    pub fn read<F: Files>(kit: &ReadKit<F>) -> Result<Self, String> {
+        let mut atlas: Option<render_engine_kits::scene::TextureRef> = None;
+        let mut meshes = Vec::new();
+        for species in Species::ALL {
+            let mut pair = Vec::new();
+            for variant in VARIANTS {
+                let scene = kit
+                    .scene(species.key(), variant)
+                    .map_err(|e| e.to_string())?;
+                let part = scene
+                    .parts
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| format!("{} {variant}: no mesh", species.key()))?;
+                let image = part
+                    .material
+                    .base_color_texture
+                    .ok_or_else(|| format!("{} {variant}: no atlas", species.key()))?;
+                match &atlas {
+                    None => atlas = Some(image),
+                    Some(first) if first.path != image.path => {
+                        return Err(format!("{} {variant} uses another atlas", species.key()));
+                    }
+                    Some(_) => {}
+                }
+                pair.push(part.mesh);
+            }
+            let [full, lod1]: [MeshData; 2] = pair.try_into().expect("two variants");
+            meshes.push([full, lod1]);
+        }
+        let atlas = atlas.ok_or("no pieces")?;
+        let bytes = kit.read(&atlas.path).map_err(|e| e.to_string())?;
+        let atlas = texture::decode(&bytes, atlas.srgb, atlas.sampler, Encoding::Rgba8)
+            .map_err(|e| format!("{}: {e}", atlas.path))?;
+        Ok(Self { meshes, atlas })
+    }
+
     /// Triangles of each species' meshes, full detail first.
     pub fn triangles(&self) -> Vec<[u32; 2]> {
         self.meshes

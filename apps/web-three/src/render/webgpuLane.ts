@@ -10,6 +10,7 @@ import {
   uploadLog,
   type LaneReport,
   type LaneState,
+  type KitChoice,
   type MeadowChoice,
   type RenderLane,
   type ShowStats,
@@ -17,12 +18,8 @@ import {
 import type { ChunkSnapshot } from "../world/types";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
-import type { ForestKit } from "./forestKit";
-import type { RockKit } from "./rockKit";
-import { packBuildings, type OutpostKit } from "./outpostKit";
+import { packBuildings } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
-import type { SurfaceDetail } from "./surfaceDetail";
-import type { TerrainKit } from "./terrainKit";
 
 /** A chunk without meadow patches. */
 const NO_MEADOW = new Float32Array();
@@ -112,11 +109,6 @@ export async function startWebGpuLane(
   const forward = new Vector3();
   let uploadedBytes = 0;
   let disposed = false;
-  let meadowKit: MeadowKit | null = null;
-  let outpostKit: OutpostKit | null = null;
-  let forestKit: ForestKit | null = null;
-  let rockKit: RockKit | null = null;
-  let terrainKit: TerrainKit | null = null;
 
   /** Hands a chunk over under `id`, replacing what `id` showed. */
   const add = (id: number, snapshot: ChunkSnapshot) => {
@@ -204,205 +196,39 @@ export async function startWebGpuLane(
       // Where it meets a chunk, the colour that chunk drew (#150), tinted under the grass.
       return drawFar(ground.far(parts));
     },
-    setSurfaceDetail(detail: SurfaceDetail | null) {
-      if (!detail) return;
-      for (const [name, map] of Object.entries(detail.maps)) {
-        const texels = new Uint8Array(map.levels.reduce((sum, level) => sum + level.length, 0));
-        let offset = 0;
-        for (const level of map.levels) {
-          texels.set(level, offset);
-          offset += level.length;
+    readKits(choice: KitChoice) {
+      // render-engine's kit reader reads every kit in the wasm (#193): per release, the files it
+      // asks for (its manifest, its descriptor, then those its layers draw), fetched from the
+      // release's directory; it draws each layer once all its kits are here, and keeps them for a
+      // new device.
+      const read = async (release: string) => {
+        const base = new URL(`${release}/`, choice.root);
+        let need = renderer.kitNeeds(release);
+        while (need.length > 0 && !disposed) {
+          await Promise.all(
+            need.map(async (path) => {
+              const response = await fetch(new URL(path, base)).catch(() => null);
+              if (disposed) return;
+              if (response?.ok) {
+                renderer.addKitFile(release, path, new Uint8Array(await response.arrayBuffer()));
+              } else {
+                renderer.kitFileMissing(release, path);
+              }
+            }),
+          );
+          if (disposed) return;
+          need = renderer.kitNeeds(release);
         }
-        renderer.setSurfaceDetail(
-          name,
-          map.width,
-          map.height,
-          texels,
-          map.tileMetres,
-          map.strength,
-          detail.fade[0],
-          detail.fade[1],
-        );
-      }
-    },
-    setTerrainKit(kit: TerrainKit | null) {
-      // The layers go over once; render-engine-web keeps them for a new device, and on the
-      // fourth adds the shown chunks again with their masks (#127).
-      if (!kit || kit === terrainKit) return;
-      terrainKit = kit;
-      const texels = (levels: Uint8Array[]) => {
-        const all = new Uint8Array(levels.reduce((sum, level) => sum + level.length, 0));
-        let offset = 0;
-        for (const level of levels) {
-          all.set(level, offset);
-          offset += level.length;
-        }
-        return all;
       };
-      kit.layers.forEach((layer, index) => {
-        renderer.setTerrainLayer(
-          index,
-          layer.color.width,
-          layer.color.height,
-          texels(layer.color.levels),
-          layer.normal.width,
-          layer.normal.height,
-          texels(layer.normal.levels),
-          layer.tileMetres,
-          layer.roughness,
-          new Float32Array(layer.mean),
-        );
+      const releases = renderer.kitReleases(choice.forest, choice.rocks, choice.ground);
+      void Promise.all(releases.map(read)).then(() => {
+        // Leaf litter under the kits' trees (#155): the shown chunks' ground again.
+        if (!disposed && renderer.hasForest() && ground.setLitter(true)) {
+          for (const [id, snapshot] of shown.entries()) add(id, snapshot);
+        }
       });
     },
-    setBuildings(kit: OutpostKit | null) {
-      // The kit goes over once; render-engine-web keeps it for a new device and adds the shown
-      // chunks again with their buildings (#126).
-      if (!kit || kit === outpostKit) return;
-      outpostKit = kit;
-      renderer.setOutpostDescriptor(kit.descriptor);
-      for (const texture of kit.textures) {
-        const texels = new Uint8Array(texture.levels.reduce((sum, level) => sum + level.length, 0));
-        let at = 0;
-        for (const level of texture.levels) {
-          texels.set(level, at);
-          at += level.length;
-        }
-        renderer.addOutpostTexture(texture.width, texture.height, texture.srgb, texels);
-      }
-      for (const material of kit.materials) {
-        renderer.addOutpostMaterial(
-          material.name,
-          new Float32Array(material.baseColor),
-          material.baseColorTexture ?? -1,
-          material.normalTexture ?? -1,
-          material.metallicRoughnessTexture ?? -1,
-          material.metallic,
-          material.roughness,
-        );
-      }
-      for (const [module, primitives] of kit.modules) {
-        const [key = "", variant = "default"] = module.split("|");
-        for (const primitive of primitives) {
-          renderer.addOutpostPrimitive(
-            key,
-            variant,
-            primitive.material,
-            primitive.positions,
-            primitive.normals,
-            primitive.uvs,
-            primitive.tangents,
-            primitive.indices,
-          );
-        }
-      }
-      renderer.finishOutpostKit();
-    },
-    setForest(kit: ForestKit | null) {
-      // The kits go over once; render-engine-web keeps them for a new device and adds the shown
-      // chunks again with their plants (#155).
-      if (!kit || kit === forestKit || kit.models.length === 0) return;
-      forestKit = kit;
-      for (const texture of kit.textures) {
-        const texels = new Uint8Array(texture.levels.reduce((sum, level) => sum + level.length, 0));
-        let at = 0;
-        for (const level of texture.levels) {
-          texels.set(level, at);
-          at += level.length;
-        }
-        renderer.addForestTexture(texture.width, texture.height, texels);
-      }
-      for (const material of kit.materials) {
-        renderer.addForestMaterial(
-          new Float32Array(material.baseColor),
-          material.baseColorTexture ?? -1,
-          material.metallic,
-          material.roughness,
-          material.alphaCutoff ?? -1,
-          material.doubleSided,
-        );
-      }
-      for (const model of kit.models) {
-        renderer.setForestSwitch(model.entry, model.individual, new Float32Array(model.switch));
-        if (model.crown)
-          renderer.setForestCrown(
-            model.entry,
-            model.individual,
-            new Float32Array(model.crown.center),
-            new Float32Array(model.crown.radii),
-          );
-        model.levels.forEach((parts, level) => {
-          for (const part of parts) {
-            renderer.addForestPart(
-              model.entry,
-              model.individual,
-              level,
-              part.material,
-              part.positions,
-              part.normals,
-              part.uvs,
-              part.colors,
-              part.wind,
-              part.indices,
-            );
-          }
-        });
-      }
-      renderer.finishForestKit();
-      // Leaf litter under the kits' trees (#155): the shown chunks' ground again.
-      if (ground.setLitter(true)) for (const [id, snapshot] of shown.entries()) add(id, snapshot);
-    },
-    setRocks(kit: RockKit | null) {
-      // The kits go over once; render-engine-web keeps them for a new device and adds the shown
-      // chunks again with their kit rocks.
-      if (!kit || kit === rockKit || kit.pieces.length === 0) return;
-      rockKit = kit;
-      for (const texture of kit.textures) {
-        const texels = new Uint8Array(texture.levels.reduce((sum, level) => sum + level.length, 0));
-        let at = 0;
-        for (const level of texture.levels) {
-          texels.set(level, at);
-          at += level.length;
-        }
-        renderer.addRockTexture(texture.width, texture.height, texture.srgb, texels);
-      }
-      for (const material of kit.materials) {
-        renderer.addRockMaterial(
-          material.release,
-          new Float32Array(material.baseColor),
-          material.baseColorTexture ?? -1,
-          material.metallicRoughnessTexture ?? -1,
-          material.normalTexture ?? -1,
-          material.objectSpace,
-          material.metallic,
-          material.roughness,
-          material.doubleSided,
-        );
-      }
-      for (const piece of kit.pieces) {
-        renderer.setRockSwitch(
-          piece.piece,
-          new Float32Array(piece.switch),
-          piece.maxDistance ?? Number.POSITIVE_INFINITY,
-        );
-        piece.levels.forEach((parts, level) => {
-          for (const part of parts) {
-            renderer.addRockPart(
-              piece.piece,
-              level,
-              part.material,
-              part.positions,
-              part.normals,
-              part.uvs,
-              part.tangents,
-              part.colors,
-              part.indices,
-            );
-          }
-        });
-      }
-      renderer.finishRockKit();
-    },
-    setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource) {
+    setMeadow(_kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource) {
       // The grass field (#156): render-engine keeps each chunk's tile and shows them while on.
       const next = fieldQuality({ quality, source });
       if (next !== field) {
@@ -414,32 +240,8 @@ export async function startWebGpuLane(
         for (const [id, snapshot] of shown.entries()) add(id, snapshot);
         drawFar(ground.allFar());
       }
-      // The kit goes over once; render-engine-web keeps it for a new device.
-      if (kit && kit !== meadowKit) {
-        meadowKit = kit;
-        kit.meshes.forEach((pair, species) => {
-          pair.forEach((mesh, variant) => {
-            renderer.setMeadowPiece(
-              species,
-              variant,
-              mesh.positions,
-              mesh.normals,
-              mesh.uvs,
-              mesh.colors,
-              mesh.indices,
-            );
-          });
-        });
-        const { width, height, levels } = kit.atlas;
-        const texels = new Uint8Array(levels.reduce((sum, level) => sum + level.length, 0));
-        let at = 0;
-        for (const level of levels) {
-          texels.set(level, at);
-          at += level.length;
-        }
-        renderer.setMeadowAtlas(width, height, texels);
-      }
-      renderer.setMeadowQuality(kit && quality ? quality : "off");
+      // The kit's patches once the wasm has read it (`readKits`).
+      renderer.setMeadowQuality(quality ?? "off");
     },
     setLighting(light: SceneLight) {
       // The same values as the WebGL 2 lane, bound by `worldgen_light::render` in the wasm.

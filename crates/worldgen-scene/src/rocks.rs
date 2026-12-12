@@ -1,41 +1,66 @@
 //! The rocks drawn through render-engine: the native viewer's and the browser's WebGPU lane's
-//! shared rock layer. Each consumer reads the kits its own way (render-engine-kits over the
-//! fetched directories natively, the page's fetch in the browser) into a [`RockKit`];
-//! [`RockLayer`] uploads it once, and [`ShownRocks`] keeps a shown chunk's rocks as retained
-//! instances at their levels of detail.
+//! shared rock layer. [`RockKit::load`] reads the rock kits through render-engine's kit reader
+//! (every piece of `worldgen_rocks::PIECES` its kit ships, each level the glTF scene its LOD
+//! chain names, the crag kit's baked object-space levels among them, with the kits' materials
+//! as they state them); [`RockLayer`] uploads it once, and [`ShownRocks`] keeps a shown chunk's
+//! rocks as retained instances at their levels of detail.
 //!
-//! The kits' baked colour, normal and roughness maps carry the sculpt; the layer adds the
-//! `surface-detail` set's `stone-rough` normals up close, at a constant size in metres over the
-//! pieces' even texel density ([`metres_per_uv`]), and moss on the tops of the limestone and
+//! The kits' baked colour, normal, roughness and occlusion maps carry the sculpt; the layer adds
+//! the `surface-detail` set's `stone-rough` normals up close, at a constant size in metres over
+//! the pieces' even texel density ([`metres_per_uv`]), and moss on the tops of the limestone and
 //! crag rock ([`KitName::mossy`]), as the primitives' rock material had (#127).
 
 use std::collections::BTreeMap;
 
-use glam::{Vec3, Vec4};
+use glam::Vec3;
 use render_engine::{
-    material::{DetailNormal, Moss, NormalMapSpace, StandardMaterial, TextureData},
+    material::{DetailNormal, Moss, StandardMaterial, TextureData},
     mesh::MeshData,
     world::{
         Appearance, CoarserLevel, Instance, InstanceId, MaterialId, MeshId, ShadowCasting,
         TextureId, World,
     },
 };
+use render_engine_kits::{
+    Files, Kit,
+    scene::{KitMaterial, TextureRef},
+    texture::{self, Encoding},
+};
 
 use worldgen_rocks::{KitName, PIECES, Rock};
 
-/// One material of a kit: its maps by index into [`RockKit::textures`].
-#[derive(Debug, Clone, PartialEq)]
+use crate::kits::{Kits, rock_levels};
+
+/// The largest texture edge the rocks upload: the crag outcrops' 4096 px atlas is drawn from
+/// its 2048 px level. A bridge until render-engine's kit reader takes a texture budget
+/// (render-engine#553): the maps are decoded by the reader and their finer mips dropped
+/// here.
+pub const MAX_EDGE: u32 = 2048;
+
+/// One material of a kit: the glTF material as render-engine's kit reader states it (factors,
+/// alpha, sides, normal map space, UV channels), its maps by index into [`RockKit::textures`].
+#[derive(Debug, Clone)]
 pub struct RockMaterial {
     pub kit: KitName,
-    pub base_color: Vec4,
+    /// The glTF material's name.
+    pub name: String,
+    /// The material without its maps.
+    pub material: StandardMaterial,
     pub base_color_texture: Option<usize>,
     pub metallic_roughness_texture: Option<usize>,
     pub normal_texture: Option<usize>,
-    /// Whether the normal map is in object space (the crag kit's baked levels).
-    pub object_space: bool,
-    pub metallic: f32,
-    pub roughness: f32,
-    pub double_sided: bool,
+    pub occlusion_texture: Option<usize>,
+}
+
+impl RockMaterial {
+    fn same(&self, other: &Self) -> bool {
+        self.kit == other.kit
+            && self.name == other.name
+            && self.base_color_texture == other.base_color_texture
+            && self.metallic_roughness_texture == other.metallic_roughness_texture
+            && self.normal_texture == other.normal_texture
+            && self.occlusion_texture == other.occlusion_texture
+    }
 }
 
 /// One primitive of a piece level, in the piece's frame.
@@ -45,9 +70,9 @@ pub struct KitPart {
     pub material: usize,
 }
 
-/// One kit piece as a consumer read it: its levels, finest first, the distances where each
-/// coarser one takes over for an unscaled piece (the descriptor's `referenceMaxDistance`s) and,
-/// for scatter (the pebbles), the distance beyond which it is not drawn at all.
+/// One kit piece as read: its levels, finest first, the distances where each coarser one takes
+/// over for an unscaled piece (the descriptor's `referenceMaxDistance`s) and, for scatter (the
+/// pebbles), the distance beyond which it is not drawn at all.
 #[derive(Debug, Default)]
 pub struct KitPiece {
     pub levels: Vec<Vec<KitPart>>,
@@ -55,12 +80,133 @@ pub struct KitPiece {
     pub max_distance: Option<f32>,
 }
 
-/// The kits as a consumer read them: the pieces of [`PIECES`] it found, by index.
+/// The kits as read: the pieces of [`PIECES`] they ship, by index.
 #[derive(Debug, Default)]
 pub struct RockKit {
     pub pieces: BTreeMap<usize, KitPiece>,
     pub materials: Vec<RockMaterial>,
     pub textures: Vec<TextureData>,
+}
+
+/// `data` without its mip levels wider or taller than `edge`: the first level that fits is its
+/// new base.
+fn cap(mut data: TextureData, edge: u32) -> TextureData {
+    while (data.width > edge || data.height > edge) && data.levels.len() > 1 {
+        data.levels.remove(0);
+        data.width = (data.width / 2).max(1);
+        data.height = (data.height / 2).max(1);
+    }
+    data
+}
+
+impl RockKit {
+    /// Every piece of `kits`' rock releases, and the pieces that could not be read, with why: a
+    /// piece that cannot be read draws its stand-in, as do the pieces of a kit not there.
+    pub fn load(kits: &Kits) -> (Self, Vec<String>) {
+        let mut loader = RockLoader::default();
+        let mut failed = Vec::new();
+        for name in KitName::ALL {
+            let Some(kit) = kits.get(name.release()) else {
+                continue;
+            };
+            for (index, piece) in PIECES.iter().enumerate().filter(|(_, p)| p.kit == name) {
+                match loader.piece(kit, name, piece.key) {
+                    Ok(Some(loaded)) => {
+                        loader.kit.pieces.insert(index, loaded);
+                    }
+                    Ok(None) => failed.push(format!("{}: not in {}", piece.key, name.release())),
+                    Err(error) => failed.push(format!("{}: {error}", piece.key)),
+                }
+            }
+        }
+        (loader.kit, failed)
+    }
+}
+
+/// Shares textures and materials across pieces: a kit's pieces share its atlas.
+#[derive(Default)]
+struct RockLoader {
+    kit: RockKit,
+    texture_paths: BTreeMap<(KitName, String, bool), usize>,
+}
+
+impl RockLoader {
+    /// One piece's levels, switch distances and maximum distance.
+    fn piece<F: Files>(
+        &mut self,
+        kit: &Kit<F>,
+        name: KitName,
+        key: &str,
+    ) -> Result<Option<KitPiece>, String> {
+        let Some(declared) = rock_levels(kit, name, key) else {
+            return Ok(None);
+        };
+        let mut levels = Vec::with_capacity(declared.variants.len());
+        for variant in &declared.variants {
+            let scene = kit.scene(key, variant).map_err(|e| e.to_string())?;
+            let mut parts = Vec::with_capacity(scene.parts.len());
+            for part in scene.parts {
+                let material = self.material(kit, name, &part.material)?;
+                parts.push(KitPart {
+                    mesh: part.mesh,
+                    material,
+                });
+            }
+            if parts.is_empty() {
+                return Err(format!("{variant} has no triangles"));
+            }
+            levels.push(parts);
+        }
+        Ok(Some(KitPiece {
+            levels,
+            switch: declared.switch,
+            max_distance: declared.max_distance,
+        }))
+    }
+
+    fn texture<F: Files>(
+        &mut self,
+        kit: &Kit<F>,
+        name: KitName,
+        t: &Option<TextureRef>,
+    ) -> Result<Option<usize>, String> {
+        let Some(t) = t else {
+            return Ok(None);
+        };
+        let key = (name, t.path.clone(), t.srgb);
+        if let Some(&index) = self.texture_paths.get(&key) {
+            return Ok(Some(index));
+        }
+        let bytes = kit.read(&t.path).map_err(|e| e.to_string())?;
+        let data = texture::decode(&bytes, t.srgb, t.sampler, Encoding::Rgba8)
+            .map_err(|e| format!("{}: {e}", t.path))?;
+        self.kit.textures.push(cap(data, MAX_EDGE));
+        let index = self.kit.textures.len() - 1;
+        self.texture_paths.insert(key, index);
+        Ok(Some(index))
+    }
+
+    fn material<F: Files>(
+        &mut self,
+        kit: &Kit<F>,
+        name: KitName,
+        m: &KitMaterial,
+    ) -> Result<usize, String> {
+        let loaded = RockMaterial {
+            kit: name,
+            name: m.name.clone(),
+            material: m.material,
+            base_color_texture: self.texture(kit, name, &m.base_color_texture)?,
+            metallic_roughness_texture: self.texture(kit, name, &m.metallic_roughness_texture)?,
+            normal_texture: self.texture(kit, name, &m.normal_map_texture)?,
+            occlusion_texture: self.texture(kit, name, &m.occlusion_texture)?,
+        };
+        if let Some(existing) = self.kit.materials.iter().position(|m| m.same(&loaded)) {
+            return Ok(existing);
+        }
+        self.kit.materials.push(loaded);
+        Ok(self.kit.materials.len() - 1)
+    }
 }
 
 /// asset-tooling's `stone-rough` detail map, already in the world: its texture, the metres one
@@ -94,9 +240,9 @@ pub fn metres_per_uv<'a>(parts: impl IntoIterator<Item = &'a MeshData>) -> Optio
     (uv_area > 1e-9).then(|| (area / uv_area).sqrt() as f32)
 }
 
-/// A kit material in the world with the rocks' treatment: the stone detail at its UV scale
-/// (`metres_per_uv`), and moss on the tops of the kits that take it (as the primitives' rock
-/// material: `Moss::FOREST` facing up).
+/// A kit material in the world with the rocks' treatment: the kit's material and maps, the
+/// stone detail at its UV scale (`metres_per_uv`), and moss on the tops of the kits that take it
+/// (as the primitives' rock material: `Moss::FOREST` facing up).
 pub fn rock_material(
     material: &RockMaterial,
     textures: &[TextureId],
@@ -112,18 +258,10 @@ pub fn rock_material(
         fade_end: d.fade[1],
     });
     StandardMaterial {
-        base_color: material.base_color,
         base_color_texture: texture(material.base_color_texture),
         metallic_roughness_texture: texture(material.metallic_roughness_texture),
         normal_map_texture: texture(material.normal_texture),
-        normal_map_space: if material.object_space {
-            NormalMapSpace::Object
-        } else {
-            NormalMapSpace::Tangent
-        },
-        metallic: material.metallic,
-        perceptual_roughness: material.roughness,
-        double_sided: material.double_sided,
+        occlusion_texture: texture(material.occlusion_texture),
         detail_normal,
         moss: material.kit.mossy().then_some(Moss {
             amount: 0.4,
@@ -131,7 +269,7 @@ pub fn rock_material(
             softness: 0.12,
             ..Moss::FOREST
         }),
-        ..StandardMaterial::default()
+        ..material.material
     }
 }
 
@@ -470,14 +608,16 @@ mod tests {
             )]),
             materials: vec![RockMaterial {
                 kit: KitName::Limestone,
-                base_color: Vec4::ONE,
+                name: "limestone".into(),
+                material: StandardMaterial {
+                    metallic: 0.0,
+                    double_sided: true,
+                    ..StandardMaterial::default()
+                },
                 base_color_texture: None,
                 metallic_roughness_texture: None,
                 normal_texture: None,
-                object_space: false,
-                metallic: 0.0,
-                roughness: 1.0,
-                double_sided: true,
+                occlusion_texture: None,
             }],
             textures: Vec::new(),
         }

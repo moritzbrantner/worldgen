@@ -13,6 +13,8 @@ use render_engine::{
 };
 use winit::window::Window;
 
+use worldgen_scene::kits::{KitLayer, Kits};
+
 use crate::scene::ChunkScene;
 
 pub struct Display {
@@ -35,6 +37,7 @@ impl Display {
         window: Arc<Window>,
         profile: QualityProfile,
         outdoor: Option<worldgen_light::AntiAliasing>,
+        kits: &Kits,
     ) -> Self {
         let surface = instance
             .create_surface(Arc::clone(&window))
@@ -89,25 +92,17 @@ impl Display {
             }
         }
         let mut chunks = ChunkScene::new(&renderer);
-        if let Some(kit) = crate::outpost_kit::load_or_warn() {
-            chunks.set_buildings(&kit, worldgen_outpost::Tier::of_quality(profile.name()));
-        }
-        // The ground, rocks and trunks' detail normals (#127).
-        if let Some(set) = outdoor
-            .is_some()
-            .then(crate::surface_detail::load_or_warn)
-            .flatten()
-        {
-            chunks.set_surface_detail(&set);
-        }
-        // The textured ground (#127).
-        if let Some(kit) = outdoor
-            .is_some()
-            .then(crate::terrain_kit::load_or_warn)
-            .flatten()
-        {
-            chunks.set_terrain_kit(&kit);
-        }
+        // The buildings (#126); outdoors the ground, rocks and trunks' detail normals and the
+        // textured ground (#127).
+        let layers: &[KitLayer] = match outdoor {
+            Some(_) => &[
+                KitLayer::Buildings,
+                KitLayer::SurfaceDetail,
+                KitLayer::Ground,
+            ],
+            None => &[KitLayer::Buildings],
+        };
+        crate::kits::load(&mut chunks, kits, layers, profile);
         Self {
             window,
             surface,
@@ -155,13 +150,18 @@ impl Display {
         self.viewport.set_wind(wind.then(Wind::default));
     }
 
-    /// Draws the trees and shrubs from the Greyhaven kits (#155) at the
-    /// profile's levels of detail, their foliage in the breeze. Set it before
-    /// the first chunk arrives.
-    pub fn set_forest(&mut self, kit: &worldgen_scene::forest::ForestKit, profile: QualityProfile) {
-        self.chunks
-            .set_forest(kit, worldgen_forest::lod_scale(profile.name()));
-        self.viewport.set_wind(Some(Wind::default()));
+    /// Draws the trees and shrubs (with `forest`) and the rocks from their kits (#155,
+    /// `docs/rocks.md`) at the profile's levels of detail, the foliage in the breeze. Set it
+    /// before the first chunk arrives.
+    pub fn set_plants_and_rocks(&mut self, kits: &Kits, forest: bool, profile: QualityProfile) {
+        let layers: &[KitLayer] = match forest {
+            true => &[KitLayer::Forest, KitLayer::Rocks],
+            false => &[KitLayer::Rocks],
+        };
+        crate::kits::load(&mut self.chunks, kits, layers, profile);
+        if self.chunks.has_forest() {
+            self.viewport.set_wind(Some(Wind::default()));
+        }
     }
 
     /// Draws the shown chunks under `scene` and returns render-engine's

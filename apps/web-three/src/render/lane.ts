@@ -38,29 +38,41 @@ export interface RenderLane {
    * kit's patches otherwise (#125), and the kit's flowers. Each frame then shows, per tile, the
    * patches the camera's distance keeps. Without `kit` (not loaded yet, or missing) the field still
    * draws. The lane draws its shown chunks' terrain again when the field turns on or off: the
-   * ground under it is tinted (`GroundTint`).
+   * ground under it is tinted (`GroundTint`). A lane that reads its kits itself (`readKits`)
+   * ignores `kit` and draws its own once it is read.
    */
   setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource): void;
-  /** The outpost kit's buildings (#126); `null` draws their collision massing. */
-  setBuildings(kit: OutpostKit | null): void;
+  /**
+   * Reads asset-tooling's kits itself (#193, `docs/ownership.md`): the WebGPU lane's wasm reads
+   * them through render-engine's kit reader (`worldgen-scene`), fetching from `choice.root` the
+   * files it asks for, and draws each layer once its kits are here. Such a lane takes none of the
+   * page's kits below.
+   */
+  readKits?(choice: KitChoice): void;
+  /**
+   * The page's kits, read by its TypeScript loaders, for a lane that does not read its own (the
+   * WebGL 2 lane, until it draws `worldgen-scene`'s composition, #193 part 3).
+   * The outpost kit's buildings (#126); `null` draws their collision massing.
+   */
+  setBuildings?(kit: OutpostKit | null): void;
   /**
    * The Greyhaven kits' trees and bushes (#155) with render-engine's foliage treatment, at the
    * levels of detail the camera's distance keeps, cross-faded; `null` (or a kit not fetched) keeps
    * the primitives.
    */
-  setForest(kit: ForestKit | null): void;
+  setForest?(kit: ForestKit | null): void;
   /**
    * The rock kits' pieces (`docs/rocks.md`) at the levels of detail the camera's distance keeps;
    * `null` (or a kit not fetched) keeps each piece's stand-in.
    */
-  setRocks(kit: RockKit | null): void;
+  setRocks?(kit: RockKit | null): void;
   /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
-  setSurfaceDetail(detail: SurfaceDetail | null): void;
+  setSurfaceDetail?(detail: SurfaceDetail | null): void;
   /**
    * asset-tooling's greyhaven-terrain layers for the textured ground (#127); `null` keeps the
    * vertex colours. The lane draws its shown chunks' terrain again when they arrive.
    */
-  setTerrainKit(kit: TerrainKit | null): void;
+  setTerrainKit?(kit: TerrainKit | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */
@@ -90,6 +102,13 @@ export interface RenderLane {
  * before then are drawn on the right ground once.
  */
 export type MeadowChoice = { quality: MeadowQuality | null; source: GrassSource };
+
+/**
+ * Which kits a lane that reads its own reads (`RenderLane.readKits`): the forests unless
+ * `?forest=off`, the rocks unless `?rocks=off`, the textured ground unless `?ground=plain`, and
+ * always the buildings, surface detail and meadow; each release's directory under `root`.
+ */
+export type KitChoice = { root: URL; forest: boolean; rocks: boolean; ground: boolean };
 
 export type LaneState = "drawing" | "recovering" | "failed";
 

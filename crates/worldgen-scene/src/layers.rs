@@ -18,7 +18,29 @@ use render_engine::{
     world::{MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
 
-use crate::{forest::Bark, props, rocks::Detail as RockDetail};
+use render_engine_kits::{
+    Files, Kit, Loader,
+    scene::{TextureRef, read_materials},
+    surface::SurfaceDetailSet,
+    texture::{self, Encoding},
+};
+
+use crate::{
+    forest::Bark,
+    kits::{TERRAIN_LAYERS, terrain_entry},
+    props,
+    rocks::Detail as RockDetail,
+};
+
+/// The mean of channel `channel` of a texture's RGBA8 `levels`, from its smallest mip.
+fn mean_channel(levels: &[Vec<u8>], channel: usize) -> f32 {
+    let Some(level) = levels.last() else {
+        return 0.95;
+    };
+    let texels = level.chunks_exact(4);
+    let count = texels.len().max(1) as f32;
+    texels.map(|texel| f32::from(texel[channel])).sum::<f32>() / count / 255.0
+}
 
 /// Grid quantum of compact terrain positions, metres: a power of two, so a world coordinate on
 /// the grid is exact in `f32` and neighbouring chunks, which share border vertices, keep sharing
@@ -172,6 +194,38 @@ pub struct Dressing {
 }
 
 impl Dressing {
+    /// asset-tooling's surface-detail set (#127) through render-engine's kit reader
+    /// (`SurfaceDetailSet`): the maps of [`DETAIL_MAPS`] in `world` (once through `loader`),
+    /// with the descriptor's tile size, strength and fade.
+    pub fn load<F: Files>(
+        world: &mut World,
+        loader: &mut Loader,
+        kit: &Kit<F>,
+    ) -> Result<Self, String> {
+        let set = SurfaceDetailSet::read(kit).map_err(|e| e.to_string())?;
+        let mut failed = None;
+        let dressing = Self::from_maps(|name| {
+            let map = set.maps.get(name)?;
+            match loader.texture(world, kit, &map.texture) {
+                Ok(texture) => Some(Detail {
+                    texture,
+                    tile_metres: map.tile_metres,
+                    strength: map.strength,
+                    fade: [set.fade.0, set.fade.1],
+                }),
+                Err(error) => {
+                    failed = Some(error.to_string());
+                    None
+                }
+            }
+        });
+        match failed {
+            Some(error) => Err(error),
+            None if DETAIL_MAPS.iter().all(|m| set.maps.contains_key(*m)) => Ok(dressing),
+            None => Err(format!("{} of {} maps", set.maps.len(), DETAIL_MAPS.len())),
+        }
+    }
+
     /// The dressing of [`DETAIL_MAPS`], each looked up by its map name.
     pub fn from_maps(mut detail: impl FnMut(&str) -> Option<Detail>) -> Self {
         let [terrain, rock, trunk, bark_broadleaf] = DETAIL_MAPS.map(&mut detail);
@@ -260,7 +314,7 @@ pub struct GroundLayers {
 }
 
 impl GroundLayers {
-    /// Grass, forest litter, gravel and rock (the terrain kit's `grass`, `forest`, `gravel` and `rock`).
+    /// Grass, forest litter, gravel and rock ([`TERRAIN_LAYERS`]' order).
     pub fn new(layers: [SurfaceLayer; 4], means: [Vec3; 4]) -> Self {
         let [grass, forest, gravel, rock] = layers;
         let overlay = |layer, channel| {
@@ -281,6 +335,69 @@ impl GroundLayers {
             },
             means,
         }
+    }
+
+    /// asset-tooling's greyhaven-terrain set (#127) through render-engine's kit reader: each
+    /// layer of [`TERRAIN_LAYERS`] as its glTF material states it (colour and normal map, in
+    /// `world` once through `loader`), at the descriptor's `tileMetres`, with the mean of its ARM
+    /// map's roughness and its `meanColor`.
+    ///
+    /// A bridge until render-engine's kit reader reads the terrain set's layers itself
+    /// (render-engine#554): the descriptor's `layers` entries are read here.
+    pub fn load<F: Files>(
+        world: &mut World,
+        loader: &mut Loader,
+        kit: &Kit<F>,
+    ) -> Result<Self, String> {
+        let descriptor = kit.descriptor().ok_or("the set has no descriptor")?;
+        let mut layers = Vec::with_capacity(TERRAIN_LAYERS.len());
+        let mut means = Vec::with_capacity(TERRAIN_LAYERS.len());
+        for name in TERRAIN_LAYERS {
+            let entry =
+                terrain_entry(descriptor, name).ok_or_else(|| format!("no {name} layer"))?;
+            let key = entry["key"].as_str().ok_or("a layer without a key")?;
+            let path = kit
+                .scene_path(key, "default")
+                .ok_or_else(|| format!("{key}: not in the manifest"))?;
+            let material = read_materials(kit.files(), path)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|m| m.base_color_texture.is_some())
+                .ok_or_else(|| format!("{key}: no colour map"))?;
+            let mut texture = |t: &Option<TextureRef>| {
+                t.as_ref()
+                    .map(|t| loader.texture(world, kit, t).map_err(|e| e.to_string()))
+                    .transpose()
+            };
+            let color = texture(&material.base_color_texture)?.expect("a colour map");
+            let normal = texture(&material.normal_map_texture)?;
+            // The ARM map's mean roughness (its smallest mip's green).
+            let roughness = match &material.metallic_roughness_texture {
+                Some(arm) => {
+                    let bytes = kit.read(&arm.path).map_err(|e| e.to_string())?;
+                    let arm = texture::decode(&bytes, false, arm.sampler, Encoding::Rgba8)
+                        .map_err(|e| format!("{}: {e}", arm.path))?;
+                    mean_channel(&arm.levels, 1)
+                }
+                None => material.material.perceptual_roughness,
+            };
+            let tile_metres = entry["tileMetres"].as_f64().ok_or("no tileMetres")? as f32;
+            let mean = entry["meanColor"]
+                .as_array()
+                .filter(|mean| mean.len() == 3)
+                .ok_or_else(|| format!("{key}: no meanColor"))?;
+            layers.push(SurfaceLayer {
+                normal,
+                perceptual_roughness: roughness,
+                ..SurfaceLayer::new(color, tile_metres)
+            });
+            means.push(Vec3::from_array(std::array::from_fn(|i| {
+                mean[i].as_f64().unwrap_or(0.0) as f32
+            })));
+        }
+        let layers = layers.try_into().expect("four layers");
+        let means = means.try_into().expect("four layers");
+        Ok(Self::new(layers, means))
     }
 
     /// A vertex's masks: the litter under the crowns (`worldgen_forest::canopy`) as red, then its

@@ -28,6 +28,7 @@ import {
 import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { forestEnabled } from "./forest";
 import { forestKitsUrl, loadForestKit, type ForestKit } from "./forestKit";
+import { sharedRockKit } from "./rockKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
 import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
@@ -212,6 +213,9 @@ function LaneFrame({
       });
       void forestKit().then((kit) => {
         if (buildings.current === lane) lane.setForest(kit);
+      });
+      void sharedRockKit().then((kit) => {
+        if (buildings.current === lane) lane.setRocks(kit);
       });
       void surfaceDetail().then((detail) => {
         if (buildings.current === lane) lane.setSurfaceDetail(detail);

@@ -21,6 +21,10 @@ worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"]
 worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
 # The forests (#155): the Greyhaven tree, pine and nature kits with render-engine's foliage treatment.
 worldgen-forest = { path = "../../crates/worldgen-forest", features = ["render"] }
+# The rocks (docs/rocks.md): asset-tooling's rock kits on worldgen-core's geology-aware placements.
+worldgen-rocks = { path = "../../crates/worldgen-rocks", features = ["render"] }
+# render-engine's kit reader, which reads the rock kits natively. Followed by branch.
+render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
 # The meadow kit's KTX2 (Basis Universal) atlas, as the MMORPG's native client reads it.
 basisu = "0.1"
 worldgen-runtime = { path = "../../crates/worldgen-runtime" }

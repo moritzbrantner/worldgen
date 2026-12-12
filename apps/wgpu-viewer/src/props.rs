@@ -55,60 +55,6 @@ pub fn sphere(radius: f32) -> MeshData {
     })
 }
 
-/// A flat-shaded icosahedron of circumradius `radius`: a rock.
-pub fn rock(radius: f32) -> MeshData {
-    let t = (1.0 + 5f32.sqrt()) * 0.5;
-    let corners: Vec<Vec3> = [
-        [-1.0, t, 0.0],
-        [1.0, t, 0.0],
-        [-1.0, -t, 0.0],
-        [1.0, -t, 0.0],
-        [0.0, -1.0, t],
-        [0.0, 1.0, t],
-        [0.0, -1.0, -t],
-        [0.0, 1.0, -t],
-        [t, 0.0, -1.0],
-        [t, 0.0, 1.0],
-        [-t, 0.0, -1.0],
-        [-t, 0.0, 1.0],
-    ]
-    .iter()
-    .map(|corner| Vec3::from_array(*corner).normalize() * radius)
-    .collect();
-    const FACES: [[usize; 3]; 20] = [
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
-        [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
-    ];
-    let mut mesh = MeshData::default();
-    for face in FACES {
-        let [a, b, c] = face.map(|index| corners[index]);
-        let normal = (b - a).cross(c - a).normalize();
-        let base = mesh.positions.len() as u32;
-        mesh.positions.extend([a, b, c]);
-        mesh.normals.extend([normal; 3]);
-        mesh.indices.extend([base, base + 1, base + 2]);
-    }
-    mesh
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,13 +81,17 @@ mod tests {
     fn props_are_closed_outward_shells() {
         faces_outward(&cylinder(0.28, 0.18, 2.1, 7));
         faces_outward(&cone(1.05, 2.9, 8));
-        faces_outward(&rock(0.72));
-        let rock = rock(0.72);
-        assert_eq!(rock.indices.len(), 60);
-        assert!(
-            rock.positions
-                .iter()
-                .all(|p| (p.length() - 0.72).abs() < 1e-5)
-        );
+        // The rocks' stand-ins, each fitted to its piece (`worldgen_rocks::primitive`).
+        for piece in 0..worldgen_rocks::PIECES.len() {
+            let (positions, normals, indices) = worldgen_rocks::primitive(piece);
+            let rock = MeshData {
+                positions: positions.into_iter().map(Vec3::from_array).collect(),
+                normals: normals.into_iter().map(Vec3::from_array).collect(),
+                indices,
+                ..MeshData::default()
+            };
+            assert_eq!(rock.indices.len(), 60);
+            faces_outward(&rock);
+        }
     }
 }

@@ -546,6 +546,12 @@ pub fn run(options: &RouteOptions) -> Value {
         chunks.set_forest(&kit, worldgen_forest::lod_scale(options.quality.name()));
     }
     let forest_load_ms = forest_started.elapsed().as_secs_f64() * 1000.0;
+    // The rocks from asset-tooling's rock kits (docs/rocks.md).
+    let rocks_started = Instant::now();
+    if let Some(kit) = river.then(crate::rock_kit::load_or_warn).flatten() {
+        chunks.set_rocks(&kit, worldgen_forest::lod_scale(options.quality.name()));
+    }
+    let rocks_load_ms = rocks_started.elapsed().as_secs_f64() * 1000.0;
     let meadow_kit = river
         .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
         .flatten();
@@ -724,6 +730,7 @@ pub fn run(options: &RouteOptions) -> Value {
         let meadow = chunks.update_meadow(pose.position);
         let building_edits = chunks.update_buildings(pose.position);
         let forest = chunks.update_forest(pose.position);
+        let rocks = chunks.update_rocks(pose.position);
         let meadow_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
         let scene = frame_scene(pose, frame as f32 / FPS as f32);
         let prepare_started = Instant::now();
@@ -784,7 +791,7 @@ pub fn run(options: &RouteOptions) -> Value {
             shown_chunks: selection.keys.len() as u32,
             visible_instances: work.visible,
             draws: work.draws,
-            instance_edits: shown.instance_edits + building_edits + forest.edits,
+            instance_edits: shown.instance_edits + building_edits + forest.edits + rocks.edits,
             meadow_patches: meadow.patches,
             meadow_edits: meadow.edits,
             meadow_ms,
@@ -849,6 +856,9 @@ pub fn run(options: &RouteOptions) -> Value {
     let mut view_levels = Vec::with_capacity(views.len());
     // How many plants each view drew at each level, and how many cross-faded (#155).
     let mut view_forest = Vec::with_capacity(views.len());
+    // How many kit rocks each view drew at each level, how many it left out, and its
+    // instances by layer (docs/rocks.md).
+    let mut view_rocks = Vec::with_capacity(views.len());
     // The grass field's blades at each view's last frame, and the share each list kept (#172).
     let mut view_blades: Vec<Option<GrassCounts>> = Vec::with_capacity(views.len());
     let view_time = route.len() as f32 / FPS as f32;
@@ -877,6 +887,7 @@ pub fn run(options: &RouteOptions) -> Value {
             let meadow = chunks.update_meadow(pose.position);
             chunks.update_buildings(pose.position);
             let forest = chunks.update_forest(pose.position);
+            let rocks = chunks.update_rocks(pose.position);
             let scene = frame_scene(&pose, view_time);
             renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
             let work = viewport.work();
@@ -918,7 +929,7 @@ pub fn run(options: &RouteOptions) -> Value {
                 shown_chunks: selection.keys.len() as u32,
                 visible_instances: work.visible,
                 draws: work.draws,
-                instance_edits: shown.instance_edits + forest.edits,
+                instance_edits: shown.instance_edits + forest.edits + rocks.edits,
                 meadow_patches: meadow.patches,
                 meadow_edits: meadow.edits,
                 meadow_ms: 0.0,
@@ -949,6 +960,7 @@ pub fn run(options: &RouteOptions) -> Value {
         view_blades.push(blades);
         view_levels.push(chunks.building_levels());
         view_forest.push(chunks.forest_levels());
+        view_rocks.push((chunks.rock_levels(), chunks.shown_instances()));
     }
 
     if let Some(timer) = timer.as_mut() {
@@ -1116,6 +1128,22 @@ pub fn run(options: &RouteOptions) -> Value {
             "lodScale": worldgen_forest::lod_scale(options.quality.name()),
             "views": views.iter().zip(&view_forest).map(|(view, (levels, fading))| {
                 (view.name.to_string(), json!({ "levels": levels, "crossFading": fading }))
+            }).collect::<serde_json::Map<_, _>>(),
+        }),
+        // The rocks (docs/rocks.md): the kits' pieces where fetched, else the
+        // stand-ins fitted to each piece.
+        "rocks": json!({
+            "source": if chunks.rock_pieces() > 0 { "kits" } else { "primitives" },
+            "pieces": chunks.rock_pieces(),
+            "loadMs": round(rocks_load_ms),
+            "lodScale": worldgen_forest::lod_scale(options.quality.name()),
+            "views": views.iter().zip(&view_rocks).map(|(view, ((levels, hidden), instances))| {
+                (view.name.to_string(), json!({
+                    "levels": levels,
+                    "beyondMaxDistance": hidden,
+                    "kitInstances": instances.get(&crate::scene::Layer::Rocks).copied().unwrap_or(0),
+                    "standIns": instances.get(&crate::scene::Layer::Rock).copied().unwrap_or(0),
+                }))
             }).collect::<serde_json::Map<_, _>>(),
         }),
         "acceptance": river.then(|| views_report(&views, &view_records, &view_levels, &view_blades)),

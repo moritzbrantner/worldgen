@@ -48,6 +48,10 @@ jobs:
       - name: Fetch the surface detail
         working-directory: apps/web-three
         run: bash scripts/fetch-surface-detail.sh
+      # The rocks (docs/rocks.md): asset-tooling's rock kits, served from public/.
+      - name: Fetch the rock kits
+        working-directory: apps/web-three
+        run: bash scripts/fetch-rock-kits.sh
       - name: Build
         working-directory: apps/web-three
         env:

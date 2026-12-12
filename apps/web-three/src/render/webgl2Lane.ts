@@ -25,7 +25,6 @@ import {
   CylinderGeometry,
   DataTexture,
   Group,
-  IcosahedronGeometry,
   InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -49,6 +48,15 @@ import type { OutpostKit, OutpostTexture } from "./outpostKit";
 import { lodScale } from "./forest";
 import type { ForestKit } from "./forestKit";
 import { declaredForest, ForestLayer, type Bark, type ForestChunk } from "./forestLayer";
+import type { RockKit } from "./rockKit";
+import {
+  RockLayer,
+  rockStandIns,
+  standInGeometries,
+  type RockChunk,
+  type RockDetail,
+} from "./rockLayer";
+import { rockTable, type RockTable } from "./rocks";
 import {
   isFlower,
   LADDERS,
@@ -216,12 +224,11 @@ function layerMaterials(): Record<Layer, Material> {
 }
 
 /** The scenery's shared meshes, the shapes `apps/web-render` draws. */
-function sharedGeometry(): Record<"trunk" | "crown" | "shrub" | "rock", BufferGeometry> {
+function sharedGeometry(): Record<"trunk" | "crown" | "shrub", BufferGeometry> {
   return {
     trunk: new CylinderGeometry(0.18, 0.28, 2.1, 7),
     crown: new ConeGeometry(1.05, 2.9, 8),
     shrub: new SphereGeometry(1, 6, 5),
-    rock: new IcosahedronGeometry(0.72, 0),
   };
 }
 
@@ -322,13 +329,6 @@ function upright(lift: number) {
     placement.rotation.set(0, instance.rotation, 0);
     placement.scale.setScalar(instance.scale);
   };
-}
-
-function rockPlacement(instance: WorldInstance) {
-  const turn = instance.rotation;
-  placement.position.set(...instance.position);
-  placement.rotation.set(turn * 0.17, turn, turn * 0.31);
-  placement.scale.set(instance.scale * 1.2, instance.scale * 0.68, instance.scale);
 }
 
 /**
@@ -441,7 +441,37 @@ type ShownChunk = {
   buildingLevel: number | null;
   /** Its plants the forest layer draws (#155), in place of their primitives. */
   forest: ForestChunk | null;
+  /** Its rocks the rock layer draws (`docs/rocks.md`), in place of their stand-ins. */
+  rocks: RockChunk | null;
 };
+
+/** The rock stand-ins' table and geometry, and the kit layer once it arrived. */
+type Rocks = {
+  table: RockTable;
+  standIns: BufferGeometry[];
+  layer: RockLayer | null;
+};
+
+/**
+ * A chunk's rocks as their stand-ins, but for those `rocks.layer` draws from the kits, whose rocks
+ * it returns.
+ */
+function chunkRocks(
+  snapshot: ChunkSnapshot,
+  material: Material,
+  rocks: Rocks,
+): { meshes: InstancedMesh[]; rocks: RockChunk | null } {
+  const meshes = rockStandIns(
+    snapshot.rockPlacements,
+    rocks.table,
+    rocks.standIns,
+    material,
+    rocks.layer,
+  );
+  const drawn =
+    rocks.layer && snapshot.rockPlacements ? rocks.layer.chunk(snapshot.rockPlacements) : null;
+  return { meshes, rocks: drawn && drawn.rocks.length > 0 ? drawn : null };
+}
 
 /**
  * A chunk's trees and shrubs as primitives, but for those `forest` draws from the kits (#155),
@@ -481,6 +511,7 @@ function chunkObjects(
   materials: Record<Layer, Material>,
   shared: ReturnType<typeof sharedGeometry>,
   forestLayer: ForestLayer | null,
+  rockSet: Rocks,
 ): ShownChunk {
   const group = new Group();
   const own: BufferGeometry[] = [];
@@ -498,13 +529,8 @@ function chunkObjects(
   add(terrain, materials.terrain, "terrain");
   add(overhangGeometry(snapshot), materials.overhang, "overhang");
   add(waterGeometry(snapshot), materials.water, "water");
-  const rocks = instanced(shared.rock, materials.rock, snapshot.rocks, rockPlacement);
-  if (rocks) {
-    rocks.name = "rock";
-    // Small scenery stays out of the far cascades, whose texels are larger than it.
-    rocks.userData.shadowCascades = 2;
-    group.add(rocks);
-  }
+  const rocks = chunkRocks(snapshot, materials.rock, rockSet);
+  for (const mesh of rocks.meshes) group.add(mesh);
   const scenery = chunkScenery(snapshot, materials, shared, forestLayer);
   for (const mesh of scenery.meshes) group.add(mesh);
   group.userData.coord = snapshot.coord;
@@ -529,6 +555,7 @@ function chunkObjects(
     buildingLevels: new Map(),
     buildingLevel: null,
     forest: scenery.forest,
+    rocks: rocks.rocks,
   };
 }
 
@@ -786,6 +813,12 @@ export async function startWebGl2Lane(
   lighting.shadowFilter = "gaussian";
   const materials = layerMaterials();
   const shared = sharedGeometry();
+  // The rocks (`docs/rocks.md`): the pieces' table and stand-ins, the kits once they arrive and
+  // the stone detail the kit layer draws with.
+  const table = await rockTable();
+  const rocks: Rocks = { table, standIns: standInGeometries(table), layer: null };
+  let rockKit: RockKit | null = null;
+  let rockDetail: RockDetail | null = null;
   const root = new Group();
   root.name = "worldgen chunks";
   const chunks = new Map<number, ShownChunk>();
@@ -910,6 +943,7 @@ export async function startWebGl2Lane(
     if (chunk.meadow) disposeMeadow(chunk.meadow);
     removeGrass(chunk);
     if (chunk.forest) forest?.forget();
+    if (chunk.rocks) rocks.layer?.forget();
     ground.forget(id);
     root.remove(chunk.group);
     for (const geometry of chunk.own) geometry.dispose();
@@ -966,6 +1000,7 @@ export async function startWebGl2Lane(
           materials,
           shared,
           forest,
+          rocks,
         );
         if (buildings) attachBuildings(chunk, buildings);
         addGrass(chunk);
@@ -1015,6 +1050,15 @@ export async function startWebGl2Lane(
         materials[layer] = next;
         old.dispose();
         if (layer === "trunk") bark.conifer = texture;
+        if (layer === "rock") {
+          rockDetail = {
+            texture,
+            tileMetres: map.tileMetres,
+            strength: map.strength,
+            fade: detail.fade,
+          };
+          rocks.layer?.setDetail(rockDetail);
+        }
       }
       // The broadleaves' bark (#155); the conifers' is the trunks'.
       const broadleaf = kitTexture({ ...detail.maps["bark-broadleaf"], srgb: false });
@@ -1054,6 +1098,31 @@ export async function startWebGl2Lane(
         }
       }
       showField();
+    },
+    setRocks(kit: RockKit | null) {
+      if (!kit || kit === rockKit || kit.pieces.length === 0) return;
+      rockKit = kit;
+      rocks.layer?.dispose();
+      rocks.layer = new RockLayer(
+        kit,
+        kit.textures.map((texture) => kitTexture(texture)),
+        table,
+        rockDetail,
+        lodScale(FOREST_QUALITY),
+      );
+      root.add(rocks.layer.group);
+      // The shown chunks' rocks whose kit arrived leave their stand-ins.
+      for (const chunk of chunks.values()) {
+        for (const child of [...chunk.group.children]) {
+          if (child instanceof InstancedMesh && child.name === "rock") {
+            chunk.group.remove(child);
+            child.dispose();
+          }
+        }
+        const next = chunkRocks(chunk.snapshot, materials.rock, rocks);
+        for (const mesh of next.meshes) chunk.group.add(mesh);
+        chunk.rocks = next.rocks;
+      }
     },
     setBuildings(kit: OutpostKit | null) {
       if (!kit || buildingKit === kit) return;
@@ -1159,6 +1228,13 @@ export async function startWebGl2Lane(
         })(),
         eye,
       );
+      // The kit rocks at their levels of detail (`docs/rocks.md`).
+      rocks.layer?.update(
+        (function* () {
+          for (const chunk of chunks.values()) if (chunk.rocks) yield chunk.rocks;
+        })(),
+        eye,
+      );
       // The field's squares in view, the blades they still need (within its budget) and its draws.
       if (field) grass.update(camera, gl.drawingBufferHeight);
       grassFieldLog.pending = field ? grass.work.pending : 0;
@@ -1224,6 +1300,15 @@ export async function startWebGl2Lane(
         // The trees and shrubs (#155): from the kits or the primitives.
         forest: forest
           ? { source: "kits", models: forest.models, bytes: forest.bytes, ...forest.work }
+          : { source: "primitives" },
+        // The rocks (`docs/rocks.md`): from the kits or the stand-ins.
+        rocks: rocks.layer
+          ? {
+              source: "kits",
+              pieces: rocks.layer.pieces,
+              bytes: rocks.layer.bytes,
+              ...rocks.layer.work,
+            }
           : { source: "primitives" },
         scene: {
           chunks: chunks.size,

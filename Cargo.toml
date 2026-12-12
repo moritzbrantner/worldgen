@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/web-render", "apps/wgpu-viewer", "crates/worldgen-core", "crates/worldgen-light", "crates/worldgen-physics-probe", "crates/worldgen-physics-probe-wasm", "crates/worldgen-forest", "crates/worldgen-meadow", "crates/worldgen-outpost", "crates/worldgen-runtime", "crates/worldgen-wasm"]
+members = ["apps/web-render", "apps/wgpu-viewer", "crates/worldgen-core", "crates/worldgen-light", "crates/worldgen-physics-probe", "crates/worldgen-physics-probe-wasm", "crates/worldgen-forest", "crates/worldgen-meadow", "crates/worldgen-outpost", "crates/worldgen-rocks", "crates/worldgen-runtime", "crates/worldgen-wasm"]
 resolver = "2"
 
 [workspace.package]

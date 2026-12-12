@@ -23,6 +23,8 @@ worldgen-meadow = { path = "../worldgen-meadow" }
 worldgen-outpost = { path = "../worldgen-outpost" }
 # The forests' plants (#155), planted in the page's generation worker for both lanes.
 worldgen-forest = { path = "../worldgen-forest" }
+# The rocks' kit pieces and transforms (docs/rocks.md), placed in the page's generation worker.
+worldgen-rocks = { path = "../worldgen-rocks" }
 # The outdoor light presets (#128): the page hands their values to both lanes.
 worldgen-light = { path = "../worldgen-light" }
 glam = "0.34"

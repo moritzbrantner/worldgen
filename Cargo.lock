@@ -3203,6 +3203,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-rocks"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "render-engine",
+ "serde",
+ "serde_json",
+ "worldgen-core",
+]
+
+[[package]]
 name = "worldgen-runtime"
 version = "0.1.0"
 dependencies = [
@@ -3226,6 +3237,7 @@ dependencies = [
  "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
+ "worldgen-rocks",
  "worldgen-runtime",
 ]
 
@@ -3245,6 +3257,7 @@ dependencies = [
  "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
+ "worldgen-rocks",
  "worldgen-runtime",
 ]
 
@@ -3258,6 +3271,7 @@ dependencies = [
  "png",
  "pollster",
  "render-engine",
+ "render-engine-kits",
  "serde",
  "serde_json",
  "wgpu",
@@ -3267,6 +3281,7 @@ dependencies = [
  "worldgen-light",
  "worldgen-meadow",
  "worldgen-outpost",
+ "worldgen-rocks",
  "worldgen-runtime",
 ]
 

@@ -4,6 +4,11 @@ export type WorldInstance = {
   scale: number;
   /** What grows there, for a tree (#155, `worldgen_core::TreeSpecies`). Presentation only. */
   species?: "oak" | "beech" | "alder" | "birch" | "scots-pine" | "spruce";
+  /**
+   * What lies there, for a rock (`worldgen_core::RockForm`, `docs/rocks.md`): its kind, its
+   * piece of the kind and the up direction it is turned to.
+   */
+  rock?: { kind: string; variant: number; up: [number, number, number] };
 };
 
 export type BuildingPlacement = {
@@ -52,6 +57,12 @@ export type ChunkSnapshot = {
   trees: WorldInstance[];
   shrubs: WorldInstance[];
   rocks: WorldInstance[];
+  /**
+   * The chunk's rocks as kit pieces (`docs/rocks.md`), packed `ROCK_FLOATS` floats each by
+   * `worldgen-rocks` in the generation worker: index in `rocks`, piece, scale, origin and the
+   * column-major transform. Both lanes draw them and the Rapier colliders take them.
+   */
+  rockPlacements?: Float32Array;
   /**
    * The chunk's building, if it has one (#126): where it stands (footprint centre on its base),
    * its quarter turns, plan, roof and foundation. `caveIndices` is its collision massing.

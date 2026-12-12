@@ -1038,12 +1038,20 @@ mod tests {
                     config,
                 )
                 .unwrap();
-                let lifted = chunk.rocks.iter().map(|rock| (rock, 0.18));
-                let grounded = chunk.trees.iter().chain(&chunk.shrubs).map(|i| (i, 0.0));
-                for (instance, lift) in grounded.chain(lifted) {
+                for instance in chunk.trees.iter().chain(&chunk.shrubs) {
                     let [x, y, z] = instance.position;
                     let sample = surface.sample(x, z);
-                    assert_eq!(y, sample.height + lift);
+                    assert_eq!(y, sample.height);
+                    rooted += 1;
+                    on_carved_ground += usize::from(sample.height < sample.natural_height);
+                }
+                // Rocks sit in the final surface, sunk at most half their
+                // height (`docs/rocks.md`).
+                for rock in &chunk.rocks {
+                    let [x, y, z] = rock.position;
+                    let sample = surface.sample(x, z);
+                    let (_, height) = crate::rock_extent(rock).unwrap();
+                    assert!(y <= sample.height && y >= sample.height - height * 0.6);
                     rooted += 1;
                     on_carved_ground += usize::from(sample.height < sample.natural_height);
                 }

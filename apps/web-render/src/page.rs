@@ -38,6 +38,10 @@ use worldgen_forest::{
     render::{Crown, ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
 };
 use worldgen_light::{AntiAliasing, SceneLight};
+use worldgen_rocks::{
+    KitName,
+    render::{KitPart as RockPart, RockKit, RockMaterial},
+};
 
 /// The outpost kit (#126) as the page hands it over, piece by piece, then
 /// whole; kept on the CPU like the chunks, so a new device gets it again.
@@ -57,6 +61,15 @@ struct OutpostSource {
 struct ForestSource {
     kit: ForestKit,
     /// Whether [`WorldRenderer::finish_forest_kit`] ran: the scene draws it.
+    finished: bool,
+}
+
+/// The rock kits (`docs/rocks.md`) as the page hands them over, piece by piece,
+/// then whole; kept on the CPU like the chunks, so a new device gets them again.
+#[derive(Default)]
+struct RockSource {
+    kit: RockKit,
+    /// Whether [`WorldRenderer::finish_rock_kit`] ran: the scene draws it.
     finished: bool,
 }
 
@@ -93,6 +106,8 @@ struct Stats {
     meadow: MeadowWork,
     /// The last frame's forest instance edits (#155).
     forest_edits: u32,
+    /// The last frame's rock instance edits.
+    rock_edits: u32,
 }
 
 /// The meadow kit as the page hands it over, piece by piece (#125): kept on
@@ -133,6 +148,7 @@ struct Page {
     meadow: MeadowSource,
     outpost: OutpostSource,
     forest: ForestSource,
+    rocks: RockSource,
     view: View,
     /// The outdoor light (#128) the page set.
     light: SceneLight,
@@ -228,6 +244,12 @@ impl App for Page {
                 worldgen_forest::lod_scale(self.profile.name()),
             );
         }
+        if self.rocks.finished {
+            state.scene.set_rocks(
+                &self.rocks.kit,
+                worldgen_forest::lod_scale(self.profile.name()),
+            );
+        }
         self.apply_field(&mut state);
         self.apply_meadow(&mut state);
         if let Some(kit) = &self.outpost.kit
@@ -279,6 +301,7 @@ impl App for Page {
         self.stats.meadow = state.scene.update_meadow(self.view.eye);
         state.scene.update_buildings(self.view.eye, self.view.fov_y);
         self.stats.forest_edits = state.scene.update_forest(self.view.eye).edits;
+        self.stats.rock_edits = state.scene.update_rocks(self.view.eye).edits;
         gpu.renderer
             .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
         let prepared = now();
@@ -378,6 +401,7 @@ impl WorldRenderer {
             meadow: MeadowSource::default(),
             outpost: OutpostSource::default(),
             forest: ForestSource::default(),
+            rocks: RockSource::default(),
             view: View {
                 eye: Vec3::new(0.0, 40.0, 0.0),
                 forward: Vec3::NEG_Z,
@@ -456,7 +480,7 @@ impl WorldRenderer {
             cave_indices,
             trees,
             shrubs,
-            rocks,
+            &rocks,
             meadow,
             buildings,
         )
@@ -965,6 +989,179 @@ impl WorldRenderer {
         });
     }
 
+    /// The next texture of the rock kits (`docs/rocks.md`): its RGBA8 mip
+    /// chain, level 0 first, levels concatenated, colour (`srgb`) or data.
+    /// Returns its index.
+    #[wasm_bindgen(js_name = addRockTexture)]
+    pub fn add_rock_texture(
+        &self,
+        width: u32,
+        height: u32,
+        srgb: bool,
+        texels: &[u8],
+    ) -> Result<u32, JsValue> {
+        let levels = mip_levels(width, height, texels)
+            .ok_or_else(|| js_error("rock texture levels are short"))?;
+        let format = if srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        Ok(self.running.with(|page, _| {
+            page.rocks.kit.textures.push(TextureData {
+                width,
+                height,
+                format,
+                levels,
+                sampler: Sampler::default(),
+            });
+            page.rocks.kit.textures.len() as u32 - 1
+        }))
+    }
+
+    /// The next material of the rock kits, of the kit `release` names: linear
+    /// RGBA, its maps by the indices [`Self::add_rock_texture`] returned (-1
+    /// for none), whether its normal map is in object space. Returns its index.
+    #[wasm_bindgen(js_name = addRockMaterial)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_rock_material(
+        &self,
+        release: &str,
+        base_color: &[f32],
+        base_color_texture: i32,
+        metallic_roughness_texture: i32,
+        normal_texture: i32,
+        object_space: bool,
+        metallic: f32,
+        roughness: f32,
+        double_sided: bool,
+    ) -> Result<u32, JsValue> {
+        let kit = KitName::ALL
+            .into_iter()
+            .find(|k| k.release() == release)
+            .ok_or_else(|| js_error(&format!("no rock kit {release}")))?;
+        let color = |i: usize| base_color.get(i).copied().unwrap_or(1.0);
+        let index = |i: i32| usize::try_from(i).ok();
+        let material = RockMaterial {
+            kit,
+            base_color: Vec4::new(color(0), color(1), color(2), color(3)),
+            base_color_texture: index(base_color_texture),
+            metallic_roughness_texture: index(metallic_roughness_texture),
+            normal_texture: index(normal_texture),
+            object_space,
+            metallic,
+            roughness,
+            double_sided,
+        };
+        Ok(self.running.with(|page, _| {
+            page.rocks.kit.materials.push(material);
+            page.rocks.kit.materials.len() as u32 - 1
+        }))
+    }
+
+    /// The switch distances (m, for an unscaled piece) of rock piece `piece`
+    /// (`worldgen_rocks::PIECES`) and the distance beyond which it is not
+    /// drawn (non-finite for none).
+    #[wasm_bindgen(js_name = setRockSwitch)]
+    pub fn set_rock_switch(&self, piece: u32, switch: Vec<f32>, max_distance: f32) {
+        self.running.with(|page, _| {
+            let piece = page.rocks.kit.pieces.entry(piece as usize).or_default();
+            piece.switch = switch;
+            piece.max_distance = max_distance.is_finite().then_some(max_distance);
+        });
+    }
+
+    /// One part of level `level` of rock piece `piece`, in the piece's frame:
+    /// positions, normals, UVs, tangents (four floats a vertex; empty for
+    /// none) and colours as RGBA (`COLOR_0`; empty for none), in the material
+    /// [`Self::add_rock_material`] returned.
+    #[wasm_bindgen(js_name = addRockPart)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_rock_part(
+        &self,
+        piece: u32,
+        level: u32,
+        material: u32,
+        positions: &[f32],
+        normals: &[f32],
+        uvs: &[f32],
+        tangents: &[f32],
+        colors: &[f32],
+        indices: Vec<u32>,
+    ) {
+        let mesh = MeshData {
+            positions: positions
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| Vec3::from_array(*p))
+                .collect(),
+            normals: normals
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|n| Vec3::from_array(*n))
+                .collect(),
+            uvs: uvs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|uv| Vec2::from_array(*uv))
+                .collect(),
+            tangents: tangents
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|t| Vec4::from_array(*t))
+                .collect(),
+            colors: colors
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| Vec4::from_array(*c))
+                .collect(),
+            indices,
+            ..MeshData::default()
+        };
+        self.running.with(|page, _| {
+            let levels = &mut page
+                .rocks
+                .kit
+                .pieces
+                .entry(piece as usize)
+                .or_default()
+                .levels;
+            let level = level as usize;
+            if levels.len() <= level {
+                levels.resize_with(level + 1, Vec::new);
+            }
+            levels[level].push(RockPart {
+                mesh,
+                material: material as usize,
+            });
+        });
+    }
+
+    /// Draws the rocks from the kits handed over so far (`docs/rocks.md`),
+    /// and adds the chunks shown before again so they draw them too.
+    #[wasm_bindgen(js_name = finishRockKit)]
+    pub fn finish_rock_kit(&self) {
+        self.running.with(|page, live| {
+            page.rocks.finished = true;
+            if let Some((gpu, state)) = live {
+                state.scene.set_rocks(
+                    &page.rocks.kit,
+                    worldgen_forest::lod_scale(page.profile.name()),
+                );
+                let ids: Vec<u32> = page.payloads.keys().copied().collect();
+                for id in ids {
+                    page.upload(state, id);
+                }
+                warm_up(gpu, state, &page.light);
+            }
+        });
+    }
+
     /// The meadow kit's atlas: its sRGB RGBA8 mip chain, level 0 first,
     /// levels concatenated.
     #[wasm_bindgen(js_name = setMeadowAtlas)]
@@ -1209,6 +1406,15 @@ impl WorldRenderer {
                         "levels": state.scene.forest_levels().0,
                         "crossFading": state.scene.forest_levels().1,
                         "edits": page.stats.forest_edits,
+                    },
+                    // The rocks (`docs/rocks.md`): from the kits or the stand-ins, the
+                    // kit pieces read and the shown rocks per level of detail.
+                    "rocks": {
+                        "source": if state.scene.has_rocks() { "kits" } else { "primitives" },
+                        "pieces": state.scene.rock_pieces(),
+                        "levels": state.scene.rock_levels().0,
+                        "hidden": state.scene.rock_levels().1,
+                        "edits": page.stats.rock_edits,
                     },
                     "quality": state.quality.profile.name(),
                     "degradations": state.quality.degradations.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>(),

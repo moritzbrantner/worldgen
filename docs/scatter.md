@@ -67,7 +67,7 @@ changed from `5d612292c172198c` to `2d906ab9a92a0a4a`.
 
 | Profile | Scatter |
 | --- | --- |
-| Seed demo (`TerrainSurface`) | `generate_chunk`'s trees, shrubs and rocks, unchanged |
+| Seed demo (`TerrainSurface`) | `generate_chunk`'s trees and shrubs (unchanged) and rocks (placed by geology since [the rocks](rocks.md)) |
 | Imported (`AmplifiedTerrain`, `ErodedTerrain`) | `ScatterWorkbench`, this document |
 
 The two never cover the same ground: no placement has two sources. The

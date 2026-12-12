@@ -14,6 +14,7 @@ import {
   type StreamedChunk,
 } from "./activeChunks";
 import { CaveCollider } from "./Caves";
+import { RockColliders } from "./Rocks";
 import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
 import { TerrainCollider } from "./Terrain";
 import {
@@ -69,6 +70,7 @@ const ChunkColliders = memo(function ChunkColliders({ chunk }: { chunk: Streamed
     <>
       <TerrainCollider world={chunk.snapshot} />
       <CaveCollider world={chunk.snapshot} />
+      <RockColliders world={chunk.snapshot} />
     </>
   );
 });

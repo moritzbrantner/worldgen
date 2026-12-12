@@ -19,6 +19,8 @@ worldgen-meadow = { path = "../../crates/worldgen-meadow", features = ["render"]
 worldgen-outpost = { path = "../../crates/worldgen-outpost", features = ["render"] }
 # The forests (#155), the native viewer's forest layer, shared.
 worldgen-forest = { path = "../../crates/worldgen-forest", features = ["render"] }
+# The rocks (docs/rocks.md), the native viewer's rock layer, shared.
+worldgen-rocks = { path = "../../crates/worldgen-rocks", features = ["render"] }
 # The outdoor light presets (#128): the native viewer's, bound to render-engine alike.
 worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 

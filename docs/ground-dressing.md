@@ -76,8 +76,10 @@ GPU milliseconds at the views (median of 120 frames):
   published no albedo set for grass, soil, gravel and rock, so there is nothing
   to blend by slope, moisture and biome yet. The detail normals and wetness
   above are the part of #127 the published assets support.
-- **Rock meshes.** The rocks are still the generated grey polyhedra, partly
-  sunk. No kit of varied rock meshes is published for worldgen to place.
+- **Rock meshes.** Covered since by [the rocks](rocks.md): asset-tooling's
+  rock kits placed by geology. The kit pieces take `stone-rough` on their own
+  UVs (at the kit's metres per UV) and the moss above; the world-mapped rock
+  material stays for the stand-ins of pieces whose kit is not fetched.
 
 ## Pipeline warm-up (#157)
 

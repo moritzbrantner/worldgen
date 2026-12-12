@@ -1171,6 +1171,7 @@ mod tests {
             rotation: 0.5,
             scale,
             species,
+            rock: None,
         }
     }
 

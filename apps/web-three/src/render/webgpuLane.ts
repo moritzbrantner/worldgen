@@ -18,6 +18,7 @@ import type { ChunkSnapshot } from "../world/types";
 import type { MeadowQuality } from "../world/meadow";
 import type { MeadowKit } from "./meadowKit";
 import type { ForestKit } from "./forestKit";
+import type { RockKit } from "./rockKit";
 import { packBuildings, type OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
 import type { SurfaceDetail } from "./surfaceDetail";
@@ -28,6 +29,7 @@ const NO_MEADOW = new Float32Array();
 const NO_GRASS = new Uint8Array();
 /** A chunk without plants (#155). */
 const NO_PLANTS = new Float32Array();
+const NO_ROCKS = new Float32Array();
 
 /** The grass field's quality for `meadow`: render-engine draws it on WebGPU (#156). */
 function fieldQuality({ quality, source }: MeadowChoice): MeadowQuality | null {
@@ -112,6 +114,7 @@ export async function startWebGpuLane(
   let meadowKit: MeadowKit | null = null;
   let outpostKit: OutpostKit | null = null;
   let forestKit: ForestKit | null = null;
+  let rockKit: RockKit | null = null;
 
   /** Hands a chunk over under `id`, replacing what `id` showed. */
   const add = (id: number, snapshot: ChunkSnapshot) => {
@@ -130,7 +133,7 @@ export async function startWebGpuLane(
       snapshot.caveIndices,
       packInstances(snapshot.trees),
       packInstances(snapshot.shrubs),
-      packInstances(snapshot.rocks),
+      snapshot.rockPlacements ?? NO_ROCKS,
       snapshot.meadow ?? NO_MEADOW,
       packBuildings(snapshot.buildings),
       snapshot.plants ?? NO_PLANTS,
@@ -314,6 +317,57 @@ export async function startWebGpuLane(
       renderer.finishForestKit();
       // Leaf litter under the kits' trees (#155): the shown chunks' ground again.
       if (ground.setLitter(true)) for (const [id, snapshot] of shown.entries()) add(id, snapshot);
+    },
+    setRocks(kit: RockKit | null) {
+      // The kits go over once; render-engine-web keeps them for a new device and adds the shown
+      // chunks again with their kit rocks.
+      if (!kit || kit === rockKit || kit.pieces.length === 0) return;
+      rockKit = kit;
+      for (const texture of kit.textures) {
+        const texels = new Uint8Array(texture.levels.reduce((sum, level) => sum + level.length, 0));
+        let at = 0;
+        for (const level of texture.levels) {
+          texels.set(level, at);
+          at += level.length;
+        }
+        renderer.addRockTexture(texture.width, texture.height, texture.srgb, texels);
+      }
+      for (const material of kit.materials) {
+        renderer.addRockMaterial(
+          material.release,
+          new Float32Array(material.baseColor),
+          material.baseColorTexture ?? -1,
+          material.metallicRoughnessTexture ?? -1,
+          material.normalTexture ?? -1,
+          material.objectSpace,
+          material.metallic,
+          material.roughness,
+          material.doubleSided,
+        );
+      }
+      for (const piece of kit.pieces) {
+        renderer.setRockSwitch(
+          piece.piece,
+          new Float32Array(piece.switch),
+          piece.maxDistance ?? Number.POSITIVE_INFINITY,
+        );
+        piece.levels.forEach((parts, level) => {
+          for (const part of parts) {
+            renderer.addRockPart(
+              piece.piece,
+              level,
+              part.material,
+              part.positions,
+              part.normals,
+              part.uvs,
+              part.tangents,
+              part.colors,
+              part.indices,
+            );
+          }
+        });
+      }
+      renderer.finishRockKit();
     },
     setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource) {
       // The grass field (#156): render-engine keeps each chunk's tile and shows them while on.

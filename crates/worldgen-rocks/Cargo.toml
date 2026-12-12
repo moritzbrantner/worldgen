@@ -1,0 +1,21 @@
+[package]
+name = "worldgen-rocks"
+description = "The rocks (docs/rocks.md, #127): worldgen-core's rocks drawn from asset-tooling's rock kits (limestone-rocks, river-stones, crag-kit's outcrops, greyhaven-old-growth's stones) at their levels of detail; presentation only, placement stays in worldgen-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# The rocks drawn through render-engine (`render`): the native viewer's and the browser's WebGPU
+# lane's shared rock layer. Placement alone (the default) has no renderer types, so
+# `worldgen-wasm` can place a chunk's rocks in the page's generation worker for the WebGL 2 lane.
+render = ["dep:render-engine"]
+
+[dependencies]
+glam = "0.34"
+serde.workspace = true
+serde_json.workspace = true
+worldgen-core = { path = "../worldgen-core" }
+# Followed by branch, like the viewer's.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main", optional = true }

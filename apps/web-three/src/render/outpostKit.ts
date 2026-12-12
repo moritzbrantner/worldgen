@@ -329,7 +329,7 @@ export function packBuildings(
 }
 
 /** Tangents (xyz and handedness) of an indexed mesh, by three's `computeTangents`. */
-function generateTangents(
+export function generateTangents(
   positions: Float32Array,
   normals: Float32Array,
   uvs: Float32Array,

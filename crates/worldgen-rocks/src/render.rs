@@ -1,0 +1,553 @@
+//! The rocks drawn through render-engine: the native viewer's and the browser's WebGPU lane's
+//! shared rock layer. Each consumer reads the kits its own way (render-engine-kits over the
+//! fetched directories natively, the page's fetch in the browser) into a [`RockKit`];
+//! [`RockLayer`] uploads it once, and [`ShownRocks`] keeps a shown chunk's rocks as retained
+//! instances at their levels of detail.
+//!
+//! The kits' baked colour, normal and roughness maps carry the sculpt; the layer adds the
+//! `surface-detail` set's `stone-rough` normals up close, at a constant size in metres over the
+//! pieces' even texel density ([`metres_per_uv`]), and moss on the tops of the limestone and
+//! crag rock ([`KitName::mossy`]), as the primitives' rock material had (#127).
+
+use std::collections::BTreeMap;
+
+use glam::{Vec3, Vec4};
+use render_engine::{
+    material::{DetailNormal, Moss, NormalMapSpace, StandardMaterial, TextureData},
+    mesh::MeshData,
+    world::{
+        Appearance, CoarserLevel, Instance, InstanceId, MaterialId, MeshId, ShadowCasting,
+        TextureId, World,
+    },
+};
+
+use crate::{KitName, PIECES, Rock};
+
+/// One material of a kit: its maps by index into [`RockKit::textures`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RockMaterial {
+    pub kit: KitName,
+    pub base_color: Vec4,
+    pub base_color_texture: Option<usize>,
+    pub metallic_roughness_texture: Option<usize>,
+    pub normal_texture: Option<usize>,
+    /// Whether the normal map is in object space (the crag kit's baked levels).
+    pub object_space: bool,
+    pub metallic: f32,
+    pub roughness: f32,
+    pub double_sided: bool,
+}
+
+/// One primitive of a piece level, in the piece's frame.
+#[derive(Debug)]
+pub struct KitPart {
+    pub mesh: MeshData,
+    pub material: usize,
+}
+
+/// One kit piece as a consumer read it: its levels, finest first, the distances where each
+/// coarser one takes over for an unscaled piece (the descriptor's `referenceMaxDistance`s) and,
+/// for scatter (the pebbles), the distance beyond which it is not drawn at all.
+#[derive(Debug, Default)]
+pub struct KitPiece {
+    pub levels: Vec<Vec<KitPart>>,
+    pub switch: Vec<f32>,
+    pub max_distance: Option<f32>,
+}
+
+/// The kits as a consumer read them: the pieces of [`PIECES`] it found, by index.
+#[derive(Debug, Default)]
+pub struct RockKit {
+    pub pieces: BTreeMap<usize, KitPiece>,
+    pub materials: Vec<RockMaterial>,
+    pub textures: Vec<TextureData>,
+}
+
+/// asset-tooling's `stone-rough` detail map, already in the world: its texture, the metres one
+/// repeat covers, its strength and fade (`surface-detail`'s descriptor).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detail {
+    pub texture: TextureId,
+    pub tile_metres: f32,
+    pub strength: f32,
+    pub fade: [f32; 2],
+}
+
+/// How many metres one UV unit covers on `parts`' surface: the square root of their surface
+/// area over their UV area. A kit bakes its pieces at an even texel density, so a detail map
+/// tiles at a constant size in metres with `uv_scale = metres_per_uv / tile_metres`.
+pub fn metres_per_uv<'a>(parts: impl IntoIterator<Item = &'a MeshData>) -> Option<f32> {
+    let (mut area, mut uv_area) = (0.0f64, 0.0f64);
+    for mesh in parts {
+        if mesh.uvs.len() != mesh.positions.len() {
+            continue;
+        }
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = [0, 1, 2].map(|k| tri[k] as usize);
+            let p = |i: usize| mesh.positions[i];
+            let t = |i: usize| mesh.uvs[i];
+            area += f64::from((p(b) - p(a)).cross(p(c) - p(a)).length() * 0.5);
+            let (u, v) = (t(b) - t(a), t(c) - t(a));
+            uv_area += f64::from((u.x * v.y - u.y * v.x).abs() * 0.5);
+        }
+    }
+    (uv_area > 1e-9).then(|| (area / uv_area).sqrt() as f32)
+}
+
+/// A kit material in the world with the rocks' treatment: the stone detail at its UV scale
+/// (`metres_per_uv`), and moss on the tops of the kits that take it (as the primitives' rock
+/// material: `Moss::FOREST` facing up).
+pub fn rock_material(
+    material: &RockMaterial,
+    textures: &[TextureId],
+    detail: Option<Detail>,
+    metres_per_uv: Option<f32>,
+) -> StandardMaterial {
+    let texture = |index: Option<usize>| index.and_then(|i| textures.get(i).copied());
+    let detail_normal = detail.zip(metres_per_uv).map(|(d, metres)| DetailNormal {
+        texture: d.texture,
+        uv_scale: metres / d.tile_metres.max(1e-3),
+        strength: d.strength,
+        fade_start: d.fade[0],
+        fade_end: d.fade[1],
+    });
+    StandardMaterial {
+        base_color: material.base_color,
+        base_color_texture: texture(material.base_color_texture),
+        metallic_roughness_texture: texture(material.metallic_roughness_texture),
+        normal_map_texture: texture(material.normal_texture),
+        normal_map_space: if material.object_space {
+            NormalMapSpace::Object
+        } else {
+            NormalMapSpace::Tangent
+        },
+        metallic: material.metallic,
+        perceptual_roughness: material.roughness,
+        double_sided: material.double_sided,
+        detail_normal,
+        moss: material.kit.mossy().then_some(Moss {
+            amount: 0.4,
+            facing: 0.84,
+            softness: 0.12,
+            ..Moss::FOREST
+        }),
+        ..StandardMaterial::default()
+    }
+}
+
+/// The first sun cascade, nearest first, a solid rock casts into through its last level: the
+/// far cascades take the coarse hull. Debris stays out of them.
+pub const FAR_SHADOW_CASCADE: usize = 2;
+
+#[derive(Clone, Copy, Debug)]
+struct LayerPart {
+    mesh: MeshId,
+    material: usize,
+    shadow: ShadowCasting,
+}
+
+struct LayerMaterial {
+    id: MaterialId,
+    source: RockMaterial,
+    metres_per_uv: Option<f32>,
+}
+
+struct LayerPiece {
+    levels: Vec<Vec<LayerPart>>,
+    switch: Vec<f32>,
+    max_distance: Option<f32>,
+}
+
+/// The level of a piece drawn `distance` from the eye for an unscaled instance: the first whose
+/// switch lies beyond it, else the last.
+pub fn level_at(switch: &[f32], levels: usize, distance: f32) -> usize {
+    switch
+        .iter()
+        .position(|&end| distance < end)
+        .unwrap_or(switch.len())
+        .min(levels.saturating_sub(1))
+}
+
+/// The kits in a [`World`]: every piece's levels as meshes, one material per kit material,
+/// uploaded once.
+pub struct RockLayer {
+    pieces: BTreeMap<usize, LayerPiece>,
+    materials: Vec<LayerMaterial>,
+    textures: Vec<TextureId>,
+    lod_scale: f32,
+}
+
+impl RockLayer {
+    pub fn new(world: &mut World, kit: &RockKit, detail: Option<Detail>, lod_scale: f32) -> Self {
+        let textures: Vec<TextureId> = kit.textures.iter().map(|t| world.add_texture(t)).collect();
+        let materials: Vec<LayerMaterial> = kit
+            .materials
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                // The pieces' finest levels on it, whose density the bake follows.
+                let metres = metres_per_uv(
+                    kit.pieces
+                        .values()
+                        .filter_map(|p| p.levels.first())
+                        .flatten()
+                        .filter(|part| part.material == index)
+                        .map(|part| &part.mesh),
+                );
+                LayerMaterial {
+                    id: world.add_material(&rock_material(source, &textures, detail, metres)),
+                    source: source.clone(),
+                    metres_per_uv: metres,
+                }
+            })
+            .collect();
+        let mut pieces = BTreeMap::new();
+        for (&index, source) in &kit.pieces {
+            let solid = PIECES[index].kind.solid();
+            let mut levels: Vec<Vec<LayerPart>> = source
+                .levels
+                .iter()
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .filter(|part| part.material < materials.len())
+                        .map(|part| LayerPart {
+                            mesh: world.add_mesh(&part.mesh),
+                            material: part.material,
+                            shadow: ShadowCasting::ALL,
+                        })
+                        .collect()
+                })
+                .collect();
+            levels.retain(|parts: &Vec<LayerPart>| !parts.is_empty());
+            if levels.is_empty() {
+                continue;
+            }
+            // Water reflections draw a level coarser (#294); the far cascades take the last
+            // level of a solid rock, and no debris.
+            let last = levels.len() - 1;
+            for level in 0..levels.len() {
+                for i in 0..levels[level].len() {
+                    let part = levels[level][i];
+                    if let Some(next) = levels.get(level + 1) {
+                        let coarser = next
+                            .iter()
+                            .find(|p| p.material == part.material)
+                            .map_or(CoarserLevel::Dropped, |p| CoarserLevel::Mesh(p.mesh));
+                        world.set_coarser_level(part.mesh, Some(coarser));
+                    }
+                    let mut shadow = ShadowCasting::ALL;
+                    if !solid {
+                        shadow.sun_cascades = FAR_SHADOW_CASCADE as u8;
+                    } else if level < last {
+                        let hull = levels[last].iter().find(|p| p.material == part.material);
+                        match hull {
+                            Some(hull) => {
+                                for proxy in &mut shadow.proxies[FAR_SHADOW_CASCADE..] {
+                                    *proxy = Some(hull.mesh);
+                                }
+                            }
+                            None => shadow.sun_cascades = FAR_SHADOW_CASCADE as u8,
+                        }
+                    }
+                    levels[level][i].shadow = shadow;
+                }
+            }
+            pieces.insert(
+                index,
+                LayerPiece {
+                    levels,
+                    switch: source.switch.clone(),
+                    max_distance: source.max_distance,
+                },
+            );
+        }
+        Self {
+            pieces,
+            materials,
+            textures,
+            lod_scale,
+        }
+    }
+
+    /// Whether the layer draws `rock` (its kit was read).
+    pub fn draws(&self, rock: &Rock) -> bool {
+        self.pieces.contains_key(&rock.piece)
+    }
+
+    /// The pieces uploaded.
+    pub fn pieces(&self) -> usize {
+        self.pieces.len()
+    }
+
+    /// Switches levels at the kits' distances times `lod_scale` from the next update on.
+    pub fn set_lod_scale(&mut self, lod_scale: f32) {
+        self.lod_scale = lod_scale;
+    }
+
+    /// Draws with `detail`'s stone normals (they may arrive after the kits). Materials change in
+    /// place, so shown rocks take them too.
+    pub fn set_detail(&mut self, world: &mut World, detail: Option<Detail>) {
+        for m in &self.materials {
+            world.set_material(
+                m.id,
+                &rock_material(&m.source, &self.textures, detail, m.metres_per_uv),
+            );
+        }
+    }
+
+    /// The level `rock` is drawn at from `eye`, `None` where it is not drawn (beyond a scatter
+    /// piece's maximum distance) or not read.
+    pub fn level(&self, rock: &Rock, eye: Vec3) -> Option<usize> {
+        let piece = self.pieces.get(&rock.piece)?;
+        let distance = (rock.origin - eye).length();
+        if piece.max_distance.is_some_and(|max| distance > max) {
+            return None;
+        }
+        let scale = rock.scale * self.lod_scale;
+        Some(level_at(
+            &piece.switch,
+            piece.levels.len(),
+            distance / scale.max(1e-3),
+        ))
+    }
+
+    /// `rock`'s instances at `level`.
+    pub fn instances(&self, rock: &Rock, level: usize) -> Vec<Instance> {
+        let Some(parts) = self
+            .pieces
+            .get(&rock.piece)
+            .and_then(|p| p.levels.get(level))
+        else {
+            return Vec::new();
+        };
+        parts
+            .iter()
+            .map(|part| Instance {
+                mesh: part.mesh,
+                material: self.materials[part.material].id,
+                world_from_local: rock.world_from_local,
+                previous_world_from_local: None,
+                skin: None,
+                shadow: part.shadow,
+                appearance: Appearance::default(),
+            })
+            .collect()
+    }
+
+    /// Removes the kits' meshes from `world` (materials and textures stay, as render-engine
+    /// keeps them).
+    pub fn remove(self, world: &mut World) {
+        for piece in self.pieces.into_values() {
+            for part in piece.levels.into_iter().flatten() {
+                world.remove_mesh(part.mesh);
+            }
+        }
+    }
+}
+
+/// What [`ShownRocks::update`] changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RockWork {
+    /// Retained instances added and removed.
+    pub edits: u32,
+    /// Rocks whose level changed.
+    pub changed: u32,
+}
+
+impl std::ops::AddAssign for RockWork {
+    fn add_assign(&mut self, other: Self) {
+        self.edits += other.edits;
+        self.changed += other.changed;
+    }
+}
+
+/// A shown chunk's rocks as retained instances at their levels of detail: each update edits
+/// only the rocks whose level changed; an unchanged view edits nothing.
+#[derive(Debug, Default)]
+pub struct ShownRocks {
+    shown: Vec<(Option<usize>, Vec<InstanceId>)>,
+}
+
+impl ShownRocks {
+    /// Shows `rocks` (those the layer draws, the same ones every frame) at their levels from
+    /// `eye`.
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        layer: &RockLayer,
+        rocks: &[Rock],
+        eye: Vec3,
+    ) -> RockWork {
+        let mut work = RockWork::default();
+        if self.shown.len() != rocks.len() {
+            work.edits += self.clear(world);
+            self.shown = vec![(None, Vec::new()); rocks.len()];
+        }
+        for (rock, (shown, handles)) in rocks.iter().zip(&mut self.shown) {
+            let level = layer.level(rock, eye);
+            if level == *shown && (level.is_none() || !handles.is_empty()) {
+                continue;
+            }
+            work.changed += 1;
+            for handle in handles.drain(..) {
+                world.remove_instance(handle);
+                work.edits += 1;
+            }
+            if let Some(level) = level {
+                for instance in layer.instances(rock, level) {
+                    handles.push(world.add_instance(instance));
+                    work.edits += 1;
+                }
+            }
+            *shown = level;
+        }
+        work
+    }
+
+    /// Removes every instance; returns the edits.
+    pub fn clear(&mut self, world: &mut World) -> u32 {
+        let mut edits = 0;
+        for (_, handles) in self.shown.drain(..) {
+            for handle in handles {
+                world.remove_instance(handle);
+                edits += 1;
+            }
+        }
+        edits
+    }
+
+    /// How many instances are shown.
+    pub fn instances(&self) -> usize {
+        self.shown.iter().map(|(_, handles)| handles.len()).sum()
+    }
+
+    /// The level each rock is shown at (`None`: not drawn).
+    pub fn levels(&self) -> impl Iterator<Item = Option<usize>> + '_ {
+        self.shown.iter().map(|(level, _)| *level)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat4, Vec2};
+    use render_engine::{headless::Headless, mesh::Shape};
+
+    fn kit() -> RockKit {
+        let mut fine = MeshData::shape(Shape::Sphere {
+            radius: 1.0,
+            sectors: 8,
+            stacks: 6,
+        });
+        fine.uvs = fine
+            .positions
+            .iter()
+            .map(|p| Vec2::new(p.x, p.z) * 0.25)
+            .collect();
+        let coarse = MeshData::shape(Shape::Sphere {
+            radius: 1.0,
+            sectors: 4,
+            stacks: 3,
+        });
+        RockKit {
+            pieces: BTreeMap::from([(
+                3,
+                KitPiece {
+                    levels: vec![
+                        vec![KitPart {
+                            mesh: fine,
+                            material: 0,
+                        }],
+                        vec![KitPart {
+                            mesh: coarse,
+                            material: 0,
+                        }],
+                    ],
+                    switch: vec![60.0],
+                    max_distance: None,
+                },
+            )]),
+            materials: vec![RockMaterial {
+                kit: KitName::Limestone,
+                base_color: Vec4::ONE,
+                base_color_texture: None,
+                metallic_roughness_texture: None,
+                normal_texture: None,
+                object_space: false,
+                metallic: 0.0,
+                roughness: 1.0,
+                double_sided: true,
+            }],
+            textures: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn levels_follow_the_scaled_distance() {
+        assert_eq!(level_at(&[60.0, 180.0], 3, 10.0), 0);
+        assert_eq!(level_at(&[60.0, 180.0], 3, 61.0), 1);
+        assert_eq!(level_at(&[60.0, 180.0], 3, 500.0), 2);
+        assert_eq!(level_at(&[60.0, 180.0], 2, 500.0), 1);
+        // A quad 2 m wide on a quarter of the UV square: 4 m per UV unit.
+        let quad = MeshData {
+            positions: vec![
+                Vec3::ZERO,
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.0, 2.0),
+                Vec3::new(0.0, 0.0, 2.0),
+            ],
+            uvs: vec![
+                Vec2::ZERO,
+                Vec2::new(0.5, 0.0),
+                Vec2::new(0.5, 0.5),
+                Vec2::new(0.0, 0.5),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            ..MeshData::default()
+        };
+        assert!((metres_per_uv([&quad]).unwrap() - 4.0).abs() < 1e-4);
+        let m = rock_material(&kit().materials[0], &[], None, Some(4.0));
+        assert!(m.moss.is_some() && m.detail_normal.is_none() && m.double_sided);
+    }
+
+    #[test]
+    fn shown_rocks_switch_levels_and_edit_only_what_changed() {
+        let Ok(headless) = Headless::new().inspect_err(|e| eprintln!("skipped: {e:?}")) else {
+            return;
+        };
+        let mut world = World::new(headless.renderer());
+        let layer = RockLayer::new(&mut world, &kit(), None, 1.0);
+        let rock = |at: Vec3, scale: f32| Rock {
+            piece: 3,
+            world_from_local: Mat4::from_scale_rotation_translation(
+                Vec3::splat(scale),
+                Default::default(),
+                at,
+            ),
+            origin: at,
+            scale,
+        };
+        let rocks = [rock(Vec3::ZERO, 1.0), rock(Vec3::new(50.0, 0.0, 0.0), 2.0)];
+        assert!(rocks.iter().all(|r| layer.draws(r)));
+        assert!(!layer.draws(&Rock {
+            piece: 4,
+            ..rocks[0]
+        }));
+        let mut shown = ShownRocks::default();
+        let work = shown.update(&mut world, &layer, &rocks, Vec3::ZERO);
+        assert_eq!((work.changed, shown.instances()), (2, 2));
+        assert_eq!(
+            shown.update(&mut world, &layer, &rocks, Vec3::ZERO),
+            RockWork::default()
+        );
+        // At 70 m the near rock takes its coarser level; the far one, twice as large, is 20 m
+        // from the eye and keeps its finest.
+        let eye = Vec3::new(70.0, 0.0, 0.0);
+        let work = shown.update(&mut world, &layer, &rocks, eye);
+        assert_eq!(work.changed, 1);
+        assert_eq!(shown.levels().collect::<Vec<_>>(), vec![Some(1), Some(0)]);
+        assert_eq!(shown.clear(&mut world), 2);
+        layer.remove(&mut world);
+    }
+}

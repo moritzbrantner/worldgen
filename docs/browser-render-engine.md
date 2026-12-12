@@ -37,13 +37,17 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   rock (flat-shaded, double-sided), water through `WaterMaterial` (flow,
   waves, foam and caustics from the snapshot's `waterAttributes`, the depth as
   vertex alpha, local reflections on WebGPU only; [river
-  surfaces](river-surfaces.md), #124), and trunks, crowns, shrubs and rocks
-  as instances of four meshes the whole world shares; where the Greyhaven kits
+  surfaces](river-surfaces.md), #124), and trunks, crowns and shrubs
+  as instances of three meshes the whole world shares; where the Greyhaven kits
   are fetched, the trees and shrubs are their plants instead, which the
   generation worker packs (`ChunkSnapshot.plants`), drawn by `worldgen-forest`'s
   layer on WebGPU and by `src/render/forestLayer.ts` on three-lighting's
   `LitMaterial` on WebGL 2 ([forests](forests.md), #155; `?forest=off` keeps
-  the primitives). Each layer has one
+  the primitives). The rocks are the rock kits' pieces, which the generation
+  worker places (`ChunkSnapshot.rockPlacements`), drawn by `worldgen-rocks`'
+  layer on WebGPU and by `src/render/rockLayer.ts` on WebGL 2, each piece's
+  stand-in where its kit is not fetched ([rocks](rocks.md); `?rocks=off`
+  keeps the stand-ins). Each layer has one
   material, as in the native viewer's `scene.rs`. The buildings standing where the
   overhang arches stood are the outpost kit's modules with their own
   materials, composed by `worldgen-outpost` ([buildings](buildings.md), #126). Water casts no shadow, and

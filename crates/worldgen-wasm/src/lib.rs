@@ -378,6 +378,13 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
             .as_slice(),
         ),
     )?;
+    // The rocks (`docs/rocks.md`): each one's kit piece and transform, placed here for both
+    // lanes and the Rapier colliders.
+    set(
+        &object,
+        "rockPlacements",
+        &js_sys::Float32Array::from(worldgen_rocks::pack(&chunk.rocks).as_slice()),
+    )?;
     Ok(object)
 }
 
@@ -751,6 +758,14 @@ pub fn outpost_modules(descriptor: &str) -> Result<Vec<String>, JsValue> {
         .into_iter()
         .map(|(key, variant)| format!("{key}|{variant}"))
         .collect())
+}
+
+/// The rocks' kit pieces (`docs/rocks.md`) as JSON (`worldgen_rocks::pieces_json`): each one's
+/// release, key, kind, footprint, collision and primitive stand-in, so both browser lanes and
+/// the Rapier world read one table.
+#[wasm_bindgen]
+pub fn rock_pieces() -> String {
+    worldgen_rocks::pieces_json().to_string()
 }
 
 /// The outdoor light (#128) of the preset named `preset` (`daylight`,

@@ -347,15 +347,20 @@ pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceVi
     };
     push("grass", grass_subject, grass_pose, &mut scenery);
 
-    // Rock: the largest dry rock 6–60 m from the river, seen from its river
-    // side at standing height.
+    // Rock: the largest dry solid rock up to a close view's size (3 m
+    // across its footprint's half, `docs/rocks.md`) 6–60 m from the river,
+    // seen from its river side at standing height.
     let mut rocks = Vec::new();
     for &(z, centre, _) in in_span.iter().step_by(8) {
         rocks.extend(scenery.around(centre, z, 64.0)[2].iter().copied());
     }
+    let extent =
+        |rock: &WorldInstance| crate::rock_extent(rock).unwrap_or((rock.scale, rock.scale));
+    rocks.retain(|rock| rock.rock.is_some_and(|form| form.kind.solid()) && extent(rock).0 <= 3.0);
     rocks.sort_by(|a, b| {
-        b.scale
-            .total_cmp(&a.scale)
+        extent(b)
+            .0
+            .total_cmp(&extent(a).0)
             .then(a.position[2].total_cmp(&b.position[2]))
             .then(a.position[0].total_cmp(&b.position[0]))
     });
@@ -371,8 +376,9 @@ pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceVi
             let [x, y, z] = rock.position;
             let (centre, _) = centre_at(z);
             let toward_river = (centre - x).signum();
-            let distance = 2.0 + 2.0 * rock.scale;
-            let subject = [x, y + 0.35 * rock.scale, z];
+            let (radius, height) = extent(&rock);
+            let distance = 2.0 + 2.0 * radius;
+            let subject = [x, y + 0.45 * height, z];
             let eye = clear_of_ground(&surface, x + toward_river * distance, z - 1.5, EYE);
             (subject, look(eye, subject))
         }

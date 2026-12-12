@@ -17,6 +17,7 @@ mod pool_model;
 mod props;
 mod quality;
 mod river;
+mod rock_kit;
 mod route;
 mod scene;
 mod scheduler;
@@ -298,6 +299,7 @@ impl App {
         let meadow = display.chunks.update_meadow(eye);
         display.chunks.update_buildings(eye);
         display.chunks.update_forest(eye);
+        display.chunks.update_rocks(eye);
         let scene = if valley {
             scene::plain_scene(eye, forward)
         } else {
@@ -371,6 +373,13 @@ impl ApplicationHandler for App {
                 && let Some(kit) = forest_kit::load_or_warn()
             {
                 display.set_forest(&kit, self.quality);
+            }
+            // The rocks from asset-tooling's rock kits (docs/rocks.md), at the
+            // forests' level-of-detail scale for the profile.
+            if let Some(kit) = rock_kit::load_or_warn() {
+                display
+                    .chunks
+                    .set_rocks(&kit, worldgen_forest::lod_scale(self.quality.name()));
             }
             if self.grass_source == GrassSource::Field {
                 display.chunks.set_grass_field(self.grass);

@@ -67,7 +67,8 @@ pub enum Layer {
     Erosion,
     /// Which tree, shrub or rock grows where.
     Ecology,
-    /// Cosmetic rotation and scale of the instances ecology placed.
+    /// Cosmetic rotation and scale of the instances ecology placed (a rock's
+    /// size is ecology's: it decides its cluster and collision, `docs/rocks.md`).
     Scatter,
     /// The opt-in geological valley surface source (`docs/geological-valley.md`):
     /// its axis, strata, gullies, scree and visual detail. World-scale

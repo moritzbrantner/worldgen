@@ -6,6 +6,7 @@ import type { MeadowQuality } from "../world/meadow";
 import type { GrassSource } from "./grassField";
 import type { MeadowKit } from "./meadowKit";
 import type { ForestKit } from "./forestKit";
+import type { RockKit } from "./rockKit";
 import type { OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
 import type { SurfaceDetail } from "./surfaceDetail";
@@ -47,6 +48,11 @@ export interface RenderLane {
    * the primitives.
    */
   setForest(kit: ForestKit | null): void;
+  /**
+   * The rock kits' pieces (`docs/rocks.md`) at the levels of detail the camera's distance keeps;
+   * `null` (or a kit not fetched) keeps each piece's stand-in.
+   */
+  setRocks(kit: RockKit | null): void;
   /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
   setSurfaceDetail(detail: SurfaceDetail | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */

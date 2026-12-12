@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
     material::{
@@ -43,6 +43,10 @@ use worldgen_meadow::{
 use worldgen_outpost::{
     BuildingPlacement, Tier,
     render::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
+};
+use worldgen_rocks::{
+    Rock,
+    render::{Detail as RockDetail, RockKit, RockLayer, RockWork, ShownRocks},
 };
 
 /// Terrain vertices are compact on this grid (the native viewer's), so
@@ -75,6 +79,9 @@ pub enum Layer {
     /// The forests' kit plants (#155): many materials, so not in
     /// [`Layer::ALL`].
     Forest,
+    /// The rock kits' pieces (`docs/rocks.md`): many materials, so not in
+    /// [`Layer::ALL`]; [`Layer::Rock`] draws the stand-ins.
+    Rocks,
 }
 
 impl Layer {
@@ -102,6 +109,7 @@ impl Layer {
             Self::Building => "building",
             Self::Far => "far",
             Self::Forest => "forest",
+            Self::Rocks => "rocks",
         }
     }
 }
@@ -123,6 +131,32 @@ pub fn srgb(hex: u32) -> Vec4 {
 struct Layers {
     materials: BTreeMap<Layer, MaterialId>,
     shared: BTreeMap<Layer, MeshId>,
+    /// Each rock piece's stand-in (`worldgen_rocks::primitive`), by piece, drawn with the rock
+    /// material where its kit is not here.
+    rocks: Vec<MeshId>,
+}
+
+/// A rock piece's stand-in as a mesh (`worldgen_rocks::primitive`).
+pub fn rock_primitive(piece: usize) -> MeshData {
+    let (positions, normals, indices) = worldgen_rocks::primitive(piece);
+    MeshData {
+        positions: positions.into_iter().map(Vec3::from_array).collect(),
+        normals: normals.into_iter().map(Vec3::from_array).collect(),
+        indices,
+        ..MeshData::default()
+    }
+}
+
+impl Detail {
+    /// The rock layer's form of it (`worldgen_rocks::render::Detail`).
+    fn rocks(self) -> RockDetail {
+        RockDetail {
+            texture: self.texture,
+            tile_metres: self.tile_metres,
+            strength: self.strength,
+            fade: self.fade,
+        }
+    }
 }
 
 /// The surface-detail maps (#127) by name: texture, tile size (m) and strength.
@@ -266,9 +300,15 @@ impl Layers {
             (Layer::Trunk, world.add_mesh(&cylinder(0.28, 0.18, 2.1, 7))),
             (Layer::Crown, world.add_mesh(&cone(1.05, 2.9, 8))),
             (Layer::Shrub, world.add_mesh(&sphere(1.0))),
-            (Layer::Rock, world.add_mesh(&rock(0.72))),
         ]);
-        Self { materials, shared }
+        let rocks = (0..worldgen_rocks::PIECES.len())
+            .map(|piece| world.add_mesh(&rock_primitive(piece)))
+            .collect();
+        Self {
+            materials,
+            shared,
+            rocks,
+        }
     }
 }
 
@@ -320,7 +360,9 @@ pub struct ChunkPayload {
     pub water: Option<MeshData>,
     pub trees: Vec<f32>,
     pub shrubs: Vec<f32>,
-    pub rocks: Vec<f32>,
+    /// Its rocks as kit pieces at their transforms (`docs/rocks.md`), placed by
+    /// `worldgen_rocks::pack` in the generation worker.
+    pub rocks: Vec<Rock>,
     /// Grass Lab's meadow patches (#125), from the generation worker.
     pub meadow: Option<MeadowChunk>,
     /// Its grass field tile (#142, #156), from the generation worker's cover
@@ -348,7 +390,7 @@ impl ChunkPayload {
         cave_indices: &[u32],
         trees: Vec<f32>,
         shrubs: Vec<f32>,
-        rocks: Vec<f32>,
+        rocks: &[f32],
         meadow: &[f32],
         buildings: &[f32],
     ) -> Self {
@@ -363,7 +405,12 @@ impl ChunkPayload {
             ),
             trees,
             shrubs,
-            rocks,
+            // Malformed rows are left out.
+            rocks: worldgen_rocks::unpack(rocks)
+                .into_iter()
+                .flatten()
+                .map(|(_, rock)| rock)
+                .collect(),
             meadow: (!meadow.is_empty()).then(|| MeadowChunk::from_packed(meadow)),
             grass: None,
             buildings: worldgen_outpost::unpack(buildings),
@@ -468,17 +515,15 @@ impl ChunkPayload {
             }
             placements.push((Layer::Shrub, upright(shrub, 0.0)));
         }
-        for (position, turn, scale) in packed(&self.rocks) {
-            placements.push((
-                Layer::Rock,
-                Mat4::from_scale_rotation_translation(
-                    Vec3::new(1.2, 0.68, 1.0) * scale,
-                    Quat::from_euler(EulerRot::XYZ, turn * 0.17, turn, turn * 0.31),
-                    position,
-                ),
-            ));
-        }
         (placements, plants)
+    }
+
+    /// The chunk's rocks `layer` draws from its kits, and those whose kit is not here, which
+    /// draw their stand-ins.
+    pub fn rocks(&self, layer: Option<&RockLayer>) -> (Vec<Rock>, Vec<Rock>) {
+        self.rocks
+            .iter()
+            .partition(|rock| layer.is_some_and(|l| l.draws(rock)))
     }
 }
 
@@ -607,6 +652,10 @@ struct Shown {
     /// at their levels of detail.
     plants: Vec<Plant>,
     forest_shown: ShownForest,
+    /// Its rocks the rock layer draws (`docs/rocks.md`) and their instances at
+    /// their levels of detail.
+    rocks: Vec<Rock>,
+    rocks_shown: ShownRocks,
 }
 
 /// A shown chunk's handles.
@@ -647,6 +696,9 @@ pub struct ChunkScene {
     /// The Greyhaven kits' trees and bushes (#155), once the page has handed
     /// them over; until then the primitives are drawn.
     forest: Option<ForestLayer>,
+    /// The rock kits (`docs/rocks.md`), once the page has handed them over;
+    /// until then each piece's stand-in is drawn.
+    rocks: Option<RockLayer>,
 }
 
 impl ChunkScene {
@@ -666,6 +718,7 @@ impl ChunkScene {
             far: Vec::new(),
             dressing: Dressing::default(),
             forest: None,
+            rocks: None,
         }
     }
 
@@ -718,6 +771,9 @@ impl ChunkScene {
         };
         if let Some(forest) = &mut self.forest {
             forest.set_bark(&mut self.world, self.dressing.bark());
+        }
+        if let Some(rocks) = &mut self.rocks {
+            rocks.set_detail(&mut self.world, self.dressing.rock.map(Detail::rocks));
         }
         let materials = [
             (Layer::Terrain, terrain_material(self.dressing.terrain)),
@@ -793,6 +849,75 @@ impl ChunkScene {
             }
         }
         work
+    }
+
+    /// Draws the rocks from their kits (`docs/rocks.md`), as the native
+    /// viewer's scene does, their levels switching at the kits' distances
+    /// times `lod_scale`. Chunks added before keep their stand-ins: the page
+    /// adds them again.
+    pub fn set_rocks(&mut self, kit: &RockKit, lod_scale: f32) {
+        if let Some(layer) = self.rocks.take() {
+            for shown in self.chunks.values_mut() {
+                shown.rocks_shown.clear(&mut self.world);
+            }
+            layer.remove(&mut self.world);
+        }
+        self.rocks = Some(RockLayer::new(
+            &mut self.world,
+            kit,
+            self.dressing.rock.map(Detail::rocks),
+            lod_scale,
+        ));
+    }
+
+    /// Whether the rocks are drawn from their kits.
+    pub fn has_rocks(&self) -> bool {
+        self.rocks.is_some()
+    }
+
+    /// The kit pieces the rock layer draws.
+    pub fn rock_pieces(&self) -> usize {
+        self.rocks.as_ref().map_or(0, RockLayer::pieces)
+    }
+
+    /// Switches the rocks' levels at the kits' distances times `lod_scale`.
+    pub fn set_rocks_lod_scale(&mut self, lod_scale: f32) {
+        if let Some(rocks) = &mut self.rocks {
+            rocks.set_lod_scale(lod_scale);
+        }
+    }
+
+    /// Shows each chunk's kit rocks at their levels of detail seen from
+    /// `eye`, as the native viewer's scene does. An unchanged view edits
+    /// nothing.
+    pub fn update_rocks(&mut self, eye: Vec3) -> RockWork {
+        let mut work = RockWork::default();
+        let Some(layer) = &self.rocks else {
+            return work;
+        };
+        for shown in self.chunks.values_mut() {
+            if !shown.rocks.is_empty() {
+                work += shown
+                    .rocks_shown
+                    .update(&mut self.world, layer, &shown.rocks, eye);
+            }
+        }
+        work
+    }
+
+    /// The shown kit rocks per level of detail (finest first, the last
+    /// counting every coarser one), and how many are beyond their drawing
+    /// distance.
+    pub fn rock_levels(&self) -> ([u32; 4], u32) {
+        let mut levels = [0; 4];
+        let mut hidden = 0;
+        for level in self.chunks.values().flat_map(|s| s.rocks_shown.levels()) {
+            match level {
+                Some(level) => levels[level.min(3)] += 1,
+                None => hidden += 1,
+            }
+        }
+        (levels, hidden)
     }
 
     /// The shown plants per level of detail, and how many are cross-fading
@@ -1018,6 +1143,14 @@ impl ChunkScene {
             let drawn = instance(&self.layers, layer, self.layers.shared[&layer], transform);
             instances.push((layer, self.world.add_instance(drawn)));
         }
+        // Rocks whose kit is here follow the camera ([`Self::update_rocks`]); the
+        // others draw their piece's stand-in.
+        let (rocks, stand_ins) = payload.rocks(self.rocks.as_ref());
+        for rock in stand_ins {
+            let mesh = self.layers.rocks[rock.piece];
+            let drawn = instance(&self.layers, Layer::Rock, mesh, rock.world_from_local);
+            instances.push((Layer::Rock, self.world.add_instance(drawn)));
+        }
         if let Some(buildings) = &self.buildings {
             // The modules follow the camera ([`Self::update_buildings`], #146); a
             // kit without socles draws a plain stone foundation, which the chunk owns.
@@ -1062,6 +1195,8 @@ impl ChunkScene {
                 buildings_shown: ShownBuildings::default(),
                 plants,
                 forest_shown: ShownForest::default(),
+                rocks,
+                rocks_shown: ShownRocks::default(),
             },
         );
         stats
@@ -1075,6 +1210,7 @@ impl ChunkScene {
         shown.meadow_shown.clear(&mut self.world);
         shown.buildings_shown.clear(&mut self.world);
         shown.forest_shown.clear(&mut self.world);
+        shown.rocks_shown.clear(&mut self.world);
         if let Some(tile) = shown.grass_shown {
             self.world.remove_grass_tile(tile);
         }
@@ -1121,6 +1257,14 @@ impl ChunkScene {
             .sum();
         if plants > 0 {
             counts.insert(Layer::Forest, plants as u64);
+        }
+        let rocks: usize = self
+            .chunks
+            .values()
+            .map(|shown| shown.rocks_shown.instances())
+            .sum();
+        if rocks > 0 {
+            counts.insert(Layer::Rocks, rocks as u64);
         }
         counts
     }
@@ -1207,61 +1351,6 @@ pub fn sphere(radius: f32) -> MeshData {
     })
 }
 
-/// A flat-shaded icosahedron, like three's `DodecahedronGeometry(radius, 0)`
-/// in size.
-pub fn rock(radius: f32) -> MeshData {
-    let t = (1.0 + 5f32.sqrt()) * 0.5;
-    let corners: Vec<Vec3> = [
-        [-1.0, t, 0.0],
-        [1.0, t, 0.0],
-        [-1.0, -t, 0.0],
-        [1.0, -t, 0.0],
-        [0.0, -1.0, t],
-        [0.0, 1.0, t],
-        [0.0, -1.0, -t],
-        [0.0, 1.0, -t],
-        [t, 0.0, -1.0],
-        [t, 0.0, 1.0],
-        [-t, 0.0, -1.0],
-        [-t, 0.0, 1.0],
-    ]
-    .iter()
-    .map(|corner| Vec3::from_array(*corner).normalize() * radius)
-    .collect();
-    const FACES: [[usize; 3]; 20] = [
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
-        [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
-    ];
-    let mut mesh = MeshData::default();
-    for face in FACES {
-        let [a, b, c] = face.map(|index| corners[index]);
-        let normal = (b - a).cross(c - a).normalize();
-        let base = mesh.positions.len() as u32;
-        mesh.positions.extend([a, b, c]);
-        mesh.normals.extend([normal; 3]);
-        mesh.indices.extend([base, base + 1, base + 2]);
-    }
-    mesh
-}
-
 #[cfg(test)]
 mod tests {
     use render_engine::headless::Headless;
@@ -1308,10 +1397,20 @@ mod tests {
             &[0, 1, 2],
             vec![x, 0.5, 1.0, 0.3, 1.0],
             vec![x + 1.0, 0.5, 1.0, 0.0, 0.8],
-            vec![x + 2.0, 0.5, 1.0, 1.0, 1.2],
+            &rock(x),
             &[],
             &[],
         )
+    }
+
+    /// One packed rock (`worldgen_rocks::pack`): the first river boulder.
+    fn rock(x: f32) -> Vec<f32> {
+        let at = Vec3::new(x + 2.0, 0.5, 1.0);
+        let transform =
+            Mat4::from_scale_rotation_translation(Vec3::splat(1.2), Quat::from_rotation_y(1.0), at);
+        let mut packed = vec![0.0, 13.0, 1.2, at.x, at.y, at.z];
+        packed.extend(transform.to_cols_array());
+        packed
     }
 
     #[test]
@@ -1333,18 +1432,24 @@ mod tests {
             .iter()
             .map(|(layer, _)| *layer)
             .collect();
-        assert_eq!(
-            layers,
-            [Layer::Trunk, Layer::Crown, Layer::Shrub, Layer::Rock]
-        );
+        assert_eq!(layers, [Layer::Trunk, Layer::Crown, Layer::Shrub]);
         // A crown stands 2.5 m × scale above its root.
         let crown = chunk.scenery(None).0[1].1;
         assert!((crown.w_axis.y - 3.0).abs() < 1e-6);
+        // The rock is its piece at its transform; without its kit, its stand-in draws.
+        let (kit, stand_ins) = chunk.rocks(None);
+        assert!(kit.is_empty());
+        assert_eq!(stand_ins.len(), 1);
+        assert_eq!(
+            worldgen_rocks::PIECES[stand_ins[0].piece].key,
+            "river-stones.kit.boulder-1"
+        );
+        assert_eq!(stand_ins[0].world_from_local.w_axis.x, 2.0);
     }
 
     #[test]
     fn props_are_closed_outward_shells() {
-        for mesh in [cylinder(0.28, 0.18, 2.1, 7), cone(1.05, 2.9, 8), rock(0.72)] {
+        for mesh in [cylinder(0.28, 0.18, 2.1, 7), cone(1.05, 2.9, 8)] {
             for triangle in mesh.indices.as_chunks::<3>().0 {
                 let [a, b, c] = triangle.map(|i| mesh.positions[i as usize]);
                 let face = (b - a).cross(c - a);

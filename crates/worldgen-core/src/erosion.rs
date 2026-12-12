@@ -44,6 +44,9 @@ use crate::{
     seeds::StableHash,
 };
 
+mod artifact;
+pub use artifact::{ErodedArtifact, ErodedArtifactHeader};
+
 /// Format of an eroded-terrain candidate.
 pub const ERODED_FORMAT: &str = "worldgen.eroded-terrain";
 /// Version of [`ERODED_FORMAT`].
@@ -418,17 +421,18 @@ impl ErodedTerrain {
 
     /// A stable hash of the lattice and the body.
     pub fn digest(&self) -> u64 {
+        Self::artifact_digest(self.lattice, &self.body_bytes())
+    }
+
+    /// Digest for readers of the persisted whole-window body, without a second bake.
+    pub fn artifact_digest(lattice: SampleLattice, body: &[u8]) -> u64 {
         let mut hash = StableHash::new("worldgen.eroded-output.v1");
-        for value in [
-            self.lattice.origin[0],
-            self.lattice.origin[1],
-            self.lattice.step,
-        ] {
+        for value in [lattice.origin[0], lattice.origin[1], lattice.step] {
             hash.bytes(&value.to_le_bytes());
         }
-        hash.u32(self.lattice.columns);
-        hash.u32(self.lattice.rows);
-        hash.bytes(&self.body_bytes());
+        hash.u32(lattice.columns);
+        hash.u32(lattice.rows);
+        hash.bytes(body);
         hash.finish()
     }
 
@@ -492,7 +496,7 @@ pub struct ErodedHeader {
     pub body_bytes: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErosionSource {
     /// The producer's fingerprint of the geography fixture.
@@ -510,6 +514,23 @@ struct Shape {
     rows: usize,
     /// Metres.
     step: f64,
+}
+
+impl From<SampleLattice> for Shape {
+    fn from(lattice: SampleLattice) -> Self {
+        Shape {
+            columns: lattice.columns as usize,
+            rows: lattice.rows as usize,
+            step: lattice.step as f64 / 100.0,
+        }
+    }
+}
+
+fn outlet_mask(class: &[u8]) -> Vec<bool> {
+    class
+        .iter()
+        .map(|c| c & (EROSION_WATER | EROSION_BOUNDARY) != 0)
+        .collect()
 }
 
 impl Shape {
@@ -582,11 +603,7 @@ impl<'a> ErosionWorkbench<'a> {
             0 => subdivision,
             stride => stride as usize,
         };
-        let shape = Shape {
-            columns: lattice.columns as usize,
-            rows: lattice.rows as usize,
-            step: lattice.step as f64 / 100.0,
-        };
+        let shape = Shape::from(lattice);
         if shape.columns < 3 || shape.rows < 3 {
             return Err(ErosionError::Settings(
                 "the window needs at least 3 × 3 samples".to_string(),
@@ -830,11 +847,7 @@ impl<'a> ErosionWorkbench<'a> {
             talus[index] = self.talus[index] * hardness[index];
         }
         let erodible: Vec<bool> = self.permission.iter().map(|p| *p > 0.0).collect();
-        let outlet: Vec<bool> = self
-            .class
-            .iter()
-            .map(|class| class & (EROSION_WATER | EROSION_BOUNDARY) != 0)
-            .collect();
+        let outlet: Vec<bool> = outlet_mask(&self.class);
 
         let mut fine = heights.clone();
         if self.stride > 1 && self.settings.coarse_iterations > 0 {
@@ -997,11 +1010,7 @@ impl<'a> ErosionWorkbench<'a> {
         let settings = &self.settings;
         let input: Vec<i64> = stage.input.iter().map(|h| i64::from(*h)).collect();
         let erodible: Vec<bool> = self.permission.iter().map(|p| *p > 0.0).collect();
-        let outlet: Vec<bool> = self
-            .class
-            .iter()
-            .map(|class| class & (EROSION_WATER | EROSION_BOUNDARY) != 0)
-            .collect();
+        let outlet: Vec<bool> = outlet_mask(&self.class);
         let mut output: Vec<i64> = (0..count)
             .map(|index| {
                 if !erodible[index] {
@@ -1817,6 +1826,98 @@ mod tests {
                 c == 0 || r == 0 || c + 1 == shape.columns || r + 1 == shape.rows
             })
             .collect()
+    }
+
+    #[test]
+    fn spill_elevations_match_richdem_d8_fill() {
+        #[derive(Deserialize)]
+        struct Basin {
+            seed: u32,
+            columns: usize,
+            rows: usize,
+            heights: Vec<f64>,
+            spill: Vec<f64>,
+        }
+        let cases: Vec<Basin> =
+            serde_json::from_str(include_str!("../fixtures/d8-spill.json")).unwrap();
+        for b in cases {
+            let shape = shape(b.columns, b.rows);
+            let routing = route(&b.heights, &border(shape), shape);
+            assert_eq!(b.spill.len(), shape.len());
+            for (ours, reference) in routing.level.iter().zip(b.spill) {
+                let extra = ours - reference;
+                assert!(
+                    (0.0..=ROUTING_EPSILON * shape.len() as f64).contains(&extra),
+                    "seed {}",
+                    b.seed
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn planar_rainfall_splits_by_squared_gradient_and_conserves_area() {
+        // Only the central sample contributes upstream rain. Its east, NE and SE
+        // drops are equal, at runs of 1, sqrt(2) and sqrt(2), so their shares
+        // are 1/2, 1/4 and 1/4. Each sample has four square metres of its own.
+        let s = Shape {
+            columns: 3,
+            rows: 3,
+            step: 2.0,
+        };
+        let heights = [2., 1., 0., 2., 1., 0., 2., 1., 0.];
+        let routed = route(&heights, &border(s), s);
+        let area = accumulate(&routed, 4.);
+        for (actual, expected) in area.iter().zip([4., 4., 5., 4., 4., 6., 4., 4., 5.]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+        assert_eq!(routed.receiver[4], 5);
+    }
+
+    #[test]
+    fn filled_levels_match_exhaustive_threshold_connectivity_on_small_basins() {
+        let s = shape(4, 4);
+        let outlets = border(s);
+        // Every assignment of low, middle and high terrain to the four interior samples.
+        // The least threshold admitting an eight-connected path to an outlet is
+        // the minimax spill elevation. The production flood adds epsilon over flats.
+        for code in 0..81 {
+            let mut heights = vec![2.; 16];
+            heights[0] = 0.;
+            for (shift, idx) in [5, 6, 9, 10].into_iter().enumerate() {
+                heights[idx] = f64::from(code / 3_i32.pow(shift as u32) % 3);
+            }
+            let routing = route(&heights, &outlets, s);
+            for start in [5, 6, 9, 10] {
+                let spill = (0..=2)
+                    .find(|&threshold| {
+                        let mut reached = [false; 16];
+                        reached[start] = heights[start] <= f64::from(threshold);
+                        for _ in 0..16 {
+                            for i in 0usize..16 {
+                                if !reached[i] {
+                                    continue;
+                                }
+                                for j in 0..16 {
+                                    if (i % 4).abs_diff(j % 4) <= 1
+                                        && (i / 4).abs_diff(j / 4) <= 1
+                                        && heights[j] <= f64::from(threshold)
+                                    {
+                                        reached[j] = true;
+                                    }
+                                }
+                            }
+                        }
+                        reached.iter().zip(&outlets).any(|(a, b)| *a && *b)
+                    })
+                    .unwrap();
+                let difference = routing.level[start] - f64::from(spill);
+                assert!(
+                    (0.0..=16.0 * ROUTING_EPSILON).contains(&difference),
+                    "{code}, {start}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settlement inspection</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #e8eee7; background: #171f1e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem 1.2rem; padding: 1rem 1.4rem; border-bottom: 1px solid #36443f; }
+  h1 { margin: 0; font-size: 1.35rem; letter-spacing: -.025em; }
+  h2 { margin: 0 0 .45rem; font-size: .88rem; font-weight: 650; color: #b7c8bb; }
+  #summary, small { color: #b7c8bb; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 19.5rem; min-height: calc(100dvh - 65px); }
+  #viewport { position: relative; min-height: 480px; background: #111817; }
+  canvas { display: block; position: absolute; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .toolbar { position: absolute; top: 1rem; left: 1rem; display: flex; flex-wrap: wrap; gap: .35rem; }
+  button, select { font: inherit; color: inherit; background: #202b28; border: 1px solid #516057; border-radius: .35rem; padding: .35rem .65rem; }
+  button { cursor: pointer; }
+  button:hover, select:hover { background: #35443d; }
+  :focus-visible { outline: 2px solid #f6d46e; outline-offset: 2px; }
+  #north, #scale { position: absolute; pointer-events: none; background: #18211fee; border-radius: .35rem; padding: .35rem .6rem; }
+  #north { right: 1rem; top: 1rem; font-weight: 700; }
+  #scale { bottom: 1rem; left: 1rem; text-align: center; }
+  #ruler { border: solid #e8eee7; border-width: 0 1px 2px; height: .4rem; margin-inline: auto; }
+  aside { padding: .15rem 1.15rem 1rem; border-left: 1px solid #36443f; }
+  section, details { padding: .8rem 0; border-bottom: 1px solid #36443f; }
+  select { width: 100%; }
+  #layers { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem .4rem; }
+  label { display: flex; align-items: center; gap: .35rem; font-size: .86rem; }
+  input { accent-color: #b9d879; }
+  i { width: .66rem; height: .66rem; border-radius: .13rem; background: var(--swatch); }
+  .ramp { display: flex; justify-content: space-between; gap: 1rem; font-size: .78rem; color: #b7c8bb; align-items: center; margin-top: .55rem; }
+  .ramp i { flex: 1; background: linear-gradient(90deg, #485d4c, #c9c4a4); }
+  dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .55rem; margin: .55rem 0 0; font-size: .84rem; }
+  dt { color: #b7c8bb; }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  summary { cursor: pointer; font-size: .86rem; color: #b7c8bb; }
+  code { font-size: .82em; overflow-wrap: anywhere; }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; }
+    #viewport { min-height: 56dvh; }
+    aside { border-left: 0; }
+    #north { top: auto; bottom: 1rem; }
+  }
+</style>
+<header>
+  <h1>Settlement inspection</h1>
+  <small id="summary"></small>
+</header>
+<main>
+  <div id="viewport">
+    <canvas id="map" tabindex="0" aria-label="Settlement map. Arrow keys pan, plus and minus zoom. Use the inspection list to select features."></canvas>
+    <div class="toolbar" aria-label="Map controls">
+      <button id="site">Fit settlement</button><button id="full">Fit terrain</button>
+      <button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button>
+    </div>
+    <span id="north">↑ N</span>
+    <div id="scale"><span id="scale-label"></span><div id="ruler"></div></div>
+  </div>
+  <aside>
+    <section>
+      <h2>Layers</h2>
+      <div id="layers"></div>
+      <div class="ramp"><span id="low"></span><i></i><span id="high"></span></div>
+    </section>
+    <section>
+      <h2><label for="selection">Inspect feature</label></h2>
+      <select id="selection"><option value="">Select a parcel or bridge</option></select>
+      <dl id="feature" aria-live="polite"></dl>
+    </section>
+    <section>
+      <h2>Terrain sample</h2>
+      <small id="sample-hint">Move the pointer over the map.</small>
+      <dl id="sample"></dl>
+    </section>
+    <details>
+      <summary>Artifact details</summary>
+      <dl id="sources"></dl>
+    </details>
+  </aside>
+</main>
+<script>
+"use strict";
+const data = /* REPORT_DATA */;
+const byId = id => document.getElementById(id);
+const {columns, rows, step, origin} = data.lattice;
+const index = (x, z) => z * columns + x;
+const height = (x, z) => data.elevation[index(x, z)] / 1000;
+const metres = (value, decimals = 2) => value.toFixed(decimals) + " m";
+const map = byId("map");
+const ctx = map.getContext("2d");
+const colors = {
+  terrain: "#899474", water: "#4698b1", protected: "#b69acf", grass: "#a6ce63",
+  tree: "#2b5034", shrub: "#799447", boulder: "#abb9c2", debris: "#78654e",
+  route: "#f6d46e", bridge: "#ff976e", parcel: "#ffe2b9",
+};
+const pointCounts = new Map();
+for (const [, , layer] of data.points) {
+  pointCounts.set(layer, (pointCounts.get(layer) ?? 0) + 1);
+}
+const layerLabels = [
+  ["terrain", "Elevation"], ["water", "Water"], ["protected", "Protected"], ["grass", "Grass cover"],
+  ...[...pointCounts.keys()].sort().map(layer => ["scatter:" + layer, layer + " · " + pointCounts.get(layer).toLocaleString()]),
+  ["route", "Road"], ["bridge", "Bridges"], ["parcel", "Parcels"],
+];
+const enabled = new Set(layerLabels.map(([key]) => key).filter(key => key !== "protected"));
+for (const [key, title] of layerLabels) {
+  const label = document.createElement("label");
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = enabled.has(key);
+  checkbox.addEventListener("change", () => {
+    if (checkbox.checked) {
+      enabled.add(key);
+    } else {
+      enabled.delete(key);
+    }
+    draw();
+  });
+  const swatch = document.createElement("i");
+  swatch.style.setProperty("--swatch", colors[key.replace("scatter:", "")] ?? "#dc9da6");
+  label.append(checkbox, swatch, title);
+  byId("layers").append(label);
+}
+
+const selection = byId("selection");
+data.plots.forEach((p, i) => selection.add(new Option(p.building, "p" + i)));
+data.bridges.forEach((_, i) => selection.add(new Option("Bridge " + (i + 1), "b" + i)));
+function countLabel(count, singular, plural) {
+  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
+}
+
+byId("summary").textContent = [
+  `${columns} × ${rows} samples at ${metres(step / 100, 1)}`,
+  countLabel(data.plots.length, "parcel", "parcels"),
+  countLabel(data.bridges.length, "bridge", "bridges"),
+  countLabel(data.points.length, "scatter placement", "scatter placements"),
+].join(" · ");
+
+function readout(id, entries) {
+  const list = byId(id);
+  list.replaceChildren();
+  for (const [label, value] of entries) {
+    const term = document.createElement("dt");
+    const detail = document.createElement("dd");
+    term.textContent = label;
+    detail.textContent = value;
+    list.append(term, detail);
+  }
+}
+readout("sources", [
+  ["Terrain digest", data.terrainDigest],
+  ["Scatter digest", data.scatterDigest],
+  ["Route cost", metres(data.routeCostMm / 1000, 3) + " equivalent"],
+  ["Parcel search", data.parcelStatus + " · upper bound " + data.parcelUpperBound],
+  ["Datum", "Greyhaven reference"],
+]);
+
+let low = Infinity;
+let high = -Infinity;
+for (const h of data.elevation) {
+  low = Math.min(low, h);
+  high = Math.max(high, h);
+}
+byId("low").textContent = metres(low / 1000, 0);
+byId("high").textContent = metres(high / 1000, 0);
+
+function raster(pixel) {
+  const canvas = document.createElement("canvas");
+  canvas.width = columns;
+  canvas.height = rows;
+  const context = canvas.getContext("2d");
+  const image = context.createImageData(columns, rows);
+  for (let z = 0; z < rows; z++) {
+    for (let x = 0; x < columns; x++) {
+      image.data.set(pixel(x, z, index(x, z)), index(x, z) * 4);
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return canvas;
+}
+
+const relief = raster((x, z, i) => {
+  const v = (data.elevation[i] - low) / Math.max(1, high - low);
+  const sx = height(Math.min(columns - 1, x + 1), z) - height(Math.max(0, x - 1), z);
+  const sz = height(x, Math.min(rows - 1, z + 1)) - height(x, Math.max(0, z - 1));
+  const shade = Math.atan((sx + sz) / (step / 50)) * 39;
+  return [72 + v * 129 + shade, 93 + v * 103 + shade, 76 + v * 88 + shade, 255];
+});
+const water = raster((x, z, i) => [70, 152, 177, data.classes[i] & data.waterFlag ? 210 : 0]);
+const protectedGround = raster((x, z, i) => [182, 154, 207, (data.classes[i] & 3) === data.protectedClass ? 150 : 0]);
+const grass = raster((x, z, i) => [190, 218, 112, data.grass[i] * 0.62]);
+
+function local(x, z) {
+  return [(x - origin[0]) / step, (z - origin[1]) / step];
+}
+const plots = data.plots.map(p => ({
+  ...p, min: local(...p.bounds.min), max: local(...p.bounds.max),
+}));
+const points = data.points.map(([x, z, layer, radius]) => [...local(x, z), layer, radius / step]);
+const terrainBounds = [-0.5, -0.5, columns, rows];
+function settleBounds() {
+  const [[startX, startZ]] = data.route;
+  const bounds = [startX, startZ, startX, startZ];
+  function extend([x, z]) {
+    bounds[0] = Math.min(bounds[0], x);
+    bounds[1] = Math.min(bounds[1], z);
+    bounds[2] = Math.max(bounds[2], x);
+    bounds[3] = Math.max(bounds[3], z);
+  }
+  data.route.forEach(extend);
+  plots.forEach(({min, max}) => {
+    extend(min);
+    extend(max);
+  });
+  const [left, top, right, bottom] = bounds;
+  return [left - 4, top - 4, right - left + 8, bottom - top + 8];
+}
+const siteBounds = settleBounds();
+let width = 1;
+let heightPx = 1;
+let zoom = 1;
+let offsetX = 0;
+let offsetZ = 0;
+let ratio = 1;
+let selected = "";
+let drag;
+
+function fit([x, z, w, h]) {
+  const availableWidth = Math.max(1, width - 32);
+  const availableHeight = Math.max(1, heightPx - 108);
+  zoom = Math.min(availableWidth / w, availableHeight / h);
+  offsetX = width / 2 - (x + w / 2) * zoom;
+  offsetZ = heightPx / 2 + 16 - (z + h / 2) * zoom;
+  draw();
+}
+function zoomAt(x, z, multiplier) {
+  const minZoom = Math.min(width / columns, heightPx / rows) / 3;
+  const next = Math.max(minZoom, Math.min(150, zoom * multiplier));
+  offsetX = x - (x - offsetX) * (next / zoom);
+  offsetZ = z - (z - offsetZ) * (next / zoom);
+  zoom = next;
+  draw();
+}
+
+function line(cells, color, px) {
+  ctx.beginPath();
+  cells.forEach(([x, z], i) => {
+    if (i === 0) {
+      ctx.moveTo(x, z);
+    } else {
+      ctx.lineTo(x, z);
+    }
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = px / zoom;
+  ctx.stroke();
+}
+
+const roadRuns = [[data.route[0]]];
+for (let i = 1; i < data.route.length; i++) {
+  const [x, z] = data.route[i];
+  const [lastX, lastZ] = data.route[i - 1];
+  if (Math.abs(x - lastX) + Math.abs(z - lastZ) === 1) {
+    roadRuns.at(-1).push([x, z]);
+  } else {
+    roadRuns.push([[x, z]]);
+  }
+}
+
+function draw() {
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, heightPx);
+  ctx.translate(offsetX, offsetZ);
+  ctx.scale(zoom, zoom);
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#34423b";
+  ctx.fillRect(...terrainBounds);
+  for (const [layer, image] of [["terrain", relief], ["water", water], ["protected", protectedGround], ["grass", grass]]) {
+    if (enabled.has(layer)) {
+      ctx.drawImage(image, -0.5, -0.5);
+    }
+  }
+  const left = -offsetX / zoom;
+  const top = -offsetZ / zoom;
+  const right = left + width / zoom;
+  const bottom = top + heightPx / zoom;
+  for (const [x, z, layer, footprint] of points) {
+    if (!enabled.has("scatter:" + layer) || x < left - 1 || x > right + 1 || z < top - 1 || z > bottom + 1) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(x, z, Math.max(0.9 / zoom, footprint), 0, 2 * Math.PI);
+    ctx.fillStyle = colors[layer] ?? "#dc9da6";
+    ctx.fill();
+  }
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (enabled.has("route")) {
+    for (const cells of roadRuns) {
+      line(cells, "#50432d", 6);
+      line(cells, colors.route, 3);
+    }
+    const endpoints = [data.route[0], data.route.at(-1)];
+    for (const [x, z] of endpoints) {
+      ctx.beginPath();
+      ctx.arc(x, z, 3.8 / zoom, 0, Math.PI * 2);
+      ctx.fillStyle = colors.route;
+      ctx.fill();
+    }
+  }
+  if (enabled.has("bridge")) {
+    data.bridges.forEach((bridge, i) => {
+      line(bridge, "#4b301f", selected === "b" + i ? 14 : 9);
+      line(bridge, colors.bridge, selected === "b" + i ? 9 : 5);
+      for (const [x, z] of bridge) {
+        ctx.fillStyle = "#fff2df";
+        ctx.fillRect(x - 2 / zoom, z - 2 / zoom, 4 / zoom, 4 / zoom);
+      }
+    });
+  }
+  if (enabled.has("parcel")) {
+    plots.forEach(({building, plot, min, max}, i) => {
+      const size = [max[0] - min[0], max[1] - min[1]];
+      const active = selected === "p" + i;
+      ctx.fillStyle = active ? "#ffe2b9b8" : "#b96b42a8";
+      ctx.fillRect(...min, ...size);
+      ctx.lineWidth = (active ? 3 : 1.5) / zoom;
+      ctx.strokeStyle = active ? "#fff3c3" : colors.parcel;
+      ctx.strokeRect(...min, ...size);
+      line([plot.road, plot.door], colors.parcel, 2);
+      if (zoom >= 13) {
+        ctx.font = `600 ${13 / zoom}px system-ui`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.lineWidth = 3 / zoom;
+        ctx.strokeStyle = "#27261f";
+        ctx.strokeText(building, min[0] + size[0] / 2, max[1] + 4 / zoom);
+        ctx.fillStyle = "#fff3dc";
+        ctx.fillText(building, min[0] + size[0] / 2, max[1] + 4 / zoom);
+      }
+    });
+  }
+  const scaleLimit = 110 * step / (100 * zoom);
+  const magnitude = 10 ** Math.floor(Math.log10(scaleLimit));
+  const scaleMetres = magnitude * [5, 2, 1].find(size => size * magnitude <= scaleLimit);
+  byId("ruler").style.width = `${scaleMetres * 100 * zoom / step}px`;
+  byId("scale-label").textContent = scaleMetres + " m";
+}
+
+function selectFeature(value) {
+  selected = value;
+  selection.value = value;
+  if (value.startsWith("p")) {
+    const {plot, min, max} = plots[Number(value.slice(1))];
+    let floor = Infinity;
+    let ceiling = -Infinity;
+    for (let z = plot.min[1]; z <= plot.max[1]; z++) {
+      for (let x = plot.min[0]; x <= plot.max[0]; x++) {
+        floor = Math.min(floor, height(x, z));
+        ceiling = Math.max(ceiling, height(x, z));
+      }
+    }
+    let nearest = Infinity;
+    for (const [x, z, , radius] of points) {
+      const dx = Math.max(min[0] - x, x - max[0], 0);
+      const dz = Math.max(min[1] - z, z - max[1], 0);
+      nearest = Math.min(nearest, Math.hypot(dx, dz) - radius);
+    }
+    readout("feature", [
+      ["Footprint", `${metres((max[0] - min[0]) * step / 100, 1)} × ${metres((max[1] - min[1]) * step / 100, 1)}`],
+      ["Ground range", `${metres(floor)} to ${metres(ceiling)}`],
+      ["Entrance sample", plot.door.join(", ")],
+      ["Entrance grade", (Math.abs(height(...plot.door) - height(...plot.road)) * 10000 / step).toFixed(1) + "%"],
+      ["Nearest scatter edge", Number.isFinite(nearest) ? metres(nearest * step / 100) : "No placements"],
+    ]);
+  } else if (value.startsWith("b")) {
+    const [a, b] = data.bridges[Number(value.slice(1))];
+    const span = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]);
+    const start = height(...a);
+    const rise = height(...b) - start;
+    let clearance = Infinity;
+    for (let i = 1; i < span; i++) {
+      const x = a[0] + i * Math.sign(b[0] - a[0]);
+      const z = a[1] + i * Math.sign(b[1] - a[1]);
+      clearance = Math.min(clearance, start + rise * i / span - height(x, z));
+    }
+    const length = span * step / 100;
+    readout("feature", [
+      ["Bank samples", `${a.join(", ")} → ${b.join(", ")}`],
+      ["Horizontal span", metres(length)],
+      ["Deck grade", (Math.abs(rise) * 100 / length).toFixed(1) + "%"],
+      ["Min. deck–terrain gap", metres(clearance)],
+    ]);
+  } else {
+    readout("feature", []);
+  }
+  draw();
+}
+
+function sampleAt(x, z) {
+  const cell = [Math.round(x), Math.round(z)];
+  const [col, row] = cell;
+  const inside = col >= 0 && col < columns && row >= 0 && row < rows;
+  byId("sample-hint").hidden = inside;
+  if (!inside) {
+    readout("sample", []);
+    return;
+  }
+  const i = index(col, row);
+  const tags = [];
+  if (data.classes[i] & data.waterFlag) {
+    tags.push("Water");
+  }
+  if ((data.classes[i] & 3) === data.protectedClass) {
+    tags.push("Protected");
+  }
+  readout("sample", [
+    ["Column, row", cell.join(", ")],
+    ["East, south", cell.map((v, axis) => metres((origin[axis] + step * v) / 100)).join(", ")],
+    ["Elevation", metres(height(...cell), 3)],
+    ["Surface", tags.join(" · ") || "Dry"],
+    ["Grass weight", (data.grass[i] * 100 / 255).toFixed(1) + "%"],
+  ]);
+}
+
+selection.addEventListener("change", () => selectFeature(selection.value));
+byId("site").addEventListener("click", () => fit(siteBounds));
+byId("full").addEventListener("click", () => fit(terrainBounds));
+byId("plus").addEventListener("click", () => zoomAt(width / 2, heightPx / 2, 1.4));
+byId("minus").addEventListener("click", () => zoomAt(width / 2, heightPx / 2, 1 / 1.4));
+map.addEventListener("wheel", event => {
+  event.preventDefault();
+  zoomAt(event.offsetX, event.offsetY, Math.exp(-Math.sign(event.deltaY) * 0.2));
+  sampleAt((event.offsetX - offsetX) / zoom, (event.offsetY - offsetZ) / zoom);
+}, {passive: false});
+map.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || drag) {
+    return;
+  }
+  map.setPointerCapture(event.pointerId);
+  drag = {id: event.pointerId, x: event.offsetX, z: event.offsetY, offsetX, offsetZ};
+});
+map.addEventListener("pointermove", event => {
+  if (drag?.id === event.pointerId) {
+    offsetX = drag.offsetX + event.offsetX - drag.x;
+    offsetZ = drag.offsetZ + event.offsetY - drag.z;
+    draw();
+  }
+  sampleAt((event.offsetX - offsetX) / zoom, (event.offsetY - offsetZ) / zoom);
+});
+map.addEventListener("lostpointercapture", event => {
+  if (drag?.id === event.pointerId) {
+    drag = undefined;
+  }
+});
+map.addEventListener("pointerup", event => {
+  if (drag?.id !== event.pointerId) {
+    return;
+  }
+  const clicked = Math.hypot(event.offsetX - drag.x, event.offsetY - drag.z) < 4;
+  drag = undefined;
+  if (!clicked) {
+    return;
+  }
+  const x = (event.offsetX - offsetX) / zoom;
+  const z = (event.offsetY - offsetZ) / zoom;
+  sampleAt(x, z);
+  const parcel = plots.findIndex(({min, max}) => x >= min[0] && x < max[0] && z >= min[1] && z < max[1]);
+  if (enabled.has("parcel") && parcel >= 0) {
+    selectFeature("p" + parcel);
+    return;
+  }
+  if (enabled.has("bridge")) {
+    const bridge = data.bridges.findIndex(([a, b]) => {
+      const dx = Math.max(Math.min(a[0], b[0]) - x, x - Math.max(a[0], b[0]), 0);
+      const dz = Math.max(Math.min(a[1], b[1]) - z, z - Math.max(a[1], b[1]), 0);
+      return Math.hypot(dx, dz) <= 8 / zoom;
+    });
+    if (bridge >= 0) {
+      selectFeature("b" + bridge);
+    }
+  }
+});
+map.addEventListener("keydown", event => {
+  const directions = {ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]};
+  const direction = directions[event.key];
+  if (direction) {
+    event.preventDefault();
+    offsetX += direction[0] * 36;
+    offsetZ += direction[1] * 36;
+    draw();
+  } else if (["+", "=", "-"].includes(event.key)) {
+    event.preventDefault();
+    zoomAt(width / 2, heightPx / 2, event.key === "-" ? 1 / 1.4 : 1.4);
+  }
+});
+new ResizeObserver(() => {
+  const centerX = (width / 2 - offsetX) / zoom;
+  const centerZ = (heightPx / 2 - offsetZ) / zoom;
+  const first = width === 1;
+  width = map.clientWidth;
+  heightPx = map.clientHeight;
+  ratio = window.devicePixelRatio || 1;
+  map.width = Math.round(width * ratio);
+  map.height = Math.round(heightPx * ratio);
+  if (first) {
+    fit(siteBounds);
+  } else {
+    offsetX = width / 2 - centerX * zoom;
+    offsetZ = heightPx / 2 - centerZ * zoom;
+    draw();
+  }
+}).observe(map);
+</script>
+</html>

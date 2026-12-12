@@ -67,7 +67,7 @@ need a foundation under 1 m.
 descriptor's compositions and places each module on a building: plan
 transform × composition item, with the roof modules swapped to the
 building's variant. It also builds the stone foundation's sides (world-space
-UVs, metres / 2). Behind its `render` feature, a building layer uploads the
+UVs, metres / 2). `worldgen-scene`'s building layer uploads the
 kit's modules once (one mesh and one material per module primitive) and gives
 each building its instances and foundation mesh. The native viewer and the
 browser's WebGPU lane share that layer, as they share the meadow's. The kit

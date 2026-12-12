@@ -14,7 +14,7 @@ mod meadow_kit;
 mod mesh;
 mod outpost_kit;
 mod pool_model;
-mod props;
+
 mod quality;
 mod river;
 mod rock_kit;
@@ -98,7 +98,7 @@ struct App {
     grass: Option<MeadowQuality>,
     /// What draws the grass (#142): render-engine's field or the kit.
     grass_source: GrassSource,
-    meadow_kit: Option<worldgen_meadow::render::Kit>,
+    meadow_kit: Option<worldgen_scene::meadow::Kit>,
     started: Instant,
     /// Restricts drawing to the valley scene (valley modes).
     valley: bool,

@@ -1254,7 +1254,7 @@ fn views_report(
 /// frame cost at each still (#125).
 fn meadow_report(
     options: &RouteOptions,
-    kit: Option<&worldgen_meadow::render::Kit>,
+    kit: Option<&worldgen_scene::meadow::Kit>,
     records: &[FrameRecord],
     stills: &[(&str, u32)],
 ) -> Value {
@@ -1284,7 +1284,7 @@ fn meadow_report(
         "grass": options.grass.map(MeadowQuality::name),
         "source": options.grass_source.name(),
         "ladder": format!("{:?}", options.grass.map(MeadowQuality::ladder)),
-        "fieldView": field.then(|| format!("{:?}", options.grass.map(worldgen_meadow::render::field_view))),
+        "fieldView": field.then(|| format!("{:?}", options.grass.map(worldgen_scene::meadow::field_view))),
         "kitTriangles": kit.map(|kit| worldgen_meadow::Species::ALL
             .iter()
             .zip(kit.triangles())

@@ -19,417 +19,38 @@ use std::collections::BTreeMap;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
-    layered::{Cover, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
-    material::{
-        Channel, DetailNormal, FlowSpace, Mapping, Moss, Sampling, StandardMaterial, SurfaceMask,
-        TextureData, WaterMaterial, WaterReflections, Wetness,
-    },
-    mesh::{MeshData, Shape},
-    quality::{QualityProfile, ResolvedQuality},
-    renderer::{Renderer, Viewport, Warmup},
+    layered::SurfaceLayer,
+    material::TextureData,
+    mesh::MeshData,
+    quality::ResolvedQuality,
+    renderer::{Renderer, Warmup},
     scene::{Camera, Scene, ShadowFilter, Tonemapping},
-    world::{
-        GrassTileId, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World,
-    },
+    world::{GrassTileId, Instance, InstanceId, MeshId, ShadowCasting, World},
 };
-use worldgen_forest::{
-    Plant, Source,
-    render::{Bark, ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
+use worldgen_forest::{Plant, Source};
+use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality, field::GrassField};
+use worldgen_outpost::{BuildingPlacement, Tier};
+use worldgen_rocks::Rock;
+pub use worldgen_scene::layers::{
+    Detail, GroundLayers, Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water,
+    rock_material, srgb, terrain_material, trunk_material, water_material,
 };
-use worldgen_meadow::{
-    MeadowChunk, Quality as MeadowQuality,
-    field::GrassField,
-    render::{Kit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_tile, field_view},
-};
-use worldgen_outpost::{
-    BuildingPlacement, Tier,
-    render::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
-};
-use worldgen_rocks::{
-    Rock,
-    render::{Detail as RockDetail, RockKit, RockLayer, RockWork, ShownRocks},
+use worldgen_scene::{
+    forest::{ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
+    layers::{Dressing, Layers, casting},
+    meadow::{Kit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_tile, field_view},
+    outpost::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
+    rocks::{RockKit, RockLayer, RockWork, ShownRocks},
 };
 
-/// Terrain vertices are compact on this grid (the native viewer's), so
-/// neighbouring chunks keep identical borders.
-pub const POSITION_QUANTUM: f32 = 1.0 / 128.0;
-/// Water depth (m) at which the water's vertex alpha reaches 1; the
-/// material's fallback depth where nothing is drawn behind the surface.
-pub const WATER_FALLBACK_DEPTH: f32 = 3.0;
 /// Floats per vertex of the snapshot's water attributes
 /// (`worldgen_core::WATER_ATTRIBUTES`): u, v, current, foam.
 pub const WATER_ATTRIBUTES: usize = 4;
 /// Floats per packed scenery instance: x, y, z, rotation, scale.
 pub const INSTANCE_FLOATS: usize = 5;
 
-/// The layers a chunk draws, each with its own material.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Layer {
-    Terrain,
-    Overhang,
-    Water,
-    Trunk,
-    Crown,
-    Shrub,
-    Rock,
-    /// The outpost kit's buildings (#126): many materials, so not in
-    /// [`Layer::ALL`].
-    Building,
-    /// The simplified far terrain beyond the shown chunks (#150).
-    Far,
-    /// The forests' kit plants (#155): many materials, so not in
-    /// [`Layer::ALL`].
-    Forest,
-    /// The rock kits' pieces (`docs/rocks.md`): many materials, so not in
-    /// [`Layer::ALL`]; [`Layer::Rock`] draws the stand-ins.
-    Rocks,
-}
-
-impl Layer {
-    /// The layers with one material each.
-    pub const ALL: [Self; 8] = [
-        Self::Terrain,
-        Self::Overhang,
-        Self::Water,
-        Self::Trunk,
-        Self::Crown,
-        Self::Shrub,
-        Self::Rock,
-        Self::Far,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Terrain => "terrain",
-            Self::Overhang => "overhang",
-            Self::Water => "water",
-            Self::Trunk => "trunk",
-            Self::Crown => "crown",
-            Self::Shrub => "shrub",
-            Self::Rock => "rock",
-            Self::Building => "building",
-            Self::Far => "far",
-            Self::Forest => "forest",
-            Self::Rocks => "rocks",
-        }
-    }
-}
-
-/// A linear colour from an sRGB hex value.
-pub fn srgb(hex: u32) -> Vec4 {
-    let channel = |shift: u32| {
-        let encoded = ((hex >> shift) & 0xff) as f32 / 255.0;
-        if encoded <= 0.040_45 {
-            encoded / 12.92
-        } else {
-            ((encoded + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Vec4::new(channel(16), channel(8), channel(0), 1.0)
-}
-
-/// The world's per-layer materials and the scenery's shared meshes.
-struct Layers {
-    materials: BTreeMap<Layer, MaterialId>,
-    shared: BTreeMap<Layer, MeshId>,
-    /// Each rock piece's stand-in (`worldgen_rocks::primitive`), by piece, drawn with the rock
-    /// material where its kit is not here.
-    rocks: Vec<MeshId>,
-}
-
-/// A rock piece's stand-in as a mesh (`worldgen_rocks::primitive`).
-pub fn rock_primitive(piece: usize) -> MeshData {
-    let (positions, normals, indices) = worldgen_rocks::primitive(piece);
-    MeshData {
-        positions: positions.into_iter().map(Vec3::from_array).collect(),
-        normals: normals.into_iter().map(Vec3::from_array).collect(),
-        indices,
-        ..MeshData::default()
-    }
-}
-
-impl Detail {
-    /// The rock layer's form of it (`worldgen_rocks::render::Detail`).
-    fn rocks(self) -> RockDetail {
-        RockDetail {
-            texture: self.texture,
-            tile_metres: self.tile_metres,
-            strength: self.strength,
-            fade: self.fade,
-        }
-    }
-}
-
 /// The surface-detail maps (#127) by name: texture, tile size (m) and strength.
 pub type DetailMaps = BTreeMap<String, (TextureData, f32, f32)>;
-
-/// A layer's detail normal map from asset-tooling's surface-detail set
-/// (#127): its texture in the `World`, the metres one repeat covers, the
-/// descriptor's strength and fade.
-#[derive(Clone, Copy, Debug)]
-pub struct Detail {
-    pub texture: TextureId,
-    pub tile_metres: f32,
-    pub strength: f32,
-    pub fade: [f32; 2],
-}
-
-/// The detail maps of the dressed layers (#127): `None` until they arrive.
-#[derive(Clone, Copy, Debug, Default)]
-struct Dressing {
-    terrain: Option<Detail>,
-    rock: Option<Detail>,
-    trunk: Option<Detail>,
-    /// The broadleaves' bark (#155); the conifers' is `trunk`'s.
-    bark_broadleaf: Option<Detail>,
-}
-
-impl Dressing {
-    /// The bark the forests' kits draw with (#155).
-    fn bark(&self) -> Bark {
-        Bark {
-            broadleaf: self.bark_broadleaf.map(|d| d.texture),
-            conifer: self.trunk.map(|d| d.texture),
-        }
-    }
-}
-
-/// World-mapped sampling of the detail map: the layers have no UVs, and the
-/// ground's mapping runs on across chunks and instances. Triplanar, so slopes,
-/// boulders and trunks do not smear; flat ground reads one projection.
-fn world_mapped(detail: Option<Detail>) -> (Option<Sampling>, Option<DetailNormal>) {
-    let Some(detail) = detail else {
-        return (None, None);
-    };
-    let sampling = Sampling {
-        mapping: Mapping::Triplanar {
-            metres_per_tile: detail.tile_metres,
-            sharpness: 4.0,
-            skip_below: 0.05,
-        },
-        ..Sampling::default()
-    };
-    let normal = DetailNormal {
-        texture: detail.texture,
-        uv_scale: 1.0,
-        strength: detail.strength,
-        fade_start: detail.fade[0],
-        fade_end: detail.fade[1],
-    };
-    (Some(sampling), Some(normal))
-}
-
-/// The ground (#127; the native viewer and the WebGL 2 lane take the same
-/// values): the chunk's vertex colours, soil and litter detail, and wet
-/// banks from the vertex alpha (`ChunkSnapshot::wetness`). Wet ground is
-/// already darkened in the colours, so wetness only smooths it to a sheen.
-/// With the terrain kit's layers (`ground`), the ground is textured instead:
-/// the layers bring their own normals, so it takes no detail normal.
-pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -> StandardMaterial {
-    let (sampling, detail_normal) = match ground {
-        Some(_) => (None, None),
-        None => world_mapped(detail),
-    };
-    StandardMaterial {
-        base_color: Vec4::ONE,
-        perceptual_roughness: 0.92,
-        sampling,
-        detail_normal,
-        layered: ground.map(|ground| ground.surface),
-        wetness: Some(Wetness {
-            darkening: 0.0,
-            perceptual_roughness: 0.3,
-            mask: SurfaceMask::VertexColor(Channel::A),
-            ..Wetness::SOAKED
-        }),
-        ..StandardMaterial::default()
-    }
-}
-
-/// The textured ground (#127), as the native viewer's `scene.rs` and the
-/// WebGL 2 lane's `terrainKit.ts` blend it: asset-tooling's scanned ground
-/// materials as render-engine layers, mapped in the world. Grass lies
-/// everywhere; the forests' litter covers by each vertex's red mask, the
-/// banks' gravel by its blue and exposed rock by its green.
-#[derive(Clone, Copy, Debug)]
-pub struct GroundLayers {
-    pub surface: LayeredSurface,
-    /// Each layer's mean colour (linear), in the blend's order.
-    pub means: [Vec3; 4],
-}
-
-impl GroundLayers {
-    /// Grass, forest litter, gravel and rock (`terrainKit.ts`'s order).
-    pub fn new(layers: [SurfaceLayer; 4], means: [Vec3; 4]) -> Self {
-        let [grass, forest, gravel, rock] = layers;
-        let overlay = |layer, channel| {
-            Some(Overlay {
-                layer,
-                cover: Cover::mask(channel),
-            })
-        };
-        Self {
-            surface: LayeredSurface {
-                overlays: [
-                    overlay(forest, Channel::R),
-                    overlay(gravel, Channel::B),
-                    overlay(rock, Channel::G),
-                ],
-                projection: LayerProjection::World,
-                ..LayeredSurface::new(grass)
-            },
-            means,
-        }
-    }
-
-    /// The vertex colour `color` as a tint of the layers: the colour over the
-    /// mean colour the blend has there. The textured ground keeps its colour
-    /// on average, so it meets the far terrain, which draws the colours alone.
-    pub fn tint(&self, color: Vec4, mask: [u8; 4]) -> Vec4 {
-        let mask = Vec4::from_array(mask.map(|m| f32::from(m) / 255.0));
-        let mean = self
-            .surface
-            .shares(mask, Vec3::Y)
-            .color(self.means, Vec3::ONE);
-        (color.truncate() / mean.max(Vec3::splat(0.01))).extend(color.w)
-    }
-
-    /// `terrain` with its masks (RGBA8 a vertex, `terrainMesh.ts`'s
-    /// `surfaceMask`) and its colours as tints; vertices past `mask` mask
-    /// nothing.
-    pub fn dress(&self, terrain: &MeshData, mask: &[u8]) -> MeshData {
-        let surface_mask: Vec<[u8; 4]> = (0..terrain.positions.len())
-            .map(|vertex| {
-                std::array::from_fn(|channel| mask.get(vertex * 4 + channel).copied().unwrap_or(0))
-            })
-            .collect();
-        let colors = terrain
-            .colors
-            .iter()
-            .zip(&surface_mask)
-            .map(|(color, mask)| self.tint(*color, *mask))
-            .collect();
-        MeshData {
-            colors,
-            surface_mask,
-            ..terrain.clone()
-        }
-    }
-}
-
-/// The rocks (#127): rough split stone, with damp moss on their flat tops.
-pub fn rock_material(detail: Option<Detail>) -> StandardMaterial {
-    let (sampling, detail_normal) = world_mapped(detail);
-    StandardMaterial {
-        base_color: srgb(0x77756f),
-        perceptual_roughness: 0.98,
-        sampling,
-        detail_normal,
-        moss: Some(Moss {
-            amount: 0.5,
-            facing: 0.82,
-            softness: 0.1,
-            ..Moss::FOREST
-        }),
-        ..StandardMaterial::default()
-    }
-}
-
-/// The trunks (#127): conifer bark, its plates stacking along the trunk.
-pub fn trunk_material(detail: Option<Detail>) -> StandardMaterial {
-    let (sampling, detail_normal) = world_mapped(detail);
-    StandardMaterial {
-        base_color: srgb(0x5a3b22),
-        perceptual_roughness: 1.0,
-        sampling,
-        detail_normal,
-        ..StandardMaterial::default()
-    }
-}
-
-impl Layers {
-    fn new(world: &mut World) -> Self {
-        let lit = |base_color: Vec4, roughness: f32| StandardMaterial {
-            base_color,
-            perceptual_roughness: roughness,
-            ..StandardMaterial::default()
-        };
-        let materials = BTreeMap::from([
-            // Terrain colours are the chunk's vertex colours.
-            (
-                Layer::Terrain,
-                world.add_material(&terrain_material(None, None)),
-            ),
-            // The far terrain's are its coarse biome tint (#150).
-            (Layer::Far, world.add_material(&lit(Vec4::ONE, 0.92))),
-            (
-                Layer::Overhang,
-                world.add_material(&StandardMaterial {
-                    double_sided: true,
-                    // The buildings' collision massing (#126), until this lane draws
-                    // the outpost kit.
-                    ..lit(srgb(0xb8ae9c), 0.9)
-                }),
-            ),
-            (Layer::Water, world.add_water_material(&water_material())),
-            (Layer::Trunk, world.add_material(&trunk_material(None))),
-            (Layer::Crown, world.add_material(&lit(srgb(0x245b2c), 0.94))),
-            (Layer::Shrub, world.add_material(&lit(srgb(0x3e6f2e), 1.0))),
-            (Layer::Rock, world.add_material(&rock_material(None))),
-        ]);
-        let shared = BTreeMap::from([
-            (Layer::Trunk, world.add_mesh(&cylinder(0.28, 0.18, 2.1, 7))),
-            (Layer::Crown, world.add_mesh(&cone(1.05, 2.9, 8))),
-            (Layer::Shrub, world.add_mesh(&sphere(1.0))),
-        ]);
-        let rocks = (0..worldgen_rocks::PIECES.len())
-            .map(|piece| world.add_mesh(&rock_primitive(piece)))
-            .collect();
-        Self {
-            materials,
-            shared,
-            rocks,
-        }
-    }
-}
-
-/// The river and lakes' water (#124; the native viewer and the browser's
-/// WebGL 2 lane take the same values). The mesh carries the flow plane as
-/// UVs in metres, u downstream, and the local current and the foam its shore
-/// allows as vertex colour ([`ChunkPayload`]): a clear stream, fastest
-/// mid-river, slack at the banks and still on the lakes, with small waves,
-/// foam only in the shallowest margins and caustics on the visible bed.
-pub fn water_material() -> WaterMaterial {
-    WaterMaterial {
-        flow: Vec2::new(0.6, 0.0),
-        flow_space: FlowSpace::Uv,
-        vertex_inputs: true,
-        ripple_scale: 0.9,
-        ripple_strength: 0.05,
-        waves: 0.04,
-        wave_length: 0.6,
-        foam: 0.45,
-        foam_depth: 0.15,
-        foam_width: 0.5,
-        caustics: 0.15,
-        caustic_scale: 0.6,
-        fallback_depth: WATER_FALLBACK_DEPTH,
-        ..WaterMaterial::default()
-    }
-}
-/// The water's quality tier on `viewport` (#124): the profile's effects, and
-/// local reflections of the banks and trees unless the profile is low.
-pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &ResolvedQuality) {
-    quality.apply_water(viewport);
-    // Every plane draws: render-engine's hidden-water skip (`skip_hidden`, #307) begins
-    // occlusion queries in a main-pass part without a query set on WebGPU, which invalidates
-    // the frame's command buffer (a black frame).
-    let reflections = (quality.profile != QualityProfile::Low).then(|| WaterReflections {
-        skip_hidden: false,
-        ..WaterReflections::default()
-    });
-    viewport.set_water_reflections(renderer, reflections);
-}
 
 /// One chunk as the page hands it over: the arrays of its snapshot (the
 /// terrain already built by the page's `terrainMesh`) and its scenery packed
@@ -711,20 +332,6 @@ fn water_surface(
     Some(mesh)
 }
 
-/// Which shadow views a layer casts into: scenery small enough to vanish in
-/// the far cascades stays out of them.
-fn casting(layer: Layer) -> ShadowCasting {
-    match layer {
-        // The far terrain lies beyond the sun's shadow distance.
-        Layer::Water | Layer::Far => ShadowCasting::NONE,
-        Layer::Shrub | Layer::Rock => ShadowCasting {
-            sun_cascades: 2,
-            ..ShadowCasting::ALL
-        },
-        _ => ShadowCasting::ALL,
-    }
-}
-
 /// One shown chunk: its own meshes and every instance it draws.
 struct Shown {
     meshes: Vec<(Layer, MeshId)>,
@@ -881,30 +488,15 @@ impl ChunkScene {
                     fade,
                 })
         };
-        self.dressing = Dressing {
-            terrain: detail("ground-soil-litter"),
-            rock: detail("stone-rough"),
-            trunk: detail("bark-conifer"),
-            bark_broadleaf: detail("bark-broadleaf"),
-        };
+        self.dressing = Dressing::from_maps(&mut detail);
         if let Some(forest) = &mut self.forest {
             forest.set_bark(&mut self.world, self.dressing.bark());
         }
         if let Some(rocks) = &mut self.rocks {
-            rocks.set_detail(&mut self.world, self.dressing.rock.map(Detail::rocks));
+            rocks.set_detail(&mut self.world, self.dressing.rock_detail());
         }
-        let materials = [
-            (
-                Layer::Terrain,
-                terrain_material(self.dressing.terrain, self.ground.as_ref()),
-            ),
-            (Layer::Rock, rock_material(self.dressing.rock)),
-            (Layer::Trunk, trunk_material(self.dressing.trunk)),
-        ];
-        for (layer, material) in materials {
-            self.world
-                .set_material(self.layers.materials[&layer], &material);
-        }
+        self.layers
+            .dress(&mut self.world, &self.dressing, self.ground.as_ref());
     }
 
     /// Draws the buildings from `kit` (#126), as the native viewer's scene
@@ -986,7 +578,7 @@ impl ChunkScene {
         self.rocks = Some(RockLayer::new(
             &mut self.world,
             kit,
-            self.dressing.rock.map(Detail::rocks),
+            self.dressing.rock_detail(),
             lod_scale,
         ));
     }
@@ -1426,57 +1018,6 @@ pub fn frame_scene(
     worldgen_light::render::scene(light, camera, time, quality)
 }
 
-/// A tapered cylinder of `sides` faces with caps, centred on its middle,
-/// like three's `CylinderGeometry(top, bottom, height, sides)`.
-pub fn cylinder(bottom: f32, top: f32, height: f32, sides: u32) -> MeshData {
-    let mut mesh = MeshData::default();
-    let half = height * 0.5;
-    let slope = (bottom - top) / height;
-    for side in 0..sides {
-        let angles = [side, side + 1].map(|i| i as f32 / sides as f32 * std::f32::consts::TAU);
-        let [a, b] = angles.map(|angle| Vec3::new(angle.cos(), 0.0, angle.sin()));
-        let base = mesh.positions.len() as u32;
-        mesh.positions.extend([
-            a * bottom - Vec3::Y * half,
-            b * bottom - Vec3::Y * half,
-            b * top + Vec3::Y * half,
-            a * top + Vec3::Y * half,
-        ]);
-        mesh.normals
-            .extend([a, b, b, a].map(|around| (around + Vec3::Y * slope).normalize()));
-        mesh.indices
-            .extend([base, base + 2, base + 1, base, base + 3, base + 2]);
-        for (y, radius, normal, order) in [
-            (-half, bottom, -Vec3::Y, [0, 1, 2]),
-            (half, top, Vec3::Y, [0, 2, 1]),
-        ] {
-            let base = mesh.positions.len() as u32;
-            mesh.positions.extend([
-                Vec3::Y * y,
-                a * radius + Vec3::Y * y,
-                b * radius + Vec3::Y * y,
-            ]);
-            mesh.normals.extend([normal; 3]);
-            mesh.indices.extend(order.map(|i| base + i));
-        }
-    }
-    mesh
-}
-
-/// A cone centred on its middle, like three's `ConeGeometry`.
-pub fn cone(radius: f32, height: f32, sides: u32) -> MeshData {
-    cylinder(radius, 0.0, height, sides)
-}
-
-/// A low sphere, like three's `SphereGeometry(radius, 6, 5)`.
-pub fn sphere(radius: f32) -> MeshData {
-    MeshData::shape(Shape::Sphere {
-        radius,
-        sectors: 6,
-        stacks: 5,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use render_engine::headless::Headless;
@@ -1571,24 +1112,6 @@ mod tests {
             "river-stones.kit.boulder-1"
         );
         assert_eq!(stand_ins[0].world_from_local.w_axis.x, 2.0);
-    }
-
-    #[test]
-    fn props_are_closed_outward_shells() {
-        for mesh in [cylinder(0.28, 0.18, 2.1, 7), cone(1.05, 2.9, 8)] {
-            for triangle in mesh.indices.as_chunks::<3>().0 {
-                let [a, b, c] = triangle.map(|i| mesh.positions[i as usize]);
-                let face = (b - a).cross(c - a);
-                if face.length() < 1e-6 {
-                    continue;
-                }
-                assert!(
-                    face.dot((a + b + c) / 3.0) > 0.0,
-                    "{triangle:?} faces inward"
-                );
-                assert!(mesh.normals[triangle[0] as usize].dot(face) > 0.0);
-            }
-        }
     }
 
     /// Handles live exactly while a chunk is shown, and another chunk's

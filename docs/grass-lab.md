@@ -85,7 +85,7 @@ reach, 45 % to 70 %, 18 % to the reach, then none, with smooth transitions.
 Moving only adds or removes patches at the end of a prefix, in a fixed order,
 or swaps a tile's meshes. A tile whose view did not change edits nothing.
 
-- **render-engine, native and WebGPU** (`worldgen_meadow::render`, used by
+- **render-engine, native and WebGPU** (`worldgen_scene::meadow`, used by
   `apps/wgpu-viewer/src/scene.rs` and `apps/web-render/src/scene.rs`). The
   kit's meshes are uploaded once, with one material per tint over the atlas.
   Each shown chunk keeps its patches as retained instances, per tile and group.

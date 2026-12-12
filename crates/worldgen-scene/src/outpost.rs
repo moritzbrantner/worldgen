@@ -14,7 +14,7 @@ use render_engine::{
 };
 use worldgen_core::BuildingPlacement;
 
-use crate::{Compositions, ModuleKey, Tier, foundation};
+use worldgen_outpost::{Compositions, ModuleKey, Tier, foundation};
 
 /// One material of the kit: textures by index into [`Kit::textures`].
 #[derive(Debug, Clone, PartialEq)]
@@ -121,7 +121,7 @@ impl BuildingLayer {
     }
 
     /// A building's module instances at `level` (an index into
-    /// [`crate::LEVELS`]): its socles and steps among them, and the slate
+    /// [`worldgen_outpost::LEVELS`]): its socles and steps among them, and the slate
     /// drawn on the coarser shingle roofs of a slate building.
     pub fn instances(&self, building: &BuildingPlacement, level: usize) -> Vec<Instance> {
         let mut instances = Vec::new();

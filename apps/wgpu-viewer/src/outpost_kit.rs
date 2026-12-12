@@ -16,10 +16,8 @@ use std::{
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::{material::TextureData, mesh::MeshData};
 use serde_json::Value;
-use worldgen_outpost::{
-    Compositions,
-    render::{Kit, KitMaterial, KitPrimitive},
-};
+use worldgen_outpost::Compositions;
+use worldgen_scene::outpost::{Kit, KitMaterial, KitPrimitive};
 
 use crate::meadow_kit::{floats, indices, transcode_as};
 

@@ -17,10 +17,8 @@ use render_engine_kits::{
     scene::{KitMaterial, TextureRef},
     texture::{self, Encoding},
 };
-use worldgen_rocks::{
-    KitName, PIECES, ROCK_SWITCH,
-    render::{KitPart, KitPiece, RockKit, RockMaterial},
-};
+use worldgen_rocks::{KitName, PIECES, ROCK_SWITCH};
+use worldgen_scene::rocks::{KitPart, KitPiece, RockKit, RockMaterial};
 
 /// The largest texture edge the rocks upload: the crag outcrops' 4096 px atlas is drawn from
 /// its 2048 px level.

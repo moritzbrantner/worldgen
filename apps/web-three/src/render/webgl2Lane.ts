@@ -373,7 +373,7 @@ function upright(lift: number) {
 
 /**
  * The meadow kit in three (#125): each piece's two-sided geometry (single-sided materials keep the
- * kit's upward normals on both faces, as `worldgen_meadow::render` does), one alpha-masked
+ * kit's upward normals on both faces, as `worldgen_scene::meadow` does), one alpha-masked
  * material per tint over the atlas.
  */
 type MeadowLayer = {

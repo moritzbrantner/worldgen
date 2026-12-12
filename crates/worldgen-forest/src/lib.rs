@@ -23,15 +23,12 @@
 //!   each switch distance ([`levels_at`]).
 //!
 //! Planting has no renderer types, so the browser's generation worker plants a chunk through
-//! `worldgen-wasm` for the WebGL 2 lane; the `render` feature draws plants through render-engine
-//! for the native viewer and the browser's WebGPU lane ([`render`]). Presentation only:
+//! `worldgen-wasm` for the WebGL 2 lane; `worldgen-scene`'s forest layer draws plants through
+//! render-engine for the native viewer and the browser's WebGPU lane. Presentation only:
 //! placement, scale and collision stay worldgen-core's.
 
 use glam::{Mat4, Quat, Vec3};
 use worldgen_core::{BuildingPlacement, ChunkSnapshot, TreeSpecies, WorldInstance};
-
-#[cfg(feature = "render")]
-pub mod render;
 
 /// The kits the forests draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -67,7 +67,7 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   places the same blades on the main thread (`src/render/grassField.ts`). The
   page tints both lanes' ground under it (`GroundTint`). The kit draws its
   flowers: on WebGPU with the native viewer's meadow layer
-  (`worldgen_meadow::render`), retained instances per tile and group; on WebGL
+  (`worldgen_scene::meadow`), retained instances per tile and group; on WebGL
   2, each tile and group is one `InstancedMesh` whose `count` is the same
   prefix, on the same two-sided geometry and tints, and which is in the scene
   only while it shows patches. `?grassSource=kit` draws the kit's grass

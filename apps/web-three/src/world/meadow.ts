@@ -6,7 +6,7 @@
  *
  * Placement is `worldgen-meadow`'s alone (Rust, in the worker). This module
  * mirrors only what the WebGL 2 lane needs to draw it the way the WebGPU lane
- * and the native viewer do (`worldgen_meadow::render`): the tiles, the ladder,
+ * and the native viewer do (`worldgen_scene::meadow`): the tiles, the ladder,
  * the fields and each patch's model matrix. `tests/meadow.test.ts` checks
  * them against the crate's values.
  */

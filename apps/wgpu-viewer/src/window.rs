@@ -158,11 +158,7 @@ impl Display {
     /// Draws the trees and shrubs from the Greyhaven kits (#155) at the
     /// profile's levels of detail, their foliage in the breeze. Set it before
     /// the first chunk arrives.
-    pub fn set_forest(
-        &mut self,
-        kit: &worldgen_forest::render::ForestKit,
-        profile: QualityProfile,
-    ) {
+    pub fn set_forest(&mut self, kit: &worldgen_scene::forest::ForestKit, profile: QualityProfile) {
         self.chunks
             .set_forest(kit, worldgen_forest::lod_scale(profile.name()));
         self.viewport.set_wind(Some(Wind::default()));

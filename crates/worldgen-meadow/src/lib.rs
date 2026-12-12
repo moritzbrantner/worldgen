@@ -34,8 +34,6 @@
 //!   so they gather in drifts rather than speckle the meadow.
 
 pub mod field;
-#[cfg(feature = "render")]
-pub mod render;
 
 /// Candidate cell side, metres: about two candidates per m². A kit patch
 /// covers 0.4–1.2 m², so full density overlaps patches, and the coverage and

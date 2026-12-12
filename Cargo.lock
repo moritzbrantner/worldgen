@@ -3144,8 +3144,6 @@ name = "worldgen-forest"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
- "render-engine",
- "render-engine-kits",
  "serde_json",
  "worldgen-core",
 ]
@@ -3165,7 +3163,6 @@ name = "worldgen-meadow"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
- "render-engine",
  "serde_json",
  "worldgen-core",
  "worldgen-forest",
@@ -3176,7 +3173,6 @@ name = "worldgen-outpost"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
- "render-engine",
  "serde",
  "serde_json",
  "worldgen-core",
@@ -3208,7 +3204,6 @@ name = "worldgen-rocks"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
- "render-engine",
  "serde",
  "serde_json",
  "worldgen-core",
@@ -3220,6 +3215,21 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "worldgen-core",
+]
+
+[[package]]
+name = "worldgen-scene"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "render-engine",
+ "render-engine-kits",
+ "serde_json",
+ "worldgen-core",
+ "worldgen-forest",
+ "worldgen-meadow",
+ "worldgen-outpost",
+ "worldgen-rocks",
 ]
 
 [[package]]
@@ -3260,6 +3270,7 @@ dependencies = [
  "worldgen-outpost",
  "worldgen-rocks",
  "worldgen-runtime",
+ "worldgen-scene",
 ]
 
 [[package]]
@@ -3284,6 +3295,7 @@ dependencies = [
  "worldgen-outpost",
  "worldgen-rocks",
  "worldgen-runtime",
+ "worldgen-scene",
 ]
 
 [[package]]

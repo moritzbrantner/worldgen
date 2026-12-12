@@ -12,13 +12,11 @@
 //!   to both browser lanes ([`ROCK_FLOATS`] floats each);
 //! - [`primitive`]: the shape a lane draws for a piece whose kit was not fetched, fitted to the
 //!   piece's footprint and height;
-//! - with `render`, the [`render`] layer: the kits' pieces uploaded once into a render-engine
-//!   `World` and each shown chunk's rocks as retained instances at their levels of detail.
+//!
+//! `worldgen-scene`'s rock layer uploads the kits' pieces once into a render-engine `World` and
+//! keeps each shown chunk's rocks as retained instances at their levels of detail.
 //!
 //! Presentation only: placement, scale and the colliders' transforms come from `worldgen-core`.
-
-#[cfg(feature = "render")]
-pub mod render;
 
 use glam::{Mat4, Quat, Vec3};
 use serde_json::json;

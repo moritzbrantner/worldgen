@@ -18,13 +18,13 @@ use render_engine::{
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
 
-use crate::{
+use worldgen_meadow::{
     Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView,
     field::{FieldSpecies, GrassField},
 };
 
 /// The kit as the consumer loaded it: per species (in [`Species::ALL`]
-/// order) its meshes in [`crate::VARIANTS`] order, and the atlas they share.
+/// order) its meshes in [`worldgen_meadow::VARIANTS`] order, and the atlas they share.
 #[derive(Clone, Debug)]
 pub struct Kit {
     pub meshes: Vec<[MeshData; 2]>,
@@ -358,7 +358,7 @@ fn luminance(c: Vec3) -> f32 {
 /// feet (#163). Bare ground, paths and wet banks without grass keep their
 /// colour, and the alpha (the wetness) is untouched.
 ///
-/// [`grass_cover`]: crate::field::grass_cover
+/// [`grass_cover`]: worldgen_meadow::field::grass_cover
 pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
     let grounds = field_species().map(|species| species.ground_color());
     for (color, cover) in colors.iter_mut().zip(cover) {
@@ -403,7 +403,7 @@ mod tests {
     use render_engine::{headless::Headless, wgpu};
 
     use super::*;
-    use crate::{Patch, TILE};
+    use worldgen_meadow::{Patch, TILE};
 
     fn quad() -> MeshData {
         MeshData {
@@ -532,7 +532,10 @@ mod tests {
     /// `WORLDGEN_WRITE_FIXTURES=1` rewrites it.
     #[test]
     fn the_field_fixture_holds_the_species_and_the_tint() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/grass-field.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../worldgen-meadow/fixtures/grass-field.json"
+        );
         let expected = field_fixture();
         if std::env::var_os("WORLDGEN_WRITE_FIXTURES").is_some() {
             let text = serde_json::to_string_pretty(&expected).expect("json");

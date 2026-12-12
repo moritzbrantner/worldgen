@@ -21,7 +21,7 @@ use render_engine::{
     },
 };
 
-use crate::{KitName, PIECES, Rock};
+use worldgen_rocks::{KitName, PIECES, Rock};
 
 /// One material of a kit: its maps by index into [`RockKit::textures`].
 #[derive(Debug, Clone, PartialEq)]

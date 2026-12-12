@@ -103,7 +103,7 @@ export const FOREST_ENTRIES: readonly ForestEntry[] = [
 
 /**
  * Ends a scatter piece at `max` metres (its kit's `maxDistance`;
- * `worldgen_forest::render::KitModel::end_at`): levels that would only start there are dropped
+ * `worldgen_scene::forest::KitModel::end_at`): levels that would only start there are dropped
  * and an empty last level takes over at `max`. `switchAt` has one distance fewer than `levels`.
  */
 export function endAt<P>(levels: P[][], switchAt: number[], max: number): void {

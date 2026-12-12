@@ -171,7 +171,7 @@ export function meadowKitUrl(): URL {
   return new URL(`${import.meta.env.BASE_URL}kits/greyhaven-meadow/`, window.location.href);
 }
 
-/** Each triangle again with the opposite winding (`worldgen_meadow::render::two_sided`). */
+/** Each triangle again with the opposite winding (`worldgen_scene::meadow::two_sided`). */
 export function twoSided(indices: Uint32Array): Uint32Array {
   const out = new Uint32Array(indices.length * 2);
   out.set(indices);

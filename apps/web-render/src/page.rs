@@ -33,7 +33,7 @@ use worldgen_scene::{
 };
 
 use crate::scene::{
-    ChunkPayload, ChunkScene, DetailMaps, Layer, TerrainLayerData, View, frame_scene,
+    ChunkPayload, ChunkScene, DetailMaps, Layer, PagePayload, TerrainLayerData, View, frame_scene,
 };
 use worldgen_forest::Model;
 use worldgen_light::{AntiAliasing, SceneLight};
@@ -490,8 +490,8 @@ impl WorldRenderer {
             water_indices,
             cave_positions,
             cave_indices,
-            trees,
-            shrubs,
+            &trees,
+            &shrubs,
             &rocks,
             meadow,
             buildings,

@@ -15,6 +15,7 @@
 //! render-engine; this crate owns no generation rules. The WebGL 2 lane still composes the same
 //! scene in TypeScript until render-engine draws a wasm `World` on WebGL 2 (render-engine#551).
 
+pub mod chunks;
 pub mod forest;
 pub mod layers;
 pub mod meadow;

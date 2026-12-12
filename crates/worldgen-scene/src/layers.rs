@@ -463,3 +463,36 @@ impl Layers {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use render_engine::headless::Headless;
+
+    use super::*;
+
+    #[test]
+    fn every_layer_has_its_own_material() {
+        let Ok(headless) = Headless::new().inspect_err(|e| eprintln!("skipped: {e:?}")) else {
+            return;
+        };
+        let mut world = World::new(headless.renderer());
+        let layers = Layers::new(&mut world);
+        let materials: BTreeSet<_> = layers.materials.values().collect();
+        assert_eq!(materials.len(), Layer::ALL.len());
+        assert!(
+            Layer::ALL
+                .iter()
+                .all(|layer| layers.materials.contains_key(layer))
+        );
+    }
+
+    #[test]
+    fn ground_masks_pack_litter_rock_and_gravel() {
+        assert_eq!(
+            GroundLayers::masks(2, &[9], &[1, 2, 3, 4]),
+            [9, 1, 2, 0, 0, 3, 4, 0]
+        );
+    }
+}

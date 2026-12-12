@@ -1,6 +1,7 @@
 import { Matrix4, Vector3 } from "three";
 import {
   BUSH_SWITCH,
+  endAt,
   FOREST_ENTRIES,
   FOREST_KITS,
   modelKey,
@@ -74,16 +75,28 @@ type ForestGltf = Gltf & {
   })[];
 };
 
+type DescriptorLevel = { referenceMaxDistance?: number | null; variant?: string };
+
 type Descriptor = {
   assets?: {
     key?: string;
-    lods?: { levels?: { referenceMaxDistance?: number | null }[] };
+    lods?: { levels?: DescriptorLevel[] };
+    /** The old-growth kit's chain, impostor last. */
+    lodChain?: { levels?: DescriptorLevel[] };
     crown?: { center?: unknown; radii?: unknown };
+    /** The scatter kits': no piece drawn farther (m). */
+    maxDistance?: number | null;
   }[];
 };
 
-/** What a tree kit's descriptor says of one asset (`forest_kit.rs`'s `Declared`). */
-type Declared = { switch: number[] | null; crown: Crown | null };
+/** What a kit's descriptor says of one asset (`forest_kit.rs`'s `Declared`). */
+type Declared = {
+  switch: number[] | null;
+  crown: Crown | null;
+  maxDistance: number | null;
+  /** How many levels (impostors aside) it lists. */
+  levels: number | null;
+};
 
 function vec3(value: unknown): [number, number, number] | null {
   if (!Array.isArray(value) || value.length !== 3) return null;
@@ -225,16 +238,23 @@ async function descriptorEntries(base: URL): Promise<Map<string, Declared>> {
   }
   for (const asset of descriptor.assets ?? []) {
     if (!asset.key) continue;
+    // The forests draw no impostors.
+    const listed = (asset.lods?.levels ?? asset.lodChain?.levels ?? []).filter(
+      (level) => level.variant !== "impostor",
+    );
     const distances: number[] = [];
-    for (const level of asset.lods?.levels ?? []) {
+    for (const level of listed) {
       if (typeof level.referenceMaxDistance !== "number") break;
       distances.push(level.referenceMaxDistance);
     }
     const center = vec3(asset.crown?.center);
     const radii = vec3(asset.crown?.radii);
+    const max = asset.maxDistance;
     declared.set(asset.key, {
       switch: distances.length > 0 ? distances : null,
       crown: center && radii && Math.min(...radii) > 0 ? { center, radii } : null,
+      maxDistance: typeof max === "number" && max > 0 ? max : null,
+      levels: listed.length > 0 ? listed.length : null,
     });
   }
   return declared;
@@ -270,9 +290,12 @@ export async function loadForestKit(root: URL): Promise<ForestKit> {
               const individual = i + 1;
               const key = modelKey(index, individual);
               const declares = declared.get(key);
-              const switchAt = declares?.switch ?? [...fallback];
+              const switchAt = [...(declares?.switch ?? fallback)];
               const levels: ForestPart[][] = [];
-              for (let level = 0; level <= switchAt.length; level += 1) {
+              // The levels the descriptor lists (the scatter kits end each one at a distance, so
+              // they list as many as they have distances), else one more than the distances.
+              const count = declares?.levels ?? switchAt.length + 1;
+              for (let level = 0; level < count; level += 1) {
                 const file = level === 0 ? "default.gltf" : `lod${level}.gltf`;
                 const url = new URL(`scenes/${key}/${file}`, base);
                 try {
@@ -283,6 +306,9 @@ export async function loadForestKit(root: URL): Promise<ForestKit> {
                   break;
                 }
               }
+              // One switch fewer than levels, as natively (`forest_kit.rs`).
+              switchAt.length = Math.max(0, levels.length - 1);
+              if (declares?.maxDistance) endAt(levels, switchAt, declares.maxDistance);
               return {
                 entry: index,
                 individual,

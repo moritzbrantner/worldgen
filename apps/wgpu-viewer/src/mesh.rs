@@ -47,13 +47,25 @@ pub struct ChunkPayload {
     /// `worldgen_forest::canopy`), which tints the ground under the kits'
     /// trees; empty for valley chunks.
     pub canopy: Vec<u8>,
+    /// The forest floor under the trees (`worldgen_forest::understory`): ground cover, roots
+    /// and dead wood on the drawn ground, drawn from their kits only; empty for valley chunks
+    /// and the coarsest ring.
+    pub understory: Vec<worldgen_forest::Plant>,
 }
 
 impl ChunkPayload {
     /// Every resource of an ordinary world chunk.
     pub fn from_chunk(chunk: ChunkSnapshot) -> Self {
-        // The buildings keep their ground clear of grass (#146).
-        let clearings: Vec<[f32; 5]> = chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
+        let understory =
+            worldgen_forest::understory(&chunk.trees, &worldgen_forest::Ground::of(&chunk));
+        // The buildings keep their ground clear of grass (#146), and the grass gives way to the
+        // forest floor's pieces.
+        let clearings: Vec<[f32; 5]> = chunk
+            .buildings
+            .iter()
+            .map(|b| b.clearing(0.0))
+            .chain(worldgen_forest::floor_clearings(&understory))
+            .collect();
         // The grass thins under dense crowns (#168).
         let shade = worldgen_forest::shade(
             &chunk.positions,
@@ -78,7 +90,7 @@ impl ChunkPayload {
             .carries_meadow()
             .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
         let grass_cover = worldgen_meadow::field::grass_cover(&source);
-        let canopy = worldgen_forest::canopy(&chunk.positions, &chunk.trees);
+        let canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory);
         let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
             worldgen_meadow::render::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
                 source.coord,
@@ -93,6 +105,7 @@ impl ChunkPayload {
             grass,
             grass_cover,
             canopy,
+            understory,
             // Wet banks as the colours' alpha: the ground's wetness mask (#127).
             terrain: with_alpha(
                 channels(

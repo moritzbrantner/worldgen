@@ -839,17 +839,23 @@ impl WorldRenderer {
     }
 
     /// The switch distances (m, for an unscaled instance) of model `entry`,
-    /// `individual` of the forests' kits (`worldgen_forest::ENTRIES`).
+    /// `individual` of the forests' kits (`worldgen_forest::ENTRIES`). The
+    /// model has one level more than distances: a scatter piece's last is
+    /// empty (`KitModel::end_at`), and no part arrives for it.
     #[wasm_bindgen(js_name = setForestSwitch)]
     pub fn set_forest_switch(&self, entry: u8, individual: u8, switch: Vec<f32>) {
         let model = Model { entry, individual };
         self.running.with(|page, _| {
-            page.forest
+            let model = page
+                .forest
                 .kit
                 .models
                 .entry(model)
-                .or_insert_with(KitModel::default)
-                .switch = switch;
+                .or_insert_with(KitModel::default);
+            if model.levels.len() <= switch.len() {
+                model.levels.resize_with(switch.len() + 1, Vec::new);
+            }
+            model.switch = switch;
         });
     }
 

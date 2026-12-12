@@ -4,7 +4,16 @@
 //!
 //! - **Species to kit entries.** Each tree carries the species worldgen-core grew there from the
 //!   ground's ecology ([`worldgen_core::tree_species`]); [`plant_tree`] maps it to a kit entry,
-//!   a young or windswept one for the smallest trees. Shrubs are the nature kit's bushes.
+//!   a young or windswept one for the smallest trees. A few of the largest oaks and beeches are
+//!   the old-growth kit's ancient oak, beech or yew ([`plant_tree`]).
+//! - **Bushes.** Shrubs are `woodland-bushes`' hazel, holly, bramble, hawthorn, juniper and elder,
+//!   chosen by the trees around them ([`plant_shrub`]): juniper and holly under conifers, elder
+//!   by the alders of damp ground, hazel and holly under broadleaves, hawthorn and bramble in the
+//!   open.
+//! - **Understory.** Under each tree [`understory`] lays the forest floor from the forest-floor,
+//!   old-growth and deadwood kits: ferns, bracken, bluebells, wood anemones, mushrooms and leaf
+//!   litter by the tree's species, surface roots at the feet of grown broadleaves, and now and
+//!   then a fallen log, a stump or a pile of branches, set on the chunk's drawn ground.
 //! - **Individuals.** Every tree entry has three individuals with their own silhouettes
 //!   (`<key>`, `<key>-2`, `<key>-3`, asset-tooling#987); a hash of the placement picks one, and
 //!   a lighter or darker, warmer or cooler tint.
@@ -19,7 +28,7 @@
 //! placement, scale and collision stay worldgen-core's.
 
 use glam::{Mat4, Quat, Vec3};
-use worldgen_core::{TreeSpecies, WorldInstance};
+use worldgen_core::{BuildingPlacement, ChunkSnapshot, TreeSpecies, WorldInstance};
 
 #[cfg(feature = "render")]
 pub mod render;
@@ -31,12 +40,28 @@ pub enum KitName {
     Trees,
     /// `greyhaven-pines`: the conifers.
     Pines,
-    /// `greyhaven-nature`: the bushes.
+    /// `greyhaven-nature`: its bushes, kept as entries for older consumers; no shrub takes them.
     Nature,
+    /// `woodland-bushes`: the shrubs.
+    WoodlandBushes,
+    /// `greyhaven-old-growth`: ancient trees, surface roots, mossy branches and ferns.
+    OldGrowth,
+    /// `greyhaven-forest-floor`: ferns, bracken, flowers, mushrooms and leaf litter.
+    ForestFloor,
+    /// `greyhaven-deadwood`: logs, stumps, a root plate and branches.
+    Deadwood,
 }
 
 impl KitName {
-    pub const ALL: [Self; 3] = [Self::Trees, Self::Pines, Self::Nature];
+    pub const ALL: [Self; 7] = [
+        Self::Trees,
+        Self::Pines,
+        Self::Nature,
+        Self::WoodlandBushes,
+        Self::OldGrowth,
+        Self::ForestFloor,
+        Self::Deadwood,
+    ];
 
     /// Its release, and its directory under the page's `public/kits`.
     pub fn release(self) -> &'static str {
@@ -44,17 +69,38 @@ impl KitName {
             Self::Trees => "greyhaven-trees",
             Self::Pines => "greyhaven-pines",
             Self::Nature => "greyhaven-nature",
+            Self::WoodlandBushes => "woodland-bushes",
+            Self::OldGrowth => "greyhaven-old-growth",
+            Self::ForestFloor => "greyhaven-forest-floor",
+            Self::Deadwood => "greyhaven-deadwood",
         }
     }
 }
 
-/// One kit entry the forests draw: its kit, its key (the first individual's) and how many
-/// individuals the kit has of it.
+/// What a model is in the forest, which sets how it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
+    /// A tree: its crown volume, its shell's shadow in the far cascades, its bark detail; it
+    /// shades the grass.
+    Tree,
+    /// A bush: its crown volume; it casts into the near cascades only.
+    Bush,
+    /// Ground cover: ferns, flowers, litter and roots. No crown; cards flutter, the rest stays
+    /// still; it casts into the near cascades only.
+    Cover,
+    /// Dead wood: logs, stumps and branches. No crown and no wind; bark detail; it casts into
+    /// the near cascades only.
+    Wood,
+}
+
+/// One kit entry the forests draw: its kit, its key (the first individual's), how many
+/// individuals the kit has of it and what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub kit: KitName,
     pub key: &'static str,
     pub individuals: u8,
+    pub role: Role,
 }
 
 const fn tree(key: &'static str) -> Entry {
@@ -62,6 +108,7 @@ const fn tree(key: &'static str) -> Entry {
         kit: KitName::Trees,
         key,
         individuals: 3,
+        role: Role::Tree,
     }
 }
 
@@ -70,6 +117,7 @@ const fn pine(key: &'static str) -> Entry {
         kit: KitName::Pines,
         key,
         individuals: 3,
+        role: Role::Tree,
     }
 }
 
@@ -78,11 +126,48 @@ const fn bush(key: &'static str) -> Entry {
         kit: KitName::Nature,
         key,
         individuals: 1,
+        role: Role::Bush,
+    }
+}
+
+const fn woodland(key: &'static str) -> Entry {
+    Entry {
+        kit: KitName::WoodlandBushes,
+        key,
+        individuals: 1,
+        role: Role::Bush,
+    }
+}
+
+const fn ancient(key: &'static str) -> Entry {
+    Entry {
+        kit: KitName::OldGrowth,
+        key,
+        individuals: 1,
+        role: Role::Tree,
+    }
+}
+
+const fn cover(kit: KitName, key: &'static str) -> Entry {
+    Entry {
+        kit,
+        key,
+        individuals: 1,
+        role: Role::Cover,
+    }
+}
+
+const fn wood(key: &'static str) -> Entry {
+    Entry {
+        kit: KitName::Deadwood,
+        key,
+        individuals: 1,
+        role: Role::Wood,
     }
 }
 
 /// Every entry the forests draw, by index ([`Model::entry`]).
-pub const ENTRIES: [Entry; 13] = [
+pub const ENTRIES: [Entry; 49] = [
     tree("greyhaven-trees.kit.oak"),
     tree("greyhaven-trees.kit.oak-young"),
     tree("greyhaven-trees.kit.beech"),
@@ -96,9 +181,75 @@ pub const ENTRIES: [Entry; 13] = [
     bush("greyhaven.nature.bush.1"),
     bush("greyhaven.nature.bush.2"),
     bush("greyhaven.nature.bush.3"),
+    woodland("woodland-bushes.kit.hazel-1"),
+    woodland("woodland-bushes.kit.hazel-2"),
+    woodland("woodland-bushes.kit.holly-1"),
+    woodland("woodland-bushes.kit.holly-2"),
+    woodland("woodland-bushes.kit.bramble-1"),
+    woodland("woodland-bushes.kit.bramble-2"),
+    woodland("woodland-bushes.kit.hawthorn-1"),
+    woodland("woodland-bushes.kit.hawthorn-2"),
+    woodland("woodland-bushes.kit.juniper-1"),
+    woodland("woodland-bushes.kit.juniper-2"),
+    woodland("woodland-bushes.kit.elder-1"),
+    woodland("woodland-bushes.kit.elder-2"),
+    ancient("greyhaven-old-growth.kit.ancient-oak"),
+    ancient("greyhaven-old-growth.kit.ancient-beech"),
+    ancient("greyhaven-old-growth.kit.ancient-yew"),
+    cover(
+        KitName::OldGrowth,
+        "greyhaven-old-growth.kit.roots-trunk-ring",
+    ),
+    cover(KitName::OldGrowth, "greyhaven-old-growth.kit.roots-sprawl"),
+    cover(
+        KitName::OldGrowth,
+        "greyhaven-old-growth.kit.branches-mossy",
+    ),
+    cover(
+        KitName::OldGrowth,
+        "greyhaven-old-growth.kit.fern-hartstongue",
+    ),
+    cover(
+        KitName::OldGrowth,
+        "greyhaven-old-growth.kit.fern-hartstongue-small",
+    ),
+    cover(KitName::OldGrowth, "greyhaven-old-growth.kit.fern-polypody"),
+    cover(KitName::ForestFloor, "greyhaven-forest-floor.kit.fern"),
+    cover(
+        KitName::ForestFloor,
+        "greyhaven-forest-floor.kit.fern-large",
+    ),
+    cover(KitName::ForestFloor, "greyhaven-forest-floor.kit.bracken"),
+    cover(KitName::ForestFloor, "greyhaven-forest-floor.kit.bluebells"),
+    cover(
+        KitName::ForestFloor,
+        "greyhaven-forest-floor.kit.wood-anemone",
+    ),
+    cover(KitName::ForestFloor, "greyhaven-forest-floor.kit.mushrooms"),
+    cover(
+        KitName::ForestFloor,
+        "greyhaven-forest-floor.kit.leaf-litter",
+    ),
+    wood("greyhaven-deadwood.kit.log-oak"),
+    wood("greyhaven-deadwood.kit.log-pine"),
+    wood("greyhaven-deadwood.kit.log-hollow"),
+    wood("greyhaven-deadwood.kit.stump-oak"),
+    wood("greyhaven-deadwood.kit.stump-pine"),
+    wood("greyhaven-deadwood.kit.root-plate"),
+    wood("greyhaven-deadwood.kit.branch-pile"),
+    wood("greyhaven-deadwood.kit.branches-scatter"),
 ];
 
-const BUSHES: usize = 10;
+/// The index in [`ENTRIES`] of the entry keyed `key` (`<kit>.kit.<piece>`).
+///
+/// # Panics
+/// If no entry has that key: the tables below name only [`ENTRIES`]' keys, which a test checks.
+fn entry_of(key: &str) -> usize {
+    ENTRIES
+        .iter()
+        .position(|e| e.key == key)
+        .unwrap_or_else(|| panic!("no forest entry {key}"))
+}
 
 /// The entries of a species: its grown tree and the one its smallest trees take.
 fn species_entries(species: TreeSpecies) -> [usize; 2] {
@@ -152,8 +303,17 @@ impl Model {
         }
     }
 
+    pub fn role(self) -> Role {
+        self.entry().role
+    }
+
     pub fn is_bush(self) -> bool {
-        self.entry().kit == KitName::Nature
+        self.role() == Role::Bush
+    }
+
+    /// Whether it is a tree, whose crown shades the ground and casts its shell far.
+    pub fn is_tree(self) -> bool {
+        self.role() == Role::Tree
     }
 }
 
@@ -201,11 +361,40 @@ fn tint(position: [f32; 3]) -> Vec3 {
 /// young or windswept entry.
 pub const YOUNG: f32 = 0.2;
 
-/// A tree's plant, or `None` without a species (#155).
+/// From this size (0..1 of worldgen-core's tree scale range) an oak or beech may be an ancient
+/// one: the largest fifth.
+pub const ANCIENT_SIZE: f32 = 0.8;
+
+/// The share of those that are: about one oak or beech in thirty is ancient.
+pub const ANCIENT_SHARE: f32 = 0.16;
+
+/// worldgen-core's tree size, 0..1: its scale is 0.58 + size · 1.2 in the forests, · 0.72
+/// elsewhere.
+fn tree_size(tree: &WorldInstance) -> f32 {
+    ((tree.scale - 0.58) / 1.2).clamp(0.0, 1.0)
+}
+
+/// A tree's plant, or `None` without a species (#155). A few of the largest oaks are the
+/// old-growth kit's ancient oak, and of the largest beeches its ancient beech or, in their
+/// shade, an ancient yew ([`ANCIENT_SIZE`], [`ANCIENT_SHARE`]); they are drawn a little smaller
+/// than the kit's 16–25 m so their crowns stand among their neighbours'.
 pub fn plant_tree(tree: &WorldInstance) -> Option<Plant> {
     let species = tree.species?;
-    // worldgen-core's tree scale: 0.58 + size · 1.2 in the forests, · 0.72 elsewhere.
-    let size = ((tree.scale - 0.58) / 1.2).clamp(0.0, 1.0);
+    let size = tree_size(tree);
+    if size >= ANCIENT_SIZE && hash(tree.position, 7) < ANCIENT_SHARE {
+        let key = match species {
+            TreeSpecies::Oak => Some("greyhaven-old-growth.kit.ancient-oak"),
+            TreeSpecies::Beech if hash(tree.position, 8) < 0.3 => {
+                Some("greyhaven-old-growth.kit.ancient-yew")
+            }
+            TreeSpecies::Beech => Some("greyhaven-old-growth.kit.ancient-beech"),
+            _ => None,
+        };
+        if let Some(key) = key {
+            let scale = 0.62 + 0.2 * (size - ANCIENT_SIZE) / (1.0 - ANCIENT_SIZE);
+            return Some(place(tree, entry_of(key), scale));
+        }
+    }
     let [grown, young] = species_entries(species);
     let (entry, scale) = if size < YOUNG && young != grown {
         (young, 0.85 + size * 0.75)
@@ -215,12 +404,70 @@ pub fn plant_tree(tree: &WorldInstance) -> Option<Plant> {
     Some(place(tree, entry, scale))
 }
 
-/// A shrub's plant: one of the nature kit's three bushes, about 0.7 to 1.6 times its size.
-pub fn plant_shrub(shrub: &WorldInstance) -> Plant {
+/// How far (m) a shrub looks for the tree it grows by.
+const SHRUB_NEIGHBOURHOOD: f32 = 9.0;
+
+/// A shrub's plant: a woodland bush, chosen by the nearest tree within
+/// [`SHRUB_NEIGHBOURHOOD`] of it: juniper or holly under conifers, elder or hazel by alders
+/// (damp ground), hazel or bramble by birches, holly or hazel under oaks and beeches, and in the
+/// open hawthorn, bramble or elder. Each kind's two variants alternate by a hash; the kit's
+/// bushes are life-sized, so they are scaled 0.75 to 1.2.
+pub fn plant_shrub(shrub: &WorldInstance, trees: &[WorldInstance]) -> Plant {
     // worldgen-core's shrub scale: 0.24 + size · 0.48.
     let size = ((shrub.scale - 0.24) / 0.48).clamp(0.0, 1.0);
-    let entry = BUSHES + (hash(shrub.position, 5) * 3.0) as usize % 3;
-    place(shrub, entry, 0.7 + size * 0.9)
+    let [x, _, z] = shrub.position;
+    let nearest = trees
+        .iter()
+        .filter_map(|t| {
+            let d = ((t.position[0] - x).powi(2) + (t.position[2] - z).powi(2)).sqrt();
+            Some((d, t.species?))
+        })
+        .filter(|&(d, _)| d < SHRUB_NEIGHBOURHOOD)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, species)| species);
+    let pick = hash(shrub.position, 5);
+    let kind = match nearest {
+        Some(TreeSpecies::ScotsPine | TreeSpecies::Spruce) => {
+            if pick < 0.7 {
+                "juniper"
+            } else {
+                "holly"
+            }
+        }
+        Some(TreeSpecies::Alder) => {
+            if pick < 0.6 {
+                "elder"
+            } else {
+                "hazel"
+            }
+        }
+        Some(TreeSpecies::Birch) => {
+            if pick < 0.55 {
+                "hazel"
+            } else {
+                "bramble"
+            }
+        }
+        Some(TreeSpecies::Oak | TreeSpecies::Beech) => {
+            if pick < 0.45 {
+                "holly"
+            } else {
+                "hazel"
+            }
+        }
+        None => {
+            if pick < 0.45 {
+                "hawthorn"
+            } else if pick < 0.8 {
+                "bramble"
+            } else {
+                "elder"
+            }
+        }
+    };
+    let variant = 1 + usize::from(hash(shrub.position, 9) >= 0.5);
+    let entry = entry_of(&format!("woodland-bushes.kit.{kind}-{variant}"));
+    place(shrub, entry, 0.75 + size * 0.45)
 }
 
 fn place(instance: &WorldInstance, entry: usize, scale: f32) -> Plant {
@@ -251,34 +498,385 @@ pub fn plants(trees: &[WorldInstance], shrubs: &[WorldInstance]) -> Vec<Plant> {
     trees
         .iter()
         .filter_map(plant_tree)
-        .chain(shrubs.iter().map(plant_shrub))
+        .chain(shrubs.iter().map(|shrub| plant_shrub(shrub, trees)))
         .collect()
 }
 
-/// What a packed plant stands for: a chunk's tree or shrub, by index.
+/// The ground a chunk's understory stands on: its lattice as it is drawn (`positions`, x, y, z
+/// each, row-major along +Z with `resolution + 1` vertices a side; the cells split along their
+/// `b`–`c` diagonal, as the chunk's `indices` and the Rapier heightfield do) and its buildings,
+/// whose clearings stay bare.
+#[derive(Clone, Copy, Debug)]
+pub struct Ground<'a> {
+    pub positions: &'a [f32],
+    pub resolution: u32,
+    pub buildings: &'a [BuildingPlacement],
+}
+
+impl<'a> Ground<'a> {
+    pub fn of(chunk: &'a ChunkSnapshot) -> Self {
+        Self {
+            positions: &chunk.positions,
+            resolution: chunk.config.resolution,
+            buildings: &chunk.buildings,
+        }
+    }
+
+    /// The lattice's first vertex (x, z) and its step (m); `None` for a degenerate lattice.
+    fn frame(&self) -> Option<(f32, f32, f32)> {
+        let side = self.resolution as usize + 1;
+        if self.resolution == 0 || self.positions.len() < side * side * 3 {
+            return None;
+        }
+        let step = self.positions[3] - self.positions[0];
+        (step > 0.0).then_some((self.positions[0], self.positions[2], step))
+    }
+
+    /// The drawn ground's height and normal at `(x, z)`, `None` off the lattice.
+    pub fn sample(&self, x: f32, z: f32) -> Option<(f32, Vec3)> {
+        let (x0, z0, step) = self.frame()?;
+        let last = self.resolution as usize;
+        let (fx, fz) = ((x - x0) / step, (z - z0) / step);
+        if !(0.0..=last as f32).contains(&fx) || !(0.0..=last as f32).contains(&fz) {
+            return None;
+        }
+        let (column, row) = ((fx as usize).min(last - 1), (fz as usize).min(last - 1));
+        let (u, v) = (fx - column as f32, fz - row as f32);
+        let side = last + 1;
+        let h = |r: usize, c: usize| self.positions[(r * side + c) * 3 + 1];
+        let (a, b, c, d) = (
+            h(row, column),
+            h(row, column + 1),
+            h(row + 1, column),
+            h(row + 1, column + 1),
+        );
+        let (height, dx, dz) = if u + v <= 1.0 {
+            (a + u * (b - a) + v * (c - a), b - a, c - a)
+        } else {
+            (d + (1.0 - u) * (c - d) + (1.0 - v) * (b - d), d - c, d - b)
+        };
+        Some((height, Vec3::new(-dx / step, 1.0, -dz / step).normalize()))
+    }
+
+    /// Whether a building's clearing, `margin` wider, covers `(x, z)`.
+    fn built(&self, x: f32, z: f32, margin: f32) -> bool {
+        self.buildings.iter().any(|b| b.clears(x, z, margin))
+    }
+}
+
+/// The coarsest lattice step (m) that carries an understory: the two nearer rings' chunks
+/// (2 and 4 m). Ground cover ends at 60 m and the coarser ring starts farther out.
+pub const UNDERSTORY_STEP: f32 = 4.0;
+
+/// The steepest ground (its normal's height) an understory piece lies on.
+const UNDERSTORY_SLOPE: f32 = 0.72;
+
+/// How far (m) below its tree's foot a piece may lie: no further down a bank.
+const UNDERSTORY_DROP: f32 = 1.2;
+
+/// A weighted choice among entry keys.
+type Weights = &'static [(&'static str, f32)];
+
+const BROADLEAF_COVER: Weights = &[
+    ("greyhaven-forest-floor.kit.leaf-litter", 0.22),
+    ("greyhaven-forest-floor.kit.fern", 0.16),
+    ("greyhaven-forest-floor.kit.bluebells", 0.13),
+    ("greyhaven-forest-floor.kit.wood-anemone", 0.12),
+    ("greyhaven-forest-floor.kit.fern-large", 0.1),
+    ("greyhaven-forest-floor.kit.bracken", 0.07),
+    ("greyhaven-forest-floor.kit.mushrooms", 0.06),
+    ("greyhaven-old-growth.kit.fern-hartstongue", 0.06),
+    ("greyhaven-old-growth.kit.fern-hartstongue-small", 0.04),
+    ("greyhaven-old-growth.kit.fern-polypody", 0.04),
+];
+
+/// Alders stand on damp ground: big ferns and hart's-tongue.
+const ALDER_COVER: Weights = &[
+    ("greyhaven-forest-floor.kit.fern-large", 0.3),
+    ("greyhaven-old-growth.kit.fern-hartstongue", 0.25),
+    ("greyhaven-forest-floor.kit.fern", 0.2),
+    ("greyhaven-old-growth.kit.fern-hartstongue-small", 0.1),
+    ("greyhaven-forest-floor.kit.leaf-litter", 0.15),
+];
+
+/// Birches stand on poorer, open ground: bracken.
+const BIRCH_COVER: Weights = &[
+    ("greyhaven-forest-floor.kit.bracken", 0.4),
+    ("greyhaven-forest-floor.kit.fern", 0.2),
+    ("greyhaven-forest-floor.kit.leaf-litter", 0.15),
+    ("greyhaven-forest-floor.kit.wood-anemone", 0.1),
+    ("greyhaven-forest-floor.kit.mushrooms", 0.15),
+];
+
+/// Under conifers: no broadleaf litter or spring flowers.
+const CONIFER_COVER: Weights = &[
+    ("greyhaven-forest-floor.kit.fern-large", 0.27),
+    ("greyhaven-forest-floor.kit.bracken", 0.25),
+    ("greyhaven-old-growth.kit.fern-polypody", 0.15),
+    ("greyhaven-forest-floor.kit.fern", 0.15),
+    ("greyhaven-forest-floor.kit.mushrooms", 0.1),
+    ("greyhaven-deadwood.kit.branches-scatter", 0.08),
+];
+
+const BROADLEAF_WOOD: Weights = &[
+    ("greyhaven-deadwood.kit.log-oak", 0.24),
+    ("greyhaven-deadwood.kit.stump-oak", 0.22),
+    ("greyhaven-deadwood.kit.branch-pile", 0.14),
+    ("greyhaven-deadwood.kit.branches-scatter", 0.14),
+    ("greyhaven-deadwood.kit.log-hollow", 0.1),
+    ("greyhaven-old-growth.kit.branches-mossy", 0.1),
+    ("greyhaven-deadwood.kit.root-plate", 0.06),
+];
+
+const CONIFER_WOOD: Weights = &[
+    ("greyhaven-deadwood.kit.log-pine", 0.4),
+    ("greyhaven-deadwood.kit.stump-pine", 0.35),
+    ("greyhaven-deadwood.kit.branches-scatter", 0.25),
+];
+
+fn choose(weights: Weights, unit: f32) -> &'static str {
+    let total: f32 = weights.iter().map(|(_, w)| w).sum();
+    let mut at = unit * total;
+    for &(key, weight) in weights {
+        if at < weight {
+            return key;
+        }
+        at -= weight;
+    }
+    weights[weights.len() - 1].0
+}
+
+/// Whether a piece lies along the ground (litter, roots, branches, logs) rather than standing
+/// upright on it (ferns, flowers, mushrooms, stumps, the root plate).
+fn lies_flat(key: &str) -> bool {
+    ["litter", "roots-", "branch", "log-"]
+        .iter()
+        .any(|part| key.contains(part))
+}
+
+/// The understory under `trees` on `ground` (#155 follow-up): per tree, a hash of its position
+/// lays
+/// - two or three ground-cover patches 1.2 to 4.5 m from its trunk, by its species (spring
+///   flowers, litter and ferns under oaks and beeches, ferns and hart's-tongue by alders, bracken
+///   by birches, big ferns and bracken under conifers);
+/// - surface roots round the foot of a grown broadleaf (two in five), not of an ancient one,
+///   whose own buttresses run into the ground;
+/// - now and then (one tree in eight) dead wood 2.5 to 5 m out: a log, a stump, a root plate or
+///   branches, oak or pine by the tree;
+///
+/// each turned and scaled 0.85 to 1.2 as the kits ask, tinted, and set on the chunk's drawn
+/// ground: pieces that lie along it tilt with it, upright ones stand. Pieces off the lattice, on
+/// steep ground, down a bank or in a building's clearing are left out. A chunk coarser than
+/// [`UNDERSTORY_STEP`] has none. Deterministic, a pure function of the trees and the ground.
+pub fn understory(trees: &[WorldInstance], ground: &Ground) -> Vec<Plant> {
+    let Some((_, _, step)) = ground.frame() else {
+        return Vec::new();
+    };
+    if step > UNDERSTORY_STEP + 1e-3 {
+        return Vec::new();
+    }
+    let mut plants = Vec::new();
+    for tree in trees {
+        let Some(planted) = plant_tree(tree) else {
+            continue;
+        };
+        let Some(species) = tree.species else {
+            continue;
+        };
+        let p = tree.position;
+        let ancient = planted.model.entry().kit == KitName::OldGrowth;
+        let reach = 0.85 + 0.3 * tree_size(tree);
+        let mut lay = |key: &str, distance: f32, stream: u32| {
+            let angle = std::f32::consts::TAU * hash(p, stream);
+            let (x, z) = (p[0] + distance * angle.cos(), p[2] + distance * angle.sin());
+            let Some((height, normal)) = ground.sample(x, z) else {
+                return;
+            };
+            if normal.y < UNDERSTORY_SLOPE
+                || height < p[1] - UNDERSTORY_DROP
+                || ground.built(x, z, 0.5)
+            {
+                return;
+            }
+            let at = [x, height, z];
+            let turn = Quat::from_rotation_y(std::f32::consts::TAU * hash(at, 1));
+            let rotation = if lies_flat(key) {
+                Quat::from_rotation_arc(Vec3::Y, normal) * turn
+            } else {
+                turn
+            };
+            let scale = 0.85 + 0.35 * hash(at, 10);
+            let origin = Vec3::from_array(at);
+            plants.push(Plant {
+                model: Model {
+                    entry: entry_of(key) as u8,
+                    individual: 1,
+                },
+                world_from_local: Mat4::from_scale_rotation_translation(
+                    Vec3::splat(scale),
+                    rotation,
+                    origin,
+                ),
+                origin,
+                scale,
+                tint: tint(at),
+            });
+        };
+        let cover = match species {
+            TreeSpecies::ScotsPine | TreeSpecies::Spruce => CONIFER_COVER,
+            TreeSpecies::Alder => ALDER_COVER,
+            TreeSpecies::Birch => BIRCH_COVER,
+            TreeSpecies::Oak | TreeSpecies::Beech => BROADLEAF_COVER,
+        };
+        let patches = 2 + usize::from(hash(p, 20) < 0.5);
+        for k in 0..patches as u32 {
+            let key = choose(cover, hash(p, 21 + 3 * k));
+            let distance = (1.2 + 3.3 * hash(p, 22 + 3 * k)) * reach;
+            lay(key, distance, 23 + 3 * k);
+        }
+        let conifer = species.is_conifer();
+        if !conifer && !ancient && tree_size(tree) > 0.45 && hash(p, 40) < 0.4 {
+            lay("greyhaven-old-growth.kit.roots-trunk-ring", 0.0, 41);
+        }
+        if ancient {
+            lay("greyhaven-old-growth.kit.roots-sprawl", 3.5, 42);
+        }
+        if hash(p, 43) < 0.125 {
+            let wood = if conifer {
+                CONIFER_WOOD
+            } else {
+                BROADLEAF_WOOD
+            };
+            lay(choose(wood, hash(p, 44)), 2.5 + 2.5 * hash(p, 45), 46);
+        }
+    }
+    plants
+}
+
+/// An understory piece's footprint (width along its x, depth along its z, m, unscaled) from its
+/// kit's docs, `None` for pieces too small to clear any grass.
+fn footprint(key: &str) -> Option<[f32; 2]> {
+    let piece = key.rsplit_once(".kit.")?.1;
+    Some(match piece {
+        "fern" => [2.3, 1.1],
+        "fern-large" => [2.9, 1.7],
+        "bracken" => [4.6, 2.2],
+        "bluebells" => [2.1, 1.0],
+        "wood-anemone" => [1.7, 1.1],
+        "leaf-litter" => [2.6, 1.7],
+        "roots-trunk-ring" => [5.0, 5.0],
+        "roots-sprawl" => [3.7, 4.4],
+        "branches-mossy" => [2.8, 2.4],
+        "fern-polypody" => [1.2, 1.0],
+        "log-oak" => [4.8, 0.9],
+        "log-pine" => [6.1, 0.8],
+        "log-hollow" => [3.6, 1.4],
+        "stump-oak" => [2.1, 2.0],
+        "stump-pine" => [1.4, 1.3],
+        "root-plate" => [1.7, 3.1],
+        "branch-pile" => [3.1, 2.6],
+        "branches-scatter" => [3.0, 2.1],
+        _ => return None,
+    })
+}
+
+/// The share of an understory piece's footprint the grass gives way in: its core, so the sward
+/// closes round its edges.
+pub const FLOOR_CLEARING: f32 = 0.6;
+
+/// The ground the understory among `plants` keeps clear of grass, as the buildings' clearings
+/// (`[x, z, half width, half depth, yaw]`, worldgen-core's `in_clearing`): the core of each
+/// piece's footprint ([`FLOOR_CLEARING`]), so ferns, flowers, litter, roots and dead wood show as
+/// patches of forest floor instead of drowning in the sward. Trees and bushes clear nothing.
+pub fn floor_clearings(plants: &[Plant]) -> Vec<[f32; 5]> {
+    plants
+        .iter()
+        .filter(|p| matches!(p.model.role(), Role::Cover | Role::Wood))
+        .filter_map(|p| {
+            let [width, depth] = footprint(p.model.entry().key)?;
+            let half = 0.5 * FLOOR_CLEARING * p.scale;
+            let x_axis = p.world_from_local.x_axis;
+            Some([
+                p.origin.x,
+                p.origin.z,
+                width * half,
+                depth * half,
+                (-x_axis.z).atan2(x_axis.x),
+            ])
+        })
+        .collect()
+}
+
+/// How far beyond its grass clearing an understory piece's litter reaches, as a multiple of the
+/// clearing's half extents: full in the clearing, gone at this.
+const FLOOR_LITTER_REACH: f32 = 1.7;
+
+/// Per vertex of `positions`, the litter of the crowns of `trees` ([`canopy`]) and of the
+/// forest floor's pieces among `understory`: full under each piece's grass clearing
+/// ([`floor_clearings`]), fading out over [`FLOOR_LITTER_REACH`] times its extents, so the
+/// ground where the grass gives way is leaf litter, not bare soil. 0..=255, as [`canopy`].
+pub fn floor_canopy(positions: &[f32], trees: &[WorldInstance], understory: &[Plant]) -> Vec<u8> {
+    let mut litter = canopy(positions, trees);
+    let clearings = floor_clearings(understory);
+    if clearings.is_empty() {
+        return litter;
+    }
+    // The lattice's border is shared with the neighbouring chunks, which lay their own
+    // understory: it keeps the crowns' litter alone (none), so both chunks agree on it.
+    let side = ((positions.len() / 3) as f64).sqrt().round() as usize;
+    for (vertex, (p, value)) in positions.chunks_exact(3).zip(&mut litter).enumerate() {
+        let (row, column) = (vertex / side.max(1), vertex % side.max(1));
+        if row == 0 || column == 0 || row + 1 >= side || column + 1 >= side {
+            continue;
+        }
+        let floor = clearings
+            .iter()
+            .map(|&[cx, cz, hx, hz, yaw]| {
+                let (sin, cos) = yaw.sin_cos();
+                let (dx, dz) = (p[0] - cx, p[2] - cz);
+                let (lx, lz) = (dx * cos - dz * sin, dx * sin + dz * cos);
+                let q = (lx.abs() / hx.max(1e-3)).max(lz.abs() / hz.max(1e-3));
+                let t = ((FLOOR_LITTER_REACH - q) / (FLOOR_LITTER_REACH - 1.0)).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            })
+            .fold(0.0f32, f32::max);
+        *value = (*value).max((floor * 255.0).round() as u8);
+    }
+    litter
+}
+
+/// What a packed plant stands for: a chunk's tree or shrub, by index, or a piece of its
+/// [`understory`], which has no primitive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Tree(usize),
     Shrub(usize),
+    Cover(usize),
 }
 
-/// Floats per packed plant ([`pack`]): its source (0 a tree, 1 a shrub) and index, its model's
-/// entry and individual, its scale, its tint (RGB) and its `world_from_local` (column-major).
+/// Floats per packed plant ([`pack`]): its source (0 a tree, 1 a shrub, 2 understory) and
+/// index, its model's entry and individual, its scale, its tint (RGB) and its
+/// `world_from_local` (column-major).
 pub const PLANT_FLOATS: usize = 24;
 
 /// A chunk's plants packed for the browser ([`PLANT_FLOATS`] floats each), as the page's
-/// generation worker hands them to both lanes; trees without a species have none.
-pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance]) -> Vec<f32> {
-    let trees = trees
+/// generation worker hands them to both lanes: its trees (those with a species), its shrubs and
+/// its [`understory`] on `ground`.
+pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance], ground: &Ground) -> Vec<f32> {
+    let planted_trees = trees
         .iter()
         .enumerate()
         .filter_map(|(i, tree)| Some((0.0, i, plant_tree(tree)?)));
     let shrubs = shrubs
         .iter()
         .enumerate()
-        .map(|(i, shrub)| (1.0, i, plant_shrub(shrub)));
+        .map(|(i, shrub)| (1.0, i, plant_shrub(shrub, trees)));
+    let cover = understory(trees, ground)
+        .into_iter()
+        .enumerate()
+        .map(|(i, plant)| (2.0, i, plant));
     let mut packed = Vec::new();
-    for (source, index, plant) in trees.chain(shrubs) {
+    for (source, index, plant) in planted_trees.chain(shrubs).chain(cover) {
         packed.extend([
             source,
             index as f32,
@@ -298,10 +896,10 @@ pub fn unpack(packed: &[f32]) -> Vec<Option<(Source, Plant)>> {
         .chunks_exact(PLANT_FLOATS)
         .map(|row| {
             let index = row[1] as usize;
-            let source = if row[0] == 0.0 {
-                Source::Tree(index)
-            } else {
-                Source::Shrub(index)
+            let source = match row[0] as u8 {
+                0 => Source::Tree(index),
+                1 => Source::Shrub(index),
+                _ => Source::Cover(index),
             };
             let model = Model {
                 entry: row[2] as u8,
@@ -333,7 +931,7 @@ pub mod litter {
     /// Linear RGB: the benchmark's leaf litter.
     pub const COLOR: [f32; 3] = [0.075, 0.05, 0.028];
     /// How much of the ground's own colour the litter covers under a trunk.
-    pub const STRENGTH: f32 = 0.7;
+    pub const STRENGTH: f32 = 0.88;
     /// The litter's reach at most (m): trees stand at least 6 m inside their chunk, so a chunk's
     /// litter never reaches its border and neighbouring chunks meet without a seam.
     pub const MAX_REACH: f32 = 5.5;
@@ -349,6 +947,10 @@ fn crown_reach(entry: u8) -> f32 {
         Some("greyhaven-trees.kit.oak-young" | "greyhaven-trees.kit.beech-young") => 3.0,
         Some("greyhaven-pines.kit.scots-pine" | "greyhaven-pines.kit.scots-pine-windswept") => 4.0,
         Some("greyhaven-pines.kit.spruce-young") => 2.0,
+        Some("greyhaven-old-growth.kit.ancient-oak" | "greyhaven-old-growth.kit.ancient-beech") => {
+            9.0
+        }
+        Some("greyhaven-old-growth.kit.ancient-yew") => 6.0,
         _ => 3.5,
     }
 }
@@ -386,6 +988,9 @@ pub fn canopy(positions: &[f32], trees: &[WorldInstance]) -> Vec<u8> {
 /// crowns are thinner than grown ones'. Bushes cast none: the grass grows up through them.
 fn crown_density(entry: u8) -> f32 {
     match ENTRIES.get(usize::from(entry)).map(|e| e.key) {
+        Some("greyhaven-old-growth.kit.ancient-yew") => 0.95,
+        Some("greyhaven-old-growth.kit.ancient-beech") => 0.92,
+        Some("greyhaven-old-growth.kit.ancient-oak") => 0.75,
         Some("greyhaven-trees.kit.beech") => 0.9,
         Some("greyhaven-pines.kit.spruce") => 0.88,
         Some("greyhaven-trees.kit.beech-young") => 0.7,
@@ -455,7 +1060,7 @@ type ShadingCrown = (f32, f32, f32, f32);
 fn shading_crowns(plants: &[Plant]) -> Vec<ShadingCrown> {
     plants
         .iter()
-        .filter(|plant| !plant.model.is_bush())
+        .filter(|plant| plant.model.is_tree())
         .map(|plant| {
             let reach = (crown_reach(plant.model.entry) * plant.scale).min(litter::MAX_REACH);
             let density = crown_density(plant.model.entry);
@@ -582,7 +1187,10 @@ mod tests {
                 assert_eq!(kit, expected, "{species:?}");
             }
         }
-        assert_eq!(Model::all().count(), 10 * 3 + 3);
+        // Ten tree entries of three individuals, then one each: the nature kit's three bushes,
+        // twelve woodland bushes, three ancient trees, six old-growth, seven forest-floor and
+        // eight deadwood pieces.
+        assert_eq!(Model::all().count(), 10 * 3 + 3 + 12 + 3 + 6 + 7 + 8);
         let model = Model {
             entry: 0,
             individual: 3,
@@ -630,7 +1238,7 @@ mod tests {
         );
         // Shrubs are bushes; a tree without a species has no plant.
         assert!(
-            plant_shrub(&instance([1.0, 2.0, 3.0], 0.5, None))
+            plant_shrub(&instance([1.0, 2.0, 3.0], 0.5, None), &[])
                 .model
                 .is_bush()
         );
@@ -668,6 +1276,7 @@ mod tests {
                 "kit": e.kit.release(),
                 "key": e.key,
                 "individuals": e.individuals,
+                "role": format!("{:?}", e.role).to_lowercase(),
             })).collect::<Vec<_>>(),
             "plantFloats": PLANT_FLOATS,
             "fade": { "band": round(FADE_BAND), "steps": FADE_STEPS },
@@ -712,13 +1321,19 @@ mod tests {
             ChunkConfig::new(64.0, 16).unwrap(),
         )
         .unwrap();
-        let packed = pack(&chunk.trees, &chunk.shrubs);
+        let ground = Ground::of(&chunk);
+        let packed = pack(&chunk.trees, &chunk.shrubs, &ground);
+        let cover = understory(&chunk.trees, &ground);
+        assert!(!cover.is_empty());
         assert_eq!(
             packed.len(),
-            (chunk.trees.len() + chunk.shrubs.len()) * PLANT_FLOATS
+            (chunk.trees.len() + chunk.shrubs.len() + cover.len()) * PLANT_FLOATS
         );
         let unpacked: Vec<_> = unpack(&packed).into_iter().map(Option::unwrap).collect();
-        let expected = plants(&chunk.trees, &chunk.shrubs);
+        let mut expected = plants(&chunk.trees, &chunk.shrubs);
+        let first_cover = expected.len();
+        expected.extend(cover);
+        assert_eq!(unpacked[first_cover].0, Source::Cover(0));
         assert_eq!(
             unpacked.iter().map(|(_, p)| *p).collect::<Vec<_>>(),
             expected
@@ -853,5 +1468,243 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_understory_clears_the_grass_along_its_pieces() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let chunk = generate_chunk(
+            world,
+            ChunkCoord::new(1, 0),
+            ChunkConfig::new(64.0, 32).unwrap(),
+        )
+        .unwrap();
+        let cover = understory(&chunk.trees, &Ground::of(&chunk));
+        let clearings = floor_clearings(&cover);
+        assert!(!clearings.is_empty());
+        // Litter lies where the grass gives way, over the crowns' own, never on the border.
+        let crowns = canopy(&chunk.positions, &chunk.trees);
+        let floor = floor_canopy(&chunk.positions, &chunk.trees, &cover);
+        assert_eq!(floor, floor_canopy(&chunk.positions, &chunk.trees, &cover));
+        assert!(floor.iter().zip(&crowns).all(|(f, c)| f >= c));
+        assert!(floor.iter().zip(&crowns).any(|(f, c)| f > c));
+        for (vertex, p) in chunk.positions.chunks_exact(3).enumerate() {
+            let (row, column) = (vertex / 33, vertex % 33);
+            if row == 0 || column == 0 || row == 32 || column == 32 {
+                assert_eq!(floor[vertex], 0);
+            } else if clearings
+                .iter()
+                .any(|c| worldgen_core::in_clearing(c, p[0], p[2]))
+            {
+                assert_eq!(floor[vertex], 255);
+            }
+        }
+        // Trees and bushes clear nothing.
+        assert!(floor_clearings(&plants(&chunk.trees, &chunk.shrubs)).is_empty());
+        let sized: Vec<_> = cover
+            .iter()
+            .filter(|p| footprint(p.model.entry().key).is_some())
+            .collect();
+        assert_eq!(sized.len(), clearings.len());
+        for (plant, clearing) in sized.iter().zip(&clearings) {
+            let [width, _] = footprint(plant.model.entry().key).unwrap();
+            assert!(worldgen_core::in_clearing(
+                clearing,
+                plant.origin.x,
+                plant.origin.z
+            ));
+            // Along the piece's own x, inside its core and beyond it.
+            let along = |d: f32| {
+                plant
+                    .world_from_local
+                    .transform_point3(Vec3::new(d, 0.0, 0.0))
+            };
+            let inside = along(0.45 * FLOOR_CLEARING * width);
+            let outside = along(0.55 * width);
+            assert!(worldgen_core::in_clearing(clearing, inside.x, inside.z));
+            assert!(!worldgen_core::in_clearing(clearing, outside.x, outside.z));
+        }
+    }
+
+    #[test]
+    fn every_table_names_an_entry_of_its_role() {
+        let tables = [
+            (BROADLEAF_COVER, &[Role::Cover, Role::Wood][..]),
+            (ALDER_COVER, &[Role::Cover]),
+            (BIRCH_COVER, &[Role::Cover]),
+            (CONIFER_COVER, &[Role::Cover, Role::Wood]),
+            (BROADLEAF_WOOD, &[Role::Cover, Role::Wood]),
+            (CONIFER_WOOD, &[Role::Wood]),
+        ];
+        for (table, roles) in tables {
+            for &(key, weight) in table {
+                assert!(weight > 0.0);
+                assert!(roles.contains(&ENTRIES[entry_of(key)].role), "{key}");
+            }
+            assert_eq!(choose(table, 0.0), table[0].0);
+            assert_eq!(choose(table, 0.999_999), table[table.len() - 1].0);
+        }
+        for kind in ["hazel", "holly", "bramble", "hawthorn", "juniper", "elder"] {
+            for variant in [1, 2] {
+                let e = ENTRIES[entry_of(&format!("woodland-bushes.kit.{kind}-{variant}"))];
+                assert_eq!((e.kit, e.role), (KitName::WoodlandBushes, Role::Bush));
+            }
+        }
+        // Every key is its kit's release's.
+        for e in ENTRIES {
+            let release = e.kit.release();
+            let prefix = match e.kit {
+                KitName::Nature => "greyhaven.nature".to_owned(),
+                _ => format!("{release}.kit"),
+            };
+            assert!(e.key.starts_with(&prefix), "{}", e.key);
+        }
+    }
+
+    #[test]
+    fn shrubs_take_the_bush_of_the_trees_they_grow_by() {
+        let shrub = |x: f32| instance([x, 0.0, 0.0], 0.5, None);
+        let kind = |plant: Plant| {
+            let key = plant.model.entry().key;
+            let piece = key.strip_prefix("woodland-bushes.kit.").expect(key);
+            piece.rsplit_once('-').expect(piece).0.to_owned()
+        };
+        let kinds = |species: Option<TreeSpecies>| {
+            (0..64)
+                .map(|i| {
+                    let s = shrub(i as f32 * 40.0);
+                    let trees: Vec<_> = species
+                        .map(|sp| instance([i as f32 * 40.0 + 3.0, 0.0, 0.0], 1.2, Some(sp)))
+                        .into_iter()
+                        .collect();
+                    kind(plant_shrub(&s, &trees))
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let set = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect();
+        assert_eq!(kinds(Some(TreeSpecies::Spruce)), set(&["holly", "juniper"]));
+        assert_eq!(kinds(Some(TreeSpecies::Alder)), set(&["elder", "hazel"]));
+        assert_eq!(kinds(Some(TreeSpecies::Beech)), set(&["hazel", "holly"]));
+        assert_eq!(kinds(None), set(&["bramble", "elder", "hawthorn"]));
+        // A tree beyond the neighbourhood leaves the shrub in the open.
+        let far = instance([20.0, 0.0, 0.0], 1.2, Some(TreeSpecies::Spruce));
+        let open = kind(plant_shrub(&shrub(0.0), &[far]));
+        assert!(kinds(None).contains(&open), "{open}");
+    }
+
+    #[test]
+    fn a_few_of_the_largest_oaks_and_beeches_are_ancient() {
+        let mut ancient = std::collections::BTreeMap::new();
+        let mut large = 0;
+        for i in 0..2000 {
+            let species = if i % 2 == 0 {
+                TreeSpecies::Oak
+            } else {
+                TreeSpecies::Beech
+            };
+            let tree = instance([i as f32 * 7.3, 0.0, (i % 13) as f32], 1.7, Some(species));
+            let plant = plant_tree(&tree).unwrap();
+            large += 1;
+            if plant.model.entry().kit == KitName::OldGrowth {
+                assert_eq!(plant.model.role(), Role::Tree);
+                assert!((0.6..0.85).contains(&plant.scale));
+                *ancient.entry(plant.model.entry().key).or_insert(0) += 1;
+            }
+        }
+        let total: i32 = ancient.values().sum();
+        let share = total as f32 / large as f32;
+        assert!((0.1..0.22).contains(&share), "{share}");
+        assert_eq!(ancient.len(), 3, "{ancient:?}");
+        // Small trees and conifers never are.
+        for species in [TreeSpecies::Spruce, TreeSpecies::Birch, TreeSpecies::Alder] {
+            for i in 0..200 {
+                let tree = instance([i as f32 * 3.1, 0.0, 0.0], 1.7, Some(species));
+                assert_ne!(
+                    plant_tree(&tree).unwrap().model.entry().kit,
+                    KitName::OldGrowth
+                );
+            }
+        }
+        for i in 0..200 {
+            let tree = instance([i as f32 * 3.1, 0.0, 0.0], 1.0, Some(TreeSpecies::Oak));
+            assert_ne!(
+                plant_tree(&tree).unwrap().model.entry().kit,
+                KitName::OldGrowth
+            );
+        }
+    }
+
+    #[test]
+    fn the_ground_is_the_drawn_triangulation() {
+        // A lattice tilted along x (h = x) and bent along the b–c diagonal at one cell.
+        let mut positions = lattice(4);
+        for p in positions.chunks_exact_mut(3) {
+            p[1] = p[0] * 0.5;
+        }
+        let ground = Ground {
+            positions: &positions,
+            resolution: 4,
+            buildings: &[],
+        };
+        let (h, n) = ground.sample(3.0, 5.0).unwrap();
+        assert!((h - 1.5).abs() < 1e-5);
+        assert!((n - Vec3::new(-0.5, 1.0, 0.0).normalize()).length() < 1e-5);
+        assert_eq!(ground.sample(40.0, 0.0), None);
+        // Raise one vertex: only its two triangles move, split along b–c.
+        positions[(2 * 5 + 2) * 3 + 1] += 4.0;
+        let ground = Ground {
+            positions: &positions,
+            resolution: 4,
+            buildings: &[],
+        };
+        // Cell (row 1, column 1) spans x, z -16..0; its d corner is the raised vertex.
+        let (below, _) = ground.sample(-12.0, -12.0).unwrap(); // a-b-c triangle
+        assert!((below - -6.0).abs() < 1e-5, "{below}");
+        let (above, _) = ground.sample(-2.0, -2.0).unwrap(); // b-c-d triangle
+        assert!((above - 2.0).abs() < 1e-5, "{above}");
+    }
+
+    #[test]
+    fn the_understory_lies_on_the_drawn_ground_under_the_trees() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let mut by_kit = std::collections::BTreeMap::new();
+        let mut pieces = 0;
+        for resolution in [32, 16] {
+            let config = ChunkConfig::new(64.0, resolution).unwrap();
+            for (x, z) in [(0, 0), (1, 0), (2, 1), (-3, 2), (-1, -1), (0, -1)] {
+                let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
+                let ground = Ground::of(&chunk);
+                let cover = understory(&chunk.trees, &ground);
+                assert_eq!(cover, understory(&chunk.trees, &ground));
+                for plant in &cover {
+                    let role = plant.model.role();
+                    assert!(matches!(role, Role::Cover | Role::Wood), "{role:?}");
+                    let (height, normal) = ground.sample(plant.origin.x, plant.origin.z).unwrap();
+                    assert!((plant.origin.y - height).abs() < 1e-4);
+                    assert!(normal.y >= UNDERSTORY_SLOPE);
+                    assert!(!ground.built(plant.origin.x, plant.origin.z, 0.5));
+                    assert!((0.85..=1.2).contains(&plant.scale));
+                    // Under a tree: within 6 m of a trunk.
+                    assert!(chunk.trees.iter().any(|t| {
+                        let d = Vec3::from_array(t.position) - plant.origin;
+                        (d.x * d.x + d.z * d.z).sqrt() < 6.0
+                    }));
+                    *by_kit.entry(plant.model.entry().kit).or_insert(0) += 1;
+                }
+                pieces += cover.len();
+            }
+        }
+        assert!(pieces > 100, "{pieces}");
+        for kit in [KitName::OldGrowth, KitName::ForestFloor, KitName::Deadwood] {
+            assert!(by_kit.get(&kit).copied().unwrap_or(0) > 0, "{by_kit:?}");
+        }
+        // The coarsest ring carries none.
+        let coarse = generate_chunk(
+            world,
+            ChunkCoord::new(0, 0),
+            ChunkConfig::new(64.0, 8).unwrap(),
+        )
+        .unwrap();
+        assert!(understory(&coarse.trees, &Ground::of(&coarse)).is_empty());
     }
 }

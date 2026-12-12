@@ -198,12 +198,14 @@ pub fn meadow_grass(
     resolution: u32,
     buildings: JsValue,
 ) -> MeadowGrass {
-    let clearings = clearings(buildings);
     let plants: Vec<worldgen_forest::Plant> = worldgen_forest::unpack(plants)
         .into_iter()
         .flatten()
         .map(|(_, plant)| plant)
         .collect();
+    // The buildings' clearings, and the forest floor's pieces, to which the grass gives way.
+    let mut clearings = clearings(buildings);
+    clearings.extend(worldgen_forest::floor_clearings(&plants));
     let shade = worldgen_forest::shade(positions, size, resolution, &plants);
     let source = worldgen_meadow::Source {
         coord: [x, z],
@@ -351,19 +353,30 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
         "biomes",
         &js_sys::Uint8Array::from(chunk.biomes.as_slice()),
     )?;
-    // The forests' leaf litter at every vertex (#155), which tints the ground under the kits' trees.
+    // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
+    // trees and under the understory's pieces, where the grass gives way.
+    let understory =
+        worldgen_forest::understory(&chunk.trees, &worldgen_forest::Ground::of(&chunk));
     set(
         &object,
         "canopy",
         &js_sys::Uint8Array::from(
-            worldgen_forest::canopy(&chunk.positions, &chunk.trees).as_slice(),
+            worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory).as_slice(),
         ),
     )?;
-    // The forests' plants (#155): the kits' trees and bushes, planted here for both lanes.
+    // The forests' plants (#155): the kits' trees, bushes and understory, planted here for
+    // both lanes.
     set(
         &object,
         "plants",
-        &js_sys::Float32Array::from(worldgen_forest::pack(&chunk.trees, &chunk.shrubs).as_slice()),
+        &js_sys::Float32Array::from(
+            worldgen_forest::pack(
+                &chunk.trees,
+                &chunk.shrubs,
+                &worldgen_forest::Ground::of(&chunk),
+            )
+            .as_slice(),
+        ),
     )?;
     Ok(object)
 }

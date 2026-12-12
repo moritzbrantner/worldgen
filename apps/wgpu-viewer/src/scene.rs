@@ -366,12 +366,14 @@ fn scenery(
         placements.push((Layer::Crown, upright(tree, 2.5)));
     }
     for shrub in &payload.shrubs {
-        if let Some(plant) = drawn(Some(plant_shrub(shrub))) {
+        if let Some(plant) = drawn(Some(plant_shrub(shrub, &payload.trees))) {
             plants.push(plant);
             continue;
         }
         placements.push((Layer::Shrub, upright(shrub, 0.0)));
     }
+    // The understory has no primitive: it is drawn from its kits or not at all.
+    plants.extend(payload.understory.iter().filter_map(|p| drawn(Some(*p))));
     for rock in &payload.rocks {
         let turn = rock.rotation;
         placements.push((

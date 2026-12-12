@@ -26,6 +26,9 @@ worldgen-scene = { path = "../../crates/worldgen-scene" }
 # The outdoor light presets (#128): the native viewer's, bound to render-engine alike.
 worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 
+# render-engine's kit reader: the page's fetched kit files read in the wasm (#193).
+render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+
 # The page's adapter is the browser's only: on other targets only the scene composition builds,
 # so its tests run natively.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

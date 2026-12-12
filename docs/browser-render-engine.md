@@ -40,20 +40,20 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   surfaces](river-surfaces.md), #124), and trunks, crowns and shrubs
   as instances of three meshes the whole world shares; where the Greyhaven kits
   are fetched, the trees and shrubs are their plants instead, which the
-  generation worker packs (`ChunkSnapshot.plants`), drawn by `worldgen-forest`'s
+  generation worker packs (`ChunkSnapshot.plants`), drawn by `worldgen-scene`'s forest
   layer on WebGPU and by `src/render/forestLayer.ts` on three-lighting's
   `LitMaterial` on WebGL 2 ([forests](forests.md), #155; `?forest=off` keeps
   the primitives). The rocks are the rock kits' pieces, which the generation
-  worker places (`ChunkSnapshot.rockPlacements`), drawn by `worldgen-rocks`'
+  worker places (`ChunkSnapshot.rockPlacements`), drawn by `worldgen-scene`'s rock
   layer on WebGPU and by `src/render/rockLayer.ts` on WebGL 2, each piece's
   stand-in where its kit is not fetched ([rocks](rocks.md); `?rocks=off`
   keeps the stand-ins). Each layer has one
-  material, as in the native viewer's `scene.rs`. The buildings standing where the
+  material, as in the native viewer (`crates/worldgen-scene`). The buildings standing where the
   overhang arches stood are the outpost kit's modules with their own
   materials, composed by `worldgen-outpost` ([buildings](buildings.md), #126). Water casts no shadow, and
   shrubs and rocks cast into the two nearest sun cascades only. On WebGPU each
   chunk's meshes and instances are retained `World` handles
-  (`apps/web-render/src/scene.rs`). On WebGL 2 each chunk is a group of meshes
+  (`worldgen-scene`'s `chunks`, the native viewer's lifecycle). On WebGL 2 each chunk is a group of meshes
   and `InstancedMesh`es. Beyond the shown chunks, the [far terrain](far-terrain.md)
   (#150) is one more mesh in a material of its own, which the generation worker
   builds; `?far=off` draws the ring alone.
@@ -72,9 +72,15 @@ chunks are desired, and `worldgen-core` still owns every snapshot.
   prefix, on the same two-sided geometry and tints, and which is in the scene
   only while it shows patches. `?grassSource=kit` draws the kit's grass
   patches instead of the field, and so does a lane without `grassSupport`. The
-  page loads the kit once (`src/render/meadowKit.ts`, Basis atlas through
-  three's `KTX2Loader`) and hands it to the lane with the settings' quality,
-  which also picks the field's view.
+  settings' quality also picks the field's view.
+- **Kits** (#193, [ownership](ownership.md)). On WebGPU the wasm reads every
+  kit through render-engine's kit reader (`worldgen-scene`'s `kits`): per
+  release the lane fetches the files the wasm asks for (`kitNeeds`: the
+  manifest, the descriptor, then exactly the files the layers draw), and the
+  wasm draws each layer once all its kits are here and keeps them for a new
+  device (`RenderLane.readKits`). The WebGL 2 lane still takes the page's
+  TypeScript readers' kits (`src/render/*Kit.ts`, KTX2 through three's
+  `KTX2Loader`) until it draws the same composition (#193 part 3).
 - **Light** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both

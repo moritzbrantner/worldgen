@@ -56,8 +56,7 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   as one mass; its interior takes less sky light; the sun's path through it makes the rim glow
   and the core dark against a low sun; a faint sheen lies on its sunlit side. The last level's
   hull takes the same; the bark of the nearer levels takes only the interior's shade. Natively and
-  on WebGPU `forest_kit.rs` and the page's `forestKit.ts` read the declared crowns
-  (`setForestCrown`); on WebGL 2 `forestLayer.ts`'s `crownOf` applies the same rule. It costs
+  on WebGPU render-engine's kit reader reads the declared crowns (`Piece::crown`); on WebGL 2 `forestLayer.ts`'s `crownOf` applies the same rule. It costs
   0.1 to 0.2 ms of GPU time per view natively, 0.1 to 0.4 on WebGPU and 0.4 to 1.5 ms of wall
   time on WebGL 2, likely because without a masked depth prepass there every overdrawn leaf
   fragment pays for it ([browser](browser-render-engine.md#capability-boundaries)).
@@ -111,14 +110,15 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 
 ## Lanes
 
-- **Native** (`apps/wgpu-viewer`): `forest_kit.rs` reads the kits, `scene.rs` keeps each shown
+- **Native** (`apps/wgpu-viewer`): render-engine's kit reader reads the kits
+  (`worldgen-scene`'s `ForestKit::load`), `worldgen-scene`'s chunk scene keeps each shown
   chunk's plants as retained instances (`ShownForest`) and updates their levels each frame
   (`ChunkScene::update_forest`). `--no-forest` draws the primitives. The interactive window
   compiles pipelines in the background (`Renderer::set_async_pipelines`, render-engine #339); the
   route warms the forests' materials up before it flies.
-- **WebGPU** (`apps/web-render`): the same layer. The page fetches the kits
-  (`src/render/forestKit.ts`) and hands them over piece by piece (`addForestPart`,
-  `finishForestKit`); the generation worker plants each chunk (`worldgen-wasm` packs
+- **WebGPU** (`apps/web-render`): the same layer, its kits read in the wasm by the same reader
+  over the files the page fetches as it asks (`kitNeeds`, #193); the generation worker plants
+  each chunk (`worldgen-wasm` packs
   `ChunkSnapshot.plants`, `worldgen_forest::pack`).
 - **WebGL 2** (`src/render/forestLayer.ts`): three-lighting's `LitMaterial` with its `foliage`
   preset (`@moritzbrantner/three-lighting/kits`), one `InstancedMesh` per model level part for the
@@ -131,11 +131,15 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 
 `?forest=off` keeps the primitives in both browser lanes.
 
-**The kit reader** (#172). worldgen takes render-engine's shared kit reader (`render-engine-kits`,
-render-engine#347) for its presets only. The kits are still read by `forest_kit.rs` natively and
-by `forestKit.ts` in the page: both fill one CPU-side `ForestKit` that the shared layer uploads,
-and the page's reader feeds the WebGL 2 lane as well, while the reader's `Loader` uploads into a
-`World` itself and would bring the kits' normal maps to one lane only.
+**The kit reader** (#172, #193). render-engine's shared kit reader (`render-engine-kits`,
+render-engine#347) reads the kits natively and on WebGPU: its `Loader` uploads every level into
+the `World` with the materials as the kits state them, so the cards take their normal maps and
+the trees' baked levels their object-space normal maps and occlusion on `TEXCOORD_1`, which the
+old readers skipped. It reads the chain a descriptor declares (`lodChain` before `lods`), so the
+nature kit's bushes switch at its chain's 60, 180 and 240 m over four levels; that kit's release
+ships no `descriptor.json`, and `fetch-forest-kits.sh` writes its manifest's descriptor there for
+the WebGL 2 lane's `forestKit.ts`, which reads the chain first too. The WebGL 2 lane keeps that
+TypeScript reader (base colour only) until it draws `worldgen-scene`'s composition (#193 part 3).
 
 ## Evidence
 

@@ -36,15 +36,21 @@ does not follow them yet.
 
 ## Where the code does not follow this yet (2026-12-12)
 
-- **Own kit readers.** The native viewer reads its kits itself (`forest_kit.rs`, `rock_kit.rs`,
-  `meadow_kit.rs`, `outpost_kit.rs`, `terrain_kit.rs`) and the page has a TypeScript copy of
-  each (`forestKit.ts`, `rockKit.ts`, `meadowKit.ts`, `outpostKit.ts`, `terrainKit.ts`), about
-  2,900 lines. They skip conventions the kits use (the trees' object-space normal maps and baked
-  occlusion on `TEXCOORD_1`). worldgen#169.
-- **Composition three times.** The native viewer (`apps/wgpu-viewer/src/scene.rs`), the WebGPU
-  lane (`apps/web-render/src/scene.rs` and `webgpuLane.ts`) and the WebGL 2 lane
-  (`webgl2Lane.ts` and the `*Layer.ts` files) each compose the same layers, materials and tints;
-  the textured ground's `GroundLayers` exists in all three.
+- **The WebGL 2 lane's own kit readers.** The native viewer and the WebGPU lane read every kit
+  through `render-engine-kits` (`crates/worldgen-scene`'s `kits`, #193). The WebGL 2 lane still
+  has a TypeScript reader of each (`forestKit.ts`, `rockKit.ts`, `meadowKit.ts`,
+  `outpostKit.ts`, `terrainKit.ts`, `surfaceDetail.ts`), which skips conventions the kits use
+  (the trees' normal maps, their object-space normal maps and baked occlusion on `TEXCOORD_1`).
+  They go with #193 part 3.
+- **Bridges beside the reader.** Three things `worldgen-scene` does around the reader until
+  render-engine offers them: the rocks' 2048 px texture budget (render-engine#553), the terrain
+  set's layers (render-engine#554), and one material per kit material across scenes
+  (render-engine#555).
+- **Composition twice.** The native viewer and the WebGPU lane compose through
+  `crates/worldgen-scene` (layers, materials, tints, the kits' layers and the chunk lifecycle);
+  the WebGL 2 lane (`webgl2Lane.ts` and the `*Layer.ts` files) still composes the same layers,
+  materials and tints in TypeScript, until render-engine draws a wasm consumer's `World` on
+  WebGL 2 (render-engine#551).
 
 ## Target: compose once in Rust
 

@@ -28,6 +28,7 @@ use render_engine::{
     renderer::{Renderer, Warmup},
     world::{GrassTileId, Instance, InstanceId, MeshId, ShadowCasting, World},
 };
+use render_engine_kits::{Files, Kit, Loader};
 use worldgen_forest::{Plant, Source};
 use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality};
 use worldgen_outpost::{BuildingPlacement, Tier};
@@ -35,6 +36,7 @@ use worldgen_rocks::Rock;
 
 use crate::{
     forest::{ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
+    kits::{KitLayer, Kits},
     layers::{
         Dressing, GroundLayers, Layer, Layers, POSITION_QUANTUM, casting, rock_material,
         terrain_material, trunk_material,
@@ -43,7 +45,7 @@ use crate::{
         Kit as MeadowKit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view,
         tint_ground,
     },
-    outpost::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
+    outpost::{BuildingLayer, LodView, ShownBuildings},
     rocks::{RockKit, RockLayer, RockWork, ShownRocks},
 };
 
@@ -318,6 +320,8 @@ pub struct ChunkScene<K> {
     rocks: Option<RockLayer>,
     /// The detail maps the ground, rocks and trunks draw with (#127).
     dressing: Dressing,
+    /// render-engine's kit reader in this world: each kit texture uploaded once.
+    loader: Loader,
     /// The textured ground's layers (#127), once the terrain kit is here; until then the ground
     /// keeps its vertex colours.
     ground: Option<GroundLayers>,
@@ -347,6 +351,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             forest: None,
             rocks: None,
             dressing: Dressing::default(),
+            loader: Loader::default(),
             ground: None,
             far: Vec::new(),
             warm_forest: false,
@@ -416,9 +421,78 @@ impl<K: Ord + Copy> ChunkScene<K> {
             .dress(&mut self.world, &self.dressing, self.ground.as_ref());
     }
 
-    /// Draws the buildings from `kit` (#126), at `tier`'s levels of detail (#146). Chunks
-    /// accepted before keep what they drew.
-    pub fn set_buildings(&mut self, kit: &OutpostKit, tier: Tier) -> Result<(), String> {
+    /// Draws what `layers` read of `kits` (`docs/ownership.md`: render-engine's kit reader
+    /// reads every kit): the textured ground, the surface detail, the buildings at `tier`'s
+    /// levels of detail, the forests and the rocks at the kits' switch distances times
+    /// `lod_scale`. Returns what could not be read, with why; a layer whose kits are not in
+    /// `kits` keeps what it drew. The meadow's kit is read once by the consumer
+    /// ([`MeadowKit::read`], [`Self::set_meadow`]). Chunks accepted before keep what they drew.
+    pub fn load_kits(
+        &mut self,
+        kits: &Kits,
+        layers: &[KitLayer],
+        lod_scale: f32,
+        tier: Tier,
+    ) -> Vec<String> {
+        let mut failed = Vec::new();
+        let mut note = |layer: KitLayer, error: String| {
+            failed.push(format!(
+                "{layer:?}: {error}; fetch it with apps/web-three/scripts/{}",
+                layer.fetch_script()
+            ));
+        };
+        // The dressing and the ground first: the kits' bark and stone take the detail.
+        for layer in [
+            KitLayer::SurfaceDetail,
+            KitLayer::Ground,
+            KitLayer::Buildings,
+        ] {
+            if !layers.contains(&layer) {
+                continue;
+            }
+            let Some(kit) = layer.releases().first().and_then(|r| kits.get(r)) else {
+                note(layer, "not fetched".into());
+                continue;
+            };
+            let loaded = match layer {
+                KitLayer::SurfaceDetail => Dressing::load(&mut self.world, &mut self.loader, kit)
+                    .map(|dressing| self.set_dressing(dressing)),
+                KitLayer::Ground => GroundLayers::load(&mut self.world, &mut self.loader, kit)
+                    .map(|ground| self.set_ground(ground)),
+                _ => self.load_buildings(kit, tier),
+            };
+            if let Err(error) = loaded {
+                note(layer, error);
+            }
+        }
+        if layers.contains(&KitLayer::Forest) {
+            if kits.has(KitLayer::Forest) {
+                let (kit, missing) = ForestKit::load(&mut self.world, &mut self.loader, kits);
+                missing.into_iter().for_each(|m| note(KitLayer::Forest, m));
+                if !kit.models.is_empty() {
+                    self.set_forest(kit, lod_scale);
+                }
+            } else {
+                note(KitLayer::Forest, "not fetched".into());
+            }
+        }
+        if layers.contains(&KitLayer::Rocks) {
+            if kits.has(KitLayer::Rocks) {
+                let (kit, missing) = RockKit::load(kits);
+                missing.into_iter().for_each(|m| note(KitLayer::Rocks, m));
+                if !kit.pieces.is_empty() {
+                    self.set_rocks(&kit, lod_scale);
+                }
+            } else {
+                note(KitLayer::Rocks, "not fetched".into());
+            }
+        }
+        failed
+    }
+
+    /// Draws the buildings from the outpost kit (#126), at `tier`'s levels of detail (#146).
+    /// Chunks accepted before keep what they drew.
+    pub fn load_buildings<F: Files>(&mut self, kit: &Kit<F>, tier: Tier) -> Result<(), String> {
         self.building_tier = tier;
         if let Some(layer) = self.buildings.take() {
             for resident in self.chunks.values_mut() {
@@ -426,7 +500,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             }
             layer.remove(&mut self.world);
         }
-        self.buildings = Some(BuildingLayer::new(&mut self.world, kit)?);
+        self.buildings = Some(BuildingLayer::load(&mut self.world, &mut self.loader, kit)?);
         Ok(())
     }
 
@@ -434,10 +508,11 @@ impl<K: Ord + Copy> ChunkScene<K> {
         self.buildings.is_some()
     }
 
-    /// Draws the trees and shrubs from the Greyhaven kits (#155), their levels switching at the
-    /// kits' distances times `lod_scale` (`worldgen_forest::lod_scale` of the quality
-    /// profile). Chunks accepted before keep what they drew.
-    pub fn set_forest(&mut self, kit: &ForestKit, lod_scale: f32) {
+    /// Draws the trees and shrubs from the Greyhaven kits' models in the world (#155,
+    /// [`ForestKit::load`]), their levels switching at the kits' distances times `lod_scale`
+    /// (`worldgen_forest::lod_scale` of the quality profile). Chunks accepted before keep what
+    /// they drew.
+    pub fn set_forest(&mut self, kit: ForestKit, lod_scale: f32) {
         if let Some(layer) = self.forest.take() {
             for resident in self.chunks.values_mut() {
                 resident.forest_shown.clear(&mut self.world);

@@ -3259,6 +3259,7 @@ dependencies = [
  "glam 0.34.3",
  "js-sys",
  "render-engine",
+ "render-engine-kits",
  "render-engine-web",
  "serde_json",
  "wasm-bindgen",

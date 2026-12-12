@@ -91,10 +91,12 @@ not fetched leaves its pieces to their stand-ins, and the console or the viewer'
   colour they were baked with (their moss is painted). One material per kit material.
 - **Shadows.** Solid rocks cast into the far cascades through their last level; debris only into
   the two nearest, as the primitives did.
-- **Readers.** Natively through render-engine-kits over the fetched directories
-  (`apps/wgpu-viewer/src/rock_kit.rs`, textures capped at 2048 px by dropping mip levels); in the
-  browser by `src/render/rockKit.ts` for both lanes, handed to `worldgen-rocks`' layer on WebGPU and
-  drawn by `src/render/rockLayer.ts` on three-lighting's `LitMaterial` on WebGL 2.
+- **Readers.** Natively and on WebGPU through render-engine-kits (`worldgen-scene`'s
+  `RockKit::load`, #193): over the fetched directories, and in the wasm over the files the page
+  fetches as it asks; the materials as the kits state them, occlusion maps included, textures
+  capped at 2048 px by dropping mip levels (a bridge until the reader takes a texture budget,
+  render-engine#553). On WebGL 2 by `src/render/rockKit.ts`, drawn by `src/render/rockLayer.ts` on
+  three-lighting's `LitMaterial`.
 
 **Not used: `sandstone-kit`.** asset-tooling's `sandstone-kit` release is the red sandstone
 *building* kit (walls, windows, doors, gables, roofs and a chimney, `sandstone.kit.*`), not rock:

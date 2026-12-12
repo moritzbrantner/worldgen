@@ -8,22 +8,16 @@
 //! also through render-engine's virtual geometry cut (`--cut PIXELS`, `cut.rs`).
 
 mod cut;
-mod forest_kit;
 mod gpu_timer;
-mod meadow_kit;
+mod kits;
 mod mesh;
-mod outpost_kit;
 mod pool_model;
-
 mod quality;
 mod river;
-mod rock_kit;
 mod route;
 mod scene;
 mod scheduler;
 mod streaming;
-mod surface_detail;
-mod terrain_kit;
 mod window;
 
 use std::{
@@ -99,6 +93,8 @@ struct App {
     /// What draws the grass (#142): render-engine's field or the kit.
     grass_source: GrassSource,
     meadow_kit: Option<worldgen_scene::meadow::Kit>,
+    /// The kits, read through render-engine's kit reader.
+    kits: worldgen_scene::kits::Kits,
     started: Instant,
     /// Restricts drawing to the valley scene (valley modes).
     valley: bool,
@@ -133,9 +129,10 @@ impl App {
         view: Option<route::ReviewView>,
         anti_aliasing: worldgen_light::AntiAliasing,
     ) -> Self {
+        let kits = kits::open(meadow_kit);
         let meadow_kit = valley
             .is_none()
-            .then(|| meadow_kit::for_quality(grass, meadow_kit))
+            .then(|| kits::meadow(&kits, grass))
             .flatten();
         let (streamer, camera, reach, title, far_terrain) = match valley {
             None => {
@@ -216,6 +213,7 @@ impl App {
             grass,
             grass_source,
             meadow_kit,
+            kits,
             started: Instant::now(),
             valley: valley.is_some(),
             far: far_terrain,
@@ -369,21 +367,12 @@ impl ApplicationHandler for App {
             Arc::new(window),
             self.quality,
             (!self.valley).then_some(self.anti_aliasing),
+            &self.kits,
         );
         if !self.valley {
-            // Before the grass: its wind blows through the foliage too.
-            if self.forest
-                && let Some(kit) = forest_kit::load_or_warn()
-            {
-                display.set_forest(&kit, self.quality);
-            }
-            // The rocks from asset-tooling's rock kits (docs/rocks.md), at the
-            // forests' level-of-detail scale for the profile.
-            if let Some(kit) = rock_kit::load_or_warn() {
-                display
-                    .chunks
-                    .set_rocks(&kit, worldgen_forest::lod_scale(self.quality.name()));
-            }
+            // Before the grass: its wind blows through the foliage too. The rocks at the
+            // forests' level-of-detail scale for the profile (docs/rocks.md).
+            display.set_plants_and_rocks(&self.kits, self.forest, self.quality);
             if self.grass_source == GrassSource::Field {
                 display.chunks.set_grass_field(self.grass);
                 let view = display.chunks.grass_view();
@@ -506,7 +495,7 @@ fn main() {
     // The meadow follows the quality profile unless `--grass` says otherwise.
     let mut grass: Option<Option<MeadowQuality>> = None;
     let mut grass_source = GrassSource::default();
-    let mut meadow_kit = meadow_kit::default_dir();
+    let mut meadow_kit = kits::meadow_dir();
     // A review view of one spot (#168): x, z, yaw and pitch (degrees).
     let mut view = None;
     let mut args = std::env::args().skip(1);

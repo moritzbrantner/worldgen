@@ -21,6 +21,7 @@ import type { GrassSource } from "./grassField";
 import {
   type FrameWork,
   type LaneReport,
+  type KitChoice,
   type MeadowChoice,
   type RenderLane,
   type StartedLane,
@@ -29,6 +30,7 @@ import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
 import { forestEnabled } from "./forest";
 import { forestKitsUrl, loadForestKit, type ForestKit } from "./forestKit";
 import { sharedRockKit } from "./rockKit";
+import { rocksEnabled } from "./rocks";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
 import { loadTerrainKit, terrainKitUrl, type TerrainKit } from "./terrainKit";
@@ -184,6 +186,16 @@ function terrainKit(): Promise<TerrainKit | null> {
   return terrainKitLoading;
 }
 
+/** The kits a lane that reads its own reads, as the page's query asks (`KitChoice`). */
+function kitChoice(search: string): KitChoice {
+  return {
+    root: forestKitsUrl(),
+    forest: forestEnabled(search),
+    rocks: rocksEnabled(search),
+    ground: new URLSearchParams(search).get("ground") !== "plain",
+  };
+}
+
 /** What R3F holds when no backend started: draws nothing, so the page can show why. */
 function inert(canvas: HTMLCanvasElement) {
   return {
@@ -229,21 +241,26 @@ function LaneFrame({
     }
     if (buildings.current !== lane) {
       buildings.current = lane;
-      void outpostKit().then((kit) => {
-        if (buildings.current === lane) lane.setBuildings(kit);
-      });
-      void forestKit().then((kit) => {
-        if (buildings.current === lane) lane.setForest(kit);
-      });
-      void sharedRockKit().then((kit) => {
-        if (buildings.current === lane) lane.setRocks(kit);
-      });
-      void surfaceDetail().then((detail) => {
-        if (buildings.current === lane) lane.setSurfaceDetail(detail);
-      });
-      void terrainKit().then((kit) => {
-        if (buildings.current === lane) lane.setTerrainKit(kit);
-      });
+      if (lane.readKits) {
+        // The lane reads its kits itself, in the wasm through render-engine's kit reader (#193).
+        lane.readKits(kitChoice(window.location.search));
+      } else {
+        void outpostKit().then((kit) => {
+          if (buildings.current === lane) lane.setBuildings?.(kit);
+        });
+        void forestKit().then((kit) => {
+          if (buildings.current === lane) lane.setForest?.(kit);
+        });
+        void sharedRockKit().then((kit) => {
+          if (buildings.current === lane) lane.setRocks?.(kit);
+        });
+        void surfaceDetail().then((detail) => {
+          if (buildings.current === lane) lane.setSurfaceDetail?.(detail);
+        });
+        void terrainKit().then((kit) => {
+          if (buildings.current === lane) lane.setTerrainKit?.(kit);
+        });
+      }
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
       const asked = { lane, grass };
@@ -251,7 +268,7 @@ function LaneFrame({
       const { quality, source } = meadowChoice(grass);
       // The grass field draws at once (#156); the kit's flowers (or its grass) once it loaded.
       lane.setMeadow(kitLoaded ?? null, quality, source);
-      if (kitLoaded === undefined) {
+      if (kitLoaded === undefined && !lane.readKits) {
         void meadowKit().then((kit) => {
           if (meadow.current === asked) lane.setMeadow(kit, quality, source);
         });

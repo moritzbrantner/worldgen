@@ -17,6 +17,7 @@
 
 pub mod chunks;
 pub mod forest;
+pub mod kits;
 pub mod layers;
 pub mod meadow;
 pub mod outpost;

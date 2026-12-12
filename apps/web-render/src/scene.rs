@@ -21,20 +21,16 @@ use std::{
 
 use glam::{Vec2, Vec3, Vec4};
 use render_engine::{
-    layered::SurfaceLayer,
-    material::TextureData,
     mesh::MeshData,
     quality::ResolvedQuality,
     renderer::Renderer,
     scene::{Camera, Scene, ShadowFilter, Tonemapping},
 };
 use worldgen_meadow::{MeadowChunk, field::GrassField};
-use worldgen_scene::{
-    chunks::Upright, layers::Dressing, meadow::field_tile, outpost::Kit as OutpostKit,
-};
+use worldgen_scene::{chunks::Upright, meadow::field_tile};
 pub use worldgen_scene::{
     chunks::{Chunk as ChunkPayload, ChunkHandles, UploadStats},
-    layers::{Detail, GroundLayers, Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water},
+    layers::{Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water},
 };
 
 /// Floats per vertex of the snapshot's water attributes
@@ -42,9 +38,6 @@ pub use worldgen_scene::{
 pub const WATER_ATTRIBUTES: usize = 4;
 /// Floats per packed scenery instance: x, y, z, rotation, scale.
 pub const INSTANCE_FLOATS: usize = 5;
-
-/// The surface-detail maps (#127) by name: texture, tile size (m) and strength.
-pub type DetailMaps = BTreeMap<String, (TextureData, f32, f32)>;
 
 /// One chunk as the page hands it over: the arrays of its snapshot (the terrain already built
 /// and tinted by the page's `terrainMesh`) and its scenery packed [`INSTANCE_FLOATS`] floats an
@@ -293,54 +286,12 @@ impl DerefMut for ChunkScene {
     }
 }
 
-/// One terrain kit layer as the page hands it over: its colour (sRGB) and
-/// normal map, metres per repeat, roughness and mean colour (linear).
-pub type TerrainLayerData = (TextureData, TextureData, f32, f32, Vec3);
-
 impl ChunkScene {
     pub fn new(renderer: &Renderer) -> Self {
         let mut scene = worldgen_scene::chunks::ChunkScene::new(renderer);
         // The forests' kits arrive after the first frames.
         scene.warm_forest = true;
         Self { scene }
-    }
-
-    /// Textures the ground with the terrain kit's four layers (#127), in
-    /// `terrainKit.ts`'s order. Chunks added before keep their plain colours:
-    /// the page adds them again.
-    pub fn set_terrain_layers(&mut self, layers: [&TerrainLayerData; 4]) {
-        let world = self.scene.world_mut();
-        let surface = layers.map(|(color, normal, tile_metres, roughness, _)| SurfaceLayer {
-            normal: Some(world.add_texture(normal)),
-            perceptual_roughness: *roughness,
-            ..SurfaceLayer::new(world.add_texture(color), *tile_metres)
-        });
-        self.scene
-            .set_ground(GroundLayers::new(surface, layers.map(|layer| layer.4)));
-    }
-
-    /// Draws the ground, rocks and trunks with asset-tooling's surface-detail
-    /// maps (#127), by map name with their tile size and strength, fading over
-    /// `fade` metres. Materials change in place, so shown chunks take them too.
-    pub fn set_surface_detail(&mut self, maps: &DetailMaps, fade: [f32; 2]) {
-        let world = self.scene.world_mut();
-        let dressing = Dressing::from_maps(|name| {
-            maps.get(name)
-                .map(|(texture, tile_metres, strength)| Detail {
-                    texture: world.add_texture(texture),
-                    tile_metres: *tile_metres,
-                    strength: *strength,
-                    fade,
-                })
-        });
-        self.scene.set_dressing(dressing);
-    }
-
-    /// Draws the buildings from `kit` (#126) at the current tier. Chunks
-    /// added before keep what they drew: the page adds them again.
-    pub fn set_buildings(&mut self, kit: &OutpostKit) -> Result<(), String> {
-        let tier = self.scene.building_tier;
-        self.scene.set_buildings(kit, tier)
     }
 
     /// Uploads a chunk's meshes and adds the instances that draw it and its

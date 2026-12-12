@@ -6,67 +6,36 @@
 //! device can be rebuilt (render-engine-web creates the new device and calls
 //! [`App::init`] again).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glam::Vec3;
 use render_engine::{
+    mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{EncodeWork, PrepareWork, Viewport, Warmup},
     wgpu,
     wind::Wind,
 };
+use render_engine_kits::Kit as ReadKit;
 use render_engine_web::{App, DeviceLost, Error, FrameInfo, Gpu, Options, Running, now, timing};
 use wasm_bindgen::prelude::*;
-
-use glam::{Vec2, Vec4};
-use render_engine::{
-    material::{Sampler, TextureData},
-    mesh::MeshData,
-};
-use worldgen_meadow::{Quality as MeadowQuality, Species};
-use worldgen_outpost::Compositions;
+use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
-    forest::{Crown, ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
+    kits::{KitLayer, Kits},
     meadow::{Kit, MeadowWork},
-    outpost::{Kit as OutpostKit, KitMaterial, KitPrimitive},
-    rocks::{KitPart as RockPart, RockKit, RockMaterial},
 };
 
-use crate::scene::{
-    ChunkPayload, ChunkScene, DetailMaps, Layer, PagePayload, TerrainLayerData, View, frame_scene,
-};
-use worldgen_forest::Model;
+use crate::scene::{ChunkPayload, ChunkScene, Layer, PagePayload, View, frame_scene};
 use worldgen_light::{AntiAliasing, SceneLight};
-use worldgen_rocks::KitName;
 
-/// The outpost kit (#126) as the page hands it over, piece by piece, then
-/// whole; kept on the CPU like the chunks, so a new device gets it again.
+/// One kit's files as the page fetches them (#193), until it is whole; then it is read through
+/// render-engine's kit reader and kept in [`Page::kits`], so a new device draws it again.
 #[derive(Default)]
-struct OutpostSource {
-    compositions: Option<Compositions>,
-    textures: Vec<TextureData>,
-    materials: Vec<KitMaterial>,
-    modules: BTreeMap<(String, String), Vec<KitPrimitive>>,
-    /// The whole kit, once [`WorldRenderer::finish_outpost_kit`] ran.
-    kit: Option<OutpostKit>,
-}
-
-/// The forests' kits (#155) as the page hands them over, piece by piece, then
-/// whole; kept on the CPU like the chunks, so a new device gets them again.
-#[derive(Default)]
-struct ForestSource {
-    kit: ForestKit,
-    /// Whether [`WorldRenderer::finish_forest_kit`] ran: the scene draws it.
-    finished: bool,
-}
-
-/// The rock kits (`docs/rocks.md`) as the page hands them over, piece by piece,
-/// then whole; kept on the CPU like the chunks, so a new device gets them again.
-#[derive(Default)]
-struct RockSource {
-    kit: RockKit,
-    /// Whether [`WorldRenderer::finish_rock_kit`] ran: the scene draws it.
-    finished: bool,
+struct KitStage {
+    files: HashMap<String, Vec<u8>>,
+    /// Files the page could not fetch.
+    missing: BTreeSet<String>,
+    done: bool,
 }
 
 /// What [`WorldRenderer::frame`] reports.
@@ -106,45 +75,19 @@ struct Stats {
     rock_edits: u32,
 }
 
-/// The meadow kit as the page hands it over, piece by piece (#125): kept on
-/// the CPU like the chunks, so a new device gets it again.
+/// The meadow (#125): its kit once read, and the qualities the page set.
 #[derive(Default)]
 struct MeadowSource {
-    pieces: Vec<[Option<MeshData>; 2]>,
-    atlas: Option<TextureData>,
+    kit: Option<Kit>,
     quality: Option<MeadowQuality>,
     /// The grass field's quality (#156), when it draws the grass; the kit
     /// then draws only its flowers.
     field: Option<MeadowQuality>,
 }
 
-impl MeadowSource {
-    /// The whole kit and the quality, once every piece and the atlas are here
-    /// and grass is on.
-    fn kit(&self) -> Option<(Kit, MeadowQuality)> {
-        let quality = self.quality?;
-        let meshes = self
-            .pieces
-            .iter()
-            .map(|[full, lod1]| Some([full.clone()?, lod1.clone()?]))
-            .collect::<Option<Vec<_>>>()?;
-        (meshes.len() == Species::ALL.len()).then_some(())?;
-        Some((
-            Kit {
-                meshes,
-                atlas: self.atlas.clone()?,
-            },
-            quality,
-        ))
-    }
-}
-
 struct Page {
     payloads: BTreeMap<u32, ChunkPayload>,
     meadow: MeadowSource,
-    outpost: OutpostSource,
-    forest: ForestSource,
-    rocks: RockSource,
     view: View,
     /// The outdoor light (#128) the page set.
     light: SceneLight,
@@ -162,12 +105,14 @@ struct Page {
     device: serde_json::Value,
     /// The far terrain (#150) per part with its grid (#152), kept for a new device like the chunks.
     far: Vec<Option<(MeshData, f32)>>,
-    /// The surface-detail maps (#127) by name, with tile size and strength, and
-    /// their fade; kept for a new device like the chunks.
-    surface: (DetailMaps, [f32; 2]),
-    /// The terrain kit's layers (#127), in `terrainKit.ts`'s order, as they
-    /// arrive; drawn once all four are here, and kept for a new device.
-    terrain: Vec<Option<TerrainLayerData>>,
+    /// The kits' files as they arrive, by release (#193).
+    kit_files: BTreeMap<String, KitStage>,
+    /// The whole kits, read through render-engine's kit reader; kept for a new device.
+    kits: Kits,
+    /// The layers the page asked for, and those whose kits are all here (drawn, and drawn
+    /// again on a new device).
+    kit_layers: BTreeSet<KitLayer>,
+    whole_layers: BTreeSet<KitLayer>,
 }
 
 struct State {
@@ -192,20 +137,127 @@ impl Page {
     }
 
     /// Hands the kit and quality to the scene (no grass until the kit is
-    /// whole).
+    /// here).
     fn apply_meadow(&self, state: &mut State) {
-        let kit = self.meadow.kit();
         state
             .scene
-            .set_meadow(kit.as_ref().map(|(kit, quality)| (kit, *quality)));
+            .set_meadow(self.meadow.kit.as_ref().zip(self.meadow.quality));
     }
 
-    /// The terrain kit's four layers (#127), once all have arrived.
-    fn terrain_layers(&self) -> Option<[&TerrainLayerData; 4]> {
-        match self.terrain.as_slice() {
-            [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]),
-            _ => None,
+    /// Draws `layers` from the whole kits in `state`'s scene, and says what could not be read.
+    fn load_kits(&self, state: &mut State, layers: &[KitLayer]) {
+        let failed = state.scene.load_kits(
+            &self.kits,
+            layers,
+            worldgen_forest::lod_scale(self.profile.name()),
+            worldgen_outpost::Tier::of_quality(self.profile.name()),
+        );
+        for failed in failed {
+            web_sys::console::warn_1(&JsValue::from_str(&format!("kits: {failed}")));
         }
+    }
+
+    /// The files of `release` still to fetch; none once it is whole (then read into
+    /// [`Self::kits`]) or not there.
+    fn kit_stage(&mut self, release: &str) -> Vec<String> {
+        let layers: Vec<KitLayer> = self.kit_layers.iter().copied().collect();
+        let stage = self.kit_files.entry(release.to_owned()).or_default();
+        if stage.done {
+            return Vec::new();
+        }
+        let pending = |paths: Vec<String>, stage: &KitStage| -> Vec<String> {
+            paths
+                .into_iter()
+                .filter(|p| !stage.files.contains_key(p) && !stage.missing.contains(p))
+                .collect()
+        };
+        let warn = |error: String| {
+            web_sys::console::warn_1(&JsValue::from_str(&format!("{release}: {error}")));
+        };
+        let Some(manifest) = stage.files.get("manifest.json") else {
+            if stage.missing.contains("manifest.json") {
+                stage.done = true;
+                warn("not fetched; its layers draw without it".into());
+                return Vec::new();
+            }
+            return vec!["manifest.json".to_owned()];
+        };
+        let next = match ReadKit::<HashMap<String, Vec<u8>>>::descriptor_paths(manifest) {
+            Ok(paths) => pending(paths, stage),
+            Err(error) => {
+                stage.done = true;
+                warn(error.to_string());
+                return Vec::new();
+            }
+        };
+        if !next.is_empty() {
+            return next;
+        }
+        let next = match ReadKit::open(&stage.files) {
+            Ok(kit) => pending(worldgen_scene::kits::wanted(release, &kit, &layers), stage),
+            Err(error) => {
+                stage.done = true;
+                warn(error.to_string());
+                return Vec::new();
+            }
+        };
+        if !next.is_empty() {
+            return next;
+        }
+        stage.done = true;
+        let files = std::mem::take(&mut stage.files);
+        if let Err(error) = self.kits.insert(release, files) {
+            warn(error.to_string());
+        }
+        Vec::new()
+    }
+
+    /// Draws each layer the page asked for once all its kits are here (or known not to be),
+    /// and adds the shown chunks again so they draw it too.
+    fn draw_whole_layers(&mut self, live: Option<(&Gpu, &mut State)>) {
+        let whole: Vec<KitLayer> = self
+            .kit_layers
+            .iter()
+            .copied()
+            .filter(|layer| !self.whole_layers.contains(layer))
+            .filter(|layer| {
+                layer
+                    .releases()
+                    .iter()
+                    .all(|r| self.kit_files.get(*r).is_some_and(|s| s.done))
+            })
+            .collect();
+        if whole.is_empty() {
+            return;
+        }
+        self.whole_layers.extend(whole.iter().copied());
+        if whole.contains(&KitLayer::Meadow) {
+            self.meadow.kit = self.kits.get(worldgen_scene::kits::MEADOW).and_then(|kit| {
+                Kit::read(kit)
+                    .inspect_err(|error| {
+                        web_sys::console::warn_1(&JsValue::from_str(&format!(
+                            "meadow: no kit ({error})"
+                        )))
+                    })
+                    .ok()
+            });
+        }
+        let Some((gpu, state)) = live else {
+            return;
+        };
+        let layers: Vec<KitLayer> = whole
+            .iter()
+            .copied()
+            .filter(|l| *l != KitLayer::Meadow)
+            .collect();
+        self.load_kits(state, &layers);
+        self.apply_field(state);
+        self.apply_meadow(state);
+        let ids: Vec<u32> = self.payloads.keys().copied().collect();
+        for id in ids {
+            self.upload(state, id);
+        }
+        warm_up(gpu, state, &self.light);
     }
 
     fn upload(&mut self, state: &mut State, id: u32) {
@@ -245,38 +297,21 @@ impl App for Page {
             missing_post,
         };
         state.scene.building_tier = worldgen_outpost::Tier::of_quality(self.profile.name());
-        if self.forest.finished {
-            state.scene.set_forest(
-                &self.forest.kit,
-                worldgen_forest::lod_scale(self.profile.name()),
-            );
-        }
-        if self.rocks.finished {
-            state.scene.set_rocks(
-                &self.rocks.kit,
-                worldgen_forest::lod_scale(self.profile.name()),
-            );
-        }
+        // The layers whose kits are here, again on a new device.
+        let layers: Vec<KitLayer> = self
+            .whole_layers
+            .iter()
+            .copied()
+            .filter(|l| *l != KitLayer::Meadow)
+            .collect();
+        self.load_kits(&mut state, &layers);
         self.apply_field(&mut state);
         self.apply_meadow(&mut state);
-        if let Some(kit) = &self.outpost.kit
-            && let Err(error) = state.scene.set_buildings(kit)
-        {
-            self.failed = Some(format!("outpost kit: {error}"));
-        }
         for (index, part) in self.far.iter().enumerate() {
             let (mesh, quantum) = part
                 .as_ref()
                 .map_or((None, 1.0), |(mesh, q)| (Some(mesh), *q));
             state.scene.set_far_part(index, mesh, quantum);
-        }
-        if !self.surface.0.is_empty() {
-            state
-                .scene
-                .set_surface_detail(&self.surface.0, self.surface.1);
-        }
-        if let Some(layers) = self.terrain_layers() {
-            state.scene.set_terrain_layers(layers);
         }
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
@@ -409,9 +444,6 @@ impl WorldRenderer {
         let page = Page {
             payloads: BTreeMap::new(),
             meadow: MeadowSource::default(),
-            outpost: OutpostSource::default(),
-            forest: ForestSource::default(),
-            rocks: RockSource::default(),
             view: View {
                 eye: Vec3::new(0.0, 40.0, 0.0),
                 forward: Vec3::NEG_Z,
@@ -432,8 +464,10 @@ impl WorldRenderer {
             failed: None,
             device: serde_json::Value::Null,
             far: Vec::new(),
-            surface: (BTreeMap::new(), [8.0, 24.0]),
-            terrain: Vec::new(),
+            kit_files: BTreeMap::new(),
+            kits: Kits::default(),
+            kit_layers: BTreeSet::new(),
+            whole_layers: BTreeSet::new(),
         };
         let running = render_engine_web::start(canvas, Options::default(), page)
             .await
@@ -581,691 +615,70 @@ impl WorldRenderer {
         })
     }
 
-    /// One piece of the meadow kit (#125): `species` in
-    /// `worldgen_meadow::Species` order, `variant` 0 for full detail and 1
-    /// for `lod1`, with its glTF arrays (colours RGBA).
-    #[wasm_bindgen(js_name = setMeadowPiece)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_meadow_piece(
-        &self,
-        species: u8,
-        variant: u8,
-        positions: &[f32],
-        normals: &[f32],
-        uvs: &[f32],
-        colors: &[f32],
-        indices: Vec<u32>,
-    ) -> Result<(), JsValue> {
-        let (species, variant) = (usize::from(species), usize::from(variant));
-        if species >= Species::ALL.len() || variant > 1 {
-            return Err(js_error(format!("no meadow piece {species}/{variant}")));
-        }
-        let vec3 = |values: &[f32]| {
-            values
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|v| Vec3::from_array(*v))
-                .collect()
-        };
-        let mesh = MeshData {
-            positions: vec3(positions),
-            normals: vec3(normals),
-            uvs: uvs
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|v| Vec2::from_array(*v))
-                .collect(),
-            colors: colors
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|v| Vec4::from_array(*v))
-                .collect(),
-            indices,
-            ..MeshData::default()
-        };
-        self.running.with(|page, _| {
-            let pieces = &mut page.meadow.pieces;
-            if pieces.len() < Species::ALL.len() {
-                pieces.resize_with(Species::ALL.len(), Default::default);
-            }
-            pieces[species][variant] = Some(mesh);
-        });
-        Ok(())
-    }
-
-    /// The outpost kit's descriptor (#126): its compositions, as JSON.
-    #[wasm_bindgen(js_name = setOutpostDescriptor)]
-    pub fn set_outpost_descriptor(&self, json: &str) -> Result<(), JsValue> {
-        let descriptor: serde_json::Value = serde_json::from_str(json).map_err(js_error)?;
-        let compositions = Compositions::from_descriptor(&descriptor).map_err(js_error)?;
+    /// The kit releases the scene reads (`docs/ownership.md`: render-engine's kit reader reads
+    /// them here, in the wasm): the buildings, surface detail, meadow and, as asked, the forests
+    /// (`?forest=off` keeps the primitives), the rocks and the textured ground (`?ground=plain`
+    /// keeps the vertex colours). The page fetches each one's files as [`Self::kit_needs`] asks.
+    #[wasm_bindgen(js_name = kitReleases)]
+    pub fn kit_releases(&self, forest: bool, rocks: bool, ground: bool) -> Vec<String> {
+        let mut layers = vec![
+            KitLayer::Buildings,
+            KitLayer::SurfaceDetail,
+            KitLayer::Meadow,
+        ];
+        layers.extend(forest.then_some(KitLayer::Forest));
+        layers.extend(rocks.then_some(KitLayer::Rocks));
+        layers.extend(ground.then_some(KitLayer::Ground));
         self.running
-            .with(|page, _| page.outpost.compositions = Some(compositions));
-        Ok(())
-    }
-
-    /// The next texture of the outpost kit: its RGBA8 mip chain, level 0
-    /// first, levels concatenated; sRGB for colour, linear for data maps.
-    /// Returns its index.
-    /// One map of asset-tooling's surface-detail set (#127), as data RGBA8
-    /// with its mip chain packed level after level, with the descriptor's tile
-    /// size, strength and fade; the ground, rocks and trunks take it.
-    #[wasm_bindgen(js_name = setSurfaceDetail)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_surface_detail(
-        &self,
-        name: &str,
-        width: u32,
-        height: u32,
-        texels: &[u8],
-        tile_metres: f32,
-        strength: f32,
-        fade_start: f32,
-        fade_end: f32,
-    ) -> Result<(), JsValue> {
-        let levels = mip_levels(width, height, texels).ok_or_else(|| js_error("short levels"))?;
-        let texture = TextureData {
-            width,
-            height,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            levels,
-            sampler: Sampler::default(),
-        };
-        self.running.with(|page, live| {
-            page.surface
-                .0
-                .insert(name.to_owned(), (texture, tile_metres, strength));
-            page.surface.1 = [fade_start, fade_end];
-            if let Some((_, state)) = live {
-                state
-                    .scene
-                    .set_surface_detail(&page.surface.0, page.surface.1);
-            }
-        });
-        Ok(())
-    }
-
-    /// Hands over layer `index` of the terrain kit (#127, `terrainKit.ts`'s
-    /// `TERRAIN_LAYERS`): its colour (sRGB) and normal map, each RGBA8 with
-    /// its mip chain level 0 first, metres per repeat, roughness and mean
-    /// colour (linear). Once all four are here the ground is textured, and
-    /// the shown chunks are added again with their masks.
-    #[wasm_bindgen(js_name = setTerrainLayer)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_terrain_layer(
-        &self,
-        index: u32,
-        color_width: u32,
-        color_height: u32,
-        color: &[u8],
-        normal_width: u32,
-        normal_height: u32,
-        normal: &[u8],
-        tile_metres: f32,
-        roughness: f32,
-        mean: &[f32],
-    ) -> Result<(), JsValue> {
-        let texture = |width, height, texels, format| {
-            Ok::<_, JsValue>(TextureData {
-                width,
-                height,
-                format,
-                levels: mip_levels(width, height, texels)
-                    .ok_or_else(|| js_error("short levels"))?,
-                sampler: Sampler::default(),
-            })
-        };
-        let [r, g, b] = mean else {
-            return Err(js_error("a mean colour is three values"));
-        };
-        let layer = (
-            texture(
-                color_width,
-                color_height,
-                color,
-                wgpu::TextureFormat::Rgba8UnormSrgb,
-            )?,
-            texture(
-                normal_width,
-                normal_height,
-                normal,
-                wgpu::TextureFormat::Rgba8Unorm,
-            )?,
-            tile_metres,
-            roughness,
-            Vec3::new(*r, *g, *b),
-        );
-        self.running.with(|page, live| {
-            let index = index as usize;
-            if page.terrain.len() <= index {
-                page.terrain.resize_with(index + 1, || None);
-            }
-            page.terrain[index] = Some(layer);
-            if let Some((_, state)) = live
-                && let Some(layers) = page.terrain_layers()
-            {
-                state.scene.set_terrain_layers(layers);
-                let ids: Vec<u32> = page.payloads.keys().copied().collect();
-                for id in ids {
-                    page.upload(state, id);
-                }
-            }
-        });
-        Ok(())
-    }
-
-    #[wasm_bindgen(js_name = addOutpostTexture)]
-    pub fn add_outpost_texture(
-        &self,
-        width: u32,
-        height: u32,
-        srgb: bool,
-        texels: &[u8],
-    ) -> Result<u32, JsValue> {
-        let levels = mip_levels(width, height, texels).ok_or_else(|| js_error("short levels"))?;
-        let format = if srgb {
-            wgpu::TextureFormat::Rgba8UnormSrgb
-        } else {
-            wgpu::TextureFormat::Rgba8Unorm
-        };
-        Ok(self.running.with(|page, _| {
-            page.outpost.textures.push(TextureData {
-                width,
-                height,
-                format,
-                levels,
-                sampler: Sampler::default(),
-            });
-            page.outpost.textures.len() as u32 - 1
-        }))
-    }
-
-    /// The next material of the outpost kit; textures by the indices
-    /// [`Self::add_outpost_texture`] returned, -1 for none. Returns its index.
-    #[wasm_bindgen(js_name = addOutpostMaterial)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_outpost_material(
-        &self,
-        name: &str,
-        base_color: &[f32],
-        base_color_texture: i32,
-        normal_texture: i32,
-        metallic_roughness_texture: i32,
-        metallic: f32,
-        roughness: f32,
-    ) -> u32 {
-        let index = |i: i32| usize::try_from(i).ok();
-        let color = |c: usize| base_color.get(c).copied().unwrap_or(1.0);
-        let material = KitMaterial {
-            name: name.to_owned(),
-            base_color: Vec4::new(color(0), color(1), color(2), color(3)),
-            base_color_texture: index(base_color_texture),
-            normal_texture: index(normal_texture),
-            metallic_roughness_texture: index(metallic_roughness_texture),
-            metallic,
-            roughness,
-        };
-        self.running.with(|page, _| {
-            page.outpost.materials.push(material);
-            page.outpost.materials.len() as u32 - 1
-        })
-    }
-
-    /// One primitive of an outpost kit module (`key`, `variant`), in the
-    /// module's frame, with tangents.
-    #[wasm_bindgen(js_name = addOutpostPrimitive)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_outpost_primitive(
-        &self,
-        key: &str,
-        variant: &str,
-        material: u32,
-        positions: &[f32],
-        normals: &[f32],
-        uvs: &[f32],
-        tangents: &[f32],
-        indices: Vec<u32>,
-    ) {
-        let vec3 = |values: &[f32]| {
-            values
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|v| Vec3::from_array(*v))
-                .collect()
-        };
-        let mesh = MeshData {
-            positions: vec3(positions),
-            normals: vec3(normals),
-            uvs: uvs
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|v| Vec2::from_array(*v))
-                .collect(),
-            tangents: tangents
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|v| Vec4::from_array(*v))
-                .collect(),
-            indices,
-            ..MeshData::default()
-        };
-        self.running.with(|page, _| {
-            page.outpost
-                .modules
-                .entry((key.to_owned(), variant.to_owned()))
-                .or_default()
-                .push(KitPrimitive {
-                    mesh,
-                    material: material as usize,
-                });
-        });
-    }
-
-    /// Draws the buildings from the outpost kit handed over so far, and adds
-    /// the chunks shown before again so they draw them too.
-    #[wasm_bindgen(js_name = finishOutpostKit)]
-    pub fn finish_outpost_kit(&self) -> Result<(), JsValue> {
-        self.running.with(|page, live| {
-            let source = std::mem::take(&mut page.outpost);
-            let kit = OutpostKit {
-                compositions: source
-                    .compositions
-                    .ok_or_else(|| js_error("no outpost descriptor"))?,
-                modules: source.modules,
-                materials: source.materials,
-                textures: source.textures,
-            };
-            if let Some((gpu, state)) = live {
-                state.scene.set_buildings(&kit).map_err(js_error)?;
-                let ids: Vec<u32> = page.payloads.keys().copied().collect();
-                for id in ids {
-                    page.upload(state, id);
-                }
-                warm_up(gpu, state, &page.light);
-            }
-            page.outpost.kit = Some(kit);
-            Ok(())
-        })
-    }
-
-    /// The next texture of the forests' kits (#155): its sRGB RGBA8 mip chain,
-    /// level 0 first, levels concatenated. Returns its index.
-    #[wasm_bindgen(js_name = addForestTexture)]
-    pub fn add_forest_texture(
-        &self,
-        width: u32,
-        height: u32,
-        texels: &[u8],
-    ) -> Result<u32, JsValue> {
-        let levels = mip_levels(width, height, texels)
-            .ok_or_else(|| js_error("forest texture levels are short"))?;
-        Ok(self.running.with(|page, _| {
-            page.forest.kit.textures.push(TextureData {
-                width,
-                height,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                levels,
-                sampler: Sampler::default(),
-            });
-            page.forest.kit.textures.len() as u32 - 1
-        }))
-    }
-
-    /// The next material of the forests' kits: linear RGBA, its texture by
-    /// the index [`Self::add_forest_texture`] returned (-1 for none), and the
-    /// glTF mask's cutoff (negative for an opaque material). Returns its index.
-    #[wasm_bindgen(js_name = addForestMaterial)]
-    pub fn add_forest_material(
-        &self,
-        base_color: &[f32],
-        base_color_texture: i32,
-        metallic: f32,
-        roughness: f32,
-        alpha_cutoff: f32,
-        double_sided: bool,
-    ) -> u32 {
-        let color = |i: usize| base_color.get(i).copied().unwrap_or(1.0);
-        let material = ForestMaterial {
-            base_color: Vec4::new(color(0), color(1), color(2), color(3)),
-            base_color_texture: usize::try_from(base_color_texture).ok(),
-            metallic,
-            roughness,
-            alpha_cutoff: (alpha_cutoff >= 0.0).then_some(alpha_cutoff),
-            double_sided,
-        };
-        self.running.with(|page, _| {
-            page.forest.kit.materials.push(material);
-            page.forest.kit.materials.len() as u32 - 1
-        })
-    }
-
-    /// The switch distances (m, for an unscaled instance) of model `entry`,
-    /// `individual` of the forests' kits (`worldgen_forest::ENTRIES`). The
-    /// model has one level more than distances: a scatter piece's last is
-    /// empty (`KitModel::end_at`), and no part arrives for it.
-    #[wasm_bindgen(js_name = setForestSwitch)]
-    pub fn set_forest_switch(&self, entry: u8, individual: u8, switch: Vec<f32>) {
-        let model = Model { entry, individual };
-        self.running.with(|page, _| {
-            let model = page
-                .forest
-                .kit
-                .models
-                .entry(model)
-                .or_insert_with(KitModel::default);
-            if model.levels.len() <= switch.len() {
-                model.levels.resize_with(switch.len() + 1, Vec::new);
-            }
-            model.switch = switch;
-        });
-    }
-
-    /// The crown (an ellipsoid's centre and half-axes, m, in the entry's
-    /// frame) the kit's descriptor declares for model `entry`, `individual`
-    /// (asset-tooling#1023); without one the layer fits one to its cards.
-    #[wasm_bindgen(js_name = setForestCrown)]
-    pub fn set_forest_crown(&self, entry: u8, individual: u8, center: &[f32], radii: &[f32]) {
-        let (Ok(center), Ok(radii)) = (<[f32; 3]>::try_from(center), <[f32; 3]>::try_from(radii))
-        else {
-            return;
-        };
-        let model = Model { entry, individual };
-        self.running.with(|page, _| {
-            page.forest
-                .kit
-                .models
-                .entry(model)
-                .or_insert_with(KitModel::default)
-                .crown = Some(Crown {
-                center: Vec3::from_array(center),
-                radii: Vec3::from_array(radii),
-            });
-        });
-    }
-
-    /// One part of level `level` of model `entry`, `individual`, in the
-    /// entry's frame: positions, normals and UVs, its tint as RGBA (`COLOR_0`;
-    /// empty for none) and its `_WIND` weights, four bytes a vertex (empty for
-    /// none), in the material [`Self::add_forest_material`] returned.
-    #[wasm_bindgen(js_name = addForestPart)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_forest_part(
-        &self,
-        entry: u8,
-        individual: u8,
-        level: u32,
-        material: u32,
-        positions: &[f32],
-        normals: &[f32],
-        uvs: &[f32],
-        colors: &[f32],
-        wind: &[u8],
-        indices: Vec<u32>,
-    ) {
-        let mesh = MeshData {
-            positions: positions
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|p| Vec3::from_array(*p))
-                .collect(),
-            normals: normals
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|n| Vec3::from_array(*n))
-                .collect(),
-            uvs: uvs
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|uv| Vec2::from_array(*uv))
-                .collect(),
-            colors: colors
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| Vec4::from_array(*c))
-                .collect(),
-            wind: wind.as_chunks::<4>().0.to_vec(),
-            indices,
-            ..MeshData::default()
-        };
-        let model = Model { entry, individual };
-        self.running.with(|page, _| {
-            let levels = &mut page
-                .forest
-                .kit
-                .models
-                .entry(model)
-                .or_insert_with(KitModel::default)
-                .levels;
-            let level = level as usize;
-            if levels.len() <= level {
-                levels.resize_with(level + 1, Vec::new);
-            }
-            levels[level].push(KitPart {
-                mesh,
-                material: material as usize,
-            });
-        });
-    }
-
-    /// Draws the trees and shrubs from the forests' kits handed over so far
-    /// (#155), and adds the chunks shown before again so they draw them too.
-    #[wasm_bindgen(js_name = finishForestKit)]
-    pub fn finish_forest_kit(&self) {
-        self.running.with(|page, live| {
-            page.forest.finished = true;
-            if let Some((gpu, state)) = live {
-                state.scene.set_forest(
-                    &page.forest.kit,
-                    worldgen_forest::lod_scale(page.profile.name()),
-                );
-                page.apply_field(state);
-                let ids: Vec<u32> = page.payloads.keys().copied().collect();
-                for id in ids {
-                    page.upload(state, id);
-                }
-                warm_up(gpu, state, &page.light);
-            }
-        });
-    }
-
-    /// The next texture of the rock kits (`docs/rocks.md`): its RGBA8 mip
-    /// chain, level 0 first, levels concatenated, colour (`srgb`) or data.
-    /// Returns its index.
-    #[wasm_bindgen(js_name = addRockTexture)]
-    pub fn add_rock_texture(
-        &self,
-        width: u32,
-        height: u32,
-        srgb: bool,
-        texels: &[u8],
-    ) -> Result<u32, JsValue> {
-        let levels = mip_levels(width, height, texels)
-            .ok_or_else(|| js_error("rock texture levels are short"))?;
-        let format = if srgb {
-            wgpu::TextureFormat::Rgba8UnormSrgb
-        } else {
-            wgpu::TextureFormat::Rgba8Unorm
-        };
-        Ok(self.running.with(|page, _| {
-            page.rocks.kit.textures.push(TextureData {
-                width,
-                height,
-                format,
-                levels,
-                sampler: Sampler::default(),
-            });
-            page.rocks.kit.textures.len() as u32 - 1
-        }))
-    }
-
-    /// The next material of the rock kits, of the kit `release` names: linear
-    /// RGBA, its maps by the indices [`Self::add_rock_texture`] returned (-1
-    /// for none), whether its normal map is in object space. Returns its index.
-    #[wasm_bindgen(js_name = addRockMaterial)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_rock_material(
-        &self,
-        release: &str,
-        base_color: &[f32],
-        base_color_texture: i32,
-        metallic_roughness_texture: i32,
-        normal_texture: i32,
-        object_space: bool,
-        metallic: f32,
-        roughness: f32,
-        double_sided: bool,
-    ) -> Result<u32, JsValue> {
-        let kit = KitName::ALL
+            .with(|page, _| page.kit_layers = layers.iter().copied().collect());
+        worldgen_scene::kits::releases(layers)
             .into_iter()
-            .find(|k| k.release() == release)
-            .ok_or_else(|| js_error(&format!("no rock kit {release}")))?;
-        let color = |i: usize| base_color.get(i).copied().unwrap_or(1.0);
-        let index = |i: i32| usize::try_from(i).ok();
-        let material = RockMaterial {
-            kit,
-            base_color: Vec4::new(color(0), color(1), color(2), color(3)),
-            base_color_texture: index(base_color_texture),
-            metallic_roughness_texture: index(metallic_roughness_texture),
-            normal_texture: index(normal_texture),
-            object_space,
-            metallic,
-            roughness,
-            double_sided,
-        };
-        Ok(self.running.with(|page, _| {
-            page.rocks.kit.materials.push(material);
-            page.rocks.kit.materials.len() as u32 - 1
-        }))
+            .map(str::to_owned)
+            .collect()
     }
 
-    /// The switch distances (m, for an unscaled piece) of rock piece `piece`
-    /// (`worldgen_rocks::PIECES`) and the distance beyond which it is not
-    /// drawn (non-finite for none).
-    #[wasm_bindgen(js_name = setRockSwitch)]
-    pub fn set_rock_switch(&self, piece: u32, switch: Vec<f32>, max_distance: f32) {
-        self.running.with(|page, _| {
-            let piece = page.rocks.kit.pieces.entry(piece as usize).or_default();
-            piece.switch = switch;
-            piece.max_distance = max_distance.is_finite().then_some(max_distance);
-        });
-    }
-
-    /// One part of level `level` of rock piece `piece`, in the piece's frame:
-    /// positions, normals, UVs, tangents (four floats a vertex; empty for
-    /// none) and colours as RGBA (`COLOR_0`; empty for none), in the material
-    /// [`Self::add_rock_material`] returned.
-    #[wasm_bindgen(js_name = addRockPart)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_rock_part(
-        &self,
-        piece: u32,
-        level: u32,
-        material: u32,
-        positions: &[f32],
-        normals: &[f32],
-        uvs: &[f32],
-        tangents: &[f32],
-        colors: &[f32],
-        indices: Vec<u32>,
-    ) {
-        let mesh = MeshData {
-            positions: positions
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|p| Vec3::from_array(*p))
-                .collect(),
-            normals: normals
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|n| Vec3::from_array(*n))
-                .collect(),
-            uvs: uvs
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|uv| Vec2::from_array(*uv))
-                .collect(),
-            tangents: tangents
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|t| Vec4::from_array(*t))
-                .collect(),
-            colors: colors
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| Vec4::from_array(*c))
-                .collect(),
-            indices,
-            ..MeshData::default()
-        };
-        self.running.with(|page, _| {
-            let levels = &mut page
-                .rocks
-                .kit
-                .pieces
-                .entry(piece as usize)
-                .or_default()
-                .levels;
-            let level = level as usize;
-            if levels.len() <= level {
-                levels.resize_with(level + 1, Vec::new);
-            }
-            levels[level].push(RockPart {
-                mesh,
-                material: material as usize,
-            });
-        });
-    }
-
-    /// Draws the rocks from the kits handed over so far (`docs/rocks.md`),
-    /// and adds the chunks shown before again so they draw them too.
-    #[wasm_bindgen(js_name = finishRockKit)]
-    pub fn finish_rock_kit(&self) {
+    /// The kit-relative files of `release` to fetch next (from the kit's directory beside the
+    /// page): its `manifest.json`, then its descriptor, then every file the scene's layers read
+    /// of it (`worldgen_scene::kits::wanted`); none once it is whole, when the layers that read
+    /// it are drawn as soon as all their kits are here.
+    #[wasm_bindgen(js_name = kitNeeds)]
+    pub fn kit_needs(&self, release: &str) -> Vec<String> {
         self.running.with(|page, live| {
-            page.rocks.finished = true;
-            if let Some((gpu, state)) = live {
-                state.scene.set_rocks(
-                    &page.rocks.kit,
-                    worldgen_forest::lod_scale(page.profile.name()),
-                );
-                let ids: Vec<u32> = page.payloads.keys().copied().collect();
-                for id in ids {
-                    page.upload(state, id);
-                }
-                warm_up(gpu, state, &page.light);
+            let needs = page.kit_stage(release);
+            if needs.is_empty() {
+                page.draw_whole_layers(live);
             }
+            needs
+        })
+    }
+
+    /// Whether the trees and shrubs are drawn from their kits (#155): the page then tints the
+    /// ground under them with their litter.
+    #[wasm_bindgen(js_name = hasForest)]
+    pub fn has_forest(&self) -> bool {
+        self.running.with(|page, live| match live {
+            Some((_, state)) => state.scene.has_forest(),
+            None => page.whole_layers.contains(&KitLayer::Forest),
+        })
+    }
+
+    /// A file of `release` the page fetched.
+    #[wasm_bindgen(js_name = addKitFile)]
+    pub fn add_kit_file(&self, release: &str, path: &str, bytes: Vec<u8>) {
+        self.running.with(|page, _| {
+            let stage = page.kit_files.entry(release.to_owned()).or_default();
+            stage.files.insert(path.to_owned(), bytes);
         });
     }
 
-    /// The meadow kit's atlas: its sRGB RGBA8 mip chain, level 0 first,
-    /// levels concatenated.
-    #[wasm_bindgen(js_name = setMeadowAtlas)]
-    pub fn set_meadow_atlas(&self, width: u32, height: u32, texels: &[u8]) -> Result<(), JsValue> {
-        let levels = mip_levels(width, height, texels)
-            .ok_or_else(|| js_error("meadow atlas levels are short"))?;
+    /// A file of `release` the page could not fetch: without its manifest the kit is not
+    /// there, and its layers draw without it.
+    #[wasm_bindgen(js_name = kitFileMissing)]
+    pub fn kit_file_missing(&self, release: &str, path: &str) {
         self.running.with(|page, _| {
-            page.meadow.atlas = Some(TextureData {
-                width,
-                height,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                levels,
-                sampler: Sampler::default(),
-            });
+            let stage = page.kit_files.entry(release.to_owned()).or_default();
+            stage.missing.insert(path.to_owned());
         });
-        Ok(())
     }
 
     /// Draws the meadow at `low`, `medium` or `high`, or no grass for `off`,
@@ -1615,18 +1028,4 @@ impl WorldRenderer {
     pub fn stop(&self) {
         self.running.stop();
     }
-}
-
-/// RGBA8 mip levels, level 0 first, from their concatenation; `None` when
-/// the texels end inside a level.
-fn mip_levels(width: u32, height: u32, texels: &[u8]) -> Option<Vec<Vec<u8>>> {
-    let mut levels = Vec::new();
-    let (mut w, mut h, mut at) = (width, height, 0usize);
-    while at < texels.len() {
-        let size = (w * h * 4) as usize;
-        levels.push(texels.get(at..at + size)?.to_vec());
-        at += size;
-        (w, h) = ((w / 2).max(1), (h / 2).max(1));
-    }
-    Some(levels)
 }

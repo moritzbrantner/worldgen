@@ -41,6 +41,7 @@ use render_engine::{
     wind::Wind,
 };
 use worldgen_meadow::Quality as MeadowQuality;
+use worldgen_scene::kits::KitLayer;
 
 use crate::{
     gpu_timer::GpuTimer,
@@ -528,42 +529,31 @@ pub fn run(options: &RouteOptions) -> Value {
             worldgen_runtime::CHUNK_SIZE,
         ));
     }
-    // The ordinary world's buildings (#126).
-    let outpost_kit = river.then(crate::outpost_kit::load_or_warn).flatten();
-    if let Some(kit) = &outpost_kit {
-        chunks.set_buildings(
-            kit,
-            worldgen_outpost::Tier::of_quality(options.quality.name()),
-        );
-    }
-    // The ground, rocks and trunks' detail normals (#127).
-    if let Some(set) = river.then(crate::surface_detail::load_or_warn).flatten() {
-        chunks.set_surface_detail(&set);
-    }
-    // The textured ground (#127).
-    if let Some(kit) = (river && !options.plain_ground)
-        .then(crate::terrain_kit::load_or_warn)
-        .flatten()
-    {
-        chunks.set_terrain_kit(&kit);
+    // The kits, through render-engine's kit reader (docs/ownership.md).
+    let kits = crate::kits::open(&options.meadow_kit);
+    if river {
+        // The ordinary world's buildings (#126), the ground, rocks and trunks' detail normals
+        // and the textured ground (#127).
+        let mut layers = vec![KitLayer::Buildings, KitLayer::SurfaceDetail];
+        if !options.plain_ground {
+            layers.push(KitLayer::Ground);
+        }
+        crate::kits::load(&mut chunks, &kits, &layers, options.quality);
     }
     // The trees and shrubs from the Greyhaven kits (#155).
     let forest_started = Instant::now();
-    if let Some(kit) = (river && options.forest)
-        .then(crate::forest_kit::load_or_warn)
-        .flatten()
-    {
-        chunks.set_forest(&kit, worldgen_forest::lod_scale(options.quality.name()));
+    if river && options.forest {
+        crate::kits::load(&mut chunks, &kits, &[KitLayer::Forest], options.quality);
     }
     let forest_load_ms = forest_started.elapsed().as_secs_f64() * 1000.0;
     // The rocks from asset-tooling's rock kits (docs/rocks.md).
     let rocks_started = Instant::now();
-    if let Some(kit) = river.then(crate::rock_kit::load_or_warn).flatten() {
-        chunks.set_rocks(&kit, worldgen_forest::lod_scale(options.quality.name()));
+    if river {
+        crate::kits::load(&mut chunks, &kits, &[KitLayer::Rocks], options.quality);
     }
     let rocks_load_ms = rocks_started.elapsed().as_secs_f64() * 1000.0;
     let meadow_kit = river
-        .then(|| crate::meadow_kit::for_quality(options.grass, &options.meadow_kit))
+        .then(|| crate::kits::meadow(&kits, options.grass))
         .flatten();
     if river && options.grass_source == GrassSource::Field {
         chunks.set_grass_field(options.grass);

@@ -72,10 +72,8 @@ GPU milliseconds at the views (median of 120 frames):
 
 ## Not covered
 
-- **Textured ground.** The ground keeps its vertex colours. Asset-tooling has
-  published no albedo set for grass, soil, gravel and rock, so there is nothing
-  to blend by slope, moisture and biome yet. The detail normals and wetness
-  above are the part of #127 the published assets support.
+- **Textured ground.** Covered since by [the textured ground](#textured-ground)
+  below.
 - **Rock meshes.** Covered since by [the rocks](rocks.md): asset-tooling's
   rock kits placed by geology. The kit pieces take `stone-rough` on their own
   UVs (at the kit's metres per UV) and the moss above; the world-mapped rock
@@ -132,3 +130,106 @@ initial load plus either the first frame or the warm-up.
   itself took 4.1 and 3.1 s, against 4.6 s before. The cause is not isolated;
   the stand-in preparation during loading is one candidate. Runs were limited
   to save GPU time on a shared machine.
+
+## Textured ground
+
+The ground in the native viewer and both browser lanes is textured with
+asset-tooling's `greyhaven-terrain` set. It holds scanned CC0 ground materials
+from Poly Haven: KTX2 colour (height in alpha), normal and ARM maps per layer,
+and a descriptor that gives each layer's tile size and mean colour. Fetch it
+with `apps/web-three/scripts/fetch-terrain-kit.sh`. Without it, the ground
+keeps its vertex colours. The Pages build fetches it.
+
+- **Layers.** render-engine's layered surface (`StandardMaterial::layered`,
+  render-engine #393, docs/layered-materials.md there) blends four layers,
+  mapped triplanar in the world so they run on across chunks:
+  - grass everywhere (`forrest_ground_01`, 2 m a tile);
+  - the forests' leaf litter (`forest_leaves_02`, 3 m);
+  - the banks' gravel (`rocks_ground_02`, 2 m);
+  - exposed rock (`rock_face_03`, 2.7 m).
+
+  Each layer brings its own normal map. Its roughness is the mean of its ARM
+  map. The ground therefore takes no detail normal while textured.
+- **Masks.** Each terrain vertex carries four mask bytes (`_SURFACE_MASK`). Red
+  is the litter under the kits' crowns (`worldgen_forest::floor_canopy`, only
+  where the forest kits draw). Green and blue come from `worldgen-core`:
+  `ChunkSnapshot::ground` gives each lattice vertex its exposed rock (steep
+  slopes and the heights, where `terrain_color` paints rock) and its bank
+  gravel (the bed, the waterline and the low beaches, where `shore_color`
+  lays gravel). Both are softened across their thresholds so the layers
+  blend. Like the wetness, `ground` is presentation only and outside the
+  same-seed digest.
+- **Colour.** The vertex colours (biome, shore, litter and the grass field's
+  tint) become a tint of the layers: each colour divided by the blend's mean
+  colour at that vertex (render-engine's CPU reference,
+  `LayeredSurface::shares`). The textures add detail, while the ground keeps
+  its colour on average, and it still meets the far terrain, which draws the
+  colours alone. The native `scene.rs` and `apps/web-render`'s `scene.rs`
+  (`GroundLayers`) and the WebGL 2 lane's `terrainKit.ts` (`groundTints`,
+  checked against three-lighting's `layerShares`) compute the same.
+- **Meshes.** Compact vertices carry no masks, so textured terrain chunks
+  upload as ordinary meshes.
+- **Before/after.** The native route takes `--plain-ground`, and the page and
+  the browser route script take `?ground=plain` / `--plain-ground`. These keep
+  the vertex colours for before captures.
+
+### Evidence
+
+The scene acceptance route ran natively and in both browser lanes on seed
+`green hills` at 1920 × 1080, quality high and daylight, on an RTX 3060 Ti,
+with the review view of the old beech (`--view 46.5,-7.9,255,10`). The before
+captures are the same build with the plain ground.
+
+The bank and the forest floor, before (left) and after (right), natively:
+
+![Close-ups](acceptance/textured-ground/close-ups.jpg)
+
+The layers without the grass field, natively: a gravel bank with sand-coloured
+beaches, and the meadow's grass layer beside a boulder:
+
+![Without the grass field](acceptance/textured-ground/without-grass.jpg)
+
+Views after (rows: native, WebGPU, WebGL 2):
+
+![Views after](acceptance/textured-ground/views.jpg)
+
+Before:
+
+![Views before](acceptance/textured-ground/views-before.jpg)
+
+Timings are medians of 120 frames per view, taken under the GPU lease. Only
+the desktop's apps held the GPU before and after. The native lane ran two
+alternating rounds of each, quoted as the faster with the spread; the browser
+lanes ran one round each.
+
+| GPU ms | water | grass | rock | house | landscape |
+| --- | --- | --- | --- | --- | --- |
+| Native, before | 5.86 (±0.01) | 6.01 (±0.02) | 5.31 (±0.01) | 7.48 (±0.00) | 7.90 (±0.06) |
+| Native, after | 5.90 (±0.08) | 6.09 (±0.02) | 5.38 (±0.03) | 7.56 (±0.00) | 7.98 (±0.02) |
+| WebGPU, before | 6.63 | 6.82 | 6.24 | 8.74 | 9.08 |
+| WebGPU, after | 6.76 | 6.94 | 6.34 | 8.61 | 9.21 |
+| WebGL 2 wall, before | 14.2 | 15.6 | 13.2 | 16.7 | 20.8 |
+| WebGL 2 wall, after | 14.6 | 15.7 | 13.3 | 16.6 | 20.9 |
+
+- **GPU.** The layered ground costs 0.04 to 0.10 ms natively and about 0.1 ms
+  on WebGPU, mostly in the lit opaque pass (+0.05 to 0.07 ms natively). On
+  WebGL 2 the wall times moved within the lane's run-to-run spread.
+- **Memory.** Four 1024² colour maps and four 512² normal maps with their
+  mips take 28 MiB as RGBA8. The native process's peak VRAM went from 786 to
+  1042 MiB. It stayed at 1042 MiB with the masks left out and compact meshes
+  kept, so the textures cause the jump, not the meshes; it is most likely
+  allocator granularity, not 256 MiB of new resources. The browser's GPU
+  process peak rose 92 MiB on WebGPU and 24 MiB on WebGL 2.
+- **Download.** About 3 MB of KTX2 (the four layers' colour, normal and ARM
+  maps) of the set's 5.3 MB.
+- **Same seed.** Generation is unchanged: `ground` is new presentation data
+  beside the snapshot, and the colours, heights and collision are untouched.
+
+### Not covered
+
+- **Hex tiling.** A layered material reads no `Sampling`, so the layers tile
+  plainly. The vertex colours' variation breaks up the repeats at eye height;
+  from the air the grass layer's tiles can show.
+- **More layers.** render-engine blends a base and three overlays, so the
+  set's path, mud and sand layers are unused. Mud and sand are covered by the
+  gravel layer with the shore's colours, and the wetness sheen stays on top.

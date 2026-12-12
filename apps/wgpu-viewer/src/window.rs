@@ -100,6 +100,14 @@ impl Display {
         {
             chunks.set_surface_detail(&set);
         }
+        // The textured ground (#127).
+        if let Some(kit) = outdoor
+            .is_some()
+            .then(crate::terrain_kit::load_or_warn)
+            .flatten()
+        {
+            chunks.set_terrain_kit(&kit);
+        }
         Self {
             window,
             surface,

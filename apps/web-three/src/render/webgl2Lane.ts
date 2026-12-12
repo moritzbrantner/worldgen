@@ -8,6 +8,7 @@ import {
   loadToneMappingLuts,
   SunDisk,
   WaterMaterial,
+  type LayeredSurface,
 } from "@moritzbrantner/three-lighting";
 import {
   applyQuality,
@@ -84,6 +85,7 @@ import {
 } from "./lane";
 import { linearFromHex, type SceneLight } from "./sceneLighting";
 import type { SurfaceDetail, SurfaceDetailName } from "./surfaceDetail";
+import { groundTints, type TerrainKit } from "./terrainKit";
 
 /** Water depth (m) at which the water's vertex alpha reaches 1 (`apps/web-render`'s). */
 export const WATER_FALLBACK_DEPTH = 3;
@@ -116,7 +118,8 @@ const DRESSING: Record<Dressed, SurfaceDetailName> = {
  * `rock_material` and `trunk_material`: its detail normal map world-mapped (triplanar), the wet
  * banks from the terrain's vertex alpha (already darkened in its colours, so only a sheen) and damp
  * moss on the rocks' flat tops. `detail` is the map's texture, tile size and strength with the set's
- * fade, or null.
+ * fade, or null. With the terrain kit's `layered` surface the ground is textured instead (#127,
+ * `terrain_material`): the layers bring their own normals, so it takes no detail normal.
  */
 function dressedMaterial(
   layer: Dressed,
@@ -126,7 +129,16 @@ function dressedMaterial(
     strength: number;
     fade: [number, number];
   } | null,
+  layered: LayeredSurface | null = null,
 ): LitMaterial {
+  if (layer === "terrain" && layered) {
+    return new LitMaterial({
+      baseColor: [1, 1, 1],
+      perceptualRoughness: 0.92,
+      layered,
+      wetness: { darkening: 0, perceptualRoughness: 0.3, mask: "vertexColor.a" },
+    });
+  }
   const mapped = detail
     ? {
         sampling: {
@@ -177,7 +189,7 @@ function dressedMaterial(
 function declaredDressing(): { material: LitMaterial; instanced: boolean }[] {
   const standIn = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   standIn.needsUpdate = true;
-  return (Object.keys(DRESSING) as Dressed[]).map((layer) => ({
+  const dressed = (Object.keys(DRESSING) as Dressed[]).map((layer) => ({
     material: dressedMaterial(layer, {
       texture: standIn,
       tileMetres: 1,
@@ -186,7 +198,33 @@ function declaredDressing(): { material: LitMaterial; instanced: boolean }[] {
     }),
     instanced: layer !== "terrain",
   }));
+  // The textured ground (#127) once the terrain kit arrives.
+  const layer = { color: standIn, normal: standIn, metresPerTile: 1 };
+  const layered = dressedMaterial("terrain", null, groundSurface([layer, layer, layer, layer]));
+  return [...dressed, { material: layered, instanced: false }];
 }
+
+/**
+ * The textured ground's layers (#127, `scene.rs`'s `GroundLayers::new`): grass everywhere, then the
+ * forests' litter by the masks' red, the banks' gravel by their blue and exposed rock by their
+ * green, mapped in the world so they run on across chunks.
+ */
+function groundSurface(
+  layers: readonly [SurfaceLayerOf, SurfaceLayerOf, SurfaceLayerOf, SurfaceLayerOf],
+): LayeredSurface {
+  const [grass, forest, gravel, rock] = layers;
+  return {
+    base: grass,
+    overlays: [
+      { layer: forest, cover: { mask: "r" } },
+      { layer: gravel, cover: { mask: "b" } },
+      { layer: rock, cover: { mask: "g" } },
+    ],
+    projection: "world",
+  };
+}
+
+type SurfaceLayerOf = LayeredSurface["base"];
 
 /** One material per layer, as `apps/web-render/src/scene.rs` sets them on WebGPU. */
 function layerMaterials(): Record<Layer, Material> {
@@ -238,6 +276,8 @@ function terrainGeometry(mesh: TerrainMesh): BufferGeometry {
   geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
   // RGBA: the wetness as alpha, the ground's wetness mask (#127).
   geometry.setAttribute("color", new BufferAttribute(mesh.colors, 4));
+  // The textured ground's masks (#127), which three-lighting's layered surface reads.
+  geometry.setAttribute("_surface_mask", new BufferAttribute(mesh.surfaceMask, 4, true));
   geometry.setIndex(new BufferAttribute(mesh.indices, 1));
   geometry.computeBoundingSphere();
   return geometry;
@@ -826,6 +866,29 @@ export async function startWebGl2Lane(
   const far = new Map<number, Mesh>();
   // The surface-detail maps the dressed layers sample (#127).
   const detailTextures: DataTexture[] = [];
+  // The textured ground (#127): the terrain kit's layers and their mean colours, once they arrive.
+  let groundLayers: {
+    surface: LayeredSurface;
+    means: TerrainKit["layers"][number]["mean"][];
+  } | null = null;
+  /** Chunk `id`'s terrain as drawn: with the layers, its colours as their tints. */
+  const groundMesh = (id: number, snapshot: ChunkSnapshot): TerrainMesh => {
+    const mesh = ground.terrain(id, snapshot, debug);
+    if (!groundLayers) return mesh;
+    return { ...mesh, colors: groundTints(mesh.colors, mesh.surfaceMask, groundLayers.means) };
+  };
+  /** The shown chunks' ground colours and masks again (litter, grass or the layers changed). */
+  const redrawGround = () => {
+    for (const [id, chunk] of chunks) {
+      const mesh = groundMesh(id, chunk.snapshot);
+      const colors = chunk.terrain.getAttribute("color");
+      (colors.array as Float32Array).set(mesh.colors);
+      colors.needsUpdate = true;
+      const mask = chunk.terrain.getAttribute("_surface_mask");
+      (mask.array as Uint8Array).set(mesh.surfaceMask);
+      mask.needsUpdate = true;
+    }
+  };
   // The dressing declared ahead (#157), prepared under each light, and the preparations in flight.
   const declared = declaredDressing();
   let preparing = 0;
@@ -996,7 +1059,7 @@ export async function startWebGl2Lane(
         const uploadStarted = performance.now();
         const chunk = chunkObjects(
           snapshot,
-          ground.terrain(id, snapshot, debug),
+          groundMesh(id, snapshot),
           materials,
           shared,
           forest,
@@ -1036,12 +1099,17 @@ export async function startWebGl2Lane(
         const texture = kitTexture({ ...map, srgb: false });
         detailTextures.push(texture);
         const old = materials[layer];
-        const next = dressedMaterial(layer, {
-          texture,
-          tileMetres: map.tileMetres,
-          strength: map.strength,
-          fade: detail.fade,
-        });
+        const next = dressedMaterial(
+          layer,
+          {
+            texture,
+            tileMetres: map.tileMetres,
+            strength: map.strength,
+            fade: detail.fade,
+          },
+          // The textured ground keeps its layers (#127).
+          layer === "terrain" ? (groundLayers?.surface ?? null) : null,
+        );
         root.traverse((child) => {
           if ((child instanceof Mesh || child instanceof InstancedMesh) && child.material === old) {
             child.material = next;
@@ -1065,6 +1133,35 @@ export async function startWebGl2Lane(
       detailTextures.push(broadleaf);
       bark.broadleaf = broadleaf;
       forest?.setBark(bark);
+    },
+    setTerrainKit(kit: TerrainKit | null) {
+      if (!kit || groundLayers || kit.layers.length !== 4) return;
+      // The textured ground (#127): the layers' textures, the terrain's material and the shown
+      // chunks' colours as the layers' tints.
+      const [grass, forest, gravel, rock] = kit.layers.map((layer) => {
+        const color = kitTexture({ ...layer.color, srgb: true });
+        const normal = kitTexture({ ...layer.normal, srgb: false });
+        detailTextures.push(color, normal);
+        return {
+          color,
+          normal,
+          metresPerTile: layer.tileMetres,
+          perceptualRoughness: layer.roughness,
+        };
+      });
+      if (!grass || !forest || !gravel || !rock) return;
+      groundLayers = {
+        surface: groundSurface([grass, forest, gravel, rock]),
+        means: kit.layers.map((layer) => layer.mean),
+      };
+      const old = materials.terrain;
+      const next = dressedMaterial("terrain", null, groundLayers.surface);
+      root.traverse((child) => {
+        if (child instanceof Mesh && child.material === old) child.material = next;
+      });
+      materials.terrain = next;
+      old.dispose();
+      redrawGround();
     },
     setForest(kit: ForestKit | null) {
       if (!kit || kit === forestKit || kit.models.length === 0) return;
@@ -1090,13 +1187,7 @@ export async function startWebGl2Lane(
         chunk.forest = scenery.forest;
       }
       // Leaf litter under the kits' trees (#155): the shown chunks' ground colours again.
-      if (ground.setLitter(true)) {
-        for (const [id, chunk] of chunks) {
-          const colors = chunk.terrain.getAttribute("color");
-          (colors.array as Float32Array).set(ground.terrain(id, chunk.snapshot, debug).colors);
-          colors.needsUpdate = true;
-        }
-      }
+      if (ground.setLitter(true)) redrawGround();
       showField();
     },
     setRocks(kit: RockKit | null) {
@@ -1144,11 +1235,7 @@ export async function startWebGl2Lane(
       }
       // The ground under the grass: the shown chunks' colours and the far terrain again.
       if (ground.set(field !== null)) {
-        for (const [id, chunk] of chunks) {
-          const colors = chunk.terrain.getAttribute("color");
-          (colors.array as Float32Array).set(ground.terrain(id, chunk.snapshot, debug).colors);
-          colors.needsUpdate = true;
-        }
+        redrawGround();
         drawFar(ground.allFar());
       }
       if (meadow && meadow.kit !== kit) {

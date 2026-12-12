@@ -22,6 +22,7 @@ import type { RockKit } from "./rockKit";
 import { packBuildings, type OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
 import type { SurfaceDetail } from "./surfaceDetail";
+import type { TerrainKit } from "./terrainKit";
 
 /** A chunk without meadow patches. */
 const NO_MEADOW = new Float32Array();
@@ -115,6 +116,7 @@ export async function startWebGpuLane(
   let outpostKit: OutpostKit | null = null;
   let forestKit: ForestKit | null = null;
   let rockKit: RockKit | null = null;
+  let terrainKit: TerrainKit | null = null;
 
   /** Hands a chunk over under `id`, replacing what `id` showed. */
   const add = (id: number, snapshot: ChunkSnapshot) => {
@@ -138,6 +140,8 @@ export async function startWebGpuLane(
       packBuildings(snapshot.buildings),
       snapshot.plants ?? NO_PLANTS,
       (snapshot.grassField && snapshot.grassCover) || NO_GRASS,
+      // The textured ground's masks (#127).
+      terrain.surfaceMask,
       snapshot.coord.x,
       snapshot.coord.z,
       snapshot.config.size,
@@ -220,6 +224,35 @@ export async function startWebGpuLane(
           detail.fade[1],
         );
       }
+    },
+    setTerrainKit(kit: TerrainKit | null) {
+      // The layers go over once; render-engine-web keeps them for a new device, and on the
+      // fourth adds the shown chunks again with their masks (#127).
+      if (!kit || kit === terrainKit) return;
+      terrainKit = kit;
+      const texels = (levels: Uint8Array[]) => {
+        const all = new Uint8Array(levels.reduce((sum, level) => sum + level.length, 0));
+        let offset = 0;
+        for (const level of levels) {
+          all.set(level, offset);
+          offset += level.length;
+        }
+        return all;
+      };
+      kit.layers.forEach((layer, index) => {
+        renderer.setTerrainLayer(
+          index,
+          layer.color.width,
+          layer.color.height,
+          texels(layer.color.levels),
+          layer.normal.width,
+          layer.normal.height,
+          texels(layer.normal.levels),
+          layer.tileMetres,
+          layer.roughness,
+          new Float32Array(layer.mean),
+        );
+      });
     },
     setBuildings(kit: OutpostKit | null) {
       // The kit goes over once; render-engine-web keeps it for a new device and adds the shown

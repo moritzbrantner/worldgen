@@ -48,7 +48,7 @@
 
     "@moritzbrantner/settings-browser": ["@moritzbrantner/settings-browser@github:moritzbrantner/settings#3ccd2a7", { "peerDependencies": { "@moritzbrantner/ui": ">=1.1.0", "react": ">=19.0.0" }, "optionalPeers": ["@moritzbrantner/ui", "react"] }, "moritzbrantner-settings-3ccd2a7", "sha512-qJL6ZWCAW1CTvvneY9J3Nd/tyJjIPKVXm44tLdbmdQCppntMLHWNkuqBEQfccG3PEmvJi3l0b8lfb5h3kSHWmA=="],
 
-    "@moritzbrantner/three-lighting": ["@moritzbrantner/three-lighting@github:moritzbrantner/render-engine#d9f1488", { "peerDependencies": { "three": ">=0.186.0 <0.188.0" } }, "moritzbrantner-render-engine-d9f1488", "sha512-hPayqDCM0kyQKfL4/Yjx7scD3WgBTWrWRL8gbYBbulKbODUNM7Z1/weGPMfS7BUt0iFOCTORwUY7SBT7b4SmjA=="],
+    "@moritzbrantner/three-lighting": ["@moritzbrantner/three-lighting@github:moritzbrantner/render-engine#346360d", { "peerDependencies": { "three": ">=0.186.0 <0.188.0" } }, "moritzbrantner-render-engine-346360d", "sha512-QpOr32WGkFgAgrGoA3xiLSjVB3biOLIUkXBrk1j4LoqApchCCKej+/YQmoKLziry5HvNeTaEDeTHbU6ebSq5jg=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.161.0", "", {}, "sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg=="],
 

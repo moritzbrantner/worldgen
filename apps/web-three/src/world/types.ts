@@ -52,6 +52,11 @@ export type ChunkSnapshot = {
   waterAttributes: Float32Array;
   /** Per lattice vertex, how wet the ground is (#127): the wetness mask of the terrain. */
   wetness: Float32Array;
+  /**
+   * Per lattice vertex, two bytes (#127, `ChunkSnapshot::ground`): its exposed rock and bank gravel,
+   * which the textured ground blends by. Absent from snapshots made before it.
+   */
+  ground?: Uint8Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];

@@ -10,6 +10,7 @@ import type { RockKit } from "./rockKit";
 import type { OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
 import type { SurfaceDetail } from "./surfaceDetail";
+import type { TerrainKit } from "./terrainKit";
 
 /**
  * One way of drawing the world (#123). render-engine draws in both: on WebGPU through
@@ -55,6 +56,11 @@ export interface RenderLane {
   setRocks(kit: RockKit | null): void;
   /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
   setSurfaceDetail(detail: SurfaceDetail | null): void;
+  /**
+   * asset-tooling's greyhaven-terrain layers for the textured ground (#127); `null` keeps the
+   * vertex colours. The lane draws its shown chunks' terrain again when they arrive.
+   */
+  setTerrainKit(kit: TerrainKit | null): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */

@@ -31,6 +31,7 @@ import { forestKitsUrl, loadForestKit, type ForestKit } from "./forestKit";
 import { sharedRockKit } from "./rockKit";
 import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
 import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
+import { loadTerrainKit, terrainKitUrl, type TerrainKit } from "./terrainKit";
 import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
 import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
 import { startWebGpuLane } from "./webgpuLane";
@@ -163,6 +164,26 @@ function surfaceDetail(): Promise<SurfaceDetail | null> {
   return surfaceDetailLoading;
 }
 
+let terrainKitLoading: Promise<TerrainKit | null> | undefined;
+
+/**
+ * asset-tooling's greyhaven-terrain layers (#127), fetched once per page. Without them the ground
+ * keeps its vertex colours and the console says why. `?ground=plain` keeps them too, for before
+ * and after captures.
+ */
+function terrainKit(): Promise<TerrainKit | null> {
+  if (new URLSearchParams(window.location.search).get("ground") === "plain") {
+    return Promise.resolve(null);
+  }
+  terrainKitLoading ??= loadTerrainKit(terrainKitUrl()).catch((error: unknown) => {
+    console.warn(
+      `textured ground not drawn (${String(error)}); run apps/web-three/scripts/fetch-terrain-kit.sh`,
+    );
+    return null;
+  });
+  return terrainKitLoading;
+}
+
 /** What R3F holds when no backend started: draws nothing, so the page can show why. */
 function inert(canvas: HTMLCanvasElement) {
   return {
@@ -219,6 +240,9 @@ function LaneFrame({
       });
       void surfaceDetail().then((detail) => {
         if (buildings.current === lane) lane.setSurfaceDetail(detail);
+      });
+      void terrainKit().then((kit) => {
+        if (buildings.current === lane) lane.setTerrainKit(kit);
       });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {

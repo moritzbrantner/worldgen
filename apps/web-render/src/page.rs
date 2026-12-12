@@ -32,7 +32,9 @@ use worldgen_outpost::{
     render::{Kit as OutpostKit, KitMaterial, KitPrimitive},
 };
 
-use crate::scene::{ChunkPayload, ChunkScene, DetailMaps, Layer, View, frame_scene};
+use crate::scene::{
+    ChunkPayload, ChunkScene, DetailMaps, Layer, TerrainLayerData, View, frame_scene,
+};
 use worldgen_forest::{
     Model,
     render::{Crown, ForestKit, KitMaterial as ForestMaterial, KitModel, KitPart},
@@ -169,6 +171,9 @@ struct Page {
     /// The surface-detail maps (#127) by name, with tile size and strength, and
     /// their fade; kept for a new device like the chunks.
     surface: (DetailMaps, [f32; 2]),
+    /// The terrain kit's layers (#127), in `terrainKit.ts`'s order, as they
+    /// arrive; drawn once all four are here, and kept for a new device.
+    terrain: Vec<Option<TerrainLayerData>>,
 }
 
 struct State {
@@ -199,6 +204,14 @@ impl Page {
         state
             .scene
             .set_meadow(kit.as_ref().map(|(kit, quality)| (kit, *quality)));
+    }
+
+    /// The terrain kit's four layers (#127), once all have arrived.
+    fn terrain_layers(&self) -> Option<[&TerrainLayerData; 4]> {
+        match self.terrain.as_slice() {
+            [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]),
+            _ => None,
+        }
     }
 
     fn upload(&mut self, state: &mut State, id: u32) {
@@ -267,6 +280,9 @@ impl App for Page {
             state
                 .scene
                 .set_surface_detail(&self.surface.0, self.surface.1);
+        }
+        if let Some(layers) = self.terrain_layers() {
+            state.scene.set_terrain_layers(layers);
         }
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
@@ -423,6 +439,7 @@ impl WorldRenderer {
             device: serde_json::Value::Null,
             far: Vec::new(),
             surface: (BTreeMap::new(), [8.0, 24.0]),
+            terrain: Vec::new(),
         };
         let running = render_engine_web::start(canvas, Options::default(), page)
             .await
@@ -462,6 +479,7 @@ impl WorldRenderer {
         buildings: &[f32],
         plants: &[f32],
         grass: &[u8],
+        surface_mask: &[u8],
         x: i32,
         z: i32,
         size: f32,
@@ -485,7 +503,8 @@ impl WorldRenderer {
             buildings,
         )
         .with_grass(positions, grass, [x, z], size, resolution)
-        .with_plants(plants);
+        .with_plants(plants)
+        .with_surface_mask(surface_mask);
         self.running.with(|page, live| {
             page.payloads.insert(id, payload);
             match live {
@@ -669,6 +688,75 @@ impl WorldRenderer {
                 state
                     .scene
                     .set_surface_detail(&page.surface.0, page.surface.1);
+            }
+        });
+        Ok(())
+    }
+
+    /// Hands over layer `index` of the terrain kit (#127, `terrainKit.ts`'s
+    /// `TERRAIN_LAYERS`): its colour (sRGB) and normal map, each RGBA8 with
+    /// its mip chain level 0 first, metres per repeat, roughness and mean
+    /// colour (linear). Once all four are here the ground is textured, and
+    /// the shown chunks are added again with their masks.
+    #[wasm_bindgen(js_name = setTerrainLayer)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_terrain_layer(
+        &self,
+        index: u32,
+        color_width: u32,
+        color_height: u32,
+        color: &[u8],
+        normal_width: u32,
+        normal_height: u32,
+        normal: &[u8],
+        tile_metres: f32,
+        roughness: f32,
+        mean: &[f32],
+    ) -> Result<(), JsValue> {
+        let texture = |width, height, texels, format| {
+            Ok::<_, JsValue>(TextureData {
+                width,
+                height,
+                format,
+                levels: mip_levels(width, height, texels)
+                    .ok_or_else(|| js_error("short levels"))?,
+                sampler: Sampler::default(),
+            })
+        };
+        let [r, g, b] = mean else {
+            return Err(js_error("a mean colour is three values"));
+        };
+        let layer = (
+            texture(
+                color_width,
+                color_height,
+                color,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+            )?,
+            texture(
+                normal_width,
+                normal_height,
+                normal,
+                wgpu::TextureFormat::Rgba8Unorm,
+            )?,
+            tile_metres,
+            roughness,
+            Vec3::new(*r, *g, *b),
+        );
+        self.running.with(|page, live| {
+            let index = index as usize;
+            if page.terrain.len() <= index {
+                page.terrain.resize_with(index + 1, || None);
+            }
+            page.terrain[index] = Some(layer);
+            if let Some((_, state)) = live
+                && let Some(layers) = page.terrain_layers()
+            {
+                state.scene.set_terrain_layers(layers);
+                let ids: Vec<u32> = page.payloads.keys().copied().collect();
+                for id in ids {
+                    page.upload(state, id);
+                }
             }
         });
         Ok(())

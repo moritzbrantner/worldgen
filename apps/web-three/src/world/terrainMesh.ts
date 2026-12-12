@@ -8,6 +8,11 @@ export type TerrainMesh = {
   normals: Float32Array;
   /** RGBA: the vertex colour, and how wet the ground is as alpha (#127; 0 under `?debug=`). */
   colors: Float32Array;
+  /**
+   * RGBA8: the textured ground's masks (#127, `scene.rs`'s `GroundLayers::mask`), the litter under
+   * the crowns as red, exposed rock as green and bank gravel as blue (`ChunkSnapshot::ground`).
+   */
+  surfaceMask: Uint8Array;
   indices: Uint32Array;
 };
 
@@ -38,12 +43,14 @@ function debugColor(world: ChunkSnapshot, debug: string, index: number): number[
  * (#29). Built straight into typed arrays sized for the skirts, copying the
  * snapshot's buffers once, instead of through JS arrays of numbers. `tint`
  * changes the lattice's RGBA colours before the skirts take theirs: the
- * ground under the grass field (#156, `GroundTint`).
+ * ground under the grass field (#156, `GroundTint`). `litter` is the leaf
+ * litter under the kits' trees at each lattice vertex, the masks' red.
  */
 export function terrainMesh(
   world: ChunkSnapshot,
   debug: string | null,
   tint?: (colors: Float32Array) => void,
+  litter?: Uint8Array | null,
 ): TerrainMesh {
   const resolution = world.config.resolution;
   const side = resolution + 1;
@@ -52,12 +59,17 @@ export function terrainMesh(
   const positions = new Float32Array((vertexCount + skirtVertices) * 3);
   const normals = new Float32Array((vertexCount + skirtVertices) * 3);
   const colors = new Float32Array((vertexCount + skirtVertices) * 4);
+  const surfaceMask = new Uint8Array((vertexCount + skirtVertices) * 4);
   const indices = new Uint32Array(world.indices.length + 4 * resolution * 6);
   positions.set(world.positions);
   normals.set(world.normals);
   for (let index = 0; index < vertexCount; index += 1) {
     colors.set(world.colors.subarray(index * 3, index * 3 + 3), index * 4);
     colors[index * 4 + 3] = debug ? 0 : (world.wetness[index] ?? 0);
+    if (debug) continue;
+    surfaceMask[index * 4] = litter?.[index] ?? 0;
+    surfaceMask[index * 4 + 1] = world.ground?.[index * 2] ?? 0;
+    surfaceMask[index * 4 + 2] = world.ground?.[index * 2 + 1] ?? 0;
   }
   tint?.(colors);
   indices.set(world.indices);
@@ -89,6 +101,7 @@ export function terrainMesh(
       positions[target + 2] = positions[source + 2] ?? 0;
       normals.copyWithin(target, source, source + 3);
       colors.copyWithin((target / 3) * 4, (source / 3) * 4, (source / 3) * 4 + 4);
+      surfaceMask.copyWithin((target / 3) * 4, (source / 3) * 4, (source / 3) * 4 + 4);
       nextVertex += 1;
     }
     for (let step = 0; step < resolution; step += 1) {
@@ -99,5 +112,5 @@ export function terrainMesh(
       nextIndex += 6;
     }
   }
-  return { positions, normals, colors, indices };
+  return { positions, normals, colors, surfaceMask, indices };
 }

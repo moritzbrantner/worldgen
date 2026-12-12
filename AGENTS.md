@@ -15,6 +15,14 @@ This repository is a procedural-world generation tech demo, not a general game e
 - render-engine owns rendering in `apps/web-three`: on WebGPU through `apps/web-render` (render-engine-web), on WebGL 2 through its three-lighting port on three.js. React Three Fiber keeps the frame loop, camera, input, Rapier and the UI, and draws nothing. Generation code must not depend on three.js or render-engine types.
 - render-engine owns rendering in `apps/wgpu-viewer`. Generation and runtime code must not depend on render-engine types.
 
+## Ownership
+
+What lives where across asset-tooling, render-engine and worldgen, and what does not follow it yet: [ownership](docs/ownership.md).
+
+- Models, Blender geometry-node workflows, an asset's look and its animation data (`_WIND`, clips) belong to asset-tooling. worldgen never parses glTF or KTX2 and never repairs geometry: fix the asset in asset-tooling and refetch its rolling release.
+- Reading kits, materials and their treatments, wind, skinning and level cross-fades belong to render-engine (`render-engine-kits`, three-lighting's `kits`). A kit convention worldgen needs goes into render-engine's reader, not beside it.
+- Placement, how the world uses an asset, animation state and scene composition belong to worldgen. Compose the scene once, in Rust; do not add per-lane or per-viewer copies of a layer, material or tint.
+
 ## Rendering
 
 - The engine owns GPU resources and drawing; the consumer owns scene composition, asset loading, the camera and day clock, and the chunk lifecycle ([native viewer](docs/native-render-engine.md), [browser](docs/browser-render-engine.md)).

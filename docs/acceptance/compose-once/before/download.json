@@ -1,0 +1,16 @@
+{
+  "webgpu": {
+    "requests": 1174,
+    "bytes": 81631996,
+    "kitRequests": 1027,
+    "kitBytes": 45917588,
+    "kitsDoneSeconds": 9.8
+  },
+  "webgl2": {
+    "requests": 1174,
+    "bytes": 77414858,
+    "kitRequests": 1027,
+    "kitBytes": 45917588,
+    "kitsDoneSeconds": 19.6
+  }
+}

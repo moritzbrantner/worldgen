@@ -7,6 +7,8 @@ Each folder holds the manifest, summary and sheets of `scripts/scene-acceptance.
 
 - [`before/`](before/): `main` at `7549f0f`.
 - [`crate/`](crate/): part 1, the `worldgen-scene` crate.
+- [`chunks/`](chunks/): part 2, one chunk lifecycle. Its run overlapped a Blender instance on
+  the GPU: its timings are contaminated.
 
 The GPU timings ran under the machine's GPU lease (`flock ~/.cache/gpu-timing.lock`). The
 `before/` and `crate/` runs had only the desktop's apps on the GPU besides the route.
@@ -30,6 +32,8 @@ landscape:
 | --- | --- | --- | --- | --- | --- |
 | before | 3.98 | 4.16 | 3.81 | 5.46 | 6.22 |
 | crate | 3.77 | 3.96 | 3.62 | 5.22 | 5.99 |
+| chunks (contaminated) | 3.95 | 4.16 | 3.81 | 5.52 | 6.02 |
 
-Flight (1800 frames), native: GPU 3.52 / 4.69 ms (median / p95) before, 3.63 / 5.45 after; 257
-draws in both. Process VRAM 1042 MiB in both, RSS 622 and 618 MiB.
+Flight (1800 frames), native: GPU 3.52 / 4.69 ms (median / p95) before, 3.63 / 5.45 with the
+crate, 3.55 / 4.64 with one chunk lifecycle; 257 draws in each. Process VRAM 1042 MiB in each,
+RSS 622, 618 and 620 MiB.

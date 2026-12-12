@@ -56,7 +56,7 @@ impl ChunkSource {
     fn generate(self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
             Self::World(world) => match generate_chunk(world, planned.coord, planned.config) {
-                Ok(chunk) => Generated::Payload(Box::new(ChunkPayload::from_chunk(chunk))),
+                Ok(chunk) => Generated::Payload(Box::new(crate::mesh::from_chunk(chunk))),
                 Err(_) => Generated::Failed,
             },
             Self::Valley { world, skirts } => {
@@ -73,7 +73,7 @@ impl ChunkSource {
                     Ok(None) => return Generated::Aborted,
                     Err(_) => return Generated::Failed,
                 };
-                Generated::Payload(Box::new(ChunkPayload::from_valley(
+                Generated::Payload(Box::new(crate::mesh::from_valley(
                     detail,
                     skirts.then_some(VALLEY_SKIRT_DEPTH),
                 )))

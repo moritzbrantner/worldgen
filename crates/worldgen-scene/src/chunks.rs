@@ -1,0 +1,1087 @@
+//! The chunk lifecycle in one render-engine `World` (#123), for the native viewer and the
+//! browser's WebGPU lane alike.
+//!
+//! A consumer hands each generated chunk over once as a [`Chunk`]: its terrain, overhang and
+//! water meshes, its scenery and its kit content. [`ChunkScene::accept`] uploads its meshes,
+//! which live exactly as long as the chunk is resident ([`ChunkScene::evict`]). A resident chunk
+//! is drawn through retained instances, which exist while it is shown
+//! ([`ChunkScene::set_shown`], [`ChunkScene::show`]): its own meshes, its primitives' trees,
+//! shrubs and rock stand-ins as instances of meshes the whole world shares, and, from the
+//! kits, its plants, rocks, meadow patches and buildings at the levels of detail the camera's
+//! distance keeps (`update_*`). Every layer has its own material ([`crate::layers`]), so
+//! material work changes a layer without touching the lifecycle.
+//!
+//! The native viewer shows the resident chunk its streaming selects for each desired one; the
+//! page shows every chunk it hands over until it takes it back. The far terrain beyond the
+//! shown chunks is drawn in parts ([`ChunkScene::set_far_part`]), however the consumer builds
+//! them.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeBounds,
+};
+
+use glam::{Mat4, Quat, Vec3, Vec4};
+use render_engine::{
+    grass::{GrassTile, GrassView},
+    mesh::MeshData,
+    renderer::{Renderer, Warmup},
+    world::{GrassTileId, Instance, InstanceId, MeshId, ShadowCasting, World},
+};
+use worldgen_forest::{Plant, Source};
+use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality};
+use worldgen_outpost::{BuildingPlacement, Tier};
+use worldgen_rocks::Rock;
+
+use crate::{
+    forest::{ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
+    layers::{
+        Dressing, GroundLayers, Layer, Layers, POSITION_QUANTUM, casting, rock_material,
+        terrain_material, trunk_material,
+    },
+    meadow::{
+        Kit as MeadowKit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view,
+        tint_ground,
+    },
+    outpost::{BuildingLayer, Kit as OutpostKit, LodView, ShownBuildings},
+    rocks::{RockKit, RockLayer, RockWork, ShownRocks},
+};
+
+/// A primitive's placement: where it stands, its turn about +Y and its scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Upright {
+    pub position: Vec3,
+    pub rotation: f32,
+    pub scale: f32,
+}
+
+impl Upright {
+    /// Its transform, lifted `lift` (times its scale) off the ground: the primitives' meshes are
+    /// centred on their origin.
+    pub fn transform(&self, lift: f32) -> Mat4 {
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(self.scale),
+            Quat::from_rotation_y(self.rotation),
+            self.position + Vec3::Y * lift * self.scale,
+        )
+    }
+}
+
+/// One generated chunk as the scene draws it, from either consumer's payload.
+#[derive(Debug, Default)]
+pub struct Chunk {
+    /// The ground (LOD skirts included), its colours tinted.
+    pub terrain: Option<MeshData>,
+    /// Triangles of `terrain` that are LOD skirts, not source geometry.
+    pub skirt_triangles: u32,
+    /// The leaf litter under the crowns at every terrain vertex (#155,
+    /// `worldgen_forest::canopy`): while the forests are drawn from their kits it tints the
+    /// ground and masks the textured ground's litter. Empty where the consumer tinted already.
+    pub canopy: Vec<u8>,
+    /// The grass's cover at every terrain vertex (#142), which tints the ground under the grass
+    /// field while it is on. Empty where the consumer tinted already.
+    pub grass_cover: Vec<[u8; 4]>,
+    /// The textured ground's masks (#127), RGBA8 a terrain vertex
+    /// ([`GroundLayers::masks`]); empty ones mask nothing.
+    pub surface_mask: Vec<u8>,
+    /// The rock overhang (cave) trimesh, flat shaded.
+    pub overhang: Option<MeshData>,
+    /// The water surface.
+    pub water: Option<MeshData>,
+    /// The trees' and shrubs' primitives, where the forests do not draw them from their kits.
+    pub trees: Vec<Upright>,
+    pub shrubs: Vec<Upright>,
+    /// The trees, shrubs and understory as the kits' plants (#155), each with the primitive it
+    /// replaces.
+    pub plants: Vec<(Source, Plant)>,
+    /// Its rocks as kit pieces at their transforms (`docs/rocks.md`).
+    pub rocks: Vec<Rock>,
+    /// Grass Lab's meadow patches (#125); `None` for chunks too coarse to carry one.
+    pub meadow: Option<MeadowChunk>,
+    /// Its grass field tile (#142, #156); `None` where it grows no field.
+    pub grass: Option<GrassTile>,
+    /// Its buildings (#126), drawn from the outpost kit.
+    pub buildings: Vec<BuildingPlacement>,
+}
+
+impl Chunk {
+    /// Nothing to draw (a valley chunk outside the scene).
+    pub fn is_empty(&self) -> bool {
+        self.terrain.as_ref().is_none_or(|t| t.indices.is_empty())
+            && self.overhang.is_none()
+            && self.water.is_none()
+            && self.trees.is_empty()
+            && self.shrubs.is_empty()
+            && self.rocks.is_empty()
+            && self.meadow.is_none()
+            && self.grass.is_none()
+    }
+
+    /// Its own meshes by layer.
+    pub fn meshes(&self) -> impl Iterator<Item = (Layer, &MeshData)> {
+        [
+            (Layer::Terrain, self.terrain.as_ref()),
+            (Layer::Overhang, self.overhang.as_ref()),
+            (Layer::Water, self.water.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(layer, mesh)| mesh.map(|mesh| (layer, mesh)))
+    }
+
+    /// Its own meshes' triangles.
+    pub fn triangles(&self) -> u64 {
+        self.meshes()
+            .map(|(_, mesh)| mesh.indices.len() as u64 / 3)
+            .sum()
+    }
+
+    /// Its scenery: the primitives' placements, the rocks' stand-ins by piece, and the plants
+    /// and rocks the kits' layers draw (#155, `docs/rocks.md`) in place of their primitives.
+    fn scenery(&self, forest: Option<&ForestLayer>, rock_layer: Option<&RockLayer>) -> Scenery {
+        let mut drawn_trees = BTreeSet::new();
+        let mut drawn_shrubs = BTreeSet::new();
+        let mut plants = Vec::new();
+        for (source, plant) in &self.plants {
+            if !forest.is_some_and(|f| f.draws(plant)) {
+                continue;
+            }
+            match *source {
+                Source::Tree(i) => drawn_trees.insert(i),
+                Source::Shrub(i) => drawn_shrubs.insert(i),
+                // The understory has no primitive: it is drawn from its kits or not at all.
+                Source::Cover(_) => false,
+            };
+            plants.push(*plant);
+        }
+        let mut placements = Vec::new();
+        for (i, tree) in self.trees.iter().enumerate() {
+            if !drawn_trees.contains(&i) {
+                placements.push((Layer::Trunk, tree.transform(1.05)));
+                placements.push((Layer::Crown, tree.transform(2.5)));
+            }
+        }
+        for (i, shrub) in self.shrubs.iter().enumerate() {
+            if !drawn_shrubs.contains(&i) {
+                placements.push((Layer::Shrub, shrub.transform(0.0)));
+            }
+        }
+        // Rocks whose kit is here are the kits' pieces, which follow the camera; the rest
+        // stand in as primitives fitted to their piece.
+        let (rocks, stand_ins): (Vec<Rock>, Vec<Rock>) = self
+            .rocks
+            .iter()
+            .partition(|rock| rock_layer.is_some_and(|layer| layer.draws(rock)));
+        Scenery {
+            placements,
+            stand_ins: stand_ins
+                .into_iter()
+                .map(|rock| (rock.piece, rock.world_from_local))
+                .collect(),
+            plants,
+            rocks,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Scenery {
+    placements: Vec<(Layer, Mat4)>,
+    stand_ins: Vec<(usize, Mat4)>,
+    plants: Vec<Plant>,
+    rocks: Vec<Rock>,
+}
+
+/// The colours of a chunk's terrain on its border (its outermost vertices), by whole-metre
+/// position.
+fn border_colors(terrain: &MeshData) -> Vec<([i32; 2], Vec4)> {
+    let (mut x, mut z) = ((f32::MAX, f32::MIN), (f32::MAX, f32::MIN));
+    for p in &terrain.positions {
+        x = (x.0.min(p.x), x.1.max(p.x));
+        z = (z.0.min(p.z), z.1.max(p.z));
+    }
+    terrain
+        .positions
+        .iter()
+        .zip(&terrain.colors)
+        .filter(|(p, _)| {
+            (p.x == x.0 || p.x == x.1 || p.z == z.0 || p.z == z.1)
+                && p.x.fract() == 0.0
+                && p.z.fract() == 0.0
+        })
+        .map(|(p, color)| ([p.x as i32, p.z as i32], *color))
+        .collect()
+}
+
+/// One resident chunk: its own meshes from acceptance to eviction, every instance it draws,
+/// and their handles while it is shown.
+struct Resident {
+    meshes: Vec<(Layer, MeshId)>,
+    instances: Vec<(Layer, Instance)>,
+    shown: Option<Vec<(Layer, InstanceId)>>,
+    triangles: u64,
+    skirt_triangles: u64,
+    /// Bytes its meshes uploaded.
+    bytes: u64,
+    /// Its meadow patches (#125) and, while shown, their instances.
+    meadow: Option<MeadowChunk>,
+    meadow_shown: ShownMeadow,
+    /// Its grass field tile (#142) and, while shown with the field on, its handle.
+    grass: Option<GrassTile>,
+    grass_shown: Option<GrassTileId>,
+    /// Its buildings (#126) and, while shown, their instances at their levels of detail (#146).
+    buildings: Vec<BuildingPlacement>,
+    buildings_shown: ShownBuildings,
+    /// Its trees and shrubs the forest layer draws (#155) and, while shown, their instances at
+    /// their levels of detail.
+    plants: Vec<Plant>,
+    forest_shown: ShownForest,
+    /// Its rocks the rock layer draws (`docs/rocks.md`) and, while shown, their instances at
+    /// their levels of detail.
+    rocks: Vec<Rock>,
+    rocks_shown: ShownRocks,
+    /// The colours its terrain drew on its border, by whole-metre position, which the far
+    /// terrain takes where it meets it (#150), when the scene keeps them.
+    border: Vec<([i32; 2], Vec4)>,
+}
+
+impl Resident {
+    /// Removes its kit layers' instances and its grass tile; returns the instance edits.
+    fn hide_kits(&mut self, world: &mut World) -> u32 {
+        let mut edits = self.meadow_shown.clear(world);
+        edits += self.buildings_shown.clear(world);
+        edits += self.forest_shown.clear(world);
+        edits += self.rocks_shown.clear(world);
+        if let Some(tile) = self.grass_shown.take() {
+            world.remove_grass_tile(tile);
+        }
+        edits
+    }
+}
+
+/// A resident chunk's handles: its meshes and, while shown, its instances.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkHandles {
+    pub meshes: Vec<(Layer, MeshId)>,
+    pub instances: Option<Vec<(Layer, InstanceId)>>,
+}
+
+/// One chunk's upload.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UploadStats {
+    pub bytes: u64,
+    pub meshes: u32,
+    pub instances: u32,
+}
+
+/// What [`ChunkScene::show`] changed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ShowStats {
+    pub shown_chunks: u32,
+    pub hidden_chunks: u32,
+    /// Retained instances added and removed.
+    pub instance_edits: u32,
+    /// Skirt triangles of the shown chunks (before culling).
+    pub skirt_triangles: u64,
+}
+
+/// One part of the far terrain (#150, #152): its mesh and instance, the consumer's hash of
+/// what it drew and its triangles.
+#[derive(Clone, Copy, Debug)]
+struct FarPart {
+    mesh: MeshId,
+    instance: InstanceId,
+    hash: u64,
+    triangles: u64,
+}
+
+/// The scene's chunks, keyed by the consumer's chunk key, and the layers they draw with.
+pub struct ChunkScene<K> {
+    world: World,
+    layers: Layers,
+    chunks: BTreeMap<K, Resident>,
+    /// Bytes the shared materials and scenery meshes uploaded.
+    shared_bytes: u64,
+    /// The meadow kit's meshes and materials (#125), when grass is drawn.
+    meadow: Option<MeadowLayer>,
+    /// The grass field's quality (#142), when it draws the grass.
+    field: Option<MeadowQuality>,
+    /// The outpost kit (#126), once it is here; until then the buildings' collision massing is
+    /// drawn.
+    buildings: Option<BuildingLayer>,
+    /// The kit tier the buildings' levels of detail follow (#146).
+    pub building_tier: Tier,
+    /// The Greyhaven kits' trees and bushes (#155), once they are here; until then the
+    /// primitives are drawn.
+    forest: Option<ForestLayer>,
+    /// The rock kits' pieces (`docs/rocks.md`), once they are here; until then each piece's
+    /// stand-in is drawn.
+    rocks: Option<RockLayer>,
+    /// The detail maps the ground, rocks and trunks draw with (#127).
+    dressing: Dressing,
+    /// The textured ground's layers (#127), once the terrain kit is here; until then the ground
+    /// keeps its vertex colours.
+    ground: Option<GroundLayers>,
+    /// The far terrain (#150), per part (#152).
+    far: Vec<Option<FarPart>>,
+    /// Whether [`Self::warmup`] declares the forests' materials before their kits arrive.
+    pub warm_forest: bool,
+    /// Whether accepted chunks keep their border colours, for a far terrain that meets them
+    /// ([`Self::border`]).
+    pub keep_borders: bool,
+}
+
+impl<K: Ord + Copy> ChunkScene<K> {
+    pub fn new(renderer: &Renderer) -> Self {
+        let mut world = World::new(renderer);
+        let layers = Layers::new(&mut world);
+        let shared_bytes = world.work().upload_bytes;
+        Self {
+            world,
+            layers,
+            chunks: BTreeMap::new(),
+            shared_bytes,
+            meadow: None,
+            field: None,
+            buildings: None,
+            building_tier: Tier::High,
+            forest: None,
+            rocks: None,
+            dressing: Dressing::default(),
+            ground: None,
+            far: Vec::new(),
+            warm_forest: false,
+            keep_borders: false,
+        }
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+
+    /// Textures the ground with the terrain kit's layers (#127). Chunks accepted before keep
+    /// their plain colours.
+    pub fn set_ground(&mut self, ground: GroundLayers) {
+        self.world.set_material(
+            self.layers.materials[&Layer::Terrain],
+            &terrain_material(self.dressing.terrain, Some(&ground)),
+        );
+        self.ground = Some(ground);
+    }
+
+    /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`: the world's
+    /// materials, water, the grass field and the dressed ground, rocks and trunks (#127),
+    /// declared before their maps arrive, so detail maps arriving mid-flight compile nothing on
+    /// the frame that first draws them, and the forests' foliage materials (#155), with their
+    /// kits or, with [`Self::warm_forest`], before them.
+    pub fn warmup(&self) -> Warmup {
+        let Dressing {
+            terrain,
+            rock,
+            trunk,
+            ..
+        } = self.dressing;
+        let mut warmup = Warmup::of(&self.world).materials(&[
+            terrain_material(terrain, self.ground.as_ref()),
+            rock_material(rock),
+            trunk_material(trunk),
+        ]);
+        if self.warm_forest || self.forest.is_some() {
+            warmup = warmup.materials(&declared_materials());
+        }
+        Warmup {
+            water: true,
+            // The grass field's placement and blades, declared while it is on, before the first
+            // tile arrives.
+            grass: warmup.grass || self.field.is_some(),
+            ..warmup
+        }
+    }
+
+    /// Draws the ground, rocks and trunks with `dressing`'s detail normal maps (#127), and the
+    /// kits' bark and stone with theirs. Materials change in place, so shown chunks take them
+    /// too.
+    pub fn set_dressing(&mut self, dressing: Dressing) {
+        self.dressing = dressing;
+        if let Some(forest) = &mut self.forest {
+            forest.set_bark(&mut self.world, self.dressing.bark());
+        }
+        if let Some(rocks) = &mut self.rocks {
+            rocks.set_detail(&mut self.world, self.dressing.rock_detail());
+        }
+        self.layers
+            .dress(&mut self.world, &self.dressing, self.ground.as_ref());
+    }
+
+    /// Draws the buildings from `kit` (#126), at `tier`'s levels of detail (#146). Chunks
+    /// accepted before keep what they drew.
+    pub fn set_buildings(&mut self, kit: &OutpostKit, tier: Tier) -> Result<(), String> {
+        self.building_tier = tier;
+        if let Some(layer) = self.buildings.take() {
+            for resident in self.chunks.values_mut() {
+                resident.buildings_shown.clear(&mut self.world);
+            }
+            layer.remove(&mut self.world);
+        }
+        self.buildings = Some(BuildingLayer::new(&mut self.world, kit)?);
+        Ok(())
+    }
+
+    pub fn draws_buildings(&self) -> bool {
+        self.buildings.is_some()
+    }
+
+    /// Draws the trees and shrubs from the Greyhaven kits (#155), their levels switching at the
+    /// kits' distances times `lod_scale` (`worldgen_forest::lod_scale` of the quality
+    /// profile). Chunks accepted before keep what they drew.
+    pub fn set_forest(&mut self, kit: &ForestKit, lod_scale: f32) {
+        if let Some(layer) = self.forest.take() {
+            for resident in self.chunks.values_mut() {
+                resident.forest_shown.clear(&mut self.world);
+            }
+            layer.remove(&mut self.world);
+        }
+        self.forest = Some(ForestLayer::new(
+            &mut self.world,
+            kit,
+            self.dressing.bark(),
+            lod_scale,
+        ));
+    }
+
+    /// Whether the trees and shrubs are drawn from the kits (#155).
+    pub fn has_forest(&self) -> bool {
+        self.forest.is_some()
+    }
+
+    /// Switches the forests' levels at the kits' distances times `lod_scale` (another quality
+    /// profile's).
+    pub fn set_forest_lod_scale(&mut self, lod_scale: f32) {
+        if let Some(forest) = &mut self.forest {
+            forest.set_lod_scale(lod_scale);
+        }
+    }
+
+    /// Shows the shown chunks' plants at their levels of detail seen from `eye` (#155),
+    /// cross-fading across each switch. An unchanged view edits nothing.
+    pub fn update_forest(&mut self, eye: Vec3) -> ForestWork {
+        let mut work = ForestWork::default();
+        let Some(layer) = &self.forest else {
+            return work;
+        };
+        for resident in self.chunks.values_mut() {
+            if resident.shown.is_some() && !resident.plants.is_empty() {
+                work += resident
+                    .forest_shown
+                    .update(&mut self.world, layer, &resident.plants, eye);
+            }
+        }
+        work
+    }
+
+    /// The shown plants per level of detail, and how many are cross-fading between two (#155).
+    pub fn forest_levels(&self) -> ([u32; 3], u32) {
+        let mut levels = [0; 3];
+        let mut fading = 0;
+        for state in self.chunks.values().flat_map(|r| r.forest_shown.states()) {
+            levels[usize::from(state.level).min(2)] += 1;
+            fading += u32::from(state.step > 0);
+        }
+        (levels, fading)
+    }
+
+    /// Draws the rocks from asset-tooling's rock kits (`docs/rocks.md`), their levels switching
+    /// at the kits' distances times `lod_scale`. Chunks accepted before keep their stand-ins.
+    pub fn set_rocks(&mut self, kit: &RockKit, lod_scale: f32) {
+        if let Some(layer) = self.rocks.take() {
+            for resident in self.chunks.values_mut() {
+                resident.rocks_shown.clear(&mut self.world);
+            }
+            layer.remove(&mut self.world);
+        }
+        self.rocks = Some(RockLayer::new(
+            &mut self.world,
+            kit,
+            self.dressing.rock_detail(),
+            lod_scale,
+        ));
+    }
+
+    /// Whether the rocks are drawn from their kits.
+    pub fn has_rocks(&self) -> bool {
+        self.rocks.is_some()
+    }
+
+    /// The rock pieces drawn from the kits; 0 with the stand-ins alone.
+    pub fn rock_pieces(&self) -> usize {
+        self.rocks.as_ref().map_or(0, RockLayer::pieces)
+    }
+
+    /// Switches the rocks' levels at the kits' distances times `lod_scale`.
+    pub fn set_rocks_lod_scale(&mut self, lod_scale: f32) {
+        if let Some(rocks) = &mut self.rocks {
+            rocks.set_lod_scale(lod_scale);
+        }
+    }
+
+    /// Shows the shown chunks' rocks at their levels of detail seen from `eye`. An unchanged
+    /// view edits nothing.
+    pub fn update_rocks(&mut self, eye: Vec3) -> RockWork {
+        let mut work = RockWork::default();
+        let Some(layer) = &self.rocks else {
+            return work;
+        };
+        for resident in self.chunks.values_mut() {
+            if resident.shown.is_some() && !resident.rocks.is_empty() {
+                work += resident
+                    .rocks_shown
+                    .update(&mut self.world, layer, &resident.rocks, eye);
+            }
+        }
+        work
+    }
+
+    /// The shown kit rocks per level of detail (finest first, the fourth counting every coarser
+    /// one), and those not drawn (beyond a scatter piece's distance).
+    pub fn rock_levels(&self) -> ([u32; 4], u32) {
+        let mut levels = [0; 4];
+        let mut hidden = 0;
+        for level in self.chunks.values().flat_map(|r| r.rocks_shown.levels()) {
+            match level {
+                Some(level) => levels[level.min(3)] += 1,
+                None => hidden += 1,
+            }
+        }
+        (levels, hidden)
+    }
+
+    /// Draws the meadow from `kit` at `quality` (#125), or no grass for `None`. Replaces the kit
+    /// and quality drawn before.
+    pub fn set_meadow(&mut self, meadow: Option<(&MeadowKit, MeadowQuality)>) {
+        for resident in self.chunks.values_mut() {
+            resident.meadow_shown.clear(&mut self.world);
+        }
+        if let Some(layer) = self.meadow.take() {
+            layer.remove(&mut self.world);
+        }
+        self.meadow = meadow.map(|(kit, quality)| {
+            let mut layer = MeadowLayer::new(&mut self.world, kit, quality);
+            layer.set_grass(self.field.is_none());
+            layer
+        });
+    }
+
+    /// Draws the meadow's grass as render-engine's grass field at `quality` (#142), the kit
+    /// keeping only its flowers, or leaves the grass to the kit for `None`. The viewport draws
+    /// the field at [`Self::grass_view`]. Chunks accepted from now on tint their ground under
+    /// the grass ([`Chunk::grass_cover`]); set it before the first chunk arrives.
+    pub fn set_grass_field(&mut self, quality: Option<MeadowQuality>) {
+        self.field = quality;
+        if quality.is_some() {
+            self.world.set_grass_species(&field_species());
+        }
+        for resident in self.chunks.values_mut() {
+            resident.meadow_shown.clear(&mut self.world);
+            if let Some(tile) = resident.grass_shown.take() {
+                self.world.remove_grass_tile(tile);
+            }
+            if let (Some(_), Some(_), Some(tile)) = (quality, &resident.shown, &resident.grass) {
+                resident.grass_shown = Some(self.world.add_grass_tile(tile));
+            }
+        }
+        if let Some(layer) = &mut self.meadow {
+            layer.set_grass(quality.is_none());
+        }
+    }
+
+    /// The grass view the viewport draws the field with, when it is on.
+    pub fn grass_view(&self) -> Option<GrassView> {
+        self.field.map(field_view)
+    }
+
+    /// The grass field's quality, when it draws the grass.
+    pub fn grass_field(&self) -> Option<MeadowQuality> {
+        self.field
+    }
+
+    /// Grass tiles shown.
+    pub fn grass_tiles(&self) -> usize {
+        self.chunks
+            .values()
+            .filter(|resident| resident.grass_shown.is_some())
+            .count()
+    }
+
+    /// The meadow's quality, when grass is drawn.
+    pub fn meadow_quality(&self) -> Option<MeadowQuality> {
+        self.meadow.as_ref().map(MeadowLayer::quality)
+    }
+
+    /// Shows the shown chunks' meadow as seen from `eye`: per tile, the patches its distance
+    /// keeps (#125). An unchanged view edits nothing.
+    pub fn update_meadow(&mut self, eye: Vec3) -> MeadowWork {
+        let mut work = MeadowWork::default();
+        let Some(layer) = &self.meadow else {
+            return work;
+        };
+        for resident in self.chunks.values_mut() {
+            if let (Some(_), Some(meadow)) = (&resident.shown, &resident.meadow) {
+                work +=
+                    resident
+                        .meadow_shown
+                        .update(&mut self.world, layer, meadow, eye.to_array());
+            }
+        }
+        work
+    }
+
+    /// Shows the shown chunks' buildings at their levels of detail seen from `eye` through a
+    /// vertical field of view of `fov_y` radians (#146); returns the instance edits. An
+    /// unchanged view edits nothing.
+    pub fn update_buildings(&mut self, eye: Vec3, fov_y: f32) -> u32 {
+        let Some(layer) = &self.buildings else {
+            return 0;
+        };
+        let view = LodView {
+            eye,
+            tan_half_fov: (fov_y * 0.5).tan(),
+            tier: self.building_tier,
+        };
+        let mut edits = 0;
+        for resident in self.chunks.values_mut() {
+            if resident.shown.is_some() && !resident.buildings.is_empty() {
+                edits += resident.buildings_shown.update(
+                    &mut self.world,
+                    layer,
+                    &resident.buildings,
+                    &view,
+                );
+            }
+        }
+        edits
+    }
+
+    /// How many shown buildings are drawn at each level of detail (#146).
+    pub fn building_levels(&self) -> [u32; worldgen_outpost::LEVELS.len()] {
+        let mut levels = [0; worldgen_outpost::LEVELS.len()];
+        for resident in self.chunks.values() {
+            for level in resident.buildings_shown.levels() {
+                levels[level] += 1;
+            }
+        }
+        levels
+    }
+
+    /// Uploads a chunk's meshes, replacing what `key` held. Nothing is drawn until it is shown
+    /// ([`Self::set_shown`], [`Self::show`]).
+    pub fn accept(&mut self, key: K, chunk: &Chunk) -> UploadStats {
+        self.evict(key);
+        if chunk.is_empty() {
+            return UploadStats::default();
+        }
+        let before = self.world.work().upload_bytes;
+        let mut meshes = Vec::new();
+        let mut border = Vec::new();
+        if let Some(source) = chunk.terrain.as_ref().filter(|t| !t.indices.is_empty()) {
+            // With the grass field, the ground under the grass takes its colour (#142), at
+            // every level of detail so the rings meet. Under the kits' trees, their leaf litter
+            // first (#155).
+            let litter = self.forest.is_some() && !chunk.canopy.is_empty();
+            let grass = self.field.is_some() && !chunk.grass_cover.is_empty();
+            let tinted = (litter || grass).then(|| {
+                let mut terrain = source.clone();
+                if litter {
+                    for (color, &canopy) in terrain.colors.iter_mut().zip(&chunk.canopy) {
+                        let [r, g, b] =
+                            worldgen_forest::litter(color.truncate().to_array(), canopy);
+                        *color = Vec4::new(r, g, b, color.w);
+                    }
+                }
+                if grass {
+                    tint_ground(&mut terrain.colors, &chunk.grass_cover);
+                }
+                terrain
+            });
+            let terrain = tinted.as_ref().unwrap_or(source);
+            if self.keep_borders {
+                border = border_colors(terrain);
+            }
+            let mesh = match &self.ground {
+                // The textured ground (#127): its masks, and its colours as the layers' tints.
+                // Compact vertices carry no masks. Without the kits' trees, no litter.
+                Some(ground) if !litter && !chunk.canopy.is_empty() => {
+                    let mut mask = chunk.surface_mask.clone();
+                    mask.iter_mut().step_by(4).for_each(|litter| *litter = 0);
+                    self.world.add_mesh(&ground.dress(terrain, &mask))
+                }
+                Some(ground) => self
+                    .world
+                    .add_mesh(&ground.dress(terrain, &chunk.surface_mask)),
+                // Compact vertices where the chunk fits the quantum's range.
+                None => self
+                    .world
+                    .add_compact_mesh(terrain, POSITION_QUANTUM)
+                    .unwrap_or_else(|_| self.world.add_mesh(terrain)),
+            };
+            meshes.push((Layer::Terrain, mesh));
+        }
+        // With the kit, the buildings replace their collision massing.
+        let overhang = chunk.overhang.as_ref().filter(|_| self.buildings.is_none());
+        for (layer, mesh) in [
+            (Layer::Overhang, overhang),
+            (Layer::Water, chunk.water.as_ref()),
+        ] {
+            if let Some(mesh) = mesh {
+                meshes.push((layer, self.world.add_mesh(mesh)));
+            }
+        }
+        let instance =
+            |layers: &Layers, layer: Layer, mesh: MeshId, world_from_local: Mat4| Instance {
+                mesh,
+                material: layers.materials[&layer],
+                world_from_local,
+                previous_world_from_local: None,
+                skin: None,
+                shadow: casting(layer),
+                appearance: Default::default(),
+            };
+        let mut instances: Vec<(Layer, Instance)> = meshes
+            .iter()
+            .map(|&(layer, mesh)| (layer, instance(&self.layers, layer, mesh, Mat4::IDENTITY)))
+            .collect();
+        // Trees and shrubs whose kit is here are the kits' plants (#155), which follow the
+        // camera ([`Self::update_forest`]). So are the rocks whose kit is here
+        // ([`Self::update_rocks`]); the rest stand in as their piece's primitive.
+        let Scenery {
+            placements,
+            stand_ins,
+            plants,
+            rocks,
+        } = chunk.scenery(self.forest.as_ref(), self.rocks.as_ref());
+        for (layer, transform) in placements {
+            let mesh = self.layers.shared[&layer];
+            instances.push((layer, instance(&self.layers, layer, mesh, transform)));
+        }
+        for (piece, transform) in stand_ins {
+            let mesh = self.layers.rocks[piece];
+            instances.push((
+                Layer::Rock,
+                instance(&self.layers, Layer::Rock, mesh, transform),
+            ));
+        }
+        // The modules follow the camera ([`Self::update_buildings`], #146); a kit without
+        // socles draws a plain stone foundation, which the chunk owns.
+        if let Some(buildings) = &self.buildings {
+            for building in &chunk.buildings {
+                if let Some(foundation) = buildings.foundation(building) {
+                    let mesh = self.world.add_mesh(&foundation);
+                    meshes.push((Layer::Building, mesh));
+                    instances.push((
+                        Layer::Building,
+                        Instance {
+                            mesh,
+                            material: buildings.stone(),
+                            world_from_local: Mat4::IDENTITY,
+                            previous_world_from_local: None,
+                            skin: None,
+                            shadow: ShadowCasting::ALL,
+                            appearance: Default::default(),
+                        },
+                    ));
+                }
+            }
+        }
+        let bytes = self.world.work().upload_bytes - before;
+        let stats = UploadStats {
+            bytes,
+            meshes: meshes.len() as u32,
+            instances: instances.len() as u32,
+        };
+        self.chunks.insert(
+            key,
+            Resident {
+                meshes,
+                instances,
+                shown: None,
+                triangles: chunk.triangles(),
+                skirt_triangles: u64::from(chunk.skirt_triangles),
+                bytes,
+                meadow: chunk.meadow.clone(),
+                meadow_shown: ShownMeadow::default(),
+                grass: chunk.grass.clone(),
+                grass_shown: None,
+                buildings: chunk.buildings.clone(),
+                buildings_shown: ShownBuildings::default(),
+                plants,
+                forest_shown: ShownForest::default(),
+                rocks,
+                rocks_shown: ShownRocks::default(),
+                border,
+            },
+        );
+        stats
+    }
+
+    /// Removes a chunk's instances and meshes; true if it was resident.
+    pub fn evict(&mut self, key: K) -> bool {
+        let Some(mut resident) = self.chunks.remove(&key) else {
+            return false;
+        };
+        resident.hide_kits(&mut self.world);
+        for (_, instance) in resident.shown.into_iter().flatten() {
+            self.world.remove_instance(instance);
+        }
+        for (_, mesh) in resident.meshes {
+            self.world.remove_mesh(mesh);
+        }
+        true
+    }
+
+    /// Shows or hides a resident chunk: adds or removes its retained instances. A chunk that
+    /// stays shown keeps its handles. Returns the instance edits.
+    pub fn set_shown(&mut self, key: K, shown: bool) -> u32 {
+        let Some(resident) = self.chunks.get_mut(&key) else {
+            return 0;
+        };
+        match (&resident.shown, shown) {
+            (None, true) => {
+                let handles = resident
+                    .instances
+                    .iter()
+                    .map(|(layer, instance)| (*layer, self.world.add_instance(*instance)))
+                    .collect::<Vec<_>>();
+                let edits = handles.len() as u32;
+                resident.shown = Some(handles);
+                if let (Some(_), Some(tile)) = (self.field, &resident.grass) {
+                    resident.grass_shown = Some(self.world.add_grass_tile(tile));
+                }
+                edits
+            }
+            (Some(_), false) => {
+                let mut edits = 0;
+                for (_, handle) in resident.shown.take().into_iter().flatten() {
+                    self.world.remove_instance(handle);
+                    edits += 1;
+                }
+                edits + resident.hide_kits(&mut self.world)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Shows exactly `keys` of the resident chunks: adds the retained instances of the chunks
+    /// newly shown and removes those of the chunks no longer shown.
+    pub fn show(&mut self, keys: &BTreeSet<K>) -> ShowStats {
+        let mut stats = ShowStats::default();
+        let resident: Vec<(K, bool)> = self
+            .chunks
+            .iter()
+            .map(|(key, r)| (*key, r.shown.is_some()))
+            .collect();
+        for (key, was_shown) in resident {
+            let wanted = keys.contains(&key);
+            if wanted != was_shown {
+                stats.instance_edits += self.set_shown(key, wanted);
+                if wanted {
+                    stats.shown_chunks += 1;
+                } else {
+                    stats.hidden_chunks += 1;
+                }
+            }
+            if wanted {
+                stats.skirt_triangles += self.chunks[&key].skirt_triangles;
+            }
+        }
+        stats
+    }
+
+    /// Whether `key` is resident.
+    pub fn contains(&self, key: K) -> bool {
+        self.chunks.contains_key(&key)
+    }
+
+    /// The resident keys in `range`.
+    pub fn resident_in(&self, range: impl RangeBounds<K>) -> impl Iterator<Item = K> + '_ {
+        self.chunks.range(range).map(|(key, _)| *key)
+    }
+
+    /// The colours a resident chunk's terrain drew on its border, by whole-metre position
+    /// ([`Self::keep_borders`]).
+    pub fn border(&self, key: K) -> &[([i32; 2], Vec4)] {
+        self.chunks.get(&key).map_or(&[], |r| &r.border)
+    }
+
+    /// A resident chunk's handles.
+    pub fn handles(&self, key: K) -> Option<ChunkHandles> {
+        self.chunks.get(&key).map(|resident| ChunkHandles {
+            meshes: resident.meshes.clone(),
+            instances: resident.shown.clone(),
+        })
+    }
+
+    pub fn resident_chunks(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Chunks whose instances are drawn.
+    pub fn shown_chunks(&self) -> usize {
+        self.chunks.values().filter(|r| r.shown.is_some()).count()
+    }
+
+    /// The resident chunks' own triangles and the bytes every mesh uploaded, the shared
+    /// scenery meshes included once.
+    pub fn resident_triangles_and_bytes(&self) -> (u64, u64) {
+        self.chunks
+            .values()
+            .fold((0, self.shared_bytes), |(triangles, bytes), resident| {
+                (triangles + resident.triangles, bytes + resident.bytes)
+            })
+    }
+
+    /// The retained instances drawn, per layer.
+    pub fn shown_instances(&self) -> BTreeMap<Layer, u64> {
+        let mut counts = BTreeMap::new();
+        for (layer, _) in self.chunks.values().flat_map(|r| r.shown.iter().flatten()) {
+            *counts.entry(*layer).or_insert(0) += 1;
+        }
+        for (layer, count) in [
+            (
+                Layer::Building,
+                self.chunks
+                    .values()
+                    .map(|r| r.buildings_shown.instances())
+                    .sum::<usize>(),
+            ),
+            (
+                Layer::Forest,
+                self.chunks
+                    .values()
+                    .map(|r| r.forest_shown.instances())
+                    .sum(),
+            ),
+            (
+                Layer::Rocks,
+                self.chunks
+                    .values()
+                    .map(|r| r.rocks_shown.instances())
+                    .sum(),
+            ),
+        ] {
+            if count > 0 {
+                *counts.entry(layer).or_insert(0) += count as u64;
+            }
+        }
+        counts
+    }
+
+    /// Draws `mesh` as part `index` of the far terrain beyond the shown chunks (#150, #152), in
+    /// compact vertices on a grid of `quantum` metres where it fits, replacing what that part
+    /// drew; `None` draws nothing there. `hash` is the consumer's hash of the part
+    /// ([`Self::far_part_hash`]). Returns the bytes uploaded.
+    pub fn set_far_part(
+        &mut self,
+        index: usize,
+        mesh: Option<&MeshData>,
+        quantum: f32,
+        hash: u64,
+    ) -> u64 {
+        if self.far.len() <= index {
+            self.far.resize(index + 1, None);
+        }
+        let Some(data) = mesh else {
+            if let Some(part) = self.far[index].take() {
+                self.world.remove_instance(part.instance);
+                self.world.remove_mesh(part.mesh);
+            }
+            return 0;
+        };
+        let before = self.world.work().upload_bytes;
+        let mesh = self
+            .world
+            .add_compact_mesh(data, quantum)
+            .unwrap_or_else(|_| self.world.add_mesh(data));
+        let drawn = Instance {
+            mesh,
+            material: self.layers.materials[&Layer::Far],
+            world_from_local: Mat4::IDENTITY,
+            previous_world_from_local: None,
+            skin: None,
+            shadow: casting(Layer::Far),
+            appearance: Default::default(),
+        };
+        let instance = match self.far[index] {
+            // The part's instance stays; only its mesh is new.
+            Some(old) => {
+                self.world.set_instance(old.instance, drawn);
+                self.world.remove_mesh(old.mesh);
+                old.instance
+            }
+            None => self.world.add_instance(drawn),
+        };
+        self.far[index] = Some(FarPart {
+            mesh,
+            instance,
+            hash,
+            triangles: data.indices.len() as u64 / 3,
+        });
+        self.world.work().upload_bytes - before
+    }
+
+    /// The hash part `index` of the far terrain was drawn with, if it is drawn.
+    pub fn far_part_hash(&self, index: usize) -> Option<u64> {
+        self.far.get(index).copied().flatten().map(|part| part.hash)
+    }
+
+    /// Draws no far terrain.
+    pub fn clear_far(&mut self) {
+        for index in 0..self.far.len() {
+            self.set_far_part(index, None, 1.0, 0);
+        }
+        self.far.clear();
+    }
+
+    /// The far terrain's triangles, when it is drawn.
+    pub fn far_triangles(&self) -> Option<u64> {
+        let parts = self.far.iter().flatten();
+        (parts.clone().count() > 0).then(|| parts.map(|part| part.triangles).sum())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without the kits' layers, every tree is a trunk and a crown, every shrub a sphere and
+    /// every rock its piece's stand-in; a crown stands 2.5 m × scale above its root.
+    #[test]
+    fn scenery_falls_back_to_the_primitives() {
+        let at = Upright {
+            position: Vec3::new(1.0, 0.5, 2.0),
+            rotation: 0.3,
+            scale: 1.0,
+        };
+        let rock = Rock {
+            piece: 13,
+            world_from_local: Mat4::from_translation(Vec3::X * 2.0),
+            origin: Vec3::X * 2.0,
+            scale: 1.0,
+        };
+        let chunk = Chunk {
+            trees: vec![at],
+            shrubs: vec![at],
+            rocks: vec![rock],
+            ..Chunk::default()
+        };
+        let scenery = chunk.scenery(None, None);
+        let layers: Vec<Layer> = scenery.placements.iter().map(|(l, _)| *l).collect();
+        assert_eq!(layers, [Layer::Trunk, Layer::Crown, Layer::Shrub]);
+        assert!((scenery.placements[1].1.w_axis.y - 3.0).abs() < 1e-6);
+        assert_eq!(scenery.stand_ins, [(13, rock.world_from_local)]);
+        assert!(scenery.plants.is_empty() && scenery.rocks.is_empty());
+        assert!(!chunk.is_empty());
+        assert!(Chunk::default().is_empty());
+    }
+}

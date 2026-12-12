@@ -1,175 +1,152 @@
 //! CPU-side chunk payloads, built on the generation threads as render-engine
 //! mesh data (#123), so the main thread only hands them to the `World`
 //! ([`crate::scene`]): terrain, overhang and water meshes in world space, and
-//! the scenery's placements.
+//! the scenery's placements and plants, as `worldgen-scene`'s [`Chunk`].
 
 use glam::{Vec2, Vec3, Vec4};
-use render_engine::{grass::GrassTile, mesh::MeshData};
+use render_engine::mesh::MeshData;
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh, WorldInstance};
+use worldgen_forest::Source;
 use worldgen_meadow::MeadowChunk;
+use worldgen_scene::{
+    chunks::{Chunk, Upright},
+    layers::GroundLayers,
+};
 
 pub use worldgen_scene::layers::{POSITION_QUANTUM, WATER_FALLBACK_DEPTH};
 
 /// One generated chunk as the scene uploads it.
-#[derive(Debug, Default)]
-pub struct ChunkPayload {
-    /// The ground, LOD skirts included.
-    pub terrain: MeshData,
-    /// Triangles [`add_skirts`] added to `terrain`; not source geometry.
-    pub skirt_triangles: u32,
-    /// The rock overhang (cave) trimesh, flat shaded.
-    pub overhang: Option<MeshData>,
-    /// The water surface: only the vertices its triangles use.
-    pub water: Option<MeshData>,
-    pub trees: Vec<WorldInstance>,
-    pub shrubs: Vec<WorldInstance>,
-    pub rocks: Vec<WorldInstance>,
-    /// Its building, if it has one (#126), drawn from the outpost kit.
-    pub buildings: Vec<worldgen_core::BuildingPlacement>,
-    /// Grass Lab's meadow patches (#125); `None` for chunks too coarse to
-    /// carry one.
-    pub meadow: Option<MeadowChunk>,
-    /// The meadow's grass as render-engine's grass field (#142); `None`
-    /// where the chunk carries no meadow or grows no grass.
-    pub grass: Option<GrassTile>,
-    /// The grass's cover at every terrain vertex, at any level of detail,
-    /// which tints the ground under the field (#142); empty for valley chunks.
-    pub grass_cover: Vec<[u8; 4]>,
-    /// The leaf litter under the crowns at every terrain vertex (#155,
-    /// `worldgen_forest::canopy`), which tints the ground under the kits'
-    /// trees; empty for valley chunks.
-    pub canopy: Vec<u8>,
-    /// The forest floor under the trees (`worldgen_forest::understory`): ground cover, roots
-    /// and dead wood on the drawn ground, drawn from their kits only; empty for valley chunks
-    /// and the coarsest ring.
-    pub understory: Vec<worldgen_forest::Plant>,
-    /// Per terrain vertex, its exposed rock and bank gravel (#127,
-    /// `ChunkSnapshot::ground`), which the textured ground blends by; empty
-    /// for valley chunks.
-    pub ground: Vec<u8>,
+pub type ChunkPayload = Chunk;
+
+fn upright(instance: &WorldInstance) -> Upright {
+    Upright {
+        position: Vec3::from_array(instance.position),
+        rotation: instance.rotation,
+        scale: instance.scale,
+    }
 }
 
-impl ChunkPayload {
-    /// Every resource of an ordinary world chunk.
-    pub fn from_chunk(chunk: ChunkSnapshot) -> Self {
-        let understory =
-            worldgen_forest::understory(&chunk.trees, &worldgen_forest::Ground::of(&chunk));
-        // The buildings keep their ground clear of grass (#146), and the grass gives way to the
-        // forest floor's pieces.
-        let clearings: Vec<[f32; 5]> = chunk
-            .buildings
-            .iter()
-            .map(|b| b.clearing(0.0))
-            .chain(worldgen_forest::floor_clearings(&understory))
-            .collect();
-        // The grass thins under dense crowns (#168).
-        let shade = worldgen_forest::shade(
-            &chunk.positions,
-            chunk.config.size,
-            chunk.config.resolution,
-            &worldgen_forest::plants(&chunk.trees, &[]),
-        );
-        let source = worldgen_meadow::Source {
-            coord: [chunk.coord.x, chunk.coord.z],
-            size: chunk.config.size,
-            resolution: chunk.config.resolution,
-            positions: &chunk.positions,
-            normals: &chunk.normals,
-            biomes: &chunk.biomes,
-            moistures: &chunk.moistures,
-            water_depths: &chunk.water_depths,
-            wetness: &chunk.wetness,
-            shade: &shade,
-            clearings: &clearings,
-        };
-        let meadow = source
-            .carries_meadow()
-            .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
-        let grass_cover = worldgen_meadow::field::grass_cover(&source);
-        let canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory);
-        let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
-            worldgen_scene::meadow::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
-                source.coord,
-                source.size,
-                source.resolution,
-                source.positions,
-                grass_cover.clone(),
-            ))
-        });
-        Self {
-            meadow,
-            grass,
-            grass_cover,
-            canopy,
-            understory,
-            ground: chunk.ground,
-            // Wet banks as the colours' alpha: the ground's wetness mask (#127).
-            terrain: with_alpha(
-                channels(
-                    &chunk.positions,
-                    &chunk.normals,
-                    &chunk.colors,
-                    chunk.indices,
-                ),
-                &chunk.wetness,
+/// Every resource of an ordinary world chunk.
+pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
+    let understory =
+        worldgen_forest::understory(&chunk.trees, &worldgen_forest::Ground::of(&chunk));
+    // The buildings keep their ground clear of grass (#146), and the grass gives way to the
+    // forest floor's pieces.
+    let clearings: Vec<[f32; 5]> = chunk
+        .buildings
+        .iter()
+        .map(|b| b.clearing(0.0))
+        .chain(worldgen_forest::floor_clearings(&understory))
+        .collect();
+    // The grass thins under dense crowns (#168).
+    let shade = worldgen_forest::shade(
+        &chunk.positions,
+        chunk.config.size,
+        chunk.config.resolution,
+        &worldgen_forest::plants(&chunk.trees, &[]),
+    );
+    let source = worldgen_meadow::Source {
+        coord: [chunk.coord.x, chunk.coord.z],
+        size: chunk.config.size,
+        resolution: chunk.config.resolution,
+        positions: &chunk.positions,
+        normals: &chunk.normals,
+        biomes: &chunk.biomes,
+        moistures: &chunk.moistures,
+        water_depths: &chunk.water_depths,
+        wetness: &chunk.wetness,
+        shade: &shade,
+        clearings: &clearings,
+    };
+    let meadow = source
+        .carries_meadow()
+        .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
+    let grass_cover = worldgen_meadow::field::grass_cover(&source);
+    let canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory);
+    let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
+        worldgen_scene::meadow::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
+            source.coord,
+            source.size,
+            source.resolution,
+            source.positions,
+            grass_cover.clone(),
+        ))
+    });
+    // The kits' plants (#155), each with the primitive it replaces, as the page's generation
+    // worker packs them (`worldgen_forest::pack`).
+    let plants = chunk
+        .trees
+        .iter()
+        .enumerate()
+        .filter_map(|(i, tree)| Some((Source::Tree(i), worldgen_forest::plant_tree(tree)?)))
+        .chain(chunk.shrubs.iter().enumerate().map(|(i, shrub)| {
+            (
+                Source::Shrub(i),
+                worldgen_forest::plant_shrub(shrub, &chunk.trees),
+            )
+        }))
+        .chain(
+            understory
+                .into_iter()
+                .enumerate()
+                .map(|(i, plant)| (Source::Cover(i), plant)),
+        )
+        .collect();
+    // The textured ground's masks (#127): the litter under the crowns, the exposed rock and
+    // the banks' gravel.
+    let vertices = chunk.positions.len() / 3;
+    let surface_mask = GroundLayers::masks(vertices, &canopy, &chunk.ground);
+    ChunkPayload {
+        meadow,
+        grass,
+        grass_cover,
+        canopy,
+        surface_mask,
+        // Wet banks as the colours' alpha: the ground's wetness mask (#127).
+        terrain: Some(with_alpha(
+            channels(
+                &chunk.positions,
+                &chunk.normals,
+                &chunk.colors,
+                chunk.indices,
             ),
-            skirt_triangles: 0,
-            overhang: flat_shaded(&chunk.cave_positions, &chunk.cave_indices),
-            water: water_surface(
-                &chunk.water_positions,
-                &chunk.water_depths,
-                &chunk.water_attributes,
-                &chunk.water_indices,
-            ),
-            trees: chunk.trees,
-            shrubs: chunk.shrubs,
-            rocks: chunk.rocks,
-            buildings: chunk.buildings,
-        }
+            &chunk.wetness,
+        )),
+        skirt_triangles: 0,
+        overhang: flat_shaded(&chunk.cave_positions, &chunk.cave_indices),
+        water: water_surface(
+            &chunk.water_positions,
+            &chunk.water_depths,
+            &chunk.water_attributes,
+            &chunk.water_indices,
+        ),
+        trees: chunk.trees.iter().map(upright).collect(),
+        shrubs: chunk.shrubs.iter().map(upright).collect(),
+        plants,
+        rocks: worldgen_rocks::rocks(&chunk.rocks)
+            .into_iter()
+            .map(|(_, rock)| rock)
+            .collect(),
+        buildings: chunk.buildings,
     }
+}
 
-    /// A geological valley detail chunk: terrain only, with LOD skirts of
-    /// `skirt_depth` metres when given.
-    pub fn from_valley(detail: ValleyDetailMesh, skirt_depth: Option<f32>) -> Self {
-        let resolution = detail.resolution;
-        let mut terrain = channels(
-            &detail.positions,
-            &detail.normals,
-            &detail.colors,
-            detail.indices,
-        );
-        let skirt_triangles =
-            skirt_depth.map_or(0, |depth| add_skirts(&mut terrain, resolution, depth));
-        Self {
-            terrain,
-            skirt_triangles,
-            ..Self::default()
-        }
-    }
-
-    /// Nothing to draw (a valley chunk outside the scene).
-    pub fn is_empty(&self) -> bool {
-        self.terrain.indices.is_empty()
-            && self.overhang.is_none()
-            && self.water.is_none()
-            && self.trees.is_empty()
-            && self.shrubs.is_empty()
-            && self.rocks.is_empty()
-            && self.meadow.is_none()
-            && self.grass.is_none()
-    }
-
-    /// The chunk's own triangles: terrain (skirts included), overhang and water.
-    pub fn triangles(&self) -> u64 {
-        [
-            Some(&self.terrain),
-            self.overhang.as_ref(),
-            self.water.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|mesh| mesh.indices.len() as u64 / 3)
-        .sum()
+/// A geological valley detail chunk: terrain only, with LOD skirts of
+/// `skirt_depth` metres when given.
+pub fn from_valley(detail: ValleyDetailMesh, skirt_depth: Option<f32>) -> ChunkPayload {
+    let resolution = detail.resolution;
+    let mut terrain = channels(
+        &detail.positions,
+        &detail.normals,
+        &detail.colors,
+        detail.indices,
+    );
+    let skirt_triangles =
+        skirt_depth.map_or(0, |depth| add_skirts(&mut terrain, resolution, depth));
+    ChunkPayload {
+        terrain: Some(terrain),
+        skirt_triangles,
+        ..ChunkPayload::default()
     }
 }
 
@@ -325,10 +302,10 @@ mod tests {
     fn valley_detail_keeps_its_triangles() {
         let detail = valley(ChunkCoord::new(-1, 0), 12);
         let triangles = detail.triangle_count() as u64;
-        let payload = ChunkPayload::from_valley(detail, None);
+        let payload = from_valley(detail, None);
         assert_eq!(payload.triangles(), triangles);
-        assert_eq!(payload.terrain.positions.len(), 13 * 13);
-        assert_eq!(payload.terrain.colors.len(), 13 * 13);
+        assert_eq!(payload.terrain.as_ref().unwrap().positions.len(), 13 * 13);
+        assert_eq!(payload.terrain.as_ref().unwrap().colors.len(), 13 * 13);
     }
 
     #[test]
@@ -340,13 +317,19 @@ mod tests {
             detail.positions[1],
             detail.positions[2],
         );
-        let payload = ChunkPayload::from_valley(detail, Some(5.0));
+        let payload = from_valley(detail, Some(5.0));
 
         assert_eq!(payload.triangles(), source + 4 * 6 * 2);
         assert_eq!(payload.skirt_triangles, 4 * 6 * 2);
-        assert_eq!(payload.terrain.positions.len(), 7 * 7 + 4 * 7);
+        assert_eq!(
+            payload.terrain.as_ref().unwrap().positions.len(),
+            7 * 7 + 4 * 7
+        );
         // The first skirt vertex hangs under the grid's first vertex.
-        assert_eq!(payload.terrain.positions[49], corner - Vec3::Y * 5.0);
+        assert_eq!(
+            payload.terrain.as_ref().unwrap().positions[49],
+            corner - Vec3::Y * 5.0
+        );
     }
 
     #[test]
@@ -362,8 +345,8 @@ mod tests {
             chunk.water_indices.len() / 3,
             (chunk.trees.len(), chunk.shrubs.len(), chunk.rocks.len()),
         );
-        let payload = ChunkPayload::from_chunk(chunk);
-        assert_eq!(payload.terrain.positions.len(), 17 * 17);
+        let payload = from_chunk(chunk);
+        assert_eq!(payload.terrain.as_ref().unwrap().positions.len(), 17 * 17);
         let water = payload.water.as_ref().expect("water");
         assert_eq!(water.indices.len() / 3, water_triangles);
         assert!(water.positions.len() < 17 * 17, "only used vertices");

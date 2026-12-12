@@ -281,7 +281,9 @@ impl App {
                 StreamEvent::Loaded { key, payload, .. } => {
                     display.chunks.accept(key, &payload);
                 }
-                StreamEvent::Evicted(key) => display.chunks.evict(key),
+                StreamEvent::Evicted(key) => {
+                    display.chunks.evict(key);
+                }
             }
         }
 

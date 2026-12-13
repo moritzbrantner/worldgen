@@ -129,11 +129,23 @@ def run_lane(
     view=None,
     aa=None,
     textured_ground=True,
+    profile=None,
 ):
     out.mkdir(parents=True, exist_ok=True)
     baseline = gpu_memory_mib()
-    browser = playwright.chromium.launch(args=GPU_ARGS)
-    page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+    page_size = {"viewport": {"width": 1920, "height": 1080}, "device_scale_factor": 1}
+    if profile:
+        # A returning visitor: the profile keeps Chromium's caches (its compiled GPU
+        # pipelines among them) from the runs before.
+        context = playwright.chromium.launch_persistent_context(
+            str(profile / lane), args=GPU_ARGS, **page_size
+        )
+        browser = None
+        page = context.new_page()
+    else:
+        browser = playwright.chromium.launch(args=GPU_ARGS)
+        context = None
+        page = browser.new_page(**page_size)
     page.add_init_script(STARTUP_FRAMES)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -185,8 +197,12 @@ def run_lane(
         else:
             raise RuntimeError(f"{lane}: route not done: {status}")
         report = page.evaluate("() => window.__worldgenRoute.report")
-    browser_version = browser.version
-    browser.close()
+    if browser:
+        browser_version = browser.version
+        browser.close()
+    else:
+        browser_version = page.evaluate("() => navigator.userAgent")
+        context.close()
     samples = report.pop("samples")
     with (out / "frames.csv").open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(samples[0].keys()))
@@ -286,6 +302,14 @@ def main():
         help="keeps the ground in its vertex colours, without the terrain kit's layers (#127), "
         "with ?ground=plain",
     )
+    parser.add_argument(
+        "--profile",
+        type=Path,
+        metavar="DIR",
+        help="runs each lane in a browser profile kept in DIR/<lane> between runs, as a "
+        "returning visitor's: a second run starts from the first one's cached pipelines. "
+        "Without it every run starts from an empty profile (a first visit)",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
@@ -304,6 +328,7 @@ def main():
                 args.view,
                 args.aa,
                 not args.plain_ground,
+                args.profile,
             )
             results[lane] = summary(report)
             print(json.dumps(results[lane], indent=2))

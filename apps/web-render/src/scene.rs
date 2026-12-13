@@ -1,4 +1,5 @@
-//! The browser's WebGPU world in one render-engine `World` (#123).
+//! The browser's world in one render-engine `World` (#123, #193): on a WebGPU
+//! device, or mirrored for three-lighting on WebGL 2 ([`ChunkScene::mirrored`]).
 //!
 //! render-engine owns the GPU resources and the drawing; this module owns the
 //! scene's composition, as the native viewer's `scene.rs` does (#123 PR A).
@@ -30,7 +31,7 @@ use worldgen_meadow::{MeadowChunk, field::GrassField};
 use worldgen_scene::{chunks::Upright, meadow::field_tile};
 pub use worldgen_scene::{
     chunks::{Chunk as ChunkPayload, ChunkHandles, UploadStats},
-    layers::{Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water},
+    layers::{Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water_reflections},
 };
 
 /// Floats per vertex of the snapshot's water attributes
@@ -83,6 +84,80 @@ pub trait PagePayload: Sized {
         size: f32,
         resolution: u32,
     ) -> Self;
+}
+
+/// A chunk as the page hands it to either lane (`composition.ts`'s `ChunkArrays`), built once
+/// in the wasm and taken over by `addChunk`.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub struct Payload(ChunkPayload);
+
+impl Payload {
+    pub fn into_inner(self) -> ChunkPayload {
+        self.0
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+impl Payload {
+    /// The page's terrain mesh, the snapshot's water (with its #124 attributes) and overhang,
+    /// its trees, shrubs and rocks packed `x, y, z, rotation, scale`, its meadow patches packed
+    /// by `worldgen-meadow` (#125), its building packed `worldgen_outpost::BUILDING_FLOATS`
+    /// floats (#126), its plants (#155), the textured ground's masks (#127) and `grass`, the
+    /// cover of the grass field it grows (#156, `worldgen-wasm`'s `meadow_grass`, four bytes a
+    /// lattice vertex; empty for none) on the lattice of the chunk at `x`, `z`, `size` metres
+    /// across at `resolution`, whose vertices lead `positions`.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        wasm_bindgen::prelude::wasm_bindgen(constructor)
+    )]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        positions: &[f32],
+        normals: &[f32],
+        colors: &[f32],
+        indices: Vec<u32>,
+        water_positions: &[f32],
+        water_depths: &[f32],
+        water_attributes: &[f32],
+        water_indices: &[u32],
+        cave_positions: &[f32],
+        cave_indices: &[u32],
+        trees: &[f32],
+        shrubs: &[f32],
+        rocks: &[f32],
+        meadow: &[f32],
+        buildings: &[f32],
+        plants: &[f32],
+        grass: &[u8],
+        surface_mask: &[u8],
+        x: i32,
+        z: i32,
+        size: f32,
+        resolution: u32,
+    ) -> Payload {
+        Payload(
+            ChunkPayload::from_arrays(
+                positions,
+                normals,
+                colors,
+                indices,
+                water_positions,
+                water_depths,
+                water_attributes,
+                water_indices,
+                cave_positions,
+                cave_indices,
+                trees,
+                shrubs,
+                rocks,
+                meadow,
+                buildings,
+            )
+            .with_grass(positions, grass, [x, z], size, resolution)
+            .with_plants(plants)
+            .with_surface_mask(surface_mask),
+        )
+    }
 }
 
 /// The page's packed placements ([`INSTANCE_FLOATS`] floats each).
@@ -287,11 +362,20 @@ impl DerefMut for ChunkScene {
 }
 
 impl ChunkScene {
+    /// The WebGPU lane's: its `World` on `renderer`'s device.
     pub fn new(renderer: &Renderer) -> Self {
         let mut scene = worldgen_scene::chunks::ChunkScene::new(renderer);
         // The forests' kits arrive after the first frames.
         scene.warm_forest = true;
         Self { scene }
+    }
+
+    /// The WebGL 2 lane's (render-engine#551): the same composition on a mirrored `World`,
+    /// whose changes three-lighting's `WorldMirror` draws.
+    pub fn mirrored() -> Self {
+        Self {
+            scene: worldgen_scene::chunks::ChunkScene::mirrored(),
+        }
     }
 
     /// Uploads a chunk's meshes and adds the instances that draw it and its

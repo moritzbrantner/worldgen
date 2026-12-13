@@ -100,7 +100,7 @@ fn the_page_fetches_what_the_layers_read() {
                             BuildingLayer::load(&mut world, &mut loader, kit(OUTPOST)).unwrap();
                         }
                         KitLayer::Ground => {
-                            GroundLayers::load(&mut world, &mut loader, kit(TERRAIN)).unwrap();
+                            GroundLayers::load(&mut world, kit(TERRAIN)).unwrap();
                         }
                         _ => {
                             Dressing::load(&mut world, &mut loader, kit(SURFACE_DETAIL)).unwrap();
@@ -209,6 +209,52 @@ fn the_fetched_rock_kits_load() {
     );
 }
 
+/// Every solid rock piece's kit declares the closed collision mesh the page's Rapier colliders
+/// take (`docs/rocks.md`), read from the descriptor alone (as the page has it before any map).
+#[test]
+fn the_fetched_rock_kits_declare_their_collision() {
+    let Some(kits) = kits(KitLayer::Rocks) else {
+        return;
+    };
+    let collisions = rock_collisions(&kits);
+    for (index, piece) in PIECES.iter().enumerate() {
+        if piece.collider() == worldgen_rocks::Collider::None {
+            continue;
+        }
+        let Some((_, vertices, triangles)) = collisions.iter().find(|(i, ..)| *i == index) else {
+            panic!("{}: no collisionMesh", piece.key);
+        };
+        assert!(
+            vertices.len() >= 12 && vertices.len() % 3 == 0,
+            "{}",
+            piece.key
+        );
+        assert!(
+            triangles.len() >= 12 && triangles.len() % 3 == 0,
+            "{}",
+            piece.key
+        );
+    }
+    // As the page reads it: the descriptor without the scenes and maps.
+    let release = RockKitName::Limestone.release();
+    let files = as_fetched(release);
+    let manifest = files["manifest.json"].clone();
+    let mut descriptor_only: HashMap<String, Vec<u8>> =
+        Kit::<HashMap<String, Vec<u8>>>::descriptor_paths(&manifest)
+            .unwrap()
+            .into_iter()
+            .map(|path| (path.clone(), files[&path].clone()))
+            .collect();
+    descriptor_only.insert("manifest.json".to_owned(), manifest);
+    let kit = Kit::open(descriptor_only).unwrap();
+    let key = PIECES
+        .iter()
+        .find(|p| p.kit == RockKitName::Limestone && p.collider() != worldgen_rocks::Collider::None)
+        .unwrap()
+        .key;
+    assert!(rock_collision(&kit, key).is_some());
+}
+
 /// The meadow kit reads whole: each species at full detail and `lod1`, feet at the root.
 #[test]
 fn the_fetched_meadow_kit_loads() {
@@ -235,8 +281,8 @@ fn the_fetched_ground_detail_and_buildings_load() {
     let mut world = World::new(gpu.renderer());
     let mut loader = Loader::default();
     if let Some(kits) = kits(KitLayer::Ground) {
-        let ground = GroundLayers::load(&mut world, &mut loader, kits.get(TERRAIN).unwrap())
-            .expect("the terrain set");
+        let ground =
+            GroundLayers::load(&mut world, kits.get(TERRAIN).unwrap()).expect("the terrain set");
         for mean in ground.means {
             assert!(mean.min_element() > 0.0 && mean.max_element() < 1.0);
         }

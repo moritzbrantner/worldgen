@@ -1,6 +1,6 @@
 [package]
 name = "worldgen-web-render"
-description = "The browser's WebGPU lane (#123): apps/web-three's chunks drawn by render-engine through render-engine-web; owns no generation rules"
+description = "The browser's world composition (#123, #193): apps/web-three's chunks in one render-engine World, drawn by render-engine-web on WebGPU and mirrored to three-lighting on WebGL 2; owns no generation rules"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,6 +28,9 @@ worldgen-light = { path = "../../crates/worldgen-light", features = ["render"] }
 
 # render-engine's kit reader: the page's fetched kit files read in the wasm (#193).
 render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+serde_json.workspace = true
+# The page's light before it sets one: the world's ring.
+worldgen-runtime = { path = "../../crates/worldgen-runtime" }
 
 # The page's adapter is the browser's only: on other targets only the scene composition builds,
 # so its tests run natively.
@@ -38,7 +41,4 @@ render-engine-web = { git = "https://github.com/moritzbrantner/render-engine", b
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-serde_json.workspace = true
-web-sys = { version = "0.3", features = ["console", "HtmlCanvasElement"] }
-# The page's light before it sets one: the world's ring.
-worldgen-runtime = { path = "../../crates/worldgen-runtime" }
+web-sys = { version = "0.3", features = ["console", "HtmlCanvasElement", "Performance"] }

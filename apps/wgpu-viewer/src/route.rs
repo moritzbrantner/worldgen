@@ -38,7 +38,6 @@ use render_engine::{
     headless::Headless,
     quality::QualityProfile,
     renderer::{GrassCounts, Viewport, Warmup},
-    wind::Wind,
 };
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::kits::KitLayer;
@@ -562,12 +561,12 @@ pub fn run(options: &RouteOptions) -> Value {
         chunks.set_meadow(options.grass.map(|quality| (kit, quality)));
     }
     let mut viewport = Viewport::new(renderer, options.width, options.height);
-    // The grass field in a light breeze; nothing without it.
-    viewport.set_grass(chunks.grass_view());
-    // The grass field and the forests' foliage in a light breeze (#155).
-    viewport.set_wind((chunks.grass_view().is_some() || chunks.has_forest()).then(Wind::default));
     let quality = options.quality.resolve(&renderer.capabilities());
-    crate::scene::apply_water(renderer, &mut viewport, &quality);
+    // The scene's view settings, as both browser lanes take them (#193): the grass field and
+    // the forests' foliage in a light breeze (#155), the profile's water effects and, outdoors,
+    // the debanding.
+    viewport.set_view_settings(&chunks.view_settings(&quality, river));
+    crate::scene::apply_water_reflections(renderer, &mut viewport, &quality);
     let light = worldgen_light::scene_light(options.light, options.hour, far);
     let light = if options.no_atmosphere {
         light.without_atmosphere()

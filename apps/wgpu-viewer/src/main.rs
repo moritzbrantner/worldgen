@@ -374,9 +374,7 @@ impl ApplicationHandler for App {
             // forests' level-of-detail scale for the profile (docs/rocks.md).
             display.set_plants_and_rocks(&self.kits, self.forest, self.quality);
             if self.grass_source == GrassSource::Field {
-                display.chunks.set_grass_field(self.grass);
-                let view = display.chunks.grass_view();
-                display.set_grass(view);
+                display.set_grass_field(self.grass);
             }
             if let Some(kit) = &self.meadow_kit {
                 display

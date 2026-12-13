@@ -1,5 +1,6 @@
-//! The chunk lifecycle in one render-engine `World` (#123), for the native viewer and the
-//! browser's WebGPU lane alike.
+//! The chunk lifecycle in one render-engine `World` (#123), for the native viewer and both of the
+//! browser's lanes alike: on a device natively and on WebGPU, mirrored for three-lighting on
+//! WebGL 2 ([`ChunkScene::mirrored`], #193).
 //!
 //! A consumer hands each generated chunk over once as a [`Chunk`]: its terrain, overhang and
 //! water meshes, its scenery and its kit content. [`ChunkScene::accept`] uploads its meshes,
@@ -25,7 +26,9 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
     mesh::MeshData,
-    renderer::{Renderer, Warmup},
+    quality::ResolvedQuality,
+    renderer::{Renderer, ViewSettings, Warmup},
+    wind::Wind,
     world::{GrassTileId, Instance, InstanceId, MeshId, ShadowCasting, World},
 };
 use render_engine_kits::{Files, Kit, Loader};
@@ -335,8 +338,19 @@ pub struct ChunkScene<K> {
 }
 
 impl<K: Ord + Copy> ChunkScene<K> {
+    /// The scene in a `World` on `renderer`'s device.
     pub fn new(renderer: &Renderer) -> Self {
-        let mut world = World::new(renderer);
+        Self::with_world(World::new(renderer))
+    }
+
+    /// The same scene in a mirrored `World` (render-engine#551): no GPU resources, its edits
+    /// kept as changes that three-lighting's `WorldMirror` draws on WebGL 2
+    /// (`World::mirror_frame`).
+    pub fn mirrored() -> Self {
+        Self::with_world(World::mirrored())
+    }
+
+    fn with_world(mut world: World) -> Self {
         let layers = Layers::new(&mut world);
         let shared_bytes = world.work().upload_bytes;
         Self {
@@ -361,6 +375,14 @@ impl<K: Ord + Copy> ChunkScene<K> {
 
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    /// What the kits' KTX2 maps are transcoded to (render-engine's kit reader, `Loader::new`):
+    /// RGBA8 by default; BC7 where the device samples it (a WebGL 2 context with
+    /// `EXT_texture_compression_bptc`), a quarter of the memory and upload. Set it before the
+    /// first kit loads: maps already read keep theirs.
+    pub fn set_kit_encoding(&mut self, encoding: render_engine_kits::texture::Encoding) {
+        self.loader = Loader::new(encoding);
     }
 
     pub fn world_mut(&mut self) -> &mut World {
@@ -457,8 +479,9 @@ impl<K: Ord + Copy> ChunkScene<K> {
             let loaded = match layer {
                 KitLayer::SurfaceDetail => Dressing::load(&mut self.world, &mut self.loader, kit)
                     .map(|dressing| self.set_dressing(dressing)),
-                KitLayer::Ground => GroundLayers::load(&mut self.world, &mut self.loader, kit)
-                    .map(|ground| self.set_ground(ground)),
+                KitLayer::Ground => {
+                    GroundLayers::load(&mut self.world, kit).map(|ground| self.set_ground(ground))
+                }
                 _ => self.load_buildings(kit, tier),
             };
             if let Err(error) = loaded {
@@ -675,6 +698,24 @@ impl<K: Ord + Copy> ChunkScene<K> {
     /// The grass view the viewport draws the field with, when it is on.
     pub fn grass_view(&self) -> Option<GrassView> {
         self.field.map(field_view)
+    }
+
+    /// The viewport's settings this scene draws with (render-engine#551), one value for the
+    /// native viewer and both browser lanes (`Viewport::set_view_settings` on a device,
+    /// `World::mirror_frame` on WebGL 2): the grass field's view while it is on, a light breeze
+    /// for the grass and the kits' foliage (#142, #155), `quality`'s water effects (#124) and, with
+    /// `dither`, the outdoor light's debanding (#128). Water reflections are a device's
+    /// ([`crate::layers::apply_water_reflections`]).
+    pub fn view_settings(&self, quality: &ResolvedQuality, dither: bool) -> ViewSettings {
+        let grass = self.grass_view();
+        let mut view = ViewSettings {
+            wind: (grass.is_some() || self.has_forest()).then(Wind::default),
+            grass,
+            deband_dither: dither,
+            ..ViewSettings::default()
+        };
+        quality.apply_view(&mut view);
+        view
     }
 
     /// The grass field's quality, when it draws the grass.
@@ -1158,5 +1199,88 @@ mod tests {
         assert!(scenery.plants.is_empty() && scenery.rocks.is_empty());
         assert!(!chunk.is_empty());
         assert!(Chunk::default().is_empty());
+    }
+
+    /// A small flat terrain with one tree, as a consumer hands a chunk over.
+    fn tree_chunk() -> Chunk {
+        Chunk {
+            terrain: Some(MeshData {
+                positions: vec![Vec3::ZERO, Vec3::X, Vec3::Z],
+                normals: vec![Vec3::Y; 3],
+                colors: vec![Vec4::ONE; 3],
+                indices: vec![0, 2, 1],
+                ..MeshData::default()
+            }),
+            trees: vec![Upright {
+                position: Vec3::new(0.5, 0.0, 0.5),
+                rotation: 0.0,
+                scale: 1.0,
+            }],
+            ..Chunk::default()
+        }
+    }
+
+    /// The same composition on a mirrored `World` (#193, render-engine#551): no device, and the
+    /// page's three-lighting receives what the chunk lifecycle did, in order.
+    #[test]
+    fn a_mirrored_scene_hands_the_chunk_lifecycle_to_the_page() {
+        let mut scene = ChunkScene::<u32>::mirrored();
+        let layers = scene.world_mut().mirror_changes(&[]);
+        assert!(
+            layers.commands.contains(r#""material""#),
+            "the layers' materials"
+        );
+        scene.accept(1, &tree_chunk());
+        scene.set_shown(1, true);
+        let shown = scene.world_mut().mirror_changes(&[]);
+        for op in ["mesh", "batch", "rows"] {
+            assert!(shown.commands.contains(&format!(r#""op":"{op}""#)), "{op}");
+        }
+        // Its terrain, and the tree's trunk and crown.
+        assert!(shown.work.rows >= 3);
+        assert_eq!(scene.world_mut().mirror_changes(&[]).commands, "[]");
+        assert!(scene.evict(1));
+        let evicted = scene.world_mut().mirror_changes(&[]);
+        assert!(evicted.commands.contains(r#""op":"dropMesh""#));
+    }
+
+    /// One `ViewSettings` for every lane: the grass field's view while it is on, a breeze for
+    /// the grass, the profile's water effects and the debanding as asked.
+    #[test]
+    fn the_view_settings_follow_the_scene() {
+        let capabilities = render_engine::quality::Capabilities {
+            max_texture_size: 8192,
+            max_texture_array_layers: 256,
+            msaa_samples: 4,
+            clustered_lighting: false,
+            gpu_culling: false,
+            gpu_cut: false,
+            sky: true,
+            unclipped_depth: false,
+            timestamps: false,
+            max_shadowed_point_lights: 4,
+            max_shadowed_spot_lights: 4,
+            max_anisotropy: 16,
+            light_shafts: false,
+        };
+        let mut scene = ChunkScene::<u32>::mirrored();
+        for profile in render_engine::quality::QualityProfile::ALL {
+            let quality = profile.resolve(&capabilities);
+            let view = scene.view_settings(&quality, true);
+            assert_eq!((view.grass, view.wind), (None, None));
+            assert_eq!(view.water_effects, quality.settings.water);
+            assert!(view.deband_dither);
+            assert!(!scene.view_settings(&quality, false).deband_dither);
+        }
+        let quality = render_engine::quality::QualityProfile::High.resolve(&capabilities);
+        scene.set_grass_field(Some(MeadowQuality::Medium));
+        let view = scene.view_settings(&quality, true);
+        assert_eq!(view.grass, Some(field_view(MeadowQuality::Medium)));
+        assert_eq!(view.wind, Some(Wind::default()));
+        // No light shafts on a device without them, nor height fog to draw them in.
+        assert_eq!(
+            view.light_shafts,
+            render_engine::height_fog::LightShafts::Off
+        );
     }
 }

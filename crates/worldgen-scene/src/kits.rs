@@ -272,6 +272,50 @@ pub fn rock_levels<F: Files>(kit: &Kit<F>, name: RockKitName, key: &str) -> Opti
     })
 }
 
+/// The closed collision mesh a rock kit declares for `key` (its descriptor entry's
+/// `collisionMesh`: `vertices` as `[x, y, z]` rows, `triangles` as `[a, b, c]` rows), flat, in
+/// the piece's frame; `None` without one or with an index past its vertices.
+pub fn rock_collision<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Vec<u32>)> {
+    let mesh = &kit.piece(key)?.json["collisionMesh"];
+    let flat = |rows: &Json| -> Option<Vec<f64>> {
+        let rows = rows.as_array()?;
+        let mut flat = Vec::with_capacity(rows.len() * 3);
+        for row in rows {
+            let row = row.as_array().filter(|row| row.len() == 3)?;
+            for value in row {
+                flat.push(value.as_f64()?);
+            }
+        }
+        Some(flat)
+    };
+    let vertices: Vec<f32> = flat(&mesh["vertices"])?
+        .into_iter()
+        .map(|v| v as f32)
+        .collect();
+    let triangles: Vec<u32> = flat(&mesh["triangles"])?
+        .into_iter()
+        .map(|i| i as u32)
+        .collect();
+    let count = (vertices.len() / 3) as u32;
+    (!vertices.is_empty() && !triangles.is_empty() && triangles.iter().all(|&i| i < count))
+        .then_some((vertices, triangles))
+}
+
+/// Every collision mesh the rock kits in `kits` declare ([`rock_collision`]), by index into
+/// [`PIECES`]: what the browser's Rapier world collides with (`docs/terrain-collision.md`), read
+/// from the same kits the rock layer draws.
+pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Vec<f32>, Vec<u32>)> {
+    PIECES
+        .iter()
+        .enumerate()
+        .filter_map(|(index, piece)| {
+            let kit = kits.get(piece.kit.release())?;
+            let (vertices, triangles) = rock_collision(kit, piece.key)?;
+            Some((index, vertices, triangles))
+        })
+        .collect()
+}
+
 /// The descriptor's entry of terrain layer `name` (`layers`: `layer`, `key`, `tileMetres`,
 /// `meanColor`).
 pub fn terrain_entry<'a>(descriptor: &'a Json, name: &str) -> Option<&'a Json> {

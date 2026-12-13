@@ -55,7 +55,7 @@ export function unpackRocks(packed: Float32Array, pieces: number): PackedRock[] 
   return rocks;
 }
 
-/** A packed rock's origin, where its levels of detail are measured from. */
+/** A packed rock's origin. */
 export function rockOrigin(packed: Float32Array, rock: PackedRock): [number, number, number] {
   return [packed[rock.at + 3] ?? 0, packed[rock.at + 4] ?? 0, packed[rock.at + 5] ?? 0];
 }
@@ -65,13 +65,37 @@ export function rockMatrix(packed: Float32Array, rock: PackedRock): Float32Array
   return packed.subarray(rock.at + 6, rock.at + 22);
 }
 
+/** A rock kit piece's declared closed collision mesh (`collisionMesh`), in its frame. */
+export type RockCollision = { vertices: Float32Array; triangles: Uint32Array };
+
+/** The rock kits' collision meshes by piece index, as the composition read them. */
+export type RockCollisions = ReadonlyMap<number, RockCollision>;
+
+let collisions: RockCollisions | null = null;
+const listeners = new Set<(collisions: RockCollisions) => void>();
+
 /**
- * `worldgen_scene::rocks::level_at`: the level of a piece drawn `distance` from the eye for an
- * unscaled instance, the first whose switch lies beyond it, else the last.
+ * The rock kits' collision meshes from the lane's composition (`rockCollisions`: the descriptors
+ * render-engine's kit reader read, `worldgen_scene::kits::rock_collisions`), for the Rapier
+ * colliders: JSON by piece index, flat `vertices` and `triangles`. Empty where the kits were not
+ * read (`?rocks=off`, not fetched): every solid rock then collides as its stand-in.
  */
-export function rockLevel(switches: readonly number[], levels: number, distance: number): number {
-  const index = switches.findIndex((end) => distance < end);
-  return Math.min(index < 0 ? switches.length : index, Math.max(levels - 1, 0));
+export function publishRockCollisions(json: string): void {
+  const parsed = JSON.parse(json) as Record<string, { vertices: number[]; triangles: number[] }>;
+  collisions = new Map(
+    Object.entries(parsed).map(([piece, mesh]) => [
+      Number(piece),
+      { vertices: new Float32Array(mesh.vertices), triangles: new Uint32Array(mesh.triangles) },
+    ]),
+  );
+  for (const listener of listeners) listener(collisions);
+}
+
+/** Calls `listener` with the rock kits' collision meshes once they are read; returns its removal. */
+export function onRockCollisions(listener: (collisions: RockCollisions) => void): () => void {
+  listeners.add(listener);
+  if (collisions) listener(collisions);
+  return () => listeners.delete(listener);
 }
 
 /** Whether the page draws the rocks from their kits; `?rocks=off` keeps the stand-ins. */

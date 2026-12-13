@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { GrassView, grassGroundColor } from "@moritzbrantner/three-lighting";
+import { grassGroundColor } from "@moritzbrantner/three-lighting";
 import {
   FIELD_SPECIES,
-  fieldTile,
-  fieldView,
   grassSource,
   GROUND_SHADE,
   GROUND_TINT,
@@ -12,7 +10,6 @@ import {
   GroundTint,
   tintGround,
 } from "../src/render/grassField";
-import { isFlower, SPECIES } from "../src/world/meadow";
 import { terrainMesh } from "../src/world/terrainMesh";
 import type { ChunkSnapshot, FarTerrainPart } from "../src/world/types";
 
@@ -104,39 +101,11 @@ describe("the grass field in the page (#156)", () => {
     close(colors, tinted.flat(), 5);
   });
 
-  test("the rungs pick render-engine's views of the same names", () => {
-    expect(fieldView("low")).toBe(GrassView.LOW);
-    expect(fieldView("medium")).toBe(GrassView.MEDIUM);
-    expect(fieldView("high")).toBe(GrassView.HIGH);
-  });
-
   test("?grassSource= picks the kit, the field otherwise", () => {
     expect(grassSource("")).toBe("field");
     expect(grassSource("?grassSource=kit&grass=high")).toBe("kit");
     expect(grassSource("?grassSource=field")).toBe("field");
     expect(grassSource("?grassSource=nonsense")).toBe("field");
-  });
-
-  test("the kit keeps its flowers beside the field", () => {
-    expect(SPECIES.map((_, species) => isFlower(species))).toEqual([
-      false,
-      false,
-      false,
-      false,
-      true,
-      true,
-      true,
-      true,
-    ]);
-  });
-
-  test("a chunk's tile is its own lattice, split along its triangles", () => {
-    const snapshot = chunk({ x: 3, z: -1 }, [255, 0, 0, 0]);
-    const tile = fieldTile(snapshot, snapshot.grassCover ?? new Uint8Array());
-    expect(tile.origin).toEqual([10, -6]);
-    expect([tile.size, tile.samples, tile.split]).toEqual([4, 3, "antiDiagonal"]);
-    expect(Array.from(tile.heights)).toEqual([0, 0, 0, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5]);
-    expect(tile.coverage).toBe(snapshot.grassCover ?? new Uint8Array());
   });
 
   test("the ground is tinted, skirts included, only while the field draws", () => {

@@ -160,6 +160,19 @@ times slower). The frames after it are unaffected.
 
 ![Under 4× MSAA (left) and TAA (right): the owner's view natively and on WebGPU](images/render-engine-678b4a8-taa.jpg)
 
+## Pipeline cache (render-engine #391)
+
+The window keeps its compiled pipelines between launches: a Vulkan pipeline cache keyed by
+adapter, driver and wgpu version under `$XDG_CACHE_HOME/worldgen/` (else `~/.cache/worldgen/`),
+stored once the warm-up's background compiles are done and again on exit. A second launch builds
+its pipelines from it. `--no-pipeline-cache` compiles every one as on a first launch. The NVIDIA
+driver's own disk cache does not do this on the development machine: it is shared and full.
+
+The route compiles everything by default, so its warm-up stays comparable between runs;
+`--pipeline-cache FILE` reads the file before the warm-up if it exists and writes it after, and
+the report's `warmUp` says which (`none`, `empty`, `read`). The river route's 58 pipelines warmed
+up in 4.3–5.8 s without a cache and 0.15–0.17 s from it (2.7 MB), with the same frames.
+
 ## Evidence
 
 The route ran once on the old pipeline (the parent of the change) and once

@@ -2,7 +2,7 @@
 //! window, surface, device and frame loop; render-engine draws the
 //! [`ChunkScene`]'s `World` into the surface.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use render_engine::{
     quality::{QualityProfile, ResolvedQuality},
@@ -28,6 +28,10 @@ pub struct Display {
     pub quality: ResolvedQuality,
     /// Whether the outdoor light's debanding draws (#128).
     dither: bool,
+    /// Where the pipeline cache's bytes go (`crate::pipeline_cache`), and whether this run
+    /// stored them once its warm-up finished compiling.
+    pipeline_cache: Option<PathBuf>,
+    pipelines_stored: bool,
 }
 
 impl Display {
@@ -39,6 +43,7 @@ impl Display {
         profile: QualityProfile,
         outdoor: Option<worldgen_light::AntiAliasing>,
         kits: &Kits,
+        pipeline_cache: bool,
     ) -> Self {
         let surface = instance
             .create_surface(Arc::clone(&window))
@@ -50,11 +55,17 @@ impl Display {
         }))
         .expect("no compatible wgpu adapter");
         // What render-engine uses where the adapter has it: unclipped shadow
-        // depth, the sky's dual-source blend and its filterable float LUTs.
+        // depth, the sky's dual-source blend and its filterable float LUTs, and the
+        // persistent pipeline cache (Vulkan) unless `pipeline_cache` is off.
+        let cache_feature = match pipeline_cache {
+            true => crate::pipeline_cache::FEATURE,
+            false => wgpu::Features::empty(),
+        };
         let features = adapter.features()
             & (wgpu::Features::DEPTH_CLIP_CONTROL
                 | wgpu::Features::DUAL_SOURCE_BLENDING
-                | wgpu::Features::FLOAT32_FILTERABLE);
+                | wgpu::Features::FLOAT32_FILTERABLE
+                | cache_feature);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("worldgen-viewer"),
             required_features: features,
@@ -74,7 +85,15 @@ impl Display {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
 
-        let renderer = Renderer::new(&device, &queue, config.format);
+        // A second launch builds its pipelines from the first one's (render-engine #391).
+        let cache_path = features
+            .contains(crate::pipeline_cache::FEATURE)
+            .then(|| crate::pipeline_cache::path(&adapter.get_info()))
+            .flatten();
+        let cache = cache_path
+            .as_deref()
+            .and_then(|path| crate::pipeline_cache::open(&device, path));
+        let renderer = Renderer::with_pipeline_cache(&device, &queue, config.format, cache);
         // Material pipelines compile in the background (render-engine #339): the window
         // draws from its first frame, each kind of draw once its variant is ready, the
         // forests' kit materials (#155) among them. The route keeps compiling them ahead.
@@ -115,6 +134,8 @@ impl Display {
             chunks,
             quality,
             dither: outdoor.is_some(),
+            pipeline_cache: cache_path,
+            pipelines_stored: false,
         };
         display.apply_view();
         display
@@ -152,6 +173,23 @@ impl Display {
             ..self.chunks.warmup()
         };
         self.renderer.warm_up(&self.viewport, &warmup);
+    }
+
+    /// Stores the pipeline cache once the warm-up's background compiles are done, so a later
+    /// launch starts from them even if this one does not exit cleanly. Call each frame.
+    pub fn store_pipelines_when_compiled(&mut self) {
+        if !self.pipelines_stored && self.renderer.pipelines_compiling() == 0 {
+            self.pipelines_stored = true;
+            self.store_pipelines();
+        }
+    }
+
+    /// Stores the pipeline cache with every pipeline compiled so far: on exit too, for the
+    /// variants that first appeared mid-flight.
+    pub fn store_pipelines(&self) {
+        if let (Some(cache), Some(path)) = (self.renderer.pipeline_cache(), &self.pipeline_cache) {
+            crate::pipeline_cache::store(cache, path);
+        }
     }
 
     /// Draws the grass field (#142) at `quality`, in a light breeze, or no

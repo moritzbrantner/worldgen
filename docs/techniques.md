@@ -1,0 +1,42 @@
+# Proven techniques: what we build on
+
+The owner's rule (2026-12-13): **do not reinvent the wheel.** Each visible feature of the tech
+demo is built from a technique or tool that others have already shown to work: a talk, a paper,
+an open-source tool or a well-known tutorial. Novelty is not a goal. Before designing a feature:
+
+1. **Look it up.** Look here first; then search talks (GDC, SIGGRAPH Advances), YouTube tutorials,
+   papers and open-source tools.
+2. **Name and follow it.** Name the reference in the issue or brief, and follow it. Deviate only
+   where our stack forces it, and say why.
+3. **Add new references here.**
+
+Ownership still holds ([ownership](ownership.md)): models and their recipes are asset-tooling's,
+drawing is render-engine's, placement and composition are worldgen's. A reference names the
+technique; the owner of that part adopts it.
+
+## The map
+
+| Feature | Reference technique or tool | Where we are | What to do |
+| --- | --- | --- | --- |
+| Trees: shape, mesh, UVs | **MTree / Modular Tree**: node-based growth (trunk, branches, growth nodes; phyllotaxis, gravitropism, apical dominance). Branches grow out of the trunk as one mesh, with UVs, and leaves are scattered by Geometry Nodes. Add-on GPLv3; C++ core MIT, on PyPI as `modular-tree` with pybind11 bindings ([repo](https://github.com/GoodPie/modular_tree), [Blender extension](https://extensions.blender.org/add-ons/modular-tree/)). Shown in Cinematic Cookie's [photoreal trees tutorial](https://www.youtube.com/watch?v=gD_AbaqzBl8). Browser-side alternative: [EZ-Tree](https://github.com/dgreenheck/ez-tree) (MIT, three.js, LODs, GLB export). | asset-tooling grows the Greyhaven trees with its own recipes (`greyhaven_trees.py`, the pines' whorls). A home-grown Geometry Nodes "TreeGen" is in review (asset-tooling#1104, #1105, #1115). | asset-tooling drives MTree's MIT core headless in its Blender pipeline to grow the kits' trees, instead of growing its own generator. The kit contract (levels, crowns, `_WIND`, impostors) stays as it is. |
+| Trees: close-up bark | The same tutorial: PBR bark from [ambientCG](https://ambientcg.com) or [Poly Haven](https://polyhaven.com) (CC0), and displacement of the trunk base only. A spherical gradient around the foot masks the displacement, which is subdivided and faded into the undisplaced mesh. | Bark comes from the kits' own maps. | Bake the trunk-base displacement into the top level's mesh and normal map in asset-tooling; the coarser levels keep the normal map. |
+| Trees: leaf-card shading | Spherified (crown-hull) normals on leaf cards: normals transferred from a hull around the crown, with two-sided foliage shading ([forum workflow](https://forums.unrealengine.com/t/leaves-cards-too-flat/74192), [Foliage Normals add-on](https://www.artstation.com/marketplace/p/npm21/blender-addon-foliage-normals)). | Done in render-engine as the crown volume (#342). | Keep it. |
+| Trees: wind | Hierarchical per-branch wind: Crytek's vegetation animation ([GPU Gems 3 ch. 16](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis)) and Pivot Painter 2.0 ([Epic docs](https://dev.epicgames.com/documentation/unreal-engine/pivot-painter-tool-2.0-in-unreal-engine)). MTree exports Pivot Painter data. | Kits carry `_WIND` weights, and render-engine plays them back. | When trees move to MTree, derive `_WIND` from MTree's branch hierarchy rather than from new heuristics. |
+| Trees: far levels | Octahedral impostors (Brucks 2018, used in Fortnite). | Done (render-engine#388, the kits' impostor levels). | Keep it. |
+| Grass | Ghost of Tsushima's procedural grass: GPU-generated blades, per-blade shape and wind, view-space widening of edge-on blades ([GDC 2021, Eric Wohllaib](https://gdcvault.com/play/1027214/), [Stylized Station breakdown](https://www.youtube.com/watch?v=G8HH_pMKOhk)). | Done: render-engine's grass field follows it (`docs/vegetation.md` there). Medium by default (#208). | Keep it. |
+| Rocks | **Scanned CC0 rocks**: Poly Haven's photogrammetry rocks, boulders and cliffs (the Namaqualand library and others, CC0, retopologised, with PBR maps; [polyhaven.com](https://polyhaven.com/models)). Use procedural rock generators only where no scan fits. | asset-tooling sculpts rocks procedurally (`nature_rock.py`, `crag.py`, the limestone rocks in Geometry Nodes, asset-tooling#1124), textured with Poly Haven maps. | asset-tooling builds the rock kits from Poly Haven scans (levels, collision, impostors) first. Procedural sculpting stays for shapes no scan has. |
+| Moss on rocks and wood | Material moss: an up-facing world-normal mask times a moss mask, with triplanar moss maps, as in Unity's production-ready rock sample, where a "Deposition Moss" module puts moss on rock tops ([Unity sample](https://docs.unity3d.com/Packages/com.unity.shadergraph@17.2/manual/Shader-Graph-Sample-Production-Ready-Rock.html), [Godot shader](https://godotshaders.com/shader/triplanar-normal-mix-shader-detail-option/)). | render-engine has it (`StandardMaterial::moss`, #314). worldgen places moss patch meshes on rocks (#211). | #212: moss on rocks through the material, driven by worldgen's damp and shade fields. |
+| Ivy | Thomas Luft's **IvyGen** growth algorithm: ivy grows over the target mesh, clinging and climbing ([Blender's IvyGen add-on](https://docs.blender.org/manual/en/4.0/addons/add_curve/ivy_gen.html), free). [Baga Ivy](https://antbaga.github.io/BagaIvy_Documentation)'s surface mode is the paid Geometry Nodes take on the same idea. | asset-tooling's `ivy` kit has generic pieces (wall, corner, column), which worldgen fits onto buildings and trunks (#211). | If ivy should hug a particular building, asset-tooling grows it with IvyGen on that building's mesh and ships it with the building. |
+| Vegetation placement | Horizon Zero Dawn's GPU procedural placement: layered density maps per asset type, ecotopes, dithered discretisation and footprints; data-driven, deterministic and locally stable ([GDC 2017 slides](https://www.guerrilla-games.com/media/News/Files/GDC2017_VanMuijden_GPUBasedProceduralPlacementInHorizonZeroDawn.pdf)). | Deterministic Rust placement in `worldgen-core` / `worldgen-forest` from the world's fields, with per-feature rules. | New placement (flowers, overgrowth, settlement dressing) is written as density layers plus a dithered or threshold pick in that style, not as new ad-hoc rules. |
+| Terrain erosion | Stream-power fluvial erosion with thermal relaxation (Cordonnier et al. 2016, *Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion*); real-time GPU hydraulic erosion on the virtual-pipe model (Mei et al. 2007, [Št'ava et al. 2008](https://www.cs.purdue.edu/homes/bbenes/papers/Stava08SCA.pdf)). | `worldgen-core`'s offline erosion is stream-power incision plus thermal relaxation (`docs/erosion.md`). | Keep it. A runtime variant follows the virtual-pipe papers. |
+| Ground texturing | Hex-tiled (stochastic) texturing, from Heitz and Neyret 2018 and Mikkelsen's practical hex tiling (2022). | Done (render-engine#550, #563; worldgen#204). | Keep it. |
+| Rivers | Flow-advected water: two phase-offset flow layers, foam where depth meets the shore, and wave particles for rapids (Naughty Dog, *Rendering Rapids in Uncharted 4*, SIGGRAPH 2016; Vlachos, *Water Flow in Portal 2*, SIGGRAPH 2010). | render-engine's water (`docs/water.md` there) and worldgen's river surfaces. | Follow these talks for river work, for example foam along currents and rapids. |
+| Settlements | Villages on arbitrary terrain: a road skeleton, interest maps, and parcels conquered along roads and slopes ([Emilien et al. 2012](https://perso.liris.cnrs.fr/egalin/Articles/2012-villages.pdf)). Building massing from modules with wave function collapse or model synthesis, as in Townscaper ([how Townscaper works](https://www.gamedeveloper.com/game-platforms/how-townscaper-works-a-story-four-games-in-the-making)). | Houses come from the outpost kit's compositions, placed by `worldgen-core`. | The settlements slice follows Emilien et al. for layout and the kits' modules for buildings. |
+
+## Free asset sources (CC0)
+
+Use these before modelling something by hand:
+- [Poly Haven](https://polyhaven.com): models, textures and HDRIs, CC0, including scanned rocks and plants.
+- [ambientCG](https://ambientcg.com): PBR materials, CC0.
+
+Record where each asset comes from in its kit's `lineage.json` (asset-tooling).

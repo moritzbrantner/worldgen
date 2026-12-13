@@ -24,6 +24,11 @@ What lives where across asset-tooling, render-engine and worldgen, and what does
 - Placement, how the world uses an asset, animation state and scene composition belong to worldgen. Compose the scene once, in Rust; do not add per-lane or per-viewer copies of a layer, material or tint.
 - Kits are required (#194). A kit a drawn layer reads that is missing is an error naming its `apps/web-three/scripts/fetch-*.sh` (the native viewer stops, the page shows it), never a stand-in shape. A generated thing with no kit asset gets an asset-tooling issue, not a placeholder. Collision massing and proxies stay collision only; they are not drawn. Tests that need a kit skip with a message where it is absent.
 
+## Proven techniques
+
+- Do not reinvent the wheel. Build each feature from a technique or tool others have shown to work (talks, papers, open-source tools, well-known tutorials); novelty is not a goal. Check [techniques](docs/techniques.md) first, research when it has nothing, name the reference you follow in the issue, brief and PR, and add new references there.
+- Prefer CC0 assets (Poly Haven, ambientCG) and existing open-source generators (e.g. MTree for trees, IvyGen for ivy) in asset-tooling over writing new generators.
+
 ## Rendering
 
 - The engine owns GPU resources and drawing; the consumer owns scene composition, asset loading, the camera and day clock, and the chunk lifecycle ([native viewer](docs/native-render-engine.md), [browser](docs/browser-render-engine.md)).

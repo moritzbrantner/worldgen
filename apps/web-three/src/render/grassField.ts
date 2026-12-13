@@ -1,26 +1,22 @@
 /**
  * The meadow's grass as a field of blades (#142 natively, #156 in the page): render-engine's
- * procedural grass on WebGPU (`apps/web-render`, `worldgen_scene::meadow`) and three-lighting's
- * `GrassField` on WebGL 2, from the chunks' cover the generation worker computes
- * (`worldgen-wasm`'s `meadow_grass`). The kit then draws only its flowers.
+ * procedural grass, which the composition draws on both lanes (`worldgen_scene::meadow`; on WebGL 2
+ * as three-lighting's `GrassField` under `WorldMirror`), from the chunks' cover the generation
+ * worker computes (`worldgen-wasm`'s `meadow_grass`). The kit then draws only its flowers.
  *
- * This module holds what both lanes share on the page: the source switch, the WebGL 2 lane's mirror
- * of the field's species and views (`field_species`, `field_view`), and the ground under the grass
- * ({@link GroundTint}): the terrain both lanes draw is built here, tinted towards the blades' colour
- * as `worldgen_scene::meadow::tint_ground` does, and the far terrain takes the tinted colour where
- * it meets a chunk, as the native viewer's scene does (#150). `tests/grassField.test.ts` checks the
- * mirror against `crates/worldgen-meadow/fixtures/grass-field.json`, which the crate's own test
- * keeps in step with the Rust values.
+ * This module holds what the page still owns of it: the source switch and the ground under the
+ * grass ({@link GroundTint}): the terrain both lanes draw is built here, tinted towards the field's
+ * species' ground colour as `worldgen_scene::meadow::tint_ground` does, and the far terrain takes
+ * the tinted colour where it meets a chunk, as the native viewer's scene does (#150).
+ * `tests/grassField.test.ts` checks the species and tint against
+ * `crates/worldgen-meadow/fixtures/grass-field.json`, which the crate's own test keeps in step with
+ * the Rust values.
  */
 import {
   GrassSpecies,
-  GrassView,
   grassGroundColor,
   type GrassSpeciesParams,
-  type GrassTile,
-  type GrassViewParams,
 } from "@moritzbrantner/three-lighting";
-import type { MeadowQuality } from "../world/meadow";
 import { tintLitter } from "./forest";
 import { terrainMesh, type TerrainMesh } from "../world/terrainMesh";
 import type { ChunkSnapshot, FarTerrainPart } from "../world/types";
@@ -63,40 +59,6 @@ export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
     stiffness: 0.9,
   },
 ];
-
-/** How far and how densely a meadow quality draws the field: the views of the same names. */
-export function fieldView(quality: MeadowQuality): GrassViewParams {
-  switch (quality) {
-    case "low":
-      return GrassView.LOW;
-    case "medium":
-      return GrassView.MEDIUM;
-    case "high":
-      return GrassView.HIGH;
-  }
-}
-
-/**
- * A chunk's grass field as a tile of three-lighting's `GrassField` (#156): the chunk's own lattice
- * with `cover` as coverage, split along its triangles' diagonal, as
- * `worldgen_scene::meadow::field_tile` builds render-engine's natively.
- */
-export function fieldTile(snapshot: ChunkSnapshot, cover: Uint8Array): GrassTile {
-  const { size, resolution } = snapshot.config;
-  const side = resolution + 1;
-  const heights = new Float32Array(side * side);
-  for (let vertex = 0; vertex < heights.length; vertex += 1) {
-    heights[vertex] = snapshot.positions[vertex * 3 + 1] ?? 0;
-  }
-  return {
-    origin: [snapshot.coord.x * size - size * 0.5, snapshot.coord.z * size - size * 0.5],
-    size,
-    samples: side,
-    heights,
-    coverage: cover,
-    split: "antiDiagonal",
-  };
-}
 
 /** How far the ground under full grass turns to the grass's ground colour. */
 export const GROUND_TINT = 0.9;

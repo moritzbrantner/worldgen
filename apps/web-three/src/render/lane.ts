@@ -4,20 +4,16 @@ import type { ChunkSnapshot, FarTerrainPart, WorldInstance } from "../world/type
 import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
 import type { GrassSource } from "./grassField";
-import type { MeadowKit } from "./meadowKit";
-import type { ForestKit } from "./forestKit";
-import type { RockKit } from "./rockKit";
-import type { OutpostKit } from "./outpostKit";
 import type { SceneLight } from "./sceneLighting";
-import type { SurfaceDetail } from "./surfaceDetail";
-import type { TerrainKit } from "./terrainKit";
 
 /**
- * One way of drawing the world (#123). render-engine draws in both: on WebGPU through
- * `apps/web-render`, on WebGL 2 through three-lighting. The page composes the scene the same way for
- * both: the chunks its streaming shows, the layers of each (terrain, overhang, water, trunks, crowns,
- * shrubs, rocks, meadow, the forests' plants), one material per layer and the light of {@link SceneLight} (#128). React Three Fiber
- * keeps the frame loop, the camera, input and Rapier; it draws nothing itself.
+ * One way of drawing the world (#123, #193). render-engine draws in both, and both draw one scene
+ * composition, written once in Rust (`crates/worldgen-scene` through `apps/web-render`): on WebGPU
+ * render-engine draws its `World` (`webgpuLane.ts`), on WebGL 2 three-lighting draws the same
+ * `World`, mirrored (`mirrorLane.ts`, `WorldMirror`). The page hands both the chunks its streaming
+ * shows, the far terrain, the kits' files, the meadow and the light ({@link SceneLight}, #128) the
+ * same way (`composition.ts`). React Three Fiber keeps the frame loop, the camera, input and Rapier;
+ * it draws nothing itself.
  */
 export interface RenderLane {
   readonly backend: Backend;
@@ -35,51 +31,25 @@ export interface RenderLane {
   /**
    * Draws Grass Lab's meadow at `quality`, or no grass for `null`: its grass as render-engine's
    * grass field where `source` is `field` and the lane draws one (#156, `grassSupport`), the
-   * kit's patches otherwise (#125), and the kit's flowers. Each frame then shows, per tile, the
-   * patches the camera's distance keeps. Without `kit` (not loaded yet, or missing) the field still
-   * draws. The lane draws its shown chunks' terrain again when the field turns on or off: the
-   * ground under it is tinted (`GroundTint`). A lane that reads its kits itself (`readKits`)
-   * ignores `kit` and draws its own once it is read.
+   * kit's patches otherwise (#125), and the kit's flowers, once the composition has read the kit
+   * (`readKits`). The lane draws its shown chunks' terrain again when the field turns on or off:
+   * the ground under it is tinted (`GroundTint`).
    */
-  setMeadow(kit: MeadowKit | null, quality: MeadowQuality | null, source: GrassSource): void;
+  setMeadow(quality: MeadowQuality | null, source: GrassSource): void;
   /**
-   * Reads asset-tooling's kits itself (#193, `docs/ownership.md`): the WebGPU lane's wasm reads
-   * them through render-engine's kit reader (`worldgen-scene`), fetching from `choice.root` the
-   * files it asks for, and draws each layer once its kits are here. Such a lane takes none of the
-   * page's kits below.
+   * Reads asset-tooling's kits (#193, `docs/ownership.md`): the composition reads them through
+   * render-engine's kit reader in the wasm, fetching from `choice.root` the files it asks for,
+   * and draws each layer once its kits are here.
    */
-  readKits?(choice: KitChoice): void;
-  /**
-   * The page's kits, read by its TypeScript loaders, for a lane that does not read its own (the
-   * WebGL 2 lane, until it draws `worldgen-scene`'s composition, #193 part 3).
-   * The outpost kit's buildings (#126); `null` draws their collision massing.
-   */
-  setBuildings?(kit: OutpostKit | null): void;
-  /**
-   * The Greyhaven kits' trees and bushes (#155) with render-engine's foliage treatment, at the
-   * levels of detail the camera's distance keeps, cross-faded; `null` (or a kit not fetched) keeps
-   * the primitives.
-   */
-  setForest?(kit: ForestKit | null): void;
-  /**
-   * The rock kits' pieces (`docs/rocks.md`) at the levels of detail the camera's distance keeps;
-   * `null` (or a kit not fetched) keeps each piece's stand-in.
-   */
-  setRocks?(kit: RockKit | null): void;
-  /** asset-tooling's surface-detail maps for the ground, rocks and trunks (#127); `null` keeps none. */
-  setSurfaceDetail?(detail: SurfaceDetail | null): void;
-  /**
-   * asset-tooling's greyhaven-terrain layers for the textured ground (#127); `null` keeps the
-   * vertex colours. The lane draws its shown chunks' terrain again when they arrive.
-   */
-  setTerrainKit?(kit: TerrainKit | null): void;
+  readKits(choice: KitChoice): void;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */
   frameWork(): FrameWork;
   /**
-   * Pipelines or programs still compiling in the background (#157): render-engine's async
-   * pipelines on WebGPU, three-lighting's declared materials on WebGL 2. The river route waits for 0.
+   * Work still on its way to the screen (#157): render-engine's async pipelines compiling on
+   * WebGPU; on WebGL 2 the composition worker's calls not yet mirrored and three-lighting's
+   * programs compiling in the background. The river route waits for 0.
    */
   pipelinesPending(): number;
   /** Counters and device details for the diagnostics, as plain JSON. */
@@ -104,7 +74,7 @@ export interface RenderLane {
 export type MeadowChoice = { quality: MeadowQuality | null; source: GrassSource };
 
 /**
- * Which kits a lane that reads its own reads (`RenderLane.readKits`): the forests unless
+ * Which kits the composition reads (`RenderLane.readKits`): the forests unless
  * `?forest=off`, the rocks unless `?rocks=off`, the textured ground unless `?ground=plain`, and
  * always the buildings, surface detail and meadow; each release's directory under `root`.
  */
@@ -118,15 +88,18 @@ export type LaneReport = Record<string, unknown> & { backend: Backend };
 export type ShowStats = { added: number; removed: number; uploadMs: number; uploadBytes: number };
 
 /**
- * One frame's work: the renderer's CPU milliseconds (render-engine's prepare and encode on WebGPU,
- * three-lighting's `render` on WebGL 2), draw calls and triangles. WebGPU separates the main view's
- * triangles from the shadow views'; WebGL 2 counts every pass in `triangles`.
+ * One frame's work: the renderer's CPU milliseconds (render-engine's prepare and encode on WebGPU;
+ * on WebGL 2 `WorldMirror.apply`, `prepare` and three-lighting's `render`), draw calls and
+ * triangles. WebGPU separates the main view's triangles from the shadow views'; WebGL 2 counts every
+ * pass in `triangles`, and its `applyMs` is the part of `cpuMs` that applied the composition's
+ * changes (the streaming's cost on the main thread).
  */
 export type FrameWork = {
   cpuMs: number;
   draws: number;
   triangles: number;
   shadowTriangles: number | null;
+  applyMs?: number;
 };
 
 /** A started lane and the backends tried before it. */
@@ -180,7 +153,9 @@ export class ShownChunks {
 
 /**
  * Each chunk a lane shows while `enabled`: the main thread's milliseconds to build and hand it to
- * the renderer, and the bytes it uploads. The river route turns it on for its flight.
+ * the composition, and the bytes it uploads (WebGPU) or posts to the composition worker (WebGL 2,
+ * whose `WorldMirror.apply` cost is the frame's, `FrameWork.applyMs`). The river route turns it on
+ * for its flight.
  */
 export const uploadLog = {
   enabled: false,
@@ -215,7 +190,7 @@ export const grassFieldLog = { pending: 0, squares: 0 };
 /** Floats per packed scenery instance: x, y, z, rotation, scale. */
 export const INSTANCE_FLOATS = 5;
 
-/** Instances packed for the WebGPU lane, {@link INSTANCE_FLOATS} floats each. */
+/** Instances packed for the composition, {@link INSTANCE_FLOATS} floats each. */
 export function packInstances(instances: readonly WorldInstance[]): Float32Array {
   const packed = new Float32Array(instances.length * INSTANCE_FLOATS);
   instances.forEach((instance, index) => {

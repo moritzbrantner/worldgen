@@ -159,7 +159,8 @@ def run_lane(
         navigated = time.monotonic()
         startup_ms = None
         startup_frames = None
-        page.goto(f"{url}?{query}")
+        # A `--url` with a query of its own keeps it (`?mirrorCell=inf`).
+        page.goto(f"{url}{'&' if '?' in url else '?'}{query}")
         captured = set()
         deadline = time.time() + 600
         status = None

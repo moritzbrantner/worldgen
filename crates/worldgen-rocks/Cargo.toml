@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 # Placement has no renderer types, so `worldgen-wasm` can place a chunk's rocks in the page's
-# generation worker for the WebGL 2 lane; `worldgen-scene` draws them through render-engine.
+# generation worker; `worldgen-scene` draws them through render-engine on every lane.
 [dependencies]
 glam = "0.34"
 serde.workspace = true

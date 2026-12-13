@@ -7,11 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 
 # Planting has no renderer types, so `worldgen-wasm` can plant a chunk in the page's generation
-# worker for the WebGL 2 lane; `worldgen-scene` draws the plants through render-engine.
+# worker; `worldgen-scene` draws the plants through render-engine on every lane.
 [dependencies]
 glam = "0.34"
 worldgen-core = { path = "../worldgen-core" }
 
 [dev-dependencies]
-# The fixture the page's WebGL 2 lane is checked against (#155).
+# The fixture the page's litter tint is checked against (#155).
 serde_json.workspace = true

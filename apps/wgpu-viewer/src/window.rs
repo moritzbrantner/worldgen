@@ -5,13 +5,12 @@
 use std::sync::Arc;
 
 use render_engine::{
-    grass::GrassView,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{PrepareWork, Renderer, Viewport, Warmup, renderer_limits},
     scene::Scene,
-    wind::Wind,
 };
 use winit::window::Window;
+use worldgen_meadow::Quality as MeadowQuality;
 
 use worldgen_scene::kits::{KitLayer, Kits};
 
@@ -27,6 +26,8 @@ pub struct Display {
     viewport: Viewport,
     pub chunks: ChunkScene,
     pub quality: ResolvedQuality,
+    /// Whether the outdoor light's debanding draws (#128).
+    dither: bool,
 }
 
 impl Display {
@@ -80,7 +81,7 @@ impl Display {
         renderer.set_async_pipelines(true);
         let quality = profile.resolve(&renderer.capabilities());
         let mut viewport = Viewport::new(&renderer, config.width, config.height);
-        crate::scene::apply_water(&renderer, &mut viewport, &quality);
+        crate::scene::apply_water_reflections(&renderer, &mut viewport, &quality);
         if let Some(anti_aliasing) = outdoor {
             for missing in worldgen_light::render::apply_post(
                 &renderer,
@@ -103,7 +104,7 @@ impl Display {
             None => &[KitLayer::Buildings],
         };
         crate::kits::load(&mut chunks, kits, layers, profile);
-        Self {
+        let mut display = Self {
             window,
             surface,
             config,
@@ -113,7 +114,18 @@ impl Display {
             viewport,
             chunks,
             quality,
-        }
+            dither: outdoor.is_some(),
+        };
+        display.apply_view();
+        display
+    }
+
+    /// The scene's view settings on the viewport (#193): the grass field, the breeze, the
+    /// profile's water effects and, outdoors, the debanding, as both browser lanes take them.
+    /// Again after the grass field or the kits changed.
+    pub fn apply_view(&mut self) {
+        let view = self.chunks.view_settings(&self.quality, self.dither);
+        self.viewport.set_view_settings(&view);
     }
 
     pub fn window(&self) -> &Window {
@@ -142,12 +154,11 @@ impl Display {
         self.renderer.warm_up(&self.viewport, &warmup);
     }
 
-    /// Draws the grass field (#142) at `view`, in a light breeze, or no
+    /// Draws the grass field (#142) at `quality`, in a light breeze, or no
     /// field for `None`.
-    pub fn set_grass(&mut self, view: Option<GrassView>) {
-        self.viewport.set_grass(view);
-        let wind = view.is_some() || self.chunks.has_forest();
-        self.viewport.set_wind(wind.then(Wind::default));
+    pub fn set_grass_field(&mut self, quality: Option<MeadowQuality>) {
+        self.chunks.set_grass_field(quality);
+        self.apply_view();
     }
 
     /// Draws the trees and shrubs (with `forest`) and the rocks from their kits (#155,
@@ -159,9 +170,7 @@ impl Display {
             false => &[KitLayer::Rocks],
         };
         crate::kits::load(&mut self.chunks, kits, layers, profile);
-        if self.chunks.has_forest() {
-            self.viewport.set_wind(Some(Wind::default()));
-        }
+        self.apply_view();
     }
 
     /// Draws the shown chunks under `scene` and returns render-engine's

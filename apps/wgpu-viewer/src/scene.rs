@@ -42,7 +42,7 @@ use render_engine::{
 };
 use worldgen_core::{ChunkCoord, FarKey, FarTerrain, FarTerrainMesh, ShownChunk};
 use worldgen_runtime::{ChunkKey, PlannedChunk};
-pub use worldgen_scene::layers::{Layer, apply_water};
+pub use worldgen_scene::layers::{Layer, apply_water_reflections};
 
 use crate::mesh::{ChunkPayload, vectors};
 

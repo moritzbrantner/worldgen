@@ -29,9 +29,9 @@ The kit has eight pieces: short, tall, clump and dry grass, and yellow, white,
 red and mixed flowers. Each is a patch of alpha-masked cards about 0.4–1.2 m²
 across, in full detail (116–228 triangles) and `lod1` (24–74), over one Basis
 Universal atlas. Grass is greyscale in the atlas and takes its colour from
-`COLOR_0`, so a material colour tints it. Natively the atlas is transcoded by
-the `basisu` crate, as the MMORPG's native client does; in the page by three's
-`KTX2Loader`, to RGBA8 for both lanes.
+`COLOR_0`, so a material colour tints it. The atlas is transcoded by the
+`basisu` crate through render-engine's kit reader, natively and in the page's
+wasm for both lanes (#193; on WebGL 2 in the composition worker).
 
 ## Placement (`crates/worldgen-meadow`)
 
@@ -85,14 +85,12 @@ reach, 45 % to 70 %, 18 % to the reach, then none, with smooth transitions.
 Moving only adds or removes patches at the end of a prefix, in a fixed order,
 or swaps a tile's meshes. A tile whose view did not change edits nothing.
 
-- **render-engine, native and WebGPU** (`worldgen_scene::meadow`, used by
+- **render-engine, every lane** (`worldgen_scene::meadow`, used by
   `apps/wgpu-viewer/src/scene.rs` and `apps/web-render/src/scene.rs`). The
   kit's meshes are uploaded once, with one material per tint over the atlas.
   Each shown chunk keeps its patches as retained instances, per tile and group.
-- **WebGL 2** (`apps/web-three/src/render/webgl2Lane.ts`). Each tile and group
-  is one `InstancedMesh` holding every patch's matrix, whose `count` is the
-  prefix and whose geometry is the full or `lod1` piece. It is in the scene only
-  while it shows patches.
+  On WebGL 2 the same instances cross to three-lighting through the mirrored
+  `World` (#193).
 
 The kit's cards carry upward normals, for soft, sky-lit grass. A double-sided
 material would flip them on back faces (render-engine, like Bevy, mirrors the
@@ -175,15 +173,14 @@ shows it too.
   it turns on rather than on the frame that first draws blades: the browser
   compiles a pipeline in its GPU process, and before the warm-up a cold shader
   cache stalled a flight frame for about 4 s.
-- **WebGL 2** (`src/render/webgl2Lane.ts`). three-lighting's `GrassField` with
-  the same four species (`src/render/grassField.ts`'s `FIELD_SPECIES`), each
-  chunk's tile on its own lattice split along the same diagonal (`fieldTile`),
-  the rung's view (`fieldView`) and three-lighting's default wind.
-  `tests/grassField.test.ts` checks the species, their ground colours and the
-  tint against `crates/worldgen-meadow/fixtures/grass-field.json`, which the
-  crate's own test keeps equal to `field_species` and `tint_ground`
-  (`WORLDGEN_WRITE_FIXTURES=1` rewrites it). It places the blades on the main
-  thread, 4 ms a frame, nearest squares first.
+- **WebGL 2** (#193). The same species, tiles and view cross through the
+  mirrored `World` (render-engine#551) to the `GrassField` under three-lighting's
+  `WorldMirror`, which places the blades in its workers. The page keeps the
+  species' ground colours for the tint below (`src/render/grassField.ts`'s
+  `FIELD_SPECIES`): `tests/grassField.test.ts` checks them and the tint against
+  `crates/worldgen-meadow/fixtures/grass-field.json`, which the crate's own test
+  keeps equal to `field_species` and `tint_ground`
+  (`WORLDGEN_WRITE_FIXTURES=1` rewrites it).
 - **The ground.** The page builds both lanes' terrain (`terrainMesh`), so it
   tints it there (`GroundTint`, `tint_ground`'s mirror), skirts included, and
   gives the far terrain's vertices on a shown chunk's border that chunk's

@@ -164,9 +164,11 @@ keeps its vertex colours. The Pages build fetches it.
   colour at that vertex (render-engine's CPU reference,
   `LayeredSurface::shares`). The textures add detail, while the ground keeps
   its colour on average, and it still meets the far terrain, which draws the
-  colours alone. The native `scene.rs` and `apps/web-render`'s `scene.rs`
-  (`GroundLayers`) and the WebGL 2 lane's `terrainKit.ts` (`groundTints`,
-  checked against three-lighting's `layerShares`) compute the same.
+  colours alone. `worldgen-scene`'s `GroundLayers` computes it for the native
+  viewer and both browser lanes (on WebGL 2 the mirrored `World` carries the
+  tinted meshes, #193). Since render-engine#552 the layers' colour and normal
+  maps are the two texture arrays of a `LayerLibrary`, which `GroundLayers::load`
+  builds from the kit's maps (a bridge until render-engine#554).
 - **Meshes.** Compact vertices carry no masks, so textured terrain chunks
   upload as ordinary meshes.
 - **Before/after.** The native route takes `--plain-ground`, and the page and

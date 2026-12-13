@@ -27,16 +27,10 @@ import {
   type RenderLane,
   type StartedLane,
 } from "./lane";
-import { loadMeadowKit, meadowKitUrl, type MeadowKit } from "./meadowKit";
-import { forestEnabled } from "./forest";
-import { forestKitsUrl, loadForestKit, type ForestKit } from "./forestKit";
-import { sharedRockKit } from "./rockKit";
+import { forestEnabled, kitsUrl } from "./forest";
 import { rocksEnabled } from "./rocks";
-import { loadOutpostKit, outpostKitUrl, type OutpostKit } from "./outpostKit";
-import { loadSurfaceDetail, surfaceDetailUrl, type SurfaceDetail } from "./surfaceDetail";
-import { loadTerrainKit, terrainKitUrl, type TerrainKit } from "./terrainKit";
 import { clockHour, sceneLight, type LightPreset } from "./sceneLighting";
-import { startWebGl2Lane, type WebGl2Lane } from "./webgl2Lane";
+import { startMirrorLane, type MirrorLane } from "./mirrorLane";
 import { startWebGpuLane } from "./webgpuLane";
 import { farTerrainEnabled } from "../world/loadWorld";
 
@@ -93,104 +87,14 @@ function meadowChoice(grass: GrassSettings): MeadowChoice {
   return { quality: grass.enabled ? grass.quality : null, source: grass.source };
 }
 
-let kitLoading: Promise<MeadowKit | null> | undefined;
-/** The kit once it loaded (null: missing), so a settings change hands it over at once. */
-let kitLoaded: MeadowKit | null | undefined;
-
 /**
- * The meadow kit, fetched once per page. Without it (not fetched, or a broken file) the page draws
- * no flowers, and no grass under `?grassSource=kit`, and says why in the console.
+ * The kits the composition reads, as the page's query asks (`KitChoice`): the forests unless
+ * `?forest=off`, the rocks unless `?rocks=off`, the textured ground unless `?ground=plain`. A kit
+ * not fetched leaves its layer to its stand-ins, and the console names the `scripts/fetch-*.sh`.
  */
-function meadowKit(): Promise<MeadowKit | null> {
-  kitLoading ??= loadMeadowKit(meadowKitUrl())
-    .catch((error: unknown) => {
-      console.warn(
-        `meadow: no kit (${String(error)}); run apps/web-three/scripts/fetch-meadow-kit.sh`,
-      );
-      return null;
-    })
-    .then((kit) => {
-      kitLoaded = kit;
-      return kit;
-    });
-  return kitLoading;
-}
-
-let outpostLoading: Promise<OutpostKit | null> | undefined;
-
-/**
- * The outpost kit (#126), fetched once per page. Without it (not fetched, or a broken file) the
- * lanes draw the buildings' collision massing and the console says why.
- */
-function outpostKit(): Promise<OutpostKit | null> {
-  outpostLoading ??= loadOutpostKit(outpostKitUrl()).catch((error: unknown) => {
-    console.warn(
-      `buildings: massing only (${String(error)}); run apps/web-three/scripts/fetch-outpost-kit.sh`,
-    );
-    return null;
-  });
-  return outpostLoading;
-}
-
-let forestLoading: Promise<ForestKit | null> | undefined;
-
-/**
- * The Greyhaven tree, pine and nature kits (#155), fetched once per page; `?forest=off` keeps the
- * primitives. A kit not fetched (or a broken file) leaves its plants primitive and the console
- * says why.
- */
-function forestKit(): Promise<ForestKit | null> {
-  forestLoading ??= forestEnabled(window.location.search)
-    ? loadForestKit(forestKitsUrl()).catch((error: unknown) => {
-        console.warn(
-          `forests: primitives (${String(error)}); run apps/web-three/scripts/fetch-forest-kits.sh`,
-        );
-        return null;
-      })
-    : Promise.resolve(null);
-  return forestLoading;
-}
-
-let surfaceDetailLoading: Promise<SurfaceDetail | null> | undefined;
-
-/**
- * asset-tooling's surface-detail maps (#127), fetched once per page. Without them the ground, rocks
- * and trunks draw without detail normals and the console says why.
- */
-function surfaceDetail(): Promise<SurfaceDetail | null> {
-  surfaceDetailLoading ??= loadSurfaceDetail(surfaceDetailUrl()).catch((error: unknown) => {
-    console.warn(
-      `surface detail not drawn (${String(error)}); run apps/web-three/scripts/fetch-surface-detail.sh`,
-    );
-    return null;
-  });
-  return surfaceDetailLoading;
-}
-
-let terrainKitLoading: Promise<TerrainKit | null> | undefined;
-
-/**
- * asset-tooling's greyhaven-terrain layers (#127), fetched once per page. Without them the ground
- * keeps its vertex colours and the console says why. `?ground=plain` keeps them too, for before
- * and after captures.
- */
-function terrainKit(): Promise<TerrainKit | null> {
-  if (new URLSearchParams(window.location.search).get("ground") === "plain") {
-    return Promise.resolve(null);
-  }
-  terrainKitLoading ??= loadTerrainKit(terrainKitUrl()).catch((error: unknown) => {
-    console.warn(
-      `textured ground not drawn (${String(error)}); run apps/web-three/scripts/fetch-terrain-kit.sh`,
-    );
-    return null;
-  });
-  return terrainKitLoading;
-}
-
-/** The kits a lane that reads its own reads, as the page's query asks (`KitChoice`). */
 function kitChoice(search: string): KitChoice {
   return {
-    root: forestKitsUrl(),
+    root: kitsUrl(),
     forest: forestEnabled(search),
     rocks: rocksEnabled(search),
     ground: new URLSearchParams(search).get("ground") !== "plain",
@@ -229,7 +133,7 @@ function LaneFrame({
   const smoothed = useRef(0);
   const lit = useRef<{ lane: RenderLane; light: LightPreset } | null>(null);
   const meadow = useRef<{ lane: RenderLane; grass: GrassSettings } | null>(null);
-  const buildings = useRef<RenderLane | null>(null);
+  const kits = useRef<RenderLane | null>(null);
   useFrame((state, delta) => {
     const lane = holder.lane;
     if (!lane) return;
@@ -240,40 +144,16 @@ function LaneFrame({
         if (lit.current === asked) lane.setLighting(values);
       });
     }
-    if (buildings.current !== lane) {
-      buildings.current = lane;
-      if (lane.readKits) {
-        // The lane reads its kits itself, in the wasm through render-engine's kit reader (#193).
-        lane.readKits(kitChoice(window.location.search));
-      } else {
-        void outpostKit().then((kit) => {
-          if (buildings.current === lane) lane.setBuildings?.(kit);
-        });
-        void forestKit().then((kit) => {
-          if (buildings.current === lane) lane.setForest?.(kit);
-        });
-        void sharedRockKit().then((kit) => {
-          if (buildings.current === lane) lane.setRocks?.(kit);
-        });
-        void surfaceDetail().then((detail) => {
-          if (buildings.current === lane) lane.setSurfaceDetail?.(detail);
-        });
-        void terrainKit().then((kit) => {
-          if (buildings.current === lane) lane.setTerrainKit?.(kit);
-        });
-      }
+    if (kits.current !== lane) {
+      kits.current = lane;
+      // The composition reads the kits in the wasm through render-engine's kit reader (#193).
+      lane.readKits(kitChoice(window.location.search));
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
-      const asked = { lane, grass };
-      meadow.current = asked;
+      meadow.current = { lane, grass };
       const { quality, source } = meadowChoice(grass);
-      // The grass field draws at once (#156); the kit's flowers (or its grass) once it loaded.
-      lane.setMeadow(kitLoaded ?? null, quality, source);
-      if (kitLoaded === undefined && !lane.readKits) {
-        void meadowKit().then((kit) => {
-          if (meadow.current === asked) lane.setMeadow(kit, quality, source);
-        });
-      }
+      // The grass field draws at once (#156); the kit's flowers (or its grass) once it is read.
+      lane.setMeadow(quality, source);
     }
     const laneState = lane.frame(
       state.scene,
@@ -296,7 +176,7 @@ function LaneFrame({
   return null;
 }
 
-/** The WebGL 2 lane's chunks live in R3F's scene, which three-lighting draws. */
+/** The WebGL 2 lane's mirrored world lives in R3F's scene, which three-lighting draws. */
 function LaneObjects() {
   const holder = useLane();
   const scene = useThree((state) => state.scene);
@@ -304,7 +184,7 @@ function LaneObjects() {
   useFrame(() => {
     const lane = holder.lane;
     if (lane?.backend !== "webgl2" || added.current) return;
-    added.current = (lane as WebGl2Lane).root;
+    added.current = (lane as MirrorLane).root;
     scene.add(added.current);
   });
   useEffect(
@@ -353,7 +233,7 @@ export const WorldCanvas = memo(function WorldCanvas({
         try {
           const started = await startBackend(preference, {
             webgpu: () => startWebGpuLane(canvas, meadowChoice(grass)),
-            webgl2: () => startWebGl2Lane(canvas, meadowChoice(grass)),
+            webgl2: () => startMirrorLane(canvas, meadowChoice(grass)),
           });
           holder.lane = started.value;
           onLane({ lane: started.value, attempts: started.attempts });

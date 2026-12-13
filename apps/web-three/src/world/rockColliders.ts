@@ -1,5 +1,4 @@
-import type { RockKit } from "../render/rockKit";
-import { rockMatrix, unpackRocks, type RockTable } from "../render/rocks";
+import { rockMatrix, unpackRocks, type RockCollisions, type RockTable } from "../render/rocks";
 
 /** One rock's collision in world space: a convex hull of its points, or a closed triangle mesh. */
 export type RockCollider = {
@@ -12,21 +11,21 @@ export type RockCollider = {
 
 /**
  * The collision of a chunk's packed rocks (`rockPlacements`): for each solid rock, its piece's
- * declared `collisionMesh` from `kit` (or, without it, the piece's stand-in), turned into the world
- * by the rock's transform, as `worldgen_rocks::Collider` says: a hull for compact stones, the mesh
- * for outcrops and blocks. Debris has none.
+ * declared `collisionMesh` from the rock kits (`collisions`, as the composition read them) or,
+ * without it, the piece's stand-in, turned into the world by the rock's transform, as
+ * `worldgen_rocks::Collider` says: a hull for compact stones, the mesh for outcrops and blocks.
+ * Debris has none.
  */
 export function rockColliders(
   packed: Float32Array,
   table: RockTable,
-  kit: RockKit | null,
+  collisions: RockCollisions | null,
 ): RockCollider[] {
-  const declared = new Map(kit?.pieces.map((p) => [p.piece, p.collision]) ?? []);
   const colliders: RockCollider[] = [];
   for (const rock of unpackRocks(packed, table.pieces.length)) {
     const piece = table.pieces[rock.piece];
     if (!piece || piece.collider === "none") continue;
-    const collision = declared.get(rock.piece);
+    const collision = collisions?.get(rock.piece);
     const local = collision
       ? { vertices: collision.vertices, indices: collision.triangles }
       : {

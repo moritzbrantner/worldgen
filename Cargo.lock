@@ -1927,7 +1927,7 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#021f25ffddf4401cfeeff9c348a955c609aa6b29"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -1946,7 +1946,7 @@ dependencies = [
 [[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#021f25ffddf4401cfeeff9c348a955c609aa6b29"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6"
 dependencies = [
  "basisu",
  "gltf",
@@ -1958,7 +1958,7 @@ dependencies = [
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#021f25ffddf4401cfeeff9c348a955c609aa6b29"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6"
 dependencies = [
  "js-sys",
  "render-engine",
@@ -3237,7 +3237,6 @@ name = "worldgen-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
- "glam 0.34.3",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
@@ -3247,7 +3246,6 @@ dependencies = [
  "worldgen-forest",
  "worldgen-light",
  "worldgen-meadow",
- "worldgen-outpost",
  "worldgen-rocks",
  "worldgen-runtime",
 ]

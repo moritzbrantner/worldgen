@@ -1,6 +1,6 @@
 [package]
 name = "worldgen-scene"
-description = "The scene composition (#193, docs/ownership.md): what every generated thing draws with in render-engine (layers, materials, tints, the kits' layers and their shown instances), written once for the native viewer and the browser's WebGPU lane; owns no generation rules"
+description = "The scene composition (#193, docs/ownership.md): what every generated thing draws with in render-engine (layers, materials, tints, the kits' layers and their shown instances), written once for the native viewer and both browser lanes; owns no generation rules"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,5 +20,5 @@ worldgen-rocks = { path = "../worldgen-rocks" }
 serde_json.workspace = true
 
 [dev-dependencies]
-# The grass field fixture the page's WebGL 2 lane is checked against (#156).
+# The grass field fixture the page's ground tint is checked against (#156).
 serde_json.workspace = true

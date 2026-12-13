@@ -1,0 +1,38 @@
+{
+  "before (main 2440272)": {
+    "webgpu": {
+      "backend": "webgpu",
+      "requests": 1194,
+      "bytes": 60175591,
+      "kitRequests": 1143,
+      "kitBytes": 48946456,
+      "kitsDoneSeconds": 5.0
+    },
+    "webgl2": {
+      "backend": "webgl2",
+      "requests": 1180,
+      "bytes": 51762007,
+      "kitRequests": 1027,
+      "kitBytes": 45454034,
+      "kitsDoneSeconds": 9.1
+    }
+  },
+  "after": {
+    "webgpu": {
+      "backend": "webgpu",
+      "requests": 954,
+      "bytes": 58894892,
+      "kitRequests": 942,
+      "kitBytes": 48555061,
+      "kitsDoneSeconds": 3.4
+    },
+    "webgl2": {
+      "backend": "webgl2",
+      "requests": 960,
+      "bytes": 59216375,
+      "kitRequests": 942,
+      "kitBytes": 48555061,
+      "kitsDoneSeconds": 2.4
+    }
+  }
+}

@@ -1,16 +1,16 @@
 //! The layers a chunk draws and the one material each draws with (#123, #127): terrain,
 //! overhang, water, the primitives' trunks, crowns, shrubs and rock stand-ins, and the far
-//! terrain. The native viewer and the browser's WebGPU lane both build their `World`'s layers
-//! here ([`Layers::new`]); the WebGL 2 lane mirrors these values in three-lighting.
+//! terrain. The native viewer and both browser lanes build their `World`'s layers here
+//! ([`Layers::new`]); on WebGL 2 the same `World`, mirrored, carries these values to three-lighting.
 
 use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3, Vec4};
 use render_engine::{
-    layered::{Cover, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
+    layered::{Cover, LayerLibrary, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
     material::{
         Channel, DetailNormal, FlowSpace, Mapping, Moss, Sampling, StandardMaterial, SurfaceMask,
-        WaterMaterial, WaterReflections, Wetness,
+        TextureData, WaterMaterial, WaterReflections, Wetness,
     },
     mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
@@ -114,7 +114,7 @@ pub fn srgb(hex: u32) -> Vec4 {
     Vec4::new(channel(16), channel(8), channel(0), 1.0)
 }
 
-/// The river and lakes' water (#124; the WebGL 2 lane takes the same values). The mesh carries
+/// The river and lakes' water (#124). The mesh carries
 /// the flow plane as UVs in metres, u downstream, and the local current and the foam its shore
 /// allows as vertex colour: a clear stream, fastest mid-river, slack at the banks and still on
 /// the lakes, with small waves, foam only in the shallowest margins and caustics on the visible
@@ -138,10 +138,14 @@ pub fn water_material() -> WaterMaterial {
     }
 }
 
-/// The water's quality tier on `viewport` (#124): the profile's effects, and local reflections
-/// of the banks and trees unless the profile is low.
-pub fn apply_water(renderer: &Renderer, viewport: &mut Viewport, quality: &ResolvedQuality) {
-    quality.apply_water(viewport);
+/// The water's local reflections of the banks and trees on `viewport` (#124) unless the profile
+/// is low: a device's only, WebGL 2 draws none. The profile's water effects are in the scene's
+/// view settings ([`crate::chunks::ChunkScene::view_settings`]).
+pub fn apply_water_reflections(
+    renderer: &Renderer,
+    viewport: &mut Viewport,
+    quality: &ResolvedQuality,
+) {
     // Every plane draws: render-engine's hidden-water skip (`skip_hidden`, #307) begins
     // occlusion queries in a main-pass part without a query set on WebGPU, which invalidates
     // the frame's command buffer (a black frame).
@@ -276,7 +280,7 @@ fn world_mapped(detail: Option<Detail>) -> (Option<Sampling>, Option<DetailNorma
     (Some(sampling), Some(normal))
 }
 
-/// The ground (#127; the WebGL 2 lane takes the same values): the chunk's vertex colours, soil
+/// The ground (#127): the chunk's vertex colours, soil
 /// and litter detail, and wet banks from the vertex alpha (`ChunkSnapshot::wetness`). Wet ground
 /// is already darkened in the colours, so wetness only smooths it to a sheen. With the terrain
 /// kit's layers (`ground`), the ground is textured instead: the layers bring their own normals,
@@ -302,7 +306,7 @@ pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -
     }
 }
 
-/// The textured ground (#127; the WebGL 2 lane's `terrainKit.ts` blends the same):
+/// The textured ground (#127):
 /// asset-tooling's scanned ground materials as render-engine layers, mapped in the world so they
 /// run on across chunks. Grass lies everywhere; the forests' litter covers by each vertex's red
 /// mask, the banks' gravel by its blue and exposed rock by its green ([`Self::mask`]).
@@ -314,44 +318,41 @@ pub struct GroundLayers {
 }
 
 impl GroundLayers {
-    /// Grass, forest litter, gravel and rock ([`TERRAIN_LAYERS`]' order).
-    pub fn new(layers: [SurfaceLayer; 4], means: [Vec3; 4]) -> Self {
+    /// Grass, forest litter, gravel and rock ([`TERRAIN_LAYERS`]' order), their textures layers
+    /// of `library`.
+    pub fn new(library: LayerLibrary, layers: [SurfaceLayer; 4], means: [Vec3; 4]) -> Self {
         let [grass, forest, gravel, rock] = layers;
-        let overlay = |layer, channel| {
-            Some(Overlay {
-                layer,
-                cover: Cover::mask(channel),
-            })
+        let overlay = |layer, channel| Overlay {
+            layer,
+            cover: Cover::mask(channel),
         };
         Self {
             surface: LayeredSurface {
-                overlays: [
-                    overlay(forest, Channel::R),
-                    overlay(gravel, Channel::B),
-                    overlay(rock, Channel::G),
-                ],
                 projection: LayerProjection::World,
-                ..LayeredSurface::new(grass)
+                ..LayeredSurface::new(library, grass)
+                    .with(overlay(forest, Channel::R))
+                    .with(overlay(gravel, Channel::B))
+                    .with(overlay(rock, Channel::G))
             },
             means,
         }
     }
 
     /// asset-tooling's greyhaven-terrain set (#127) through render-engine's kit reader: each
-    /// layer of [`TERRAIN_LAYERS`] as its glTF material states it (colour and normal map, in
-    /// `world` once through `loader`), at the descriptor's `tileMetres`, with the mean of its ARM
-    /// map's roughness and its `meanColor`.
+    /// layer of [`TERRAIN_LAYERS`] as its glTF material states it (its colour and normal map
+    /// decoded by the reader, each one layer of the library's two texture arrays in `world`), at
+    /// the descriptor's `tileMetres`, with the mean of its ARM map's roughness and its
+    /// `meanColor`.
     ///
     /// A bridge until render-engine's kit reader reads the terrain set's layers itself
-    /// (render-engine#554): the descriptor's `layers` entries are read here.
-    pub fn load<F: Files>(
-        world: &mut World,
-        loader: &mut Loader,
-        kit: &Kit<F>,
-    ) -> Result<Self, String> {
+    /// (render-engine#554): the descriptor's `layers` entries are read here, and the maps put
+    /// into the arrays render-engine#552's layered surfaces read.
+    pub fn load<F: Files>(world: &mut World, kit: &Kit<F>) -> Result<Self, String> {
         let descriptor = kit.descriptor().ok_or("the set has no descriptor")?;
         let mut layers = Vec::with_capacity(TERRAIN_LAYERS.len());
         let mut means = Vec::with_capacity(TERRAIN_LAYERS.len());
+        let mut colors = Vec::with_capacity(TERRAIN_LAYERS.len());
+        let mut normals = Vec::with_capacity(TERRAIN_LAYERS.len());
         for name in TERRAIN_LAYERS {
             let entry =
                 terrain_entry(descriptor, name).ok_or_else(|| format!("no {name} layer"))?;
@@ -364,13 +365,22 @@ impl GroundLayers {
                 .into_iter()
                 .find(|m| m.base_color_texture.is_some())
                 .ok_or_else(|| format!("{key}: no colour map"))?;
-            let mut texture = |t: &Option<TextureRef>| {
-                t.as_ref()
-                    .map(|t| loader.texture(world, kit, t).map_err(|e| e.to_string()))
-                    .transpose()
+            let decode = |t: &TextureRef| -> Result<TextureData, String> {
+                let bytes = kit.read(&t.path).map_err(|e| e.to_string())?;
+                texture::decode(&bytes, t.srgb, t.sampler, Encoding::Rgba8)
+                    .map_err(|e| format!("{}: {e}", t.path))
             };
-            let color = texture(&material.base_color_texture)?.expect("a colour map");
-            let normal = texture(&material.normal_map_texture)?;
+            let color = colors.len() as u32;
+            colors.push(decode(
+                material.base_color_texture.as_ref().expect("a colour map"),
+            )?);
+            let normal = match &material.normal_map_texture {
+                Some(t) => {
+                    normals.push(decode(t)?);
+                    Some(normals.len() as u32 - 1)
+                }
+                None => None,
+            };
             // The ARM map's mean roughness (its smallest mip's green).
             let roughness = match &material.metallic_roughness_texture {
                 Some(arm) => {
@@ -395,9 +405,30 @@ impl GroundLayers {
                 mean[i].as_f64().unwrap_or(0.0) as f32
             })));
         }
+        let array = |maps: &[TextureData], what: &str| -> Result<(), String> {
+            let first = &maps[0];
+            match maps.iter().all(|m| {
+                (m.width, m.height, m.format, m.levels.len())
+                    == (first.width, first.height, first.format, first.levels.len())
+            }) {
+                true => Ok(()),
+                false => Err(format!("the layers' {what} differ in size or format")),
+            }
+        };
+        array(&colors, "colour maps")?;
+        let library = LayerLibrary {
+            colors: world.add_texture_array(&colors),
+            normals: match normals.is_empty() {
+                true => None,
+                false => {
+                    array(&normals, "normal maps")?;
+                    Some(world.add_texture_array(&normals))
+                }
+            },
+        };
         let layers = layers.try_into().expect("four layers");
         let means = means.try_into().expect("four layers");
-        Ok(Self::new(layers, means))
+        Ok(Self::new(library, layers, means))
     }
 
     /// A vertex's masks: the litter under the crowns (`worldgen_forest::canopy`) as red, then its
@@ -428,8 +459,8 @@ impl GroundLayers {
         let mask = Vec4::from_array(mask.map(|m| f32::from(m) / 255.0));
         let mean = self
             .surface
-            .shares(mask, Vec3::Y)
-            .color(self.means, Vec3::ONE);
+            .shares([mask, Vec4::ZERO], Vec3::Y)
+            .color(&self.means, Vec3::ONE);
         (color.truncate() / mean.max(Vec3::splat(0.01))).extend(color.w)
     }
 

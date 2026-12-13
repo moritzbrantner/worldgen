@@ -110,6 +110,14 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **Collision.** None, as for the trees in the browser (`docs/terrain-collision.md`): the
   deadwood kit's `collisionMesh`es are a follow-up.
 
+## Ivy and moss
+
+asset-tooling's `ivy` and `moss` kits (fetched by `fetch-forest-kits.sh`) are forest entries of
+their own roles (`Role::Climber`, `Role::Mat`): ivy on grown trunks, houses' plain walls and corners and
+creeping out of the woods' edges, moss on rock tops, round stones' and trees' feet, along the
+houses' north foundations and on damp, shaded ground (`worldgen_forest::overgrowth`). They draw
+like ground cover through this layer. See [ivy and moss](ivy-and-moss.md).
+
 ## On the drawn ground, hedgerows and forest edges
 
 The owner's WebGPU still on seed `green hills` showed a woodland bush hanging a metre over a

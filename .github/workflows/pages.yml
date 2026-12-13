@@ -56,7 +56,7 @@ jobs:
       - name: Fetch the terrain kit
         working-directory: apps/web-three
         run: bash scripts/fetch-terrain-kit.sh
-      # The forests (docs/forests.md): asset-tooling's tree, bush and forest-floor kits, served from public/.
+      # The forests (docs/forests.md): asset-tooling's tree, bush, forest-floor, ivy and moss kits, served from public/.
       - name: Fetch the forest kits
         working-directory: apps/web-three
         run: bash scripts/fetch-forest-kits.sh

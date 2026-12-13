@@ -153,7 +153,11 @@ impl Bark {
         match kit {
             KitName::Trees | KitName::OldGrowth | KitName::Deadwood => self.broadleaf,
             KitName::Pines => self.conifer,
-            KitName::Nature | KitName::WoodlandBushes | KitName::ForestFloor => None,
+            KitName::Nature
+            | KitName::WoodlandBushes
+            | KitName::ForestFloor
+            | KitName::Ivy
+            | KitName::Moss => None,
         }
     }
 }
@@ -208,8 +212,9 @@ pub fn foliage_material(
 }
 
 /// A material of `role`: trees and bushes take the foliage treatment ([`foliage_material`]);
-/// ground cover its cards alike, but its opaque parts (roots, stems, mushrooms) stay still; dead
-/// wood is bark without wind. Neither has a crown.
+/// ground cover and ivy their cards alike, but their opaque parts (roots, stems, mushrooms) stay
+/// still; dead wood is bark without wind; moss mats are the kit's material as it states it. None
+/// has a crown.
 pub fn material_for(
     role: Role,
     material: &StandardMaterial,
@@ -219,10 +224,12 @@ pub fn material_for(
     let detail = bark.map(|t| DetailNormal::bark(t, BARK_DETAIL_REPEATS));
     match role {
         Role::Tree | Role::Bush => foliage_material(material, plant, bark),
-        Role::Cover if material.alpha_mode != AlphaMode::Opaque => {
+        Role::Cover | Role::Climber if material.alpha_mode != AlphaMode::Opaque => {
             foliage_material(material, plant, None)
         }
-        Role::Cover | Role::Wood => material.clone().bark(None, detail),
+        Role::Cover | Role::Wood | Role::Climber => material.clone().bark(None, detail),
+        // Moss: the kit's mats as it states them.
+        Role::Mat => material.clone(),
     }
 }
 
@@ -261,6 +268,16 @@ pub fn declared_materials() -> Vec<StandardMaterial> {
         .chain([
             material_for(Role::Cover, &card, &cover, None),
             material_for(Role::Wood, &bark, &cover, None),
+            // The moss's mats, single-sided.
+            material_for(
+                Role::Mat,
+                &StandardMaterial {
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    ..StandardMaterial::default()
+                },
+                &cover,
+                None,
+            ),
         ])
         .collect()
 }

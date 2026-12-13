@@ -30,6 +30,10 @@
 use glam::{Mat4, Quat, Vec3};
 use worldgen_core::{BuildingPlacement, ChunkSnapshot, TreeSpecies, WorldInstance};
 
+pub mod overgrowth;
+
+pub use overgrowth::overgrowth;
+
 /// The kits the forests draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KitName {
@@ -47,10 +51,16 @@ pub enum KitName {
     ForestFloor,
     /// `greyhaven-deadwood`: logs, stumps, a root plate and branches.
     Deadwood,
+    /// `ivy`: wall patches, runners, corner and column wraps and ground creepers
+    /// ([`overgrowth`]).
+    Ivy,
+    /// `moss`: caps, rings, strips and mats for rocks, tree feet, foundations and damp ground
+    /// ([`overgrowth`]).
+    Moss,
 }
 
 impl KitName {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Trees,
         Self::Pines,
         Self::Nature,
@@ -58,6 +68,8 @@ impl KitName {
         Self::OldGrowth,
         Self::ForestFloor,
         Self::Deadwood,
+        Self::Ivy,
+        Self::Moss,
     ];
 
     /// Its release, and its directory under the page's `public/kits`.
@@ -70,6 +82,8 @@ impl KitName {
             Self::OldGrowth => "greyhaven-old-growth",
             Self::ForestFloor => "greyhaven-forest-floor",
             Self::Deadwood => "greyhaven-deadwood",
+            Self::Ivy => "ivy",
+            Self::Moss => "moss",
         }
     }
 }
@@ -88,6 +102,20 @@ pub enum Role {
     /// Dead wood: logs, stumps and branches. No crown and no wind; bark detail; it casts into
     /// the near cascades only.
     Wood,
+    /// Ivy on the trunks and walls and creeping over the ground ([`overgrowth`]): drawn as ground
+    /// cover (its leaf cards flutter, no crown, the near cascades only); it clears no grass.
+    Climber,
+    /// Moss on rocks, feet, foundations and damp ground ([`overgrowth`]): flat mats drawn in the
+    /// kit's material as it states it (no wind, no fading as the cards turn edge-on, which would
+    /// hide a mat seen from eye height); the near cascades only; it clears no grass.
+    Mat,
+}
+
+impl Role {
+    /// Whether it is ivy or moss ([`overgrowth`]).
+    pub fn is_overgrowth(self) -> bool {
+        matches!(self, Self::Climber | Self::Mat)
+    }
 }
 
 /// One kit entry the forests draw: its kit, its key (the first individual's), how many
@@ -163,8 +191,20 @@ const fn wood(key: &'static str) -> Entry {
     }
 }
 
+const fn overgrown(kit: KitName, key: &'static str) -> Entry {
+    Entry {
+        kit,
+        key,
+        individuals: 1,
+        role: match kit {
+            KitName::Moss => Role::Mat,
+            _ => Role::Climber,
+        },
+    }
+}
+
 /// Every entry the forests draw, by index ([`Model::entry`]).
-pub const ENTRIES: [Entry; 49] = [
+pub const ENTRIES: [Entry; 60] = [
     tree("greyhaven-trees.kit.oak"),
     tree("greyhaven-trees.kit.oak-young"),
     tree("greyhaven-trees.kit.beech"),
@@ -235,6 +275,17 @@ pub const ENTRIES: [Entry; 49] = [
     wood("greyhaven-deadwood.kit.root-plate"),
     wood("greyhaven-deadwood.kit.branch-pile"),
     wood("greyhaven-deadwood.kit.branches-scatter"),
+    overgrown(KitName::Ivy, "ivy.kit.wall-patch"),
+    overgrown(KitName::Ivy, "ivy.kit.runner"),
+    overgrown(KitName::Ivy, "ivy.kit.corner-wrap"),
+    overgrown(KitName::Ivy, "ivy.kit.column-wrap"),
+    overgrown(KitName::Ivy, "ivy.kit.ground-creeper"),
+    overgrown(KitName::Moss, "moss.kit.top-cap"),
+    overgrown(KitName::Moss, "moss.kit.foot-ring"),
+    overgrown(KitName::Moss, "moss.kit.step-strip"),
+    overgrown(KitName::Moss, "moss.kit.corner-strip"),
+    overgrown(KitName::Moss, "moss.kit.ground-mat"),
+    overgrown(KitName::Moss, "moss.kit.scatter"),
 ];
 
 impl Entry {
@@ -263,7 +314,7 @@ impl Entry {
                 }
             }
             (Role::Bush, _) => 1.0,
-            (Role::Cover | Role::Wood, _) => 0.0,
+            (Role::Cover | Role::Wood | Role::Climber | Role::Mat, _) => 0.0,
         }
     }
 }
@@ -532,13 +583,17 @@ pub fn plants(trees: &[WorldInstance], shrubs: &[WorldInstance]) -> Vec<Plant> {
 
 /// The ground a chunk's understory stands on: its lattice as it is drawn (`positions`, x, y, z
 /// each, row-major along +Z with `resolution + 1` vertices a side; the cells split along their
-/// `b`–`c` diagonal, as the chunk's `indices` and the Rapier heightfield do) and its buildings,
-/// whose clearings stay bare.
+/// `b`–`c` diagonal, as the chunk's `indices` and the Rapier heightfield do), its buildings,
+/// whose clearings stay bare, and what the ivy and moss grow on and by ([`overgrowth`]): its
+/// rocks, and per lattice vertex its wetness (1 under water) and biome.
 #[derive(Clone, Copy, Debug)]
 pub struct Ground<'a> {
     pub positions: &'a [f32],
     pub resolution: u32,
     pub buildings: &'a [BuildingPlacement],
+    pub rocks: &'a [WorldInstance],
+    pub wetness: &'a [f32],
+    pub biomes: &'a [u8],
 }
 
 impl<'a> Ground<'a> {
@@ -547,6 +602,9 @@ impl<'a> Ground<'a> {
             positions: &chunk.positions,
             resolution: chunk.config.resolution,
             buildings: &chunk.buildings,
+            rocks: &chunk.rocks,
+            wetness: &chunk.wetness,
+            biomes: &chunk.biomes,
         }
     }
 
@@ -562,16 +620,81 @@ impl<'a> Ground<'a> {
 
     /// The drawn ground's height and normal at `(x, z)`, `None` off the lattice.
     pub fn sample(&self, x: f32, z: f32) -> Option<(f32, Vec3)> {
+        self.sample_every(1, x, z)
+    }
+
+    /// Every how many vertices the lattice holds the [`COARSE_STEP`] lattice's, `None` where
+    /// it does not hold it whole.
+    fn coarse_stride(&self) -> Option<usize> {
+        let (_, _, step) = self.frame()?;
+        let stride = (COARSE_STEP / step).round().max(1.0) as usize;
+        let exact = (stride as f32 * step - COARSE_STEP).abs() < 1e-3;
+        (exact && (self.resolution as usize).is_multiple_of(stride)).then_some(stride)
+    }
+
+    /// The ground's height and normal at `(x, z)` on the [`COARSE_STEP`] lattice the chunk's
+    /// finer lattices all hold: the same at every level of detail, so what [`overgrowth`]
+    /// decides by it is. `None` off the lattice or where it does not hold that lattice.
+    pub fn coarse(&self, x: f32, z: f32) -> Option<(f32, Vec3)> {
+        self.sample_every(self.coarse_stride()?, x, z)
+    }
+
+    /// The wettest of the [`COARSE_STEP`] lattice's vertices round `(x, z)` (1 under water),
+    /// the same at every level of detail; 1 off the lattice.
+    pub fn coarse_wetness(&self, x: f32, z: f32) -> f32 {
+        self.coarse_corners(x, z)
+            .and_then(|corners| {
+                corners
+                    .into_iter()
+                    .map(|i| self.wetness.get(i).copied())
+                    .try_fold(0.0f32, |wet, w| Some(wet.max(w?)))
+            })
+            .unwrap_or(1.0)
+    }
+
+    /// Whether any of the [`COARSE_STEP`] lattice's vertices round `(x, z)` is of `biome`
+    /// (`worldgen_core::Biome` as a byte).
+    pub fn coarse_biome(&self, x: f32, z: f32, biome: u8) -> bool {
+        self.coarse_corners(x, z).is_some_and(|corners| {
+            corners
+                .into_iter()
+                .any(|i| self.biomes.get(i) == Some(&biome))
+        })
+    }
+
+    /// The four vertices of the [`COARSE_STEP`] lattice's cell under `(x, z)`, as indices
+    /// into the chunk's per-vertex fields.
+    fn coarse_corners(&self, x: f32, z: f32) -> Option<[usize; 4]> {
+        let stride = self.coarse_stride()?;
         let (x0, z0, step) = self.frame()?;
-        let last = self.resolution as usize;
+        let cells = self.resolution as usize / stride;
+        let big = step * stride as f32;
+        let (fx, fz) = ((x - x0) / big, (z - z0) / big);
+        if !(0.0..=cells as f32).contains(&fx) || !(0.0..=cells as f32).contains(&fz) {
+            return None;
+        }
+        let (c, r) = ((fx as usize).min(cells - 1), (fz as usize).min(cells - 1));
+        let side = self.resolution as usize + 1;
+        let at = |r: usize, c: usize| r * stride * side + c * stride;
+        Some([at(r, c), at(r, c + 1), at(r + 1, c), at(r + 1, c + 1)])
+    }
+
+    /// [`Self::sample`] on the lattice of every `stride`th vertex.
+    fn sample_every(&self, stride: usize, x: f32, z: f32) -> Option<(f32, Vec3)> {
+        let (x0, z0, fine) = self.frame()?;
+        let step = fine * stride as f32;
+        let last = self.resolution as usize / stride;
+        if last == 0 {
+            return None;
+        }
         let (fx, fz) = ((x - x0) / step, (z - z0) / step);
         if !(0.0..=last as f32).contains(&fx) || !(0.0..=last as f32).contains(&fz) {
             return None;
         }
         let (column, row) = ((fx as usize).min(last - 1), (fz as usize).min(last - 1));
         let (u, v) = (fx - column as f32, fz - row as f32);
-        let side = last + 1;
-        let h = |r: usize, c: usize| self.positions[(r * side + c) * 3 + 1];
+        let side = self.resolution as usize + 1;
+        let h = |r: usize, c: usize| self.positions[(r * stride * side + c * stride) * 3 + 1];
         let (a, b, c, d) = (
             h(row, column),
             h(row, column + 1),
@@ -613,6 +736,10 @@ impl<'a> Ground<'a> {
         self.buildings.iter().any(|b| b.clears(x, z, margin))
     }
 }
+
+/// The lattice step (m) of a chunk's coarsest ring, which its finer lattices hold every 2nd or
+/// 4th vertex of ([`Ground::coarse`]).
+pub const COARSE_STEP: f32 = 8.0;
 
 /// Where [`Ground::foot`] looks for the lowest ground under a plant's foot, as a share of its
 /// reach: its lower leaves on the downhill side.
@@ -940,22 +1067,23 @@ pub fn floor_canopy(positions: &[f32], trees: &[WorldInstance], understory: &[Pl
 }
 
 /// What a packed plant stands for: a chunk's tree or shrub, by index, or a piece of its
-/// [`understory`], which has no primitive.
+/// [`understory`] or its [`overgrowth`], which have no primitive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Tree(usize),
     Shrub(usize),
     Cover(usize),
+    Overgrowth(usize),
 }
 
-/// Floats per packed plant ([`pack`]): its source (0 a tree, 1 a shrub, 2 understory) and
-/// index, its model's entry and individual, its scale, its tint (RGB) and its
+/// Floats per packed plant ([`pack`]): its source (0 a tree, 1 a shrub, 2 understory, 3 ivy
+/// and moss) and index, its model's entry and individual, its scale, its tint (RGB) and its
 /// `world_from_local` (column-major).
 pub const PLANT_FLOATS: usize = 24;
 
 /// A chunk's plants packed for the browser ([`PLANT_FLOATS`] floats each), as the page's
-/// generation worker hands them to both lanes: its trees (those with a species), its shrubs and
-/// its [`understory`], all set on `ground` ([`rooted`]).
+/// generation worker hands them to both lanes: its trees (those with a species), its shrubs, its
+/// [`understory`] and its ivy and moss ([`overgrowth`]), all set on `ground` ([`rooted`]).
 pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance], ground: &Ground) -> Vec<f32> {
     let (tree_plants, shrub_plants) = rooted(trees, shrubs, ground);
     let planted_trees = tree_plants
@@ -970,8 +1098,12 @@ pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance], ground: &Ground) 
         .into_iter()
         .enumerate()
         .map(|(i, plant)| (2.0, i, plant));
+    let overgrown = overgrowth(trees, ground)
+        .into_iter()
+        .enumerate()
+        .map(|(i, plant)| (3.0, i, plant));
     let mut packed = Vec::new();
-    for (source, index, plant) in planted_trees.chain(shrubs).chain(cover) {
+    for (source, index, plant) in planted_trees.chain(shrubs).chain(cover).chain(overgrown) {
         packed.extend([
             source,
             index as f32,
@@ -994,7 +1126,8 @@ pub fn unpack(packed: &[f32]) -> Vec<Option<(Source, Plant)>> {
             let source = match row[0] as u8 {
                 0 => Source::Tree(index),
                 1 => Source::Shrub(index),
-                _ => Source::Cover(index),
+                2 => Source::Cover(index),
+                _ => Source::Overgrowth(index),
             };
             let model = Model {
                 entry: row[2] as u8,
@@ -1285,8 +1418,11 @@ mod tests {
         }
         // Ten tree entries of three individuals, then one each: the nature kit's three bushes,
         // twelve woodland bushes, three ancient trees, six old-growth, seven forest-floor and
-        // eight deadwood pieces.
-        assert_eq!(Model::all().count(), 10 * 3 + 3 + 12 + 3 + 6 + 7 + 8);
+        // eight deadwood pieces, five ivy and six moss pieces.
+        assert_eq!(
+            Model::all().count(),
+            10 * 3 + 3 + 12 + 3 + 6 + 7 + 8 + 5 + 6
+        );
         let model = Model {
             entry: 0,
             individual: 3,
@@ -1423,7 +1559,11 @@ mod tests {
         assert!(!cover.is_empty());
         assert_eq!(
             packed.len(),
-            (chunk.trees.len() + chunk.shrubs.len() + cover.len()) * PLANT_FLOATS
+            (chunk.trees.len()
+                + chunk.shrubs.len()
+                + cover.len()
+                + overgrowth(&chunk.trees, &ground).len())
+                * PLANT_FLOATS
         );
         let unpacked: Vec<_> = unpack(&packed).into_iter().map(Option::unwrap).collect();
         let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground);
@@ -1431,6 +1571,11 @@ mod tests {
         let first_cover = expected.len();
         expected.extend(cover);
         assert_eq!(unpacked[first_cover].0, Source::Cover(0));
+        let first_overgrowth = expected.len();
+        expected.extend(overgrowth(&chunk.trees, &ground));
+        if first_overgrowth < unpacked.len() {
+            assert_eq!(unpacked[first_overgrowth].0, Source::Overgrowth(0));
+        }
         assert_eq!(
             unpacked.iter().map(|(_, p)| *p).collect::<Vec<_>>(),
             expected
@@ -1742,6 +1887,9 @@ mod tests {
             positions: &positions,
             resolution: 4,
             buildings: &[],
+            rocks: &[],
+            wetness: &[],
+            biomes: &[],
         };
         let (h, n) = ground.sample(3.0, 5.0).unwrap();
         assert!((h - 1.5).abs() < 1e-5);
@@ -1753,6 +1901,9 @@ mod tests {
             positions: &positions,
             resolution: 4,
             buildings: &[],
+            rocks: &[],
+            wetness: &[],
+            biomes: &[],
         };
         // Cell (row 1, column 1) spans x, z -16..0; its d corner is the raised vertex.
         let (below, _) = ground.sample(-12.0, -12.0).unwrap(); // a-b-c triangle
@@ -1839,6 +1990,8 @@ mod tests {
                         Source::Tree(i) => assert_eq!(Some(plant), trees[i]),
                         Source::Shrub(i) => assert_eq!(plant, shrubs[i]),
                         Source::Cover(_) => {}
+                        // On trunks, walls and rocks: `overgrowth`'s tests.
+                        Source::Overgrowth(_) => continue,
                     }
                     let o = plant.origin;
                     assert_eq!(o, plant.world_from_local.w_axis.truncate());

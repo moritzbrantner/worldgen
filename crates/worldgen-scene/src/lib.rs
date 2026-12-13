@@ -8,7 +8,9 @@
 //!   terrain), the textured ground ([`layers::GroundLayers`]) and the surface-detail dressing;
 //! - [`forest`], [`rocks`], [`meadow`] and [`outpost`]: the kits' layers, uploaded once, and a
 //!   shown chunk's trees and shrubs, rocks, meadow patches and buildings as retained instances
-//!   at their levels of detail.
+//!   at their levels of detail; the forests' layer draws the ivy and moss too;
+//! - [`sites`]: where the ivy and moss fit on the trees and rocks, measured on the kits' meshes
+//!   until those kits declare it (a bridge, `docs/ivy-and-moss.md`).
 //!
 //! The kits are required (#194): trees, shrubs, rocks and buildings are drawn from them alone,
 //! and a kit that is not there is an error naming its fetch script
@@ -25,3 +27,4 @@ pub mod layers;
 pub mod meadow;
 pub mod outpost;
 pub mod rocks;
+pub mod sites;

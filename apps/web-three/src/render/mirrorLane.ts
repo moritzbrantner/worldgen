@@ -6,13 +6,9 @@ import {
   type MirrorChanges,
 } from "@moritzbrantner/three-lighting/world";
 import {
-  InstancedMesh,
-  Mesh,
-  Scene as ThreeScene,
   Vector3,
   WebGLRenderer,
   type Group,
-  type Material,
   type PerspectiveCamera,
   type Scene,
 } from "three";
@@ -55,6 +51,22 @@ export function mirrorCell(search: string): number {
  * three-lighting culls each instance in the shadow views either way (render-engine#560).
  */
 const MIRROR_CELL = Number.POSITIVE_INFINITY;
+
+/**
+ * The mirror's upload budget (bytes a frame): `?mirrorUpload=` in MiB (`inf` for none), else
+ * {@link MIRROR_UPLOAD_MIB}.
+ */
+export function mirrorUploadBudget(search: string): number {
+  const asked = new URLSearchParams(search).get("mirrorUpload");
+  if (asked === "inf") return Number.POSITIVE_INFINITY;
+  const mib = Number(asked);
+  return (asked !== null && mib > 0 ? mib : MIRROR_UPLOAD_MIB) * 1024 * 1024;
+}
+
+/**
+ * The mirror's default upload budget (MiB a frame): three-lighting's default until measured.
+ */
+const MIRROR_UPLOAD_MIB = 16;
 
 /** Frames between two reports from the composition worker (the diagnostics read them). */
 const REPORT_FRAMES = 15;
@@ -200,83 +212,37 @@ export async function startMirrorLane(
   };
   const composed = composedLane("webgl2", sink, meadow);
 
-  const mirror = new WorldMirror();
+  // The mirror holds a new batch until its programs have linked and what it draws is uploaded,
+  // a budget of bytes a frame (render-engine#558).
+  const uploadBudget = mirrorUploadBudget(window.location.search);
+  const mirror = new WorldMirror({ renderer, uploadBudget });
   mirror.root.name = "worldgen world";
   let lighting: Lighting | null = null;
   let shadowMaps = "";
   const forward = new Vector3();
-  const stats = { frames: 0, frameMs: 0, applyMs: 0, maxApplyMs: 0, applied: 0, uploadBytes: 0 };
-  let slowest = { ms: 0, frame: 0, applyMs: 0, prepareMs: 0, renderMs: 0, programs: 0 };
+  const stats = {
+    frames: 0,
+    frameMs: 0,
+    applyMs: 0,
+    maxApplyMs: 0,
+    applied: 0,
+    uploadBytes: 0,
+    heldUploadBytes: 0,
+    programs: 0,
+  };
+  let slowest = {
+    ms: 0,
+    frame: 0,
+    applyMs: 0,
+    prepareMs: 0,
+    renderMs: 0,
+    programs: 0,
+    compiles: 0,
+    uploadBytes: 0,
+  };
   /** The last frame's scene and camera, which `measure` draws again. */
   let last: { scene: Scene; camera: PerspectiveCamera } | null = null;
   let disposed = false;
-
-  /**
-   * Bridge until `WorldMirror` compiles a batch's programs before it draws it (render-engine#558):
-   * a batch whose material has no programs yet is hidden while three-lighting compiles them in the
-   * background (`Lighting.prepare` on a stand-in sharing its geometry, material, tint and shadow
-   * casting, so the programs are the batch's own), then shown, as the old lane declared its
-   * materials ahead (#157). Without it the frame that first draws a kit's batches compiled every
-   * program on the main thread (6.0 s at startup on the river route).
-   */
-  const programs = new WeakMap<Material, Promise<unknown>>();
-  const compilingMaterials = new WeakSet<Material>();
-  let compiling = 0;
-  const holdUncompiled = (camera: PerspectiveCamera) => {
-    if (!lighting) return;
-    const stage = new ThreeScene();
-    const held: Mesh[] = [];
-    const fresh = new Set<Material>();
-    for (const child of mirror.root.children) {
-      const mesh = child as Mesh;
-      if (!mesh.isMesh) continue;
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      const unknown = materials.filter((material) => !programs.has(material));
-      if (unknown.length > 0) {
-        const instanced = mesh as InstancedMesh;
-        const standIn = instanced.isInstancedMesh
-          ? new InstancedMesh(mesh.geometry, mesh.material, 1)
-          : new Mesh(mesh.geometry, mesh.material);
-        if (instanced.isInstancedMesh && instanced.instanceColor) {
-          (standIn as InstancedMesh).instanceColor = instanced.instanceColor;
-        }
-        standIn.castShadow = mesh.castShadow;
-        standIn.receiveShadow = mesh.receiveShadow;
-        standIn.userData = mesh.userData;
-        standIn.frustumCulled = false;
-        stage.add(standIn);
-        for (const material of unknown) fresh.add(material);
-      }
-      if (materials.some((m) => unknown.includes(m) || compilingMaterials.has(m))) {
-        mesh.visible = false;
-        held.push(mesh);
-      }
-    }
-    if (fresh.size > 0) {
-      compiling += 1;
-      const done = lighting
-        .prepare(renderer, stage, camera)
-        .catch((error: unknown) => console.warn(`mirror: programs not prepared (${String(error)})`))
-        .finally(() => {
-          compiling -= 1;
-          for (const material of fresh) compilingMaterials.delete(material);
-        });
-      for (const material of fresh) {
-        programs.set(material, done);
-        compilingMaterials.add(material);
-      }
-    }
-    for (const mesh of held) {
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      void Promise.all(materials.map((m) => programs.get(m))).then(() => {
-        const now = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        if (!now.some((m) => compilingMaterials.has(m) || !programs.has(m))) mesh.visible = true;
-      });
-    }
-  };
-
-  /** Batches or materials arrived since the last check for programs to compile. */
-  let newMaterials = false;
 
   /** Applies the frames the worker answered, in order; the milliseconds. */
   const apply = (): number => {
@@ -286,8 +252,6 @@ export async function startMirrorLane(
       stats.applied += 1;
       stats.uploadBytes += work.uploadBytes;
       caughtUp = frame.seq;
-      // A batch names its material, a material command sets one: either may need programs.
-      newMaterials ||= work.batches > 0 || frame.commands.includes('"material"');
     }
     for (let i = waiting.length - 1; i >= 0; i -= 1) {
       const wait = waiting[i];
@@ -345,12 +309,10 @@ export async function startMirrorLane(
         lighting = new Lighting(luts, options);
         shadowMaps = sizes;
       }
-      if (newMaterials) {
-        newMaterials = false;
-        holdUncompiled(camera);
-      }
       const prepareBegun = performance.now();
-      mirror.prepare(lighting, camera, gl.drawingBufferHeight);
+      const held = mirror.prepare(lighting, camera, gl.drawingBufferHeight);
+      stats.programs += held.programs;
+      stats.heldUploadBytes += held.uploadBytes;
       const grass = mirror.grass;
       grassFieldLog.pending = grass?.visible ? grass.work.pending : 0;
       grassFieldLog.squares = grass?.visible ? grass.work.squares : 0;
@@ -369,6 +331,8 @@ export async function startMirrorLane(
           prepareMs: renderBegun - prepareBegun,
           renderMs: ended - renderBegun,
           programs: renderer.info.programs?.length ?? 0,
+          compiles: held.programs,
+          uploadBytes: held.uploadBytes,
         };
       }
       last = { scene, camera };
@@ -384,8 +348,9 @@ export async function startMirrorLane(
       };
     },
     pipelinesPending() {
-      // The composition's calls not yet mirrored on the page, and programs compiling.
-      return (caughtUp >= lastChange ? 0 : 1) + compiling;
+      // The composition's calls not yet mirrored on the page, and the batches the mirror holds
+      // (programs linking, uploads waiting for the budget, a new material not yet compiled).
+      return (caughtUp >= lastChange ? 0 : 1) + mirror.pending;
     },
     async settled() {
       await allApplied();
@@ -404,6 +369,12 @@ export async function startMirrorLane(
         slowestFrame: slowest,
         appliedFrames: stats.applied,
         mirroredBytes: stats.uploadBytes,
+        held: {
+          uploadBudget,
+          pending: mirror.pending,
+          programs: stats.programs,
+          uploadedBytes: stats.heldUploadBytes,
+        },
         batches: mirror.batchCount,
         composition: { frameMs: workerFrame.ms, maxFrameMs: workerFrame.maxMs },
         draws: renderer.info.render.calls,

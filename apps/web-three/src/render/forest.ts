@@ -26,7 +26,7 @@ export function tintLitter(colors: Float32Array, canopy: Uint8Array, stride = 4)
   }
 }
 
-/** `?forest=off` draws the trees and shrubs as the primitives, as the native viewer's `--no-forest`. */
+/** `?forest=off` draws no trees or shrubs (#194), as the native viewer's `--no-forest`. */
 export function forestEnabled(search: string): boolean {
   return new URLSearchParams(search).get("forest") !== "off";
 }

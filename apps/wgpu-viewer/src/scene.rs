@@ -1,13 +1,13 @@
 //! The viewer's scene in one render-engine `World` (#123).
 //!
 //! render-engine owns the GPU resources and the drawing; this module owns the
-//! scene's composition. Each streamed chunk's terrain, overhang and water
-//! meshes are uploaded when the runtime accepts the chunk and removed when it
-//! evicts it ([`ChunkScene::accept`], [`ChunkScene::evict`]): those mesh
-//! handles live exactly as long as the chunk is resident. A resident chunk is
-//! drawn through retained instances, which exist while it is the LOD shown
-//! for a desired chunk ([`ChunkScene::show`]): its own meshes and its trees,
-//! shrubs and rocks as instances of meshes the whole world shares. Every
+//! scene's composition. Each streamed chunk's terrain and water meshes are
+//! uploaded when the runtime accepts the chunk and removed when it evicts it
+//! ([`ChunkScene::accept`], [`ChunkScene::evict`]): those mesh handles live
+//! exactly as long as the chunk is resident. A resident chunk is drawn through
+//! retained instances, which exist while it is the LOD shown for a desired
+//! chunk ([`ChunkScene::show`]): its own meshes and its kits' plants, rocks
+//! and buildings. Every
 //! layer has its own material, so later material work (#124–#129) changes a
 //! layer without touching the chunk lifecycle. A shown chunk's meadow
 //! patches (#125) are retained instances too, which the camera's distance
@@ -18,8 +18,8 @@
 //! With the Greyhaven tree, pine and nature kits (#155), the trees and shrubs
 //! are the kits' plants (`worldgen_forest`): each chunk's plants are retained
 //! instances at the levels of detail the camera's distance keeps, cross-faded
-//! ([`ChunkScene::update_forest`]); a plant whose kit is not fetched keeps its
-//! primitive.
+//! ([`ChunkScene::update_forest`]). The kits are required (#194): nothing
+//! stands in for one that is not fetched (`crate::kits`).
 //!
 //! The frame's lighting is the outdoor light's (#128, `worldgen_light`): a
 //! preset at the viewer's day clock, within the quality profile
@@ -543,10 +543,10 @@ mod tests {
         assert_eq!(scene.shown_chunks(), 1);
     }
 
-    /// Without the kits every rock stands in as its piece's primitive; with
-    /// them the kit pieces follow the camera, and go when the chunk is hidden.
+    /// Without the kits no rock is drawn (#194); with them the kit pieces
+    /// follow the camera, and go when the chunk is hidden.
     #[test]
-    fn rocks_are_kit_pieces_where_fetched_else_stand_ins() {
+    fn rocks_are_kit_pieces_and_nothing_without_them() {
         use worldgen_scene::rocks::{KitPart, KitPiece, RockKit, RockMaterial, RockWork};
         let Some(headless) = headless() else { return };
         let key = ChunkKey::new(0, 0, 16);
@@ -558,8 +558,13 @@ mod tests {
         bare.accept(key, &chunk);
         bare.show(&BTreeSet::from([key]));
         assert_eq!(bare.update_rocks(Vec3::ZERO), RockWork::default());
-        assert_eq!(bare.shown_instances().get(&Layer::Rock), Some(&count));
         assert_eq!(bare.shown_instances().get(&Layer::Rocks), None);
+        // Its terrain and water alone.
+        assert!(
+            bare.shown_instances()
+                .keys()
+                .all(|layer| matches!(layer, Layer::Terrain | Layer::Water))
+        );
 
         // A kit of two levels per piece.
         let level = |sectors| KitPart {
@@ -603,7 +608,6 @@ mod tests {
         let work = scene.update_rocks(Vec3::ZERO);
         assert_eq!(work.changed as u64, count);
         assert_eq!(scene.shown_instances().get(&Layer::Rocks), Some(&count));
-        assert_eq!(scene.shown_instances().get(&Layer::Rock), None);
         assert_eq!(
             scene.update_rocks(Vec3::ZERO),
             RockWork::default(),

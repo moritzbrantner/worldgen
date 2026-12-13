@@ -102,7 +102,7 @@ struct App {
     /// `--no-far`.
     far: Option<FarTerrain>,
     /// Draws the trees and shrubs from the Greyhaven kits (#155) unless
-    /// `--no-forest`.
+    /// `--no-forest`, which draws none (#194).
     forest: bool,
     /// How the ordinary world's edges are smoothed (#172): temporal
     /// anti-aliasing unless `--aa msaa`.
@@ -485,7 +485,7 @@ fn main() {
     let mut no_atmosphere = false;
     // The simplified far terrain beyond the streamed chunks (#150).
     let mut far = true;
-    // The trees and shrubs from the Greyhaven kits where fetched (#155).
+    // The trees and shrubs from the Greyhaven kits (#155); `--no-forest` draws none (#194).
     let mut forest = true;
     let mut plain_ground = false;
     // Temporal anti-aliasing in place of 4× MSAA (#172).

@@ -1,7 +1,8 @@
-//! The layers a chunk draws and the one material each draws with (#123, #127): terrain,
-//! overhang, water, the primitives' trunks, crowns, shrubs and rock stand-ins, and the far
-//! terrain. The native viewer and both browser lanes build their `World`'s layers here
+//! The layers a chunk draws and the one material each of its own draws with (#123, #127):
+//! terrain, water and the far terrain; the kits' layers (forests, rocks, buildings) bring their
+//! own materials. The native viewer and both browser lanes build their `World`'s layers here
 //! ([`Layers::new`]); on WebGL 2 the same `World`, mirrored, carries these values to three-lighting.
+//! No layer draws a stand-in for a kit (#194).
 
 use std::collections::BTreeMap;
 
@@ -9,13 +10,13 @@ use glam::{Vec2, Vec3, Vec4};
 use render_engine::{
     layered::{Cover, LayerLibrary, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
     material::{
-        Channel, DetailNormal, FlowSpace, Mapping, Moss, Sampling, StandardMaterial, SurfaceMask,
+        Channel, DetailNormal, FlowSpace, Mapping, Sampling, StandardMaterial, SurfaceMask,
         TextureData, WaterMaterial, WaterReflections, Wetness,
     },
     mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
-    world::{MaterialId, MeshId, ShadowCasting, TextureId, World},
+    world::{MaterialId, ShadowCasting, TextureId, World},
 };
 
 use render_engine_kits::{
@@ -28,7 +29,6 @@ use render_engine_kits::{
 use crate::{
     forest::Bark,
     kits::{TERRAIN_LAYERS, terrain_entry},
-    props,
     rocks::Detail as RockDetail,
 };
 
@@ -54,18 +54,12 @@ pub const WATER_FALLBACK_DEPTH: f32 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
     Terrain,
-    Overhang,
     Water,
-    Trunk,
-    Crown,
-    Shrub,
-    Rock,
     /// The outpost kit's buildings (#126): many materials, so not in [`Layer::ALL`].
     Building,
     /// The forests' kit plants (#155): many materials, so not in [`Layer::ALL`].
     Forest,
-    /// The rock kits' pieces (`docs/rocks.md`): many materials, so not in [`Layer::ALL`];
-    /// [`Layer::Rock`] draws the stand-ins.
+    /// The rock kits' pieces (`docs/rocks.md`): many materials, so not in [`Layer::ALL`].
     Rocks,
     /// The simplified far terrain beyond the shown chunks (#150).
     Far,
@@ -73,26 +67,12 @@ pub enum Layer {
 
 impl Layer {
     /// The layers with one material each.
-    pub const ALL: [Self; 8] = [
-        Self::Far,
-        Self::Terrain,
-        Self::Overhang,
-        Self::Water,
-        Self::Trunk,
-        Self::Crown,
-        Self::Shrub,
-        Self::Rock,
-    ];
+    pub const ALL: [Self; 3] = [Self::Far, Self::Terrain, Self::Water];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Terrain => "terrain",
-            Self::Overhang => "overhang",
             Self::Water => "water",
-            Self::Trunk => "trunk",
-            Self::Crown => "crown",
-            Self::Shrub => "shrub",
-            Self::Rock => "rock",
             Self::Building => "building",
             Self::Far => "far",
             Self::Forest => "forest",
@@ -191,7 +171,9 @@ pub const DETAIL_MAPS: [&str; 4] = [
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Dressing {
     pub terrain: Option<Detail>,
+    /// The rock kits' stone.
     pub rock: Option<Detail>,
+    /// The conifers' bark.
     pub trunk: Option<Detail>,
     /// The broadleaves' bark (#155); the conifers' is `trunk`'s.
     pub bark_broadleaf: Option<Detail>,
@@ -255,9 +237,8 @@ impl Dressing {
     }
 }
 
-/// World-mapped sampling of the detail map: the layers have no UVs, and the ground's mapping
-/// runs on across chunks and instances. Triplanar, so slopes, boulders and trunks do not smear;
-/// flat ground reads one projection.
+/// World-mapped sampling of the detail map: the ground has no UVs, and its mapping runs on
+/// across chunks. Triplanar, so slopes do not smear; flat ground reads one projection.
 fn world_mapped(detail: Option<Detail>) -> (Option<Sampling>, Option<DetailNormal>) {
     let Some(detail) = detail else {
         return (None, None);
@@ -486,77 +467,22 @@ impl GroundLayers {
     }
 }
 
-/// The rocks (#127): rough split stone, with damp moss on their flat tops.
-pub fn rock_material(detail: Option<Detail>) -> StandardMaterial {
-    let (sampling, detail_normal) = world_mapped(detail);
-    StandardMaterial {
-        base_color: srgb(0x77756f),
-        perceptual_roughness: 0.98,
-        sampling,
-        detail_normal,
-        moss: Some(Moss {
-            amount: 0.5,
-            facing: 0.82,
-            softness: 0.1,
-            ..Moss::FOREST
-        }),
-        ..StandardMaterial::default()
-    }
-}
-
-/// The trunks (#127): conifer bark, its plates stacking along the trunk.
-pub fn trunk_material(detail: Option<Detail>) -> StandardMaterial {
-    let (sampling, detail_normal) = world_mapped(detail);
-    StandardMaterial {
-        base_color: srgb(0x5a3b22),
-        perceptual_roughness: 1.0,
-        sampling,
-        detail_normal,
-        ..StandardMaterial::default()
-    }
-}
-
-/// How a layer casts into the sun's cascades: the scenery's small shapes stay out of the far
-/// ones, and the water and the far terrain cast nothing.
+/// How a layer casts into the sun's cascades: the water and the far terrain cast nothing.
 pub fn casting(layer: Layer) -> ShadowCasting {
     match layer {
         // The far terrain lies beyond the sun's shadow distance.
         Layer::Water | Layer::Far => ShadowCasting::NONE,
-        Layer::Shrub | Layer::Rock => ShadowCasting {
-            sun_cascades: 2,
-            ..ShadowCasting::ALL
-        },
         _ => ShadowCasting::ALL,
     }
 }
 
-/// A rock piece's stand-in (`worldgen_rocks::primitive`) as a mesh.
-pub fn rock_primitive(piece: usize) -> MeshData {
-    let (positions, normals, indices) = worldgen_rocks::primitive(piece);
-    MeshData {
-        positions: positions.into_iter().map(Vec3::from_array).collect(),
-        normals: normals.into_iter().map(Vec3::from_array).collect(),
-        indices,
-        ..MeshData::default()
-    }
-}
-
-/// The world's per-layer materials and the scenery's shared meshes.
+/// The world's materials of the chunks' own layers ([`Layer::ALL`]).
 pub struct Layers {
     pub materials: BTreeMap<Layer, MaterialId>,
-    pub shared: BTreeMap<Layer, MeshId>,
-    /// Each rock piece's stand-in (`worldgen_rocks::primitive`), by index into
-    /// `worldgen_rocks::PIECES`, drawn with the rock material where its kit is not here.
-    pub rocks: Vec<MeshId>,
 }
 
 impl Layers {
     pub fn new(world: &mut World) -> Self {
-        let lit = |base_color: Vec4, roughness: f32| StandardMaterial {
-            base_color,
-            perceptual_roughness: roughness,
-            ..StandardMaterial::default()
-        };
         let materials = BTreeMap::from([
             // Terrain colours are the chunk's vertex colours.
             (
@@ -564,51 +490,26 @@ impl Layers {
                 world.add_material(&terrain_material(None, None)),
             ),
             // The far terrain's are its coarse biome tint (#150).
-            (Layer::Far, world.add_material(&lit(Vec4::ONE, 0.92))),
             (
-                // A building's collision massing (#126), drawn in plain plaster only where the
-                // outpost kit is not here.
-                Layer::Overhang,
+                Layer::Far,
                 world.add_material(&StandardMaterial {
-                    double_sided: true,
-                    ..lit(srgb(0xb8ae9c), 0.9)
+                    base_color: Vec4::ONE,
+                    perceptual_roughness: 0.92,
+                    ..StandardMaterial::default()
                 }),
             ),
             (Layer::Water, world.add_water_material(&water_material())),
-            (Layer::Trunk, world.add_material(&trunk_material(None))),
-            (Layer::Crown, world.add_material(&lit(srgb(0x245b2c), 0.94))),
-            (Layer::Shrub, world.add_material(&lit(srgb(0x3e6f2e), 1.0))),
-            (Layer::Rock, world.add_material(&rock_material(None))),
         ]);
-        let shared = BTreeMap::from([
-            (
-                Layer::Trunk,
-                world.add_mesh(&props::cylinder(0.28, 0.18, 2.1, 7)),
-            ),
-            (Layer::Crown, world.add_mesh(&props::cone(1.05, 2.9, 8))),
-            (Layer::Shrub, world.add_mesh(&props::sphere(1.0))),
-        ]);
-        let rocks = (0..worldgen_rocks::PIECES.len())
-            .map(|piece| world.add_mesh(&rock_primitive(piece)))
-            .collect();
-        Self {
-            materials,
-            shared,
-            rocks,
-        }
+        Self { materials }
     }
 
-    /// Redraws the dressed layers (terrain, rock stand-ins, trunks) with `dressing` and the
-    /// textured ground: their materials change in place, so shown chunks take them too.
+    /// Redraws the ground with `dressing`'s soil detail and the textured ground: its material
+    /// changes in place, so shown chunks take it too.
     pub fn dress(&self, world: &mut World, dressing: &Dressing, ground: Option<&GroundLayers>) {
-        let materials = [
-            (Layer::Terrain, terrain_material(dressing.terrain, ground)),
-            (Layer::Rock, rock_material(dressing.rock)),
-            (Layer::Trunk, trunk_material(dressing.trunk)),
-        ];
-        for (layer, material) in materials {
-            world.set_material(self.materials[&layer], &material);
-        }
+        world.set_material(
+            self.materials[&Layer::Terrain],
+            &terrain_material(dressing.terrain, ground),
+        );
     }
 }
 

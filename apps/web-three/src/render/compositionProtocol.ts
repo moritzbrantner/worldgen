@@ -17,10 +17,6 @@ export type ChunkArrays = {
   waterDepths: Float32Array;
   waterAttributes: Float32Array;
   waterIndices: Uint32Array;
-  cavePositions: Float32Array;
-  caveIndices: Uint32Array;
-  trees: Float32Array;
-  shrubs: Float32Array;
   rocks: Float32Array;
   meadow: Float32Array;
   buildings: Float32Array;
@@ -48,10 +44,6 @@ export function payloadOf(module: RenderModule, a: ChunkArrays): Payload {
     a.waterDepths,
     a.waterAttributes,
     a.waterIndices,
-    a.cavePositions,
-    a.caveIndices,
-    a.trees,
-    a.shrubs,
     a.rocks,
     a.meadow,
     a.buildings,
@@ -72,22 +64,29 @@ export interface KitReader {
   addKitFile(release: string, path: string, bytes: Uint8Array): void;
   kitFileMissing(release: string, path: string): void;
   hasForest(): boolean;
+  kitErrors(): string[];
 }
 
 /** Which kits to read, each release's directory under `root` (an absolute URL). */
 export type KitRequest = { root: string; forest: boolean; rocks: boolean; ground: boolean };
 
 /**
+ * What reading the kits gave: whether the forests are drawn from their kits, and the kits that
+ * could not be read, each naming its `scripts/fetch-*.sh` (#194: the kits are required).
+ */
+export type KitsRead = { forest: boolean; errors: string[] };
+
+/**
  * Fetches the kits `choice` asks for into `reader` (#193): per release, the files the composition
  * asks for (its manifest, its descriptor, then those its layers draw) from the release's directory
  * under `root`; the composition reads each kit through render-engine's kit reader and draws each
- * layer once all its kits are here. Resolves with whether the forests are drawn from their kits.
+ * layer once all its kits are here. Resolves with what that gave ({@link KitsRead}).
  */
 export async function fetchKits(
   reader: KitReader,
   choice: KitRequest,
   stopped: () => boolean,
-): Promise<boolean> {
+): Promise<KitsRead> {
   const read = async (release: string) => {
     const base = new URL(`${release}/`, choice.root);
     let need = reader.kitNeeds(release);
@@ -108,7 +107,8 @@ export async function fetchKits(
     }
   };
   await Promise.all(reader.kitReleases(choice.forest, choice.rocks, choice.ground).map(read));
-  return !stopped() && reader.hasForest();
+  if (stopped()) return { forest: false, errors: [] };
+  return { forest: reader.hasForest(), errors: reader.kitErrors() };
 }
 
 /**
@@ -173,6 +173,8 @@ export type CompositionReply =
       op: "kits";
       /** Whether the forests are drawn from their kits. */
       forest: boolean;
+      /** The kits that could not be read, each naming its fetch script (#194). */
+      errors: string[];
       /** The rock kits' declared collision meshes (`MirroredWorld.rockCollisions`). */
       rocks: string;
     };

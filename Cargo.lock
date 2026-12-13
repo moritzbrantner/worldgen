@@ -3173,7 +3173,6 @@ name = "worldgen-outpost"
 version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
- "serde",
  "serde_json",
  "worldgen-core",
 ]

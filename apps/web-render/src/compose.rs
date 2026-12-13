@@ -16,6 +16,7 @@ use render_engine_kits::Kit as ReadKit;
 use worldgen_light::SceneLight;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
+    chunks::missing_kit,
     kits::{KitLayer, Kits},
     meadow::{Kit, MeadowWork},
 };
@@ -84,6 +85,9 @@ pub struct Composition {
     /// again in a new scene).
     kit_layers: BTreeSet<KitLayer>,
     whole_layers: BTreeSet<KitLayer>,
+    /// The kits the page asked for that could not be read, each with its fetch script: the kits
+    /// are required (#194), so the page shows them as an error ([`Self::kit_errors`]).
+    kit_errors: BTreeSet<String>,
     pub stats: Stats,
     /// The page's clock (ms): `performance.now()` in the browser.
     now: fn() -> f64,
@@ -114,6 +118,7 @@ impl Composition {
             kits: Kits::default(),
             kit_layers: BTreeSet::new(),
             whole_layers: BTreeSet::new(),
+            kit_errors: BTreeSet::new(),
             stats: Stats::default(),
             now,
         }
@@ -179,8 +184,9 @@ impl Composition {
         Ok(())
     }
 
-    /// Draws `layers` from the whole kits in `scene`, and says what could not be read.
-    fn load_kits(&self, scene: &mut ChunkScene, layers: &[KitLayer]) {
+    /// Draws `layers` from the whole kits in `scene`, and keeps what could not be read as kit
+    /// errors.
+    fn load_kits(&mut self, scene: &mut ChunkScene, layers: &[KitLayer]) {
         let failed = scene.load_kits(
             &self.kits,
             layers,
@@ -188,14 +194,29 @@ impl Composition {
             worldgen_outpost::Tier::of_quality(self.lod_profile.name()),
         );
         for failed in failed {
-            warn(&format!("kits: {failed}"));
+            self.kit_error(failed);
         }
+    }
+
+    /// A kit the page asked for that could not be read: on the console and in
+    /// [`Self::kit_errors`].
+    fn kit_error(&mut self, error: String) {
+        if self.kit_errors.insert(error.clone()) {
+            warn(&format!("kits: {error}"));
+        }
+    }
+
+    /// The kits the page asked for that could not be read, each naming its fetch script, once
+    /// they are known (#194): nothing stands in for them, so the page shows them as an error.
+    pub fn kit_errors(&self) -> Vec<String> {
+        self.kit_errors.iter().cloned().collect()
     }
 
     /// The kit releases the scene reads (`docs/ownership.md`: render-engine's kit reader reads
     /// them in the wasm): the buildings, surface detail, meadow and, as asked, the forests
-    /// (`?forest=off` keeps the primitives), the rocks and the textured ground (`?ground=plain`
-    /// keeps the vertex colours). The page fetches each one's files as [`Self::kit_needs`] asks.
+    /// (`?forest=off` draws none), the rocks (`?rocks=off` draws none) and the textured ground
+    /// (`?ground=plain` keeps the vertex colours). The page fetches each one's files as
+    /// [`Self::kit_needs`] asks; every one is required (#194).
     pub fn kit_releases(&mut self, forest: bool, rocks: bool, ground: bool) -> Vec<String> {
         let mut layers = vec![
             KitLayer::Buildings,
@@ -236,7 +257,7 @@ impl Composition {
     }
 
     /// A file of `release` the page could not fetch: without its manifest the kit is not
-    /// there, and its layers draw without it.
+    /// there, an error ([`Self::kit_errors`]) once its layers are drawn without it.
     pub fn kit_file_missing(&mut self, release: &str, path: &str) {
         let stage = self.kit_files.entry(release.to_owned()).or_default();
         stage.missing.insert(path.to_owned());
@@ -269,7 +290,7 @@ impl Composition {
         let Some(manifest) = stage.files.get("manifest.json") else {
             if stage.missing.contains("manifest.json") {
                 stage.done = true;
-                warn("not fetched; its layers draw without it".into());
+                warn("not fetched".into());
                 return Vec::new();
             }
             return vec!["manifest.json".to_owned()];
@@ -324,11 +345,17 @@ impl Composition {
         }
         self.whole_layers.extend(whole.iter().copied());
         if whole.contains(&KitLayer::Meadow) {
-            self.meadow.kit = self.kits.get(worldgen_scene::kits::MEADOW).and_then(|kit| {
-                Kit::read(kit)
-                    .inspect_err(|error| warn(&format!("meadow: no kit ({error})")))
-                    .ok()
-            });
+            let read = match self.kits.get(worldgen_scene::kits::MEADOW) {
+                Some(kit) => Kit::read(kit),
+                None => Err("not fetched".to_owned()),
+            };
+            self.meadow.kit = match read {
+                Ok(kit) => Some(kit),
+                Err(error) => {
+                    self.kit_error(missing_kit(KitLayer::Meadow, &error));
+                    None
+                }
+            };
         }
         let Some(scene) = scene else {
             return true;
@@ -459,18 +486,18 @@ impl Composition {
             "instances": instances,
             "layers": Layer::ALL.iter().map(|layer| layer.name()).collect::<Vec<_>>(),
             "farTriangles": scene.far_triangles(),
-            // The trees and shrubs (#155): from the kits or the primitives, the plants
-            // per level of detail and how many cross-fade.
+            // The trees and shrubs (#155): from the kits or none, the plants per level of
+            // detail and how many cross-fade.
             "forest": {
-                "source": if scene.has_forest() { "kits" } else { "primitives" },
+                "source": if scene.has_forest() { "kits" } else { "none" },
                 "levels": scene.forest_levels().0,
                 "crossFading": scene.forest_levels().1,
                 "edits": self.stats.forest_edits,
             },
-            // The rocks (`docs/rocks.md`): from the kits or the stand-ins, the
-            // kit pieces read and the shown rocks per level of detail.
+            // The rocks (`docs/rocks.md`): from the kits or none, the kit pieces read and
+            // the shown rocks per level of detail.
             "rocks": {
-                "source": if scene.has_rocks() { "kits" } else { "primitives" },
+                "source": if scene.has_rocks() { "kits" } else { "none" },
                 "pieces": scene.rock_pieces(),
                 "levels": scene.rock_levels().0,
                 "hidden": scene.rock_levels().1,
@@ -534,7 +561,7 @@ mod tests {
         0.0
     }
 
-    /// A 1 × 1 cell chunk with one tree.
+    /// A 1 × 1 cell chunk of bare ground.
     fn payload() -> ChunkPayload {
         ChunkPayload::from_arrays(
             &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0],
@@ -544,10 +571,6 @@ mod tests {
             &[],
             &[],
             &[],
-            &[],
-            &[],
-            &[],
-            &[0.5, 0.0, 0.5, 0.0, 1.0],
             &[],
             &[],
             &[],
@@ -566,9 +589,11 @@ mod tests {
         assert_eq!((scene.chunks(), composition.shown_chunks()), (1, 1));
         let changes = scene.world_mut().mirror_changes(&[]);
         assert!(changes.commands.contains(r#""op":"batch""#));
-        // A kit whose manifest is not there draws its layers without it.
+        // A kit whose manifest is not there is an error naming its fetch script (#194), and
+        // nothing stands in for it.
         let releases = composition.kit_releases(false, true, false);
         assert!(releases.iter().any(|r| r == "river-stones"));
+        assert!(composition.kit_errors().is_empty());
         for release in &releases {
             assert_eq!(composition.kit_needs(release, None).0, ["manifest.json"]);
             composition.kit_file_missing(release, "manifest.json");
@@ -583,6 +608,19 @@ mod tests {
         }
         assert!(!composition.has_forest(Some(&scene)));
         assert_eq!(composition.rock_collisions(), "{}");
+        let errors = composition.kit_errors();
+        for script in [
+            "fetch-rock-kits.sh",
+            "fetch-outpost-kit.sh",
+            "fetch-surface-detail.sh",
+            "fetch-meadow-kit.sh",
+        ] {
+            assert!(
+                errors.iter().any(|e| e.contains(script)),
+                "{script}: {errors:?}"
+            );
+        }
+        assert!(!errors.iter().any(|e| e.contains("fetch-forest-kits.sh")));
         composition
             .set_meadow("medium", "high", Some(&mut scene))
             .unwrap();

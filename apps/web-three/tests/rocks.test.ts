@@ -45,7 +45,7 @@ describe("rocks", () => {
     expect(rocksEnabled("")).toBe(true);
   });
 
-  test("a solid rock's stand-in collider is its piece at its transform", () => {
+  test("a solid rock's proxy collider is its piece at its transform", () => {
     const packed = new Float32Array(fixture.packed);
     const colliders = rockColliders(packed, fixture.table, null);
     const solid = fixture.table.pieces.filter((p) => p.solid).map((p) => p.key);
@@ -65,12 +65,12 @@ describe("rocks", () => {
     }
   });
 
-  test("a kit's collision mesh replaces the stand-in, as the composition read it", () => {
+  test("a kit's collision mesh replaces the proxy, as the composition read it", () => {
     const packed = new Float32Array(fixture.packed);
     const piece = fixture.standIn.piece;
     const read: RockCollisions[] = [];
     const stop = onRockCollisions((collisions) => read.push(collisions));
-    // A unit tetrahedron for the stand-in's piece, by piece index as the wasm writes it.
+    // A unit tetrahedron for the proxy's piece, by piece index as the wasm writes it.
     publishRockCollisions(
       JSON.stringify({
         [piece]: { vertices: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], triangles: [0, 1, 2, 0, 1, 3] },

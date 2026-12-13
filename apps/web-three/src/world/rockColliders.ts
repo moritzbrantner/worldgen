@@ -12,7 +12,7 @@ export type RockCollider = {
 /**
  * The collision of a chunk's packed rocks (`rockPlacements`): for each solid rock, its piece's
  * declared `collisionMesh` from the rock kits (`collisions`, as the composition read them) or,
- * without it, the piece's stand-in, turned into the world by the rock's transform, as
+ * without it, the piece's collision proxy, turned into the world by the rock's transform, as
  * `worldgen_rocks::Collider` says: a hull for compact stones, the mesh for outcrops and blocks.
  * Debris has none.
  */
@@ -44,7 +44,7 @@ export function rockColliders(
       }
     }
     colliders.push({
-      // A stand-in is convex: its hull is itself.
+      // A proxy is convex: its hull is itself.
       shape: collision ? piece.collider : "hull",
       vertices,
       indices: local.indices,

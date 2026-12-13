@@ -10,8 +10,8 @@ trunks with render-engine's surface effects (render-engine #314):
   24 m. The layers have no UVs, so the maps are world-mapped and triplanar
   (render-engine `Sampling`). The ground's grain runs on across chunks and
   instances, and slopes, boulders and trunks do not smear. Fetch the set with
-  `apps/web-three/scripts/fetch-surface-detail.sh`. Without it, nothing else
-  changes. The Pages build fetches it.
+  `apps/web-three/scripts/fetch-surface-detail.sh`; it is required (#194):
+  without it the viewer stops and the page shows an error. The Pages build fetches it.
 - **Wet banks.** `worldgen-core` gives each chunk vertex a wetness
   (`ChunkSnapshot::wetness`): 1 under water, fading over the bank up to a metre
   above the nearby water. It is presentation only and outside the same-seed
@@ -77,7 +77,7 @@ GPU milliseconds at the views (median of 120 frames):
 - **Rock meshes.** Covered since by [the rocks](rocks.md): asset-tooling's
   rock kits placed by geology. The kit pieces take `stone-rough` on their own
   UVs (at the kit's metres per UV) and the moss above; the world-mapped rock
-  material stays for the stand-ins of pieces whose kit is not fetched.
+  material and the stand-ins it drew are gone since #194.
 
 ## Pipeline warm-up (#157)
 
@@ -87,7 +87,7 @@ compiles what the scene draws before the river route flies:
 
 - **WebGPU** (`apps/web-render`): `Renderer::set_async_pipelines(true)`, then
   `Renderer::warm_up` with `ChunkScene::warmup`. That covers the world's
-  materials, the water, the sky and the dressed ground, rocks and trunks. It
+  materials, the water, the sky and the dressed ground. It
   runs again when the meadow or outpost kit, the light or the quality changes.
   A draw whose pipeline is still compiling is skipped, not stalled on.
 - **WebGL 2**: three-lighting's `Lighting.prepareMaterials` compiles the
@@ -137,8 +137,9 @@ The ground in the native viewer and both browser lanes is textured with
 asset-tooling's `greyhaven-terrain` set. It holds scanned CC0 ground materials
 from Poly Haven: KTX2 colour (height in alpha), normal and ARM maps per layer,
 and a descriptor that gives each layer's tile size and mean colour. Fetch it
-with `apps/web-three/scripts/fetch-terrain-kit.sh`. Without it, the ground
-keeps its vertex colours. The Pages build fetches it.
+with `apps/web-three/scripts/fetch-terrain-kit.sh`; it is required (#194): without it the viewer
+stops and the page shows an error. `--plain-ground` and `?ground=plain` keep the vertex colours on
+purpose. The Pages build fetches it.
 
 - **Layers.** render-engine's layered surface (`StandardMaterial::layered`,
   render-engine #393, docs/layered-materials.md there) blends four layers,

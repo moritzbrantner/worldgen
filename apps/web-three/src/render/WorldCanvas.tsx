@@ -65,6 +65,11 @@ type WorldCanvasProps = {
   preference: RendererPreference;
   onLane: (started: StartedLane) => void;
   onLaneFailure: (failure: LaneFailure) => void;
+  /**
+   * The kits that could not be read, each naming its `scripts/fetch-*.sh` (#194): the kits are
+   * required and nothing stands in for them, so the page shows them as an error.
+   */
+  onKitErrors: (errors: readonly string[]) => void;
   benchmark: BenchmarkRoute | null;
   /** `?route=river`: the camera flies the river route instead of the player walking (#123). */
   riverRoute: boolean;
@@ -89,8 +94,8 @@ function meadowChoice(grass: GrassSettings): MeadowChoice {
 
 /**
  * The kits the composition reads, as the page's query asks (`KitChoice`): the forests unless
- * `?forest=off`, the rocks unless `?rocks=off`, the textured ground unless `?ground=plain`. A kit
- * not fetched leaves its layer to its stand-ins, and the console names the `scripts/fetch-*.sh`.
+ * `?forest=off`, the rocks unless `?rocks=off` (each draws nothing when off), the textured ground
+ * unless `?ground=plain`. A kit not fetched is an error naming its `scripts/fetch-*.sh` (#194).
  */
 function kitChoice(search: string): KitChoice {
   return {
@@ -119,11 +124,13 @@ function inert(canvas: HTMLCanvasElement) {
 function LaneFrame({
   onFrame,
   onFailure,
+  onKitErrors,
   grass,
   light,
 }: {
   onFrame?: WorldCanvasProps["onFrame"];
   onFailure: (reason: string) => void;
+  onKitErrors: (errors: readonly string[]) => void;
   grass: GrassSettings;
   light: LightPreset;
 }) {
@@ -147,7 +154,9 @@ function LaneFrame({
     if (kits.current !== lane) {
       kits.current = lane;
       // The composition reads the kits in the wasm through render-engine's kit reader (#193).
-      lane.readKits(kitChoice(window.location.search));
+      void lane.readKits(kitChoice(window.location.search)).then((errors) => {
+        if (kits.current === lane && errors.length > 0) onKitErrors(errors);
+      });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
       meadow.current = { lane, grass };
@@ -204,6 +213,7 @@ export const WorldCanvas = memo(function WorldCanvas({
   preference,
   onLane,
   onLaneFailure,
+  onKitErrors,
   benchmark,
   riverRoute,
   physicsProbe,
@@ -270,6 +280,7 @@ export const WorldCanvas = memo(function WorldCanvas({
           grass={grass}
           light={light}
           onFrame={onFrame}
+          onKitErrors={onKitErrors}
           onFailure={(reason) => {
             const lane = holder.lane;
             onLaneFailure({

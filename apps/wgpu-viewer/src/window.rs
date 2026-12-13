@@ -161,9 +161,9 @@ impl Display {
         self.apply_view();
     }
 
-    /// Draws the trees and shrubs (with `forest`) and the rocks from their kits (#155,
-    /// `docs/rocks.md`) at the profile's levels of detail, the foliage in the breeze. Set it
-    /// before the first chunk arrives.
+    /// Draws the trees and shrubs (with `forest`; none without, #194) and the rocks from their
+    /// kits (#155, `docs/rocks.md`) at the profile's levels of detail, the foliage in the
+    /// breeze. Set it before the first chunk arrives.
     pub fn set_plants_and_rocks(&mut self, kits: &Kits, forest: bool, profile: QualityProfile) {
         let layers: &[KitLayer] = match forest {
             true => &[KitLayer::Forest, KitLayer::Rocks],

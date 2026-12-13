@@ -1,0 +1,4 @@
+17164, ptyxis
+27508, /opt/brave.com/brave/brave --type
+28098, /usr/bin/resources
+390866, /snap/blender/8106/blender

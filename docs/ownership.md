@@ -33,6 +33,10 @@ does not follow them yet.
   instead of hard-coding asset sizes.
 - Scene composition is written once. A change to what a layer draws with is one change in Rust,
   not one per viewer and lane.
+- Kits are required (#194). worldgen draws no stand-in for a kit asset: a missing kit is an error
+  naming its fetch script (the native viewer stops, the page shows it), and a generated thing
+  with no kit asset gets an asset-tooling issue, not a placeholder shape. Collision massing and
+  proxies (the buildings' massing, the rocks' `worldgen_rocks::primitive`) are collision only.
 
 ## Where the code does not follow this yet (2026-12-13)
 

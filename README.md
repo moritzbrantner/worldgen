@@ -76,6 +76,14 @@ bun run dev
 
 `bun run dev` builds the Rust WASM package before starting Vite.
 
+The trees, rocks, buildings, meadow and ground are drawn from asset-tooling's kits, and the kits are required (#194): fetch them once before running the page or the native viewer.
+
+```bash
+for script in apps/web-three/scripts/fetch-*.sh; do bash "$script"; done
+```
+
+A kit that is missing is an error naming its script (the native viewer stops, the page shows a "Kits are missing" alert); nothing stands in for it. Tests that need a kit skip with a message where it is absent.
+
 Useful checks:
 
 ```bash
@@ -94,7 +102,7 @@ bun run build
 cargo run --release -p worldgen-wgpu-viewer -- "green hills"
 ```
 
-The optional argument is the seed text (default `green hills`, matching the browser default). The viewer generates chunks with `worldgen-core` on background threads, follows `worldgen-runtime` for desired/LOD/cache/eviction decisions, and draws every chunk resource through render-engine: terrain, rock overhangs, water through its `WaterMaterial`, and instanced trees, shrubs and rocks, under one `World`. Each chunk's meshes are uploaded on acceptance and removed on eviction; its retained instances exist while it is the LOD shown. The viewer owns the camera, the day clock (`--hour`) and render-engine's quality profile (`--quality low|medium|high`); the light is one of three physically based [outdoor light presets](docs/outdoor-light.md) (`--light daylight|golden-hour|overcast`, #128) shared with the browser. There is no physics in the native viewer. See [native viewer](docs/native-render-engine.md).
+The optional argument is the seed text (default `green hills`, matching the browser default). The viewer generates chunks with `worldgen-core` on background threads, follows `worldgen-runtime` for desired/LOD/cache/eviction decisions, and draws every chunk resource through render-engine: terrain, water through its `WaterMaterial`, and the kits' trees, shrubs, rocks and buildings, under one `World`. Each chunk's meshes are uploaded on acceptance and removed on eviction; its retained instances exist while it is the LOD shown. The viewer owns the camera, the day clock (`--hour`) and render-engine's quality profile (`--quality low|medium|high`); the light is one of three physically based [outdoor light presets](docs/outdoor-light.md) (`--light daylight|golden-hour|overcast`, #128) shared with the browser. There is no physics in the native viewer. See [native viewer](docs/native-render-engine.md).
 
 Controls: hold a mouse button and drag to look, `WASD` to move, `E`/`Space` up, `Q`/`Ctrl` down, `Shift` for fast flight, `Esc` to quit. The window title shows FPS/frame time, the current chunk, runtime desired/cached/in-flight counts, resident GPU chunks and submitted triangles.
 
@@ -145,9 +153,9 @@ Beyond the streamed ring (about 288 m), the native viewer and both browser lanes
 
 ## Ground and rock dressing
 
-The ground, the rocks and the trunks take asset-tooling's tiling detail normals (soil and litter, rough stone, conifer bark) world-mapped and triplanar, the banks a wet sheen from a per-vertex wetness `worldgen-core` gives each chunk, and the rocks damp moss on their tops: render-engine's surface effects, natively and in both browser lanes (#127). Fetch the maps with `apps/web-three/scripts/fetch-surface-detail.sh`; without them nothing else changes. See [docs/ground-dressing.md](docs/ground-dressing.md).
+The ground, the rocks and the trunks take asset-tooling's tiling detail normals (soil and litter, rough stone, conifer bark) world-mapped and triplanar, the banks a wet sheen from a per-vertex wetness `worldgen-core` gives each chunk, and the rocks damp moss on their tops: render-engine's surface effects, natively and in both browser lanes (#127). Fetch the maps with `apps/web-three/scripts/fetch-surface-detail.sh`; they are required, like every kit. See [docs/ground-dressing.md](docs/ground-dressing.md).
 
-The trees and shrubs are asset-tooling's Greyhaven tree, pine and nature kits with render-engine's foliage treatment, natively and in both browser lanes (#155): a species per tree from the ground's ecology (`worldgen_core::tree_species`: conifers on thin, steep, cold or dry ground, broadleaves on deeper soil), one of three individuals and a tint per placement, the kits' levels of detail with dithered cross-fades, alpha-to-coverage leaf cards with translucency and the edge-on fade, wind from the kits' `_WIND` weights, and bark detail normals with moss. Fetch the kits with `apps/web-three/scripts/fetch-forest-kits.sh`; without them the trees and shrubs stay primitive shapes. `--no-forest` and `?forest=off` keep the primitives. See [docs/forests.md](docs/forests.md).
+The trees and shrubs are asset-tooling's Greyhaven tree, pine and nature kits with render-engine's foliage treatment, natively and in both browser lanes (#155): a species per tree from the ground's ecology (`worldgen_core::tree_species`: conifers on thin, steep, cold or dry ground, broadleaves on deeper soil), one of three individuals and a tint per placement, the kits' levels of detail with dithered cross-fades, alpha-to-coverage leaf cards with translucency and the edge-on fade, wind from the kits' `_WIND` weights, and bark detail normals with moss. Fetch the kits with `apps/web-three/scripts/fetch-forest-kits.sh`; they are required, like every kit. `--no-forest` and `?forest=off` draw no trees or shrubs. See [docs/forests.md](docs/forests.md).
 
 ## Final terrain surface
 
@@ -179,7 +187,7 @@ Most terrain remains a deterministic heightfield. Selected chunks additionally o
 
 ## Grass Lab
 
-A deterministic, terrain-following meadow of asset-tooling's `greyhaven-meadow` kit (#78, #125), drawn through render-engine in the native viewer and in both browser lanes. Its grass is render-engine's procedural grass field (#142 natively, #156 in both browser lanes, from the same per-chunk cover), the kit drawing its flowers; `--grass-source kit` and `?grassSource=kit` draw the kit's grass patches instead. `worldgen-meadow` places the kit's grass, dry grass, tall grass and flower patches over each streamed chunk snapshot: world-space cells with stable identities, coverage from biome, moisture, water and slope, coherent stands and flower drifts, tall grass on the banks, roots on the drawn triangles. Tiles of 16 m show a nested prefix of their patches through near, mid and far fields measured from the camera, and switch to the kit's `lod1` meshes past the detail distance. A quality ladder (low, medium, high: asset-tooling #960's 680M, GTX 1660 and RTX 3060 Ti tiers) sets density, reach and grass shadows. The grass has no colliders. Fetch the kit with `apps/web-three/scripts/fetch-meadow-kit.sh`; without it nothing else changes and no grass is drawn. The settings menu has Grass and Grass quality, `?grass=off|low|medium|high` pins them for a page load, and the native viewer takes `--grass off|low|medium|high`. See [docs/grass-lab.md](docs/grass-lab.md) for the design, the measured cost per quality and render-engine's capability gaps.
+A deterministic, terrain-following meadow of asset-tooling's `greyhaven-meadow` kit (#78, #125), drawn through render-engine in the native viewer and in both browser lanes. Its grass is render-engine's procedural grass field (#142 natively, #156 in both browser lanes, from the same per-chunk cover), the kit drawing its flowers; `--grass-source kit` and `?grassSource=kit` draw the kit's grass patches instead. `worldgen-meadow` places the kit's grass, dry grass, tall grass and flower patches over each streamed chunk snapshot: world-space cells with stable identities, coverage from biome, moisture, water and slope, coherent stands and flower drifts, tall grass on the banks, roots on the drawn triangles. Tiles of 16 m show a nested prefix of their patches through near, mid and far fields measured from the camera, and switch to the kit's `lod1` meshes past the detail distance. A quality ladder (low, medium, high: asset-tooling #960's 680M, GTX 1660 and RTX 3060 Ti tiers) sets density, reach and grass shadows. The grass has no colliders. Fetch the kit with `apps/web-three/scripts/fetch-meadow-kit.sh`; it is required, like every kit. The settings menu has Grass and Grass quality, `?grass=off|low|medium|high` pins them for a page load, and the native viewer takes `--grass off|low|medium|high`. See [docs/grass-lab.md](docs/grass-lab.md) for the design, the measured cost per quality and render-engine's capability gaps.
 
 ## Deliberately out of scope for the first slice
 

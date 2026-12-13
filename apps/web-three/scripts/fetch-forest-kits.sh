@@ -3,8 +3,9 @@
 # branch) for the forests (#155): broadleaves grown by space colonisation with twig-cluster crowns
 # (asset-tooling#1015, #1020), whorled conifers with sprig sprays (#1016), three individuals per
 # species with `_WIND` weights, and the nature kit's bushes. The page serves them from
-# public/kits/<release>, and the native viewer reads the same directories. Without a kit, its
-# trees or bushes stay the primitive shapes.
+# public/kits/<release>, and the native viewer reads the same directories. The trees and bushes are
+# drawn from these kits alone: without one the viewer stops and the page shows an error naming this
+# script (#194).
 #
 #   apps/web-three/scripts/fetch-forest-kits.sh                   # all three
 #   apps/web-three/scripts/fetch-forest-kits.sh greyhaven-pines   # only the named ones

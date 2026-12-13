@@ -1,7 +1,7 @@
 # Scene acceptance route
 
 One fixed route for every visual slice of the render-engine migration (#123):
-river surfaces (#124), the placeholder structures (#126), ground and rocks
+river surfaces (#124), the buildings (#126), ground and rocks
 (#127) and lighting (#128, [outdoor light](outdoor-light.md)). Each slice captures and times the same views on
 the same seed natively and in both browser lanes, before (baseline) and after
 (candidate), and commits the result (#129).
@@ -26,12 +26,18 @@ the terrain surface, the river axis and the scenery of the streaming chunks.
 It is a pure function of the seed. The native viewer and the browser
 (`worldgen-wasm`'s `acceptance_views`) fly the same poses.
 
-**The house view.** The ordinary world generates no buildings. Its only built-looking
-structures are the overhang arches (`generate_overhang_mesh`): two pillars
-under a lintel, 11.4 m wide, 7.7 m high and 10 m deep, drawn in flat dark
-rock and part of the near-field collision. They read as placeholder houses.
-The house view looks at the nearest one until #126 decides what replaces
-them.
+**The house view.** It looks at the building nearest the river: since #126 the
+outpost kit's buildings stand at the overhang arches' former spots, and their
+collision massing (`generate_overhang_mesh`) is collision only. Before #126
+the view looked at the arches, then the only built-looking structures.
+
+**Kits.** The route draws every layer from asset-tooling's kits, fetched with
+`apps/web-three/scripts/fetch-*.sh`. They are required (#194): a missing kit
+stops the native viewer and shows the page's "Kits are missing" alert, each
+naming its script, and nothing stands in for it, so frames taken without kits
+are no longer a different world. A comparison without a layer uses the
+draw-nothing switches (`--no-forest`, `?forest=off`, `?rocks=off`). Evidence:
+[`acceptance/no-placeholders/`](acceptance/no-placeholders/README.md).
 
 ## Running it
 

@@ -24,7 +24,7 @@ describe("the forests in the page (#155)", () => {
     }
   });
 
-  test("?forest=off keeps the primitives", () => {
+  test("?forest=off draws no trees or shrubs", () => {
     expect(forestEnabled("?forest=off")).toBe(false);
     expect(forestEnabled("?grassSource=kit")).toBe(true);
   });

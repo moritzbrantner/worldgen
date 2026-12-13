@@ -1,0 +1,3 @@
+error: kits: Rocks: river-stones: not fetched; fetch it with `bash apps/web-three/scripts/fetch-rock-kits.sh`
+error: the viewer draws its kits and has no stand-ins for them (#194)
+native exit 1

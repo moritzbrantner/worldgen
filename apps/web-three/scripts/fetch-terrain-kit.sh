@@ -3,7 +3,8 @@
 # textured ground (#127, docs/ground-dressing.md): scanned CC0 ground materials (grass, forest
 # litter, gravel, rock and others) in KTX2, colour with height in alpha, normal and ARM, and the
 # terrain descriptor of each layer's tile size and mean colour. The native viewer and both browser
-# lanes read public/kits/greyhaven-terrain; without it the ground keeps its vertex colours.
+# lanes read public/kits/greyhaven-terrain; without it the viewer stops and the page shows an error
+# naming this script (#194). `--plain-ground` and `?ground=plain` keep the vertex colours instead.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

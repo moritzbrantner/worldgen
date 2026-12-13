@@ -22,7 +22,8 @@ not (below). The shader's measurements are in this file's history.
 `apps/web-three/scripts/fetch-meadow-kit.sh` fetches the kit's rolling release
 (checked against its sha256) into `apps/web-three/public/kits/greyhaven-meadow`.
 The page serves it from there and the native viewer reads the same directory.
-Without it nothing else changes and no grass is drawn. The Pages build fetches
+It is required (#194): without it the page shows an error naming the script, and
+the viewer stops while grass is on. The Pages build fetches
 it before building.
 
 The kit has eight pieces: short, tall, clump and dry grass, and yellow, white,

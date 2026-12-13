@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fetches asset-tooling's greyhaven-meadow kit (its rolling release, followed by branch) for
 # Grass Lab's meadow (#125). The page serves it from public/kits/greyhaven-meadow, and the
-# native viewer reads the same directory. Without it both draw no grass.
+# native viewer reads the same directory. Without it the page shows an error naming this script,
+# and the viewer stops while grass is on (#194).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,6 +1,10 @@
 //! The kits the viewer draws, where `apps/web-three/scripts/fetch-*.sh` put them (the page
 //! serves the same directories), opened through `worldgen-scene`'s [`Kits`]: render-engine's
 //! kit reader reads every one of them (`docs/ownership.md`).
+//!
+//! The kits are required (#194): a kit a drawn layer reads that is not there, or cannot be
+//! read, stops the viewer with an error naming the script that fetches it. Nothing stands in
+//! for it.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +12,7 @@ use render_engine::quality::QualityProfile;
 use render_engine_kits::Dir;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
+    chunks::missing_kit,
     kits::{KitLayer, Kits, MEADOW},
     meadow::Kit as MeadowKit,
 };
@@ -24,49 +29,54 @@ pub fn meadow_dir() -> PathBuf {
     root().join(MEADOW)
 }
 
-/// Every kit the scene reads under [`root`], the meadow's from `meadow`; a kit that is not
-/// there is named, with the script that fetches it.
+/// Every kit the scene reads that is under [`root`], the meadow's from `meadow`. Those that
+/// are not there are reported by the layers that read them ([`load`], [`meadow`]).
 pub fn open(meadow: &Path) -> Kits {
     let others = KitLayer::ALL.into_iter().filter(|l| *l != KitLayer::Meadow);
-    let (mut kits, missing) = Kits::dir(&root(), others);
-    for missing in missing {
-        eprintln!("kits: {missing}");
-    }
-    match meadow.join("manifest.json").exists() {
-        true => {
-            if let Err(error) = kits.insert(MEADOW, Dir(meadow.to_path_buf())) {
-                eprintln!("meadow: no kit ({error})");
-            }
-        }
-        false => eprintln!(
-            "meadow: no grass ({} not fetched); run apps/web-three/scripts/fetch-meadow-kit.sh",
-            meadow.display()
-        ),
+    let (mut kits, _) = Kits::dir(&root(), others);
+    if meadow.join("manifest.json").exists() {
+        // An unreadable kit is reported by [`meadow`] as not there.
+        let _ = kits.insert(MEADOW, Dir(meadow.to_path_buf()));
     }
     kits
 }
 
-/// The meadow kit when grass is drawn at all; a kit that cannot be read draws no grass, with a
-/// warning.
-pub fn meadow(kits: &Kits, grass: Option<MeadowQuality>) -> Option<MeadowKit> {
-    grass?;
-    let kit = kits.get(MEADOW)?;
-    MeadowKit::read(kit)
-        .inspect_err(|error| {
-            eprintln!("meadow: no grass ({error}); run apps/web-three/scripts/fetch-meadow-kit.sh")
-        })
-        .ok()
+/// Stops the viewer with `errors`, each naming the kit and its fetch script, unless there are
+/// none.
+fn require(errors: Vec<String>) {
+    if errors.is_empty() {
+        return;
+    }
+    for error in &errors {
+        eprintln!("error: kits: {error}");
+    }
+    eprintln!("error: the viewer draws its kits and has no stand-ins for them (#194)");
+    std::process::exit(1);
 }
 
-/// Draws `layers` of `kits` in `chunks` at `profile`'s levels of detail, and says what could
-/// not be read.
+/// The meadow kit when grass is drawn at all; without it the viewer stops ([`require`]).
+pub fn meadow(kits: &Kits, grass: Option<MeadowQuality>) -> Option<MeadowKit> {
+    grass?;
+    let read = match kits.get(MEADOW) {
+        Some(kit) => MeadowKit::read(kit),
+        None => Err("not fetched".to_owned()),
+    };
+    match read {
+        Ok(kit) => Some(kit),
+        Err(error) => {
+            require(vec![missing_kit(KitLayer::Meadow, &error)]);
+            None
+        }
+    }
+}
+
+/// Draws `layers` of `kits` in `chunks` at `profile`'s levels of detail; a kit that could not
+/// be read stops the viewer ([`require`]).
 pub fn load(chunks: &mut ChunkScene, kits: &Kits, layers: &[KitLayer], profile: QualityProfile) {
-    for failed in chunks.load_kits(
+    require(chunks.load_kits(
         kits,
         layers,
         worldgen_forest::lod_scale(profile.name()),
         worldgen_outpost::Tier::of_quality(profile.name()),
-    ) {
-        eprintln!("kits: {failed}");
-    }
+    ));
 }

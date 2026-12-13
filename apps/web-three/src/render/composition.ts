@@ -2,10 +2,9 @@ import { grassSupport, type Backend } from "@moritzbrantner/three-lighting/backe
 import type { StreamedChunk } from "../world/activeChunks";
 import type { MeadowQuality } from "../world/meadow";
 import type { ChunkSnapshot, FarTerrainPart } from "../world/types";
-import type { ChunkArrays } from "./compositionProtocol";
+import type { ChunkArrays, KitsRead } from "./compositionProtocol";
 import { GroundTint, type GrassSource } from "./grassField";
 import {
-  packInstances,
   ShownChunks,
   terrainDebug,
   uploadLog,
@@ -56,7 +55,10 @@ export function packBuildings(buildings: ChunkSnapshot["buildings"]): Float32Arr
   return packed;
 }
 
-/** Chunk `id`'s arrays: its terrain as `ground` tints it, its water, overhang and scenery packed. */
+/**
+ * Chunk `id`'s arrays: its terrain as `ground` tints it, its water and its kit content packed.
+ * The buildings' collision massing (`caveIndices`) stays with Rapier; it is not drawn (#194).
+ */
 export function chunkArrays(
   id: number,
   snapshot: ChunkSnapshot,
@@ -73,10 +75,6 @@ export function chunkArrays(
     waterDepths: snapshot.waterDepths,
     waterAttributes: snapshot.waterAttributes,
     waterIndices: snapshot.waterIndices,
-    cavePositions: snapshot.cavePositions,
-    caveIndices: snapshot.caveIndices,
-    trees: packInstances(snapshot.trees),
-    shrubs: packInstances(snapshot.shrubs),
     rocks: snapshot.rockPlacements ?? NO_FLOATS,
     meadow: snapshot.meadow ?? NO_FLOATS,
     buildings: packBuildings(snapshot.buildings),
@@ -111,8 +109,8 @@ export interface CompositionSink {
   /** Draws far terrain parts; the main thread's milliseconds. */
   setFarParts(parts: readonly FarTerrainPart[]): number;
   clearFarTerrain(): number;
-  /** Reads the kits; resolves with whether the forests are drawn from them. */
-  readKits(choice: KitChoice): Promise<boolean>;
+  /** Reads the kits; resolves with whether the forests are drawn from them and the kit errors. */
+  readKits(choice: KitChoice): Promise<KitsRead>;
   /** The meadow kit's quality and the grass field's, each a quality name or `off`. */
   setMeadow(quality: string, field: string): void;
   setLighting(json: string): void;
@@ -195,11 +193,11 @@ export function composedLane(
       // Where it meets a chunk, the colour that chunk drew (#150), tinted under the grass.
       return sink.setFarParts(ground.far(parts));
     },
-    readKits(choice: KitChoice) {
-      void sink.readKits(choice).then((forest) => {
-        // Leaf litter under the kits' trees (#155): the shown chunks' ground again.
-        if (!disposed && forest && ground.setLitter(true)) again();
-      });
+    async readKits(choice: KitChoice) {
+      const { forest, errors } = await sink.readKits(choice);
+      // Leaf litter under the kits' trees (#155): the shown chunks' ground again.
+      if (!disposed && forest && ground.setLitter(true)) again();
+      return errors;
     },
     setMeadow(quality: MeadowQuality | null, source: GrassSource) {
       field = fieldQuality(backend, { quality, source });

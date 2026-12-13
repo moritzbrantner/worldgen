@@ -17,7 +17,12 @@ import {
   type Scene,
 } from "three";
 import { composedLane, arraysBytes, type CompositionSink } from "./composition";
-import type { CompositionCall, CompositionReply, UnnumberedCall } from "./compositionProtocol";
+import type {
+  CompositionCall,
+  CompositionReply,
+  KitsRead,
+  UnnumberedCall,
+} from "./compositionProtocol";
 import {
   grassFieldLog,
   type LaneReport,
@@ -121,7 +126,7 @@ export async function startMirrorLane(
   let inFlight = false;
   let failure: string | null = null;
   /** Answers `readKits` once the worker has read the kits. */
-  let kitsRead: ((forest: boolean) => void) | null = null;
+  let kitsRead: ((read: KitsRead) => void) | null = null;
   let workerReport: Record<string, unknown> = {};
   const workerFrame = { ms: 0, maxMs: 0 };
 
@@ -146,7 +151,7 @@ export async function startMirrorLane(
           break;
         case "kits":
           publishRockCollisions(reply.rocks);
-          kitsRead?.(reply.forest);
+          kitsRead?.({ forest: reply.forest, errors: reply.errors });
           break;
       }
     };

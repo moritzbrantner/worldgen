@@ -18,7 +18,7 @@ evicted. `worldgen-core` still owns every snapshot.
 ## Chunk lifecycle (`src/scene.rs`)
 
 - **Accept.** When the runtime accepts a chunk, `ChunkScene::accept`
-  uploads its terrain, its overhang trimesh and its water surface as that
+  uploads its terrain and its water surface as that
   chunk's own meshes. Terrain uses render-engine's compact vertices (16 bytes,
   on the viewer's 1/128 m quantum, so neighbouring chunks keep identical
   borders) and falls back to full vertices for a chunk too tall for the
@@ -33,20 +33,29 @@ evicted. `worldgen-core` still owns every snapshot.
 - **Evict.** When the runtime evicts a chunk, `ChunkScene::evict` removes its
   instances and meshes. Residency is the runtime's cache, as before.
 
-Each layer has its own material: terrain (vertex colours), overhang rock,
-water, trunk, crown, shrub and rock. Water uses render-engine's
+Each layer has its own material: terrain (vertex colours), water and the far
+terrain; the kits' layers bring one per kit material. Water uses render-engine's
 `WaterMaterial` with its flow, waves, foam, caustics and, above the low
 profile, local reflections. The mesh reaches the true waterline and carries the
 flow plane as UVs, the local current and foam as vertex colour and the depth
-as alpha ([river surfaces](river-surfaces.md), #124). Trees, The buildings standing where the overhang arches stood are the outpost kit's modules, one instance per module primitive, with stone foundations on slopes ([buildings](buildings.md), #126). Trees,
-shrubs and rocks are instances of four meshes the whole world shares. They
-use the shapes and placements of the browser's scenery. Small scenery casts
-only into the two nearest sun cascades. Where the Greyhaven tree, pine and
-nature kits are fetched, the trees and shrubs are their models instead, by
-species, individual and level of detail with dithered cross-fades and
-render-engine's foliage treatment (`worldgen-scene`'s forest layer,
-`ChunkScene::update_forest` each frame; [forests](forests.md), #155);
-`--no-forest` keeps the primitives.
+as alpha ([river surfaces](river-surfaces.md), #124). The buildings standing where the overhang
+arches stood are the outpost kit's modules, one instance per module primitive, with the kit's
+socles on slopes ([buildings](buildings.md), #126); their collision massing is not drawn. The
+trees and shrubs are the Greyhaven tree, pine and nature kits' models, by species, individual
+and level of detail with dithered cross-fades and render-engine's foliage treatment
+(`worldgen-scene`'s forest layer, `ChunkScene::update_forest` each frame;
+[forests](forests.md), #155); `--no-forest` draws none. The rocks are the rock kits' pieces
+([rocks](rocks.md)). Bushes and debris cast only into the two nearest sun cascades.
+
+**Kits are required** (#194). The viewer reads every kit its layers draw from
+`apps/web-three/public/kits` (`kits.rs`); one that is missing or cannot be read stops it before
+the first frame, one line per kit naming its fetch script:
+
+```text
+error: kits: Rocks: river-stones: not fetched; fetch it with `bash apps/web-three/scripts/fetch-rock-kits.sh`
+```
+
+No cone, cylinder, sphere, icosahedron or plaster massing stands in for a kit any more.
 
 The meadow ([grass lab](grass-lab.md), #125) is the kit's patches, placed on
 the generation threads with the rest of a chunk's payload

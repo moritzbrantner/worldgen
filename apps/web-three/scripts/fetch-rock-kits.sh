@@ -4,7 +4,8 @@
 # stones, cobbles, bank stones and gravel; the crag kit's freestanding outcrops and talus; and the
 # Greyhaven old-growth kit, whose mossy boulder, mossy stones and pebbles the rocks draw. The
 # page serves them from public/kits/<release>, and the native viewer reads the same directories.
-# Without a kit, its rocks stay the primitive shapes.
+# The rocks are drawn from these kits alone: without one the viewer stops and the page shows an
+# error naming this script (#194).
 #
 #   apps/web-three/scripts/fetch-rock-kits.sh                  # all four
 #   apps/web-three/scripts/fetch-rock-kits.sh river-stones     # only the named ones

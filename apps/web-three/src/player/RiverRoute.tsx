@@ -108,7 +108,7 @@ type Still = {
   measure: Record<string, unknown> | null;
   /** The lane's meadow at the still (#125): its quality and the patches it showed. */
   meadow?: unknown;
-  /** The trees and shrubs drawn (#155): from the kits or the primitives, plants per level. */
+  /** The trees and shrubs drawn (#155): from the kits or none, plants per level. */
   forest?: unknown;
 };
 

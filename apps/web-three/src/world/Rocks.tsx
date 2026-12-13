@@ -40,7 +40,7 @@ function Collider({ collider }: { collider: RockCollider }) {
 /**
  * A chunk's solid rocks' collision (`docs/terrain-collision.md`, `docs/rocks.md`): each rock's
  * kit piece's declared collision mesh (its convex hull for compact stones, the closed mesh for
- * outcrops and blocks) at the rock's transform, or its stand-in's hull while its kit is not read.
+ * outcrops and blocks) at the rock's transform, or its collision proxy's hull while its kit is not read.
  * Debris (scree, cobbles, bank stones, gravel, pebbles) is walk-on and has none, as the kits
  * declare. The colliders rebuild once when the kits arrive.
  */
@@ -51,7 +51,7 @@ export function RockColliders({ world }: { world: ChunkSnapshot }) {
   if (colliders.length === 0) return null;
   return (
     <RigidBody
-      key={collisions && collisions.size > 0 ? "kit" : "stand-ins"}
+      key={collisions && collisions.size > 0 ? "kit" : "proxies"}
       type="fixed"
       colliders={false}
     >

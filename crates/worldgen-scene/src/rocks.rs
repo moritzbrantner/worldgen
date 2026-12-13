@@ -100,13 +100,14 @@ fn cap(mut data: TextureData, edge: u32) -> TextureData {
 }
 
 impl RockKit {
-    /// Every piece of `kits`' rock releases, and the pieces that could not be read, with why: a
-    /// piece that cannot be read draws its stand-in, as do the pieces of a kit not there.
+    /// Every piece of `kits`' rock releases, and the pieces or kits that could not be read,
+    /// with why: those rocks are not drawn (#194), and the consumer reports them as errors.
     pub fn load(kits: &Kits) -> (Self, Vec<String>) {
         let mut loader = RockLoader::default();
         let mut failed = Vec::new();
         for name in KitName::ALL {
             let Some(kit) = kits.get(name.release()) else {
+                failed.push(format!("{}: not fetched", name.release()));
                 continue;
             };
             for (index, piece) in PIECES.iter().enumerate().filter(|(_, p)| p.kit == name) {

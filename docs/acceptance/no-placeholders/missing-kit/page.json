@@ -1,0 +1,16 @@
+{
+ "webgpu": {
+  "alert": "Kits are missing\n\nThe world draws its trees, rocks, buildings and ground from asset-tooling's kits and has no stand-ins for them. Fetch these and reload:\n\nRocks: river-stones: not fetched; fetch it with `bash apps/web-three/scripts/fetch-rock-kits.sh`",
+  "lane": "webgpu",
+  "kitConsole": [
+   "warning: kits: Rocks: river-stones: not fetched; fetch it with `bash apps/web-three/scripts/fetch-rock-kits.sh`"
+  ]
+ },
+ "webgl2": {
+  "alert": "Kits are missing\n\nThe world draws its trees, rocks, buildings and ground from asset-tooling's kits and has no stand-ins for them. Fetch these and reload:\n\nRocks: river-stones: not fetched; fetch it with `bash apps/web-three/scripts/fetch-rock-kits.sh`",
+  "lane": "webgl2",
+  "kitConsole": [
+   "warning: kits: Rocks: river-stones: not fetched; fetch it with `bash apps/web-three/scripts/fetch-rock-kits.sh`"
+  ]
+ }
+}

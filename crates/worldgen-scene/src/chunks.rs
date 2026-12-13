@@ -2,14 +2,14 @@
 //! browser's lanes alike: on a device natively and on WebGPU, mirrored for three-lighting on
 //! WebGL 2 ([`ChunkScene::mirrored`], #193).
 //!
-//! A consumer hands each generated chunk over once as a [`Chunk`]: its terrain, overhang and
-//! water meshes, its scenery and its kit content. [`ChunkScene::accept`] uploads its meshes,
-//! which live exactly as long as the chunk is resident ([`ChunkScene::evict`]). A resident chunk
-//! is drawn through retained instances, which exist while it is shown
-//! ([`ChunkScene::set_shown`], [`ChunkScene::show`]): its own meshes, its primitives' trees,
-//! shrubs and rock stand-ins as instances of meshes the whole world shares, and, from the
-//! kits, its plants, rocks, meadow patches and buildings at the levels of detail the camera's
-//! distance keeps (`update_*`). Every layer has its own material ([`crate::layers`]), so
+//! A consumer hands each generated chunk over once as a [`Chunk`]: its terrain and water
+//! meshes and its kit content. [`ChunkScene::accept`] uploads its meshes, which live exactly as
+//! long as the chunk is resident ([`ChunkScene::evict`]). A resident chunk is drawn through
+//! retained instances, which exist while it is shown ([`ChunkScene::set_shown`],
+//! [`ChunkScene::show`]): its own meshes and, from the kits, its plants, rocks, meadow patches
+//! and buildings at the levels of detail the camera's distance keeps (`update_*`). What a kit
+//! that is not here would draw is not drawn (#194): the consumer reports the kit as an error
+//! ([`ChunkScene::load_kits`]). Every layer has its own material ([`crate::layers`]), so
 //! material work changes a layer without touching the lifecycle.
 //!
 //! The native viewer shows the resident chunk its streaming selects for each desired one; the
@@ -22,17 +22,17 @@ use std::{
     ops::RangeBounds,
 };
 
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use render_engine::{
     grass::{GrassTile, GrassView},
     mesh::MeshData,
     quality::ResolvedQuality,
     renderer::{Renderer, ViewSettings, Warmup},
     wind::Wind,
-    world::{GrassTileId, Instance, InstanceId, MeshId, ShadowCasting, World},
+    world::{GrassTileId, Instance, InstanceId, MeshId, World},
 };
 use render_engine_kits::{Files, Kit, Loader};
-use worldgen_forest::{Plant, Source};
+use worldgen_forest::Plant;
 use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality};
 use worldgen_outpost::{BuildingPlacement, Tier};
 use worldgen_rocks::Rock;
@@ -40,10 +40,7 @@ use worldgen_rocks::Rock;
 use crate::{
     forest::{ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
     kits::{KitLayer, Kits},
-    layers::{
-        Dressing, GroundLayers, Layer, Layers, POSITION_QUANTUM, casting, rock_material,
-        terrain_material, trunk_material,
-    },
+    layers::{Dressing, GroundLayers, Layer, Layers, POSITION_QUANTUM, casting, terrain_material},
     meadow::{
         Kit as MeadowKit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view,
         tint_ground,
@@ -51,26 +48,6 @@ use crate::{
     outpost::{BuildingLayer, LodView, ShownBuildings},
     rocks::{RockKit, RockLayer, RockWork, ShownRocks},
 };
-
-/// A primitive's placement: where it stands, its turn about +Y and its scale.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Upright {
-    pub position: Vec3,
-    pub rotation: f32,
-    pub scale: f32,
-}
-
-impl Upright {
-    /// Its transform, lifted `lift` (times its scale) off the ground: the primitives' meshes are
-    /// centred on their origin.
-    pub fn transform(&self, lift: f32) -> Mat4 {
-        Mat4::from_scale_rotation_translation(
-            Vec3::splat(self.scale),
-            Quat::from_rotation_y(self.rotation),
-            self.position + Vec3::Y * lift * self.scale,
-        )
-    }
-}
 
 /// One generated chunk as the scene draws it, from either consumer's payload.
 #[derive(Debug, Default)]
@@ -89,23 +66,18 @@ pub struct Chunk {
     /// The textured ground's masks (#127), RGBA8 a terrain vertex
     /// ([`GroundLayers::masks`]); empty ones mask nothing.
     pub surface_mask: Vec<u8>,
-    /// The rock overhang (cave) trimesh, flat shaded.
-    pub overhang: Option<MeshData>,
     /// The water surface.
     pub water: Option<MeshData>,
-    /// The trees' and shrubs' primitives, where the forests do not draw them from their kits.
-    pub trees: Vec<Upright>,
-    pub shrubs: Vec<Upright>,
-    /// The trees, shrubs and understory as the kits' plants (#155), each with the primitive it
-    /// replaces.
-    pub plants: Vec<(Source, Plant)>,
+    /// The trees, shrubs and understory as the kits' plants (#155).
+    pub plants: Vec<Plant>,
     /// Its rocks as kit pieces at their transforms (`docs/rocks.md`).
     pub rocks: Vec<Rock>,
     /// Grass Lab's meadow patches (#125); `None` for chunks too coarse to carry one.
     pub meadow: Option<MeadowChunk>,
     /// Its grass field tile (#142, #156); `None` where it grows no field.
     pub grass: Option<GrassTile>,
-    /// Its buildings (#126), drawn from the outpost kit.
+    /// Its buildings (#126), drawn from the outpost kit. Their collision massing stays with
+    /// the consumer's collision; it is not drawn.
     pub buildings: Vec<BuildingPlacement>,
 }
 
@@ -113,20 +85,18 @@ impl Chunk {
     /// Nothing to draw (a valley chunk outside the scene).
     pub fn is_empty(&self) -> bool {
         self.terrain.as_ref().is_none_or(|t| t.indices.is_empty())
-            && self.overhang.is_none()
             && self.water.is_none()
-            && self.trees.is_empty()
-            && self.shrubs.is_empty()
+            && self.plants.is_empty()
             && self.rocks.is_empty()
             && self.meadow.is_none()
             && self.grass.is_none()
+            && self.buildings.is_empty()
     }
 
     /// Its own meshes by layer.
     pub fn meshes(&self) -> impl Iterator<Item = (Layer, &MeshData)> {
         [
             (Layer::Terrain, self.terrain.as_ref()),
-            (Layer::Overhang, self.overhang.as_ref()),
             (Layer::Water, self.water.as_ref()),
         ]
         .into_iter()
@@ -140,60 +110,27 @@ impl Chunk {
             .sum()
     }
 
-    /// Its scenery: the primitives' placements, the rocks' stand-ins by piece, and the plants
-    /// and rocks the kits' layers draw (#155, `docs/rocks.md`) in place of their primitives.
-    fn scenery(&self, forest: Option<&ForestLayer>, rock_layer: Option<&RockLayer>) -> Scenery {
-        let mut drawn_trees = BTreeSet::new();
-        let mut drawn_shrubs = BTreeSet::new();
-        let mut plants = Vec::new();
-        for (source, plant) in &self.plants {
-            if !forest.is_some_and(|f| f.draws(plant)) {
-                continue;
-            }
-            match *source {
-                Source::Tree(i) => drawn_trees.insert(i),
-                Source::Shrub(i) => drawn_shrubs.insert(i),
-                // The understory has no primitive: it is drawn from its kits or not at all.
-                Source::Cover(_) => false,
-            };
-            plants.push(*plant);
-        }
-        let mut placements = Vec::new();
-        for (i, tree) in self.trees.iter().enumerate() {
-            if !drawn_trees.contains(&i) {
-                placements.push((Layer::Trunk, tree.transform(1.05)));
-                placements.push((Layer::Crown, tree.transform(2.5)));
-            }
-        }
-        for (i, shrub) in self.shrubs.iter().enumerate() {
-            if !drawn_shrubs.contains(&i) {
-                placements.push((Layer::Shrub, shrub.transform(0.0)));
-            }
-        }
-        // Rocks whose kit is here are the kits' pieces, which follow the camera; the rest
-        // stand in as primitives fitted to their piece.
-        let (rocks, stand_ins): (Vec<Rock>, Vec<Rock>) = self
+    /// The plants and rocks the kits' layers draw (#155, `docs/rocks.md`); without its kit, a
+    /// plant or rock is not drawn (#194).
+    fn scenery(
+        &self,
+        forest: Option<&ForestLayer>,
+        rock_layer: Option<&RockLayer>,
+    ) -> (Vec<Plant>, Vec<Rock>) {
+        let plants = self
+            .plants
+            .iter()
+            .filter(|plant| forest.is_some_and(|f| f.draws(plant)))
+            .copied()
+            .collect();
+        let rocks = self
             .rocks
             .iter()
-            .partition(|rock| rock_layer.is_some_and(|layer| layer.draws(rock)));
-        Scenery {
-            placements,
-            stand_ins: stand_ins
-                .into_iter()
-                .map(|rock| (rock.piece, rock.world_from_local))
-                .collect(),
-            plants,
-            rocks,
-        }
+            .filter(|rock| rock_layer.is_some_and(|layer| layer.draws(rock)))
+            .copied()
+            .collect();
+        (plants, rocks)
     }
-}
-
-#[derive(Default)]
-struct Scenery {
-    placements: Vec<(Layer, Mat4)>,
-    stand_ins: Vec<(usize, Mat4)>,
-    plants: Vec<Plant>,
-    rocks: Vec<Rock>,
 }
 
 /// The colours of a chunk's terrain on its border (its outermost vertices), by whole-metre
@@ -299,27 +236,35 @@ struct FarPart {
     triangles: u64,
 }
 
+/// The error a kit of `layer` that could not be read gives (#194): what failed and the command
+/// that fetches it, for the native viewer's standard error and the page alike.
+pub fn missing_kit(layer: KitLayer, error: &str) -> String {
+    format!(
+        "{layer:?}: {error}; fetch it with `bash apps/web-three/scripts/{}`",
+        layer.fetch_script()
+    )
+}
+
 /// The scene's chunks, keyed by the consumer's chunk key, and the layers they draw with.
 pub struct ChunkScene<K> {
     world: World,
     layers: Layers,
     chunks: BTreeMap<K, Resident>,
-    /// Bytes the shared materials and scenery meshes uploaded.
+    /// Bytes the layers' shared materials uploaded.
     shared_bytes: u64,
     /// The meadow kit's meshes and materials (#125), when grass is drawn.
     meadow: Option<MeadowLayer>,
     /// The grass field's quality (#142), when it draws the grass.
     field: Option<MeadowQuality>,
-    /// The outpost kit (#126), once it is here; until then the buildings' collision massing is
-    /// drawn.
+    /// The outpost kit (#126), once it is here; until then no building is drawn.
     buildings: Option<BuildingLayer>,
     /// The kit tier the buildings' levels of detail follow (#146).
     pub building_tier: Tier,
-    /// The Greyhaven kits' trees and bushes (#155), once they are here; until then the
-    /// primitives are drawn.
+    /// The Greyhaven kits' trees and bushes (#155), once they are here; until then no tree or
+    /// shrub is drawn.
     forest: Option<ForestLayer>,
-    /// The rock kits' pieces (`docs/rocks.md`), once they are here; until then each piece's
-    /// stand-in is drawn.
+    /// The rock kits' pieces (`docs/rocks.md`), once they are here; until then no rock is
+    /// drawn.
     rocks: Option<RockLayer>,
     /// The detail maps the ground, rocks and trunks draw with (#127).
     dressing: Dressing,
@@ -400,22 +345,15 @@ impl<K: Ord + Copy> ChunkScene<K> {
     }
 
     /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`: the world's
-    /// materials, water, the grass field and the dressed ground, rocks and trunks (#127),
-    /// declared before their maps arrive, so detail maps arriving mid-flight compile nothing on
-    /// the frame that first draws them, and the forests' foliage materials (#155), with their
-    /// kits or, with [`Self::warm_forest`], before them.
+    /// materials, water, the grass field and the dressed ground (#127), declared before its
+    /// maps arrive, so detail maps arriving mid-flight compile nothing on the frame that first
+    /// draws them, and the forests' foliage materials (#155), with their kits or, with
+    /// [`Self::warm_forest`], before them.
     pub fn warmup(&self) -> Warmup {
-        let Dressing {
-            terrain,
-            rock,
-            trunk,
-            ..
-        } = self.dressing;
-        let mut warmup = Warmup::of(&self.world).materials(&[
-            terrain_material(terrain, self.ground.as_ref()),
-            rock_material(rock),
-            trunk_material(trunk),
-        ]);
+        let mut warmup = Warmup::of(&self.world).materials(&[terrain_material(
+            self.dressing.terrain,
+            self.ground.as_ref(),
+        )]);
         if self.warm_forest || self.forest.is_some() {
             warmup = warmup.materials(&declared_materials());
         }
@@ -428,9 +366,8 @@ impl<K: Ord + Copy> ChunkScene<K> {
         }
     }
 
-    /// Draws the ground, rocks and trunks with `dressing`'s detail normal maps (#127), and the
-    /// kits' bark and stone with theirs. Materials change in place, so shown chunks take them
-    /// too.
+    /// Draws the ground with `dressing`'s detail normal maps (#127), and the kits' bark and
+    /// stone with theirs. Materials change in place, so shown chunks take them too.
     pub fn set_dressing(&mut self, dressing: Dressing) {
         self.dressing = dressing;
         if let Some(forest) = &mut self.forest {
@@ -446,9 +383,11 @@ impl<K: Ord + Copy> ChunkScene<K> {
     /// Draws what `layers` read of `kits` (`docs/ownership.md`: render-engine's kit reader
     /// reads every kit): the textured ground, the surface detail, the buildings at `tier`'s
     /// levels of detail, the forests and the rocks at the kits' switch distances times
-    /// `lod_scale`. Returns what could not be read, with why; a layer whose kits are not in
-    /// `kits` keeps what it drew. The meadow's kit is read once by the consumer
-    /// ([`MeadowKit::read`], [`Self::set_meadow`]). Chunks accepted before keep what they drew.
+    /// `lod_scale`. Returns what could not be read, each with why and the script that fetches
+    /// it: the kits are required (#194), so the consumer reports each as an error. A layer
+    /// whose kits are not in `kits` draws nothing; no shape stands in for them. The meadow's
+    /// kit is read once by the consumer ([`MeadowKit::read`], [`Self::set_meadow`]). Chunks
+    /// accepted before keep what they drew.
     pub fn load_kits(
         &mut self,
         kits: &Kits,
@@ -458,10 +397,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
     ) -> Vec<String> {
         let mut failed = Vec::new();
         let mut note = |layer: KitLayer, error: String| {
-            failed.push(format!(
-                "{layer:?}: {error}; fetch it with apps/web-three/scripts/{}",
-                layer.fetch_script()
-            ));
+            failed.push(missing_kit(layer, &error));
         };
         // The dressing and the ground first: the kits' bark and stone take the detail.
         for layer in [
@@ -592,7 +528,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
     }
 
     /// Draws the rocks from asset-tooling's rock kits (`docs/rocks.md`), their levels switching
-    /// at the kits' distances times `lod_scale`. Chunks accepted before keep their stand-ins.
+    /// at the kits' distances times `lod_scale`. Chunks accepted before draw none.
     pub fn set_rocks(&mut self, kit: &RockKit, lod_scale: f32) {
         if let Some(layer) = self.rocks.take() {
             for resident in self.chunks.values_mut() {
@@ -613,7 +549,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
         self.rocks.is_some()
     }
 
-    /// The rock pieces drawn from the kits; 0 with the stand-ins alone.
+    /// The rock pieces drawn from the kits; 0 without them.
     pub fn rock_pieces(&self) -> usize {
         self.rocks.as_ref().map_or(0, RockLayer::pieces)
     }
@@ -844,72 +780,26 @@ impl<K: Ord + Copy> ChunkScene<K> {
             };
             meshes.push((Layer::Terrain, mesh));
         }
-        // With the kit, the buildings replace their collision massing.
-        let overhang = chunk.overhang.as_ref().filter(|_| self.buildings.is_none());
-        for (layer, mesh) in [
-            (Layer::Overhang, overhang),
-            (Layer::Water, chunk.water.as_ref()),
-        ] {
-            if let Some(mesh) = mesh {
-                meshes.push((layer, self.world.add_mesh(mesh)));
-            }
+        if let Some(water) = &chunk.water {
+            meshes.push((Layer::Water, self.world.add_mesh(water)));
         }
-        let instance =
-            |layers: &Layers, layer: Layer, mesh: MeshId, world_from_local: Mat4| Instance {
-                mesh,
-                material: layers.materials[&layer],
-                world_from_local,
-                previous_world_from_local: None,
-                skin: None,
-                shadow: casting(layer),
-                appearance: Default::default(),
-            };
-        let mut instances: Vec<(Layer, Instance)> = meshes
+        let instance = |layers: &Layers, layer: Layer, mesh: MeshId| Instance {
+            mesh,
+            material: layers.materials[&layer],
+            world_from_local: Mat4::IDENTITY,
+            previous_world_from_local: None,
+            skin: None,
+            shadow: casting(layer),
+            appearance: Default::default(),
+        };
+        let instances: Vec<(Layer, Instance)> = meshes
             .iter()
-            .map(|&(layer, mesh)| (layer, instance(&self.layers, layer, mesh, Mat4::IDENTITY)))
+            .map(|&(layer, mesh)| (layer, instance(&self.layers, layer, mesh)))
             .collect();
-        // Trees and shrubs whose kit is here are the kits' plants (#155), which follow the
-        // camera ([`Self::update_forest`]). So are the rocks whose kit is here
-        // ([`Self::update_rocks`]); the rest stand in as their piece's primitive.
-        let Scenery {
-            placements,
-            stand_ins,
-            plants,
-            rocks,
-        } = chunk.scenery(self.forest.as_ref(), self.rocks.as_ref());
-        for (layer, transform) in placements {
-            let mesh = self.layers.shared[&layer];
-            instances.push((layer, instance(&self.layers, layer, mesh, transform)));
-        }
-        for (piece, transform) in stand_ins {
-            let mesh = self.layers.rocks[piece];
-            instances.push((
-                Layer::Rock,
-                instance(&self.layers, Layer::Rock, mesh, transform),
-            ));
-        }
-        // The modules follow the camera ([`Self::update_buildings`], #146); a kit without
-        // socles draws a plain stone foundation, which the chunk owns.
-        if let Some(buildings) = &self.buildings {
-            for building in &chunk.buildings {
-                if let Some(foundation) = buildings.foundation(building) {
-                    let mesh = self.world.add_mesh(&foundation);
-                    meshes.push((Layer::Building, mesh));
-                    instances.push((
-                        Layer::Building,
-                        Instance {
-                            mesh,
-                            material: buildings.stone(),
-                            world_from_local: Mat4::IDENTITY,
-                            previous_world_from_local: None,
-                            skin: None,
-                            shadow: ShadowCasting::ALL,
-                            appearance: Default::default(),
-                        },
-                    ));
-                }
-            }
-        }
+        // The plants and rocks whose kits are here, which follow the camera
+        // ([`Self::update_forest`], [`Self::update_rocks`]), as the buildings' modules do
+        // ([`Self::update_buildings`], #146).
+        let (plants, rocks) = chunk.scenery(self.forest.as_ref(), self.rocks.as_ref());
         let bytes = self.world.work().upload_bytes - before;
         let stats = UploadStats {
             bytes,
@@ -1047,8 +937,8 @@ impl<K: Ord + Copy> ChunkScene<K> {
         self.chunks.values().filter(|r| r.shown.is_some()).count()
     }
 
-    /// The resident chunks' own triangles and the bytes every mesh uploaded, the shared
-    /// scenery meshes included once.
+    /// The resident chunks' own triangles and the bytes every mesh uploaded, the layers'
+    /// shared materials included once.
     pub fn resident_triangles_and_bytes(&self) -> (u64, u64) {
         self.chunks
             .values()
@@ -1170,39 +1060,10 @@ impl<K: Ord + Copy> ChunkScene<K> {
 mod tests {
     use super::*;
 
-    /// Without the kits' layers, every tree is a trunk and a crown, every shrub a sphere and
-    /// every rock its piece's stand-in; a crown stands 2.5 m × scale above its root.
-    #[test]
-    fn scenery_falls_back_to_the_primitives() {
-        let at = Upright {
-            position: Vec3::new(1.0, 0.5, 2.0),
-            rotation: 0.3,
-            scale: 1.0,
-        };
-        let rock = Rock {
-            piece: 13,
-            world_from_local: Mat4::from_translation(Vec3::X * 2.0),
-            origin: Vec3::X * 2.0,
-            scale: 1.0,
-        };
-        let chunk = Chunk {
-            trees: vec![at],
-            shrubs: vec![at],
-            rocks: vec![rock],
-            ..Chunk::default()
-        };
-        let scenery = chunk.scenery(None, None);
-        let layers: Vec<Layer> = scenery.placements.iter().map(|(l, _)| *l).collect();
-        assert_eq!(layers, [Layer::Trunk, Layer::Crown, Layer::Shrub]);
-        assert!((scenery.placements[1].1.w_axis.y - 3.0).abs() < 1e-6);
-        assert_eq!(scenery.stand_ins, [(13, rock.world_from_local)]);
-        assert!(scenery.plants.is_empty() && scenery.rocks.is_empty());
-        assert!(!chunk.is_empty());
-        assert!(Chunk::default().is_empty());
-    }
-
-    /// A small flat terrain with one tree, as a consumer hands a chunk over.
+    /// A small flat terrain with one tree, one rock and one building, as a consumer hands a
+    /// chunk over.
     fn tree_chunk() -> Chunk {
+        let at = Vec3::new(0.5, 0.0, 0.5);
         Chunk {
             terrain: Some(MeshData {
                 positions: vec![Vec3::ZERO, Vec3::X, Vec3::Z],
@@ -1211,13 +1072,46 @@ mod tests {
                 indices: vec![0, 2, 1],
                 ..MeshData::default()
             }),
-            trees: vec![Upright {
-                position: Vec3::new(0.5, 0.0, 0.5),
-                rotation: 0.0,
+            plants: vec![Plant {
+                model: worldgen_forest::Model::all().next().unwrap(),
+                world_from_local: Mat4::from_translation(at),
+                origin: at,
+                scale: 1.0,
+                tint: Vec3::ONE,
+            }],
+            rocks: vec![Rock {
+                piece: 13,
+                world_from_local: Mat4::from_translation(Vec3::X * 2.0),
+                origin: Vec3::X * 2.0,
                 scale: 1.0,
             }],
+            buildings: worldgen_outpost::unpack(&[0.0; worldgen_outpost::BUILDING_FLOATS]),
             ..Chunk::default()
         }
+    }
+
+    /// Without the kits nothing stands in for them (#194): the chunk draws its terrain and no
+    /// tree, rock or building, before and after the camera moves.
+    #[test]
+    fn without_the_kits_a_chunk_draws_its_terrain_alone() {
+        let chunk = tree_chunk();
+        assert!(!chunk.is_empty());
+        assert!(Chunk::default().is_empty());
+        assert_eq!(chunk.scenery(None, None), (vec![], vec![]));
+        let mut scene = ChunkScene::<u32>::mirrored();
+        scene.accept(1, &chunk);
+        scene.set_shown(1, true);
+        let eye = Vec3::new(0.0, 2.0, 0.0);
+        assert_eq!(scene.update_forest(eye), ForestWork::default());
+        assert_eq!(scene.update_rocks(eye), RockWork::default());
+        assert_eq!(scene.update_buildings(eye, 1.0), 0);
+        let shown = scene.shown_instances();
+        assert_eq!(shown, BTreeMap::from([(Layer::Terrain, 1)]));
+        assert_eq!(
+            scene.handles(1).unwrap().meshes.len(),
+            1,
+            "the terrain's mesh alone"
+        );
     }
 
     /// The same composition on a mirrored `World` (#193, render-engine#551): no device, and the
@@ -1236,8 +1130,8 @@ mod tests {
         for op in ["mesh", "batch", "rows"] {
             assert!(shown.commands.contains(&format!(r#""op":"{op}""#)), "{op}");
         }
-        // Its terrain, and the tree's trunk and crown.
-        assert!(shown.work.rows >= 3);
+        // Its terrain.
+        assert!(shown.work.rows >= 1);
         assert_eq!(scene.world_mut().mirror_changes(&[]).commands, "[]");
         assert!(scene.evict(1));
         let evicted = scene.world_mut().mirror_changes(&[]);

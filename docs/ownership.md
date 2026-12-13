@@ -34,25 +34,30 @@ does not follow them yet.
 - Scene composition is written once. A change to what a layer draws with is one change in Rust,
   not one per viewer and lane.
 
-## Where the code does not follow this yet (2026-12-12)
+## Where the code does not follow this yet (2026-12-13)
 
-- **The WebGL 2 lane's own kit readers.** The native viewer and the WebGPU lane read every kit
-  through `render-engine-kits` (`crates/worldgen-scene`'s `kits`, #193). The WebGL 2 lane still
-  has a TypeScript reader of each (`forestKit.ts`, `rockKit.ts`, `meadowKit.ts`,
-  `outpostKit.ts`, `terrainKit.ts`, `surfaceDetail.ts`), which skips conventions the kits use
-  (the trees' normal maps, their object-space normal maps and baked occlusion on `TEXCOORD_1`).
-  They go with #193 part 3.
-- **Bridges beside the reader.** Three things `worldgen-scene` does around the reader until
+Since #193 part 3 every lane reads every kit through `render-engine-kits` and draws one
+composition, `crates/worldgen-scene`: natively and on WebGPU in a `World` on the device, on
+WebGL 2 in a mirrored `World` that three-lighting's `WorldMirror` draws (render-engine#551). The
+TypeScript kit readers and the WebGL 2 lane's own layers are gone. What is left beside it:
+
+- **Bridges beside the reader.** Things `worldgen-scene` does around the reader until
   render-engine offers them: the rocks' 2048 px texture budget (render-engine#553), the terrain
-  set's layers (render-engine#554), and one material per kit material across scenes
-  (render-engine#555).
-- **Composition twice.** The native viewer and the WebGPU lane compose through
-  `crates/worldgen-scene` (layers, materials, tints, the kits' layers and the chunk lifecycle);
-  the WebGL 2 lane (`webgl2Lane.ts` and the `*Layer.ts` files) still composes the same layers,
-  materials and tints in TypeScript, until render-engine draws a wasm consumer's `World` on
-  WebGL 2 (render-engine#551).
+  set's layers and their texture arrays (render-engine#554), and one material per kit material
+  across scenes (render-engine#555).
+- **Bridges beside the mirror.** The WebGL 2 lane hides a batch until three-lighting has compiled
+  its programs (`mirrorLane.ts`'s `holdUncompiled`, render-engine#558), and batches by mesh and
+  material alone instead of the mirror's 64 m cells (render-engine#560).
+- **The page's ground tint.** The terrain the page hands both lanes is tinted under the grass
+  field and the forests' litter in TypeScript (`GroundTint`, `tintGround`, `tintLitter`), checked
+  against `worldgen-meadow`'s and `worldgen-forest`'s fixtures; natively `worldgen-scene` tints it
+  (`tint_ground`). Moving the page's tint into the composition would leave one copy.
+- **KTX2 on the WebGPU lane's main thread.** The WebGL 2 lane runs its whole composition in a
+  worker, so its kits are read and transcoded off the main thread; the WebGPU lane's `World` lives
+  with its device on the main thread, and the reader transcodes there until it takes maps
+  transcoded elsewhere (render-engine#559).
 
-## Target: compose once in Rust
+## Compose once in Rust (#193, done 2026-12-13)
 
 1. **One composition crate.** The layers, materials, tints, kit loading (through
    `render-engine-kits`) and the per-chunk handles move into one Rust crate under `crates/`, used
@@ -63,10 +68,10 @@ does not follow them yet.
    (render-engine's job: a `World` whose meshes, textures, materials and instances three-lighting
    draws). The page then keeps the frame loop, camera, input, Rapier and the UI, and no
    per-layer rendering code.
-3. **Order.** The engine half (the WebGL 2 `World`) and the worldgen half (adopting
-   `render-engine-kits` and moving the native and WebGPU composition into the shared crate) run in
-   parallel; the WebGL 2 lane switches over when the engine half lands, and the TypeScript
-   loaders and lane composition are deleted.
+3. **Order.** The engine half (the WebGL 2 `World`, render-engine#551) and the worldgen half
+   (adopting `render-engine-kits` and moving the native and WebGPU composition into the shared
+   crate, #196–#198) ran in parallel; the WebGL 2 lane switched over when the engine half landed,
+   and the TypeScript loaders and lane composition were deleted (#193 part 3).
 
-New content (ivy, moss and the rest) waits for the shared reader and composition, so it is
-written once.
+New content (ivy, moss and the rest) is written once, in `worldgen-scene`, and every lane draws
+it.

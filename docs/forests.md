@@ -55,8 +55,8 @@ a cone and every shrub a sphere, four meshes the whole world shared.
   bushes declare none). The cards lean towards the crown's normal with distance, so a crown lights
   as one mass; its interior takes less sky light; the sun's path through it makes the rim glow
   and the core dark against a low sun; a faint sheen lies on its sunlit side. The last level's
-  hull takes the same; the bark of the nearer levels takes only the interior's shade. Natively and
-  on WebGPU render-engine's kit reader reads the declared crowns (`Piece::crown`); on WebGL 2 `forestLayer.ts`'s `crownOf` applies the same rule. It costs
+  hull takes the same; the bark of the nearer levels takes only the interior's shade.
+  render-engine's kit reader reads the declared crowns (`Piece::crown`) for every lane. It costs
   0.1 to 0.2 ms of GPU time per view natively, 0.1 to 0.4 on WebGPU and 0.4 to 1.5 ms of wall
   time on WebGL 2, likely because without a masked depth prepass there every overdrawn leaf
   fragment pays for it ([browser](browser-render-engine.md#capability-boundaries)).
@@ -120,26 +120,25 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
   over the files the page fetches as it asks (`kitNeeds`, #193); the generation worker plants
   each chunk (`worldgen-wasm` packs
   `ChunkSnapshot.plants`, `worldgen_forest::pack`).
-- **WebGL 2** (`src/render/forestLayer.ts`): three-lighting's `LitMaterial` with its `foliage`
-  preset (`@moritzbrantner/three-lighting/kits`), one `InstancedMesh` per model level part for the
-  whole lane, written again when a plant's level or fade step changes, the shells as far cascades'
-  `shadowGeometry`. Its mirror of the crate's levels and litter is checked against
-  `crates/worldgen-forest/fixtures/forest.json` (`tests/forest.test.ts`). Shadows draw whole under
-  the fade; the water has no reflections on WebGL 2. The fallback switches levels at the medium
-  profile's distances: it has no masked depth prepass, and at the high profile's its flight frames
-  took 9.7 ms (p50) against 2.5 with the primitives, at the medium's 6.0.
+- **WebGL 2** (#193): the same layer on a mirrored `World` in the page's composition worker,
+  drawn by three-lighting's `WorldMirror` (render-engine#551): one `InstancedMesh` per model level
+  part, fade and shadow casting for the whole ring, the levels and cross-fades decided in Rust.
+  The page's litter tint is checked against `crates/worldgen-forest/fixtures/forest.json`
+  (`tests/forest.test.ts`). The water has no reflections on WebGL 2. The fallback switches levels
+  at the medium profile's distances (`mirrorLane.ts`'s `LOD_PROFILE`): it has no masked depth
+  prepass, and at the high profile's its flight frames took 9.7 ms (p50) against 2.5 with the
+  primitives, at the medium's 6.0.
 
 `?forest=off` keeps the primitives in both browser lanes.
 
 **The kit reader** (#172, #193). render-engine's shared kit reader (`render-engine-kits`,
-render-engine#347) reads the kits natively and on WebGPU: its `Loader` uploads every level into
+render-engine#347) reads the kits natively and on both browser lanes: its `Loader` uploads every level into
 the `World` with the materials as the kits state them, so the cards take their normal maps and
 the trees' baked levels their object-space normal maps and occlusion on `TEXCOORD_1`, which the
 old readers skipped. It reads the chain a descriptor declares (`lodChain` before `lods`), so the
 nature kit's bushes switch at its chain's 60, 180 and 240 m over four levels; that kit's release
-ships no `descriptor.json`, and `fetch-forest-kits.sh` writes its manifest's descriptor there for
-the WebGL 2 lane's `forestKit.ts`, which reads the chain first too. The WebGL 2 lane keeps that
-TypeScript reader (base colour only) until it draws `worldgen-scene`'s composition (#193 part 3).
+ships no `descriptor.json` (`fetch-forest-kits.sh` writes its manifest's descriptor there). Since
+#193 part 3 the WebGL 2 lane draws the same composition, so its trees take the same maps.
 
 ## Evidence
 

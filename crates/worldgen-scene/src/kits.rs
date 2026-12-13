@@ -43,8 +43,7 @@ pub const MEADOW: &str = "greyhaven-meadow";
 pub const OUTPOST: &str = "outpost";
 
 /// The terrain kit's layers the ground blends, in blend order: grass everywhere, then the
-/// forests' litter, the banks' gravel and exposed rock over it ([`crate::layers::GroundLayers`];
-/// the WebGL 2 lane's `terrainKit.ts` reads the same).
+/// forests' litter, the banks' gravel and exposed rock over it ([`crate::layers::GroundLayers`]).
 pub const TERRAIN_LAYERS: [&str; 4] = ["grass", "forest", "gravel", "rock"];
 
 /// What the scene draws from the kits; each layer reads its own.

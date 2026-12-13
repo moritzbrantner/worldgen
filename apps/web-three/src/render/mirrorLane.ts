@@ -47,7 +47,7 @@ export function mirrorCell(search: string): number {
  * The mirror's default batching cell (m): none, so each mesh, material, fade and shadow casting
  * is one batch (`World::set_mirror_cell(INFINITY)`). On the river route render-engine's 64 m cells
  * drew 2403 batches a frame (p50) against 992 without, and took 25.7 ms a frame against 7.4 (p50);
- * three-lighting culls each instance in the shadow views either way.
+ * three-lighting culls each instance in the shadow views either way (render-engine#560).
  */
 const MIRROR_CELL = Number.POSITIVE_INFINITY;
 
@@ -207,7 +207,7 @@ export async function startMirrorLane(
   let disposed = false;
 
   /**
-   * Bridge until `WorldMirror` compiles a batch's programs before it draws it (render-engine#559):
+   * Bridge until `WorldMirror` compiles a batch's programs before it draws it (render-engine#558):
    * a batch whose material has no programs yet is hidden while three-lighting compiles them in the
    * background (`Lighting.prepare` on a stand-in sharing its geometry, material, tint and shadow
    * casting, so the programs are the batch's own), then shown, as the old lane declared its

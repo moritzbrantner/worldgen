@@ -5,9 +5,14 @@ render-engine draws the browser's world (`apps/web-three`). render-engine's
 
 - **WebGPU:** render-engine itself, compiled to wasm with its browser adapter
   render-engine-web (`apps/web-render`, `WorldRenderer`).
-- **WebGL 2:** render-engine's three.js port, three-lighting (`Lighting`,
-  `LitMaterial`, `WaterMaterial`), on three's `WebGLRenderer`
-  (`src/render/webgl2Lane.ts`).
+- **WebGL 2:** render-engine's three.js port, three-lighting, on three's
+  `WebGLRenderer`: the same `World`, mirrored (`apps/web-render`'s
+  `MirroredWorld` in a worker, three-lighting's `WorldMirror` and `Lighting`;
+  `src/render/mirrorLane.ts`, #193, render-engine#551).
+
+Both lanes draw one composition, `crates/worldgen-scene` compiled to wasm
+(`apps/web-render`), which the native viewer draws too: the page hands either
+lane the same calls (`src/render/composition.ts`).
 
 The three.js `WebGPURenderer` and its node materials (TSL) are gone. This is
 the browser half of #123; the native viewer moved first
@@ -16,80 +21,107 @@ the browser half of #123; the native viewer moved first
 ## Who owns what
 
 render-engine owns the GPU resources, pipelines, materials, lighting, shadows,
-culling and drawing in both lanes. The page owns the scene's composition,
-the chunk lifecycle, the camera, the day clock and light, and the quality
-profile. React Three Fiber keeps the frame loop, the camera, input, Rapier and
-the React UI. It draws nothing: on WebGPU its renderer is a stand-in that only
-sizes the canvas, and on WebGL 2 the lane's frame callback takes R3F's render
-over and calls three-lighting's `Lighting.render`. Rapier still owns collision
+culling and drawing in both lanes. worldgen owns the scene's composition and
+the chunk lifecycle, once, in Rust (`crates/worldgen-scene` through
+`apps/web-render`); the page owns which chunks are shown, the camera, the day
+clock and light, and the quality profile. React Three Fiber keeps the frame
+loop, the camera, input, Rapier and the React UI. It draws nothing: on WebGPU
+its renderer is a stand-in that only sizes the canvas, and on WebGL 2 the
+lane's frame callback takes R3F's render over and calls three-lighting's
+`Lighting.render`. Rapier still owns collision
 (`TerrainCollider`, `CaveCollider`). `worldgen-runtime` still decides which
 chunks are desired, and `worldgen-core` still owns every snapshot.
 
 ## One composition, two lanes
 
-- **Chunks** (`src/render/lane.ts`). The world hands the lane the chunks its
-  streaming shows: a chunk's own LOD, or a cached LOD standing in for it.
-  `ShownChunks` gives each shown snapshot an id. A new snapshot is uploaded,
-  one no longer shown is removed with its meshes and instances, and an
-  unchanged one keeps its handles. A regenerated chunk is a new snapshot, so it
-  gets a new id.
-- **Layers.** Terrain (vertex colours, with the page's LOD skirts), overhang
-  rock (flat-shaded, double-sided), water through `WaterMaterial` (flow,
-  waves, foam and caustics from the snapshot's `waterAttributes`, the depth as
-  vertex alpha, local reflections on WebGPU only; [river
-  surfaces](river-surfaces.md), #124), and trunks, crowns and shrubs
-  as instances of three meshes the whole world shares; where the Greyhaven kits
-  are fetched, the trees and shrubs are their plants instead, which the
-  generation worker packs (`ChunkSnapshot.plants`), drawn by `worldgen-scene`'s forest
-  layer on WebGPU and by `src/render/forestLayer.ts` on three-lighting's
-  `LitMaterial` on WebGL 2 ([forests](forests.md), #155; `?forest=off` keeps
-  the primitives). The rocks are the rock kits' pieces, which the generation
-  worker places (`ChunkSnapshot.rockPlacements`), drawn by `worldgen-scene`'s rock
-  layer on WebGPU and by `src/render/rockLayer.ts` on WebGL 2, each piece's
-  stand-in where its kit is not fetched ([rocks](rocks.md); `?rocks=off`
-  keeps the stand-ins). Each layer has one
-  material, as in the native viewer (`crates/worldgen-scene`). The buildings standing where the
-  overhang arches stood are the outpost kit's modules with their own
-  materials, composed by `worldgen-outpost` ([buildings](buildings.md), #126). Water casts no shadow, and
-  shrubs and rocks cast into the two nearest sun cascades only. On WebGPU each
-  chunk's meshes and instances are retained `World` handles
-  (`worldgen-scene`'s `chunks`, the native viewer's lifecycle). On WebGL 2 each chunk is a group of meshes
-  and `InstancedMesh`es. Beyond the shown chunks, the [far terrain](far-terrain.md)
-  (#150) is one more mesh in a material of its own, which the generation worker
-  builds; `?far=off` draws the ring alone.
+The composition is Rust, written once (#193, [ownership](ownership.md)):
+`crates/worldgen-scene`'s layers, materials, tints, kits and chunk lifecycle,
+compiled to wasm in `apps/web-render` (`compose.rs`'s `Composition`). Each lane
+wraps it in one class with the same calls: `WorldRenderer` on WebGPU, whose
+`World` is on the device, and `MirroredWorld` on WebGL 2, whose `World` is
+mirrored (`World::mirrored`, render-engine#551). The page
+(`src/render/composition.ts`) hands either the same calls.
+
+- **Chunks** (`src/render/lane.ts`, `composition.ts`). The world hands the
+  lane the chunks its streaming shows: a chunk's own LOD, or a cached LOD
+  standing in for it. `ShownChunks` gives each shown snapshot an id. A new
+  snapshot crosses as a `Payload`, one no longer shown is removed with its
+  meshes and instances, and an unchanged one keeps its handles. A regenerated
+  chunk is a new snapshot, so it gets a new id.
+- **Layers** (`worldgen-scene`'s `layers`, `chunks`). Terrain (vertex colours,
+  with the page's LOD skirts), overhang rock (flat-shaded, double-sided), water
+  through `WaterMaterial` (flow, waves, foam and caustics from the snapshot's
+  `waterAttributes`, the depth as vertex alpha, local reflections on WebGPU
+  only; [river surfaces](river-surfaces.md), #124), the Greyhaven kits' plants
+  that the generation worker packs (`ChunkSnapshot.plants`, [forests](forests.md),
+  #155; `?forest=off` keeps the primitives' trunks, crowns and shrubs), the
+  rock kits' pieces it places (`ChunkSnapshot.rockPlacements`,
+  [rocks](rocks.md); `?rocks=off` keeps the stand-ins), the outpost kit's
+  buildings ([buildings](buildings.md), #126) and, beyond the shown chunks, the
+  [far terrain](far-terrain.md) (#150; `?far=off` draws the ring alone). Each
+  layer has one material, the native viewer's. Water casts no shadow, and
+  shrubs and rocks cast into the two nearest sun cascades only. Each chunk's
+  meshes and instances are retained `World` handles on both lanes.
 - **Meadow** ([grass lab](grass-lab.md), #125, #156). The generation worker
   places each chunk's `greyhaven-meadow` kit patches and computes its grass
   field's cover (`worldgen-meadow` through `worldgen-wasm`'s `meadow_patches`
   and `meadow_grass`), and the snapshot carries both. The grass is
-  render-engine's procedural grass field, as natively: on WebGPU,
-  `apps/web-render` adds each shown chunk's tile to its `World`
-  (`ChunkScene::set_grass_field`); on WebGL 2, three-lighting's `GrassField`
-  places the same blades on the main thread (`src/render/grassField.ts`). The
+  render-engine's procedural grass field: each shown chunk's tile is added to
+  the `World` (`ChunkScene::set_grass_field`), placed by render-engine's compute
+  pass on WebGPU and by three-lighting's `GrassField` workers on WebGL 2. The
   page tints both lanes' ground under it (`GroundTint`). The kit draws its
-  flowers: on WebGPU with the native viewer's meadow layer
-  (`worldgen_scene::meadow`), retained instances per tile and group; on WebGL
-  2, each tile and group is one `InstancedMesh` whose `count` is the same
-  prefix, on the same two-sided geometry and tints, and which is in the scene
-  only while it shows patches. `?grassSource=kit` draws the kit's grass
-  patches instead of the field, and so does a lane without `grassSupport`. The
-  settings' quality also picks the field's view.
-- **Kits** (#193, [ownership](ownership.md)). On WebGPU the wasm reads every
-  kit through render-engine's kit reader (`worldgen-scene`'s `kits`): per
-  release the lane fetches the files the wasm asks for (`kitNeeds`: the
-  manifest, the descriptor, then exactly the files the layers draw), and the
-  wasm draws each layer once all its kits are here and keeps them for a new
-  device (`RenderLane.readKits`). The WebGL 2 lane still takes the page's
-  TypeScript readers' kits (`src/render/*Kit.ts`, KTX2 through three's
-  `KTX2Loader`) until it draws the same composition (#193 part 3).
-- **Light** (`src/render/sceneLighting.ts`, #128). The page asks
+  flowers through `worldgen_scene::meadow`, retained instances per tile and
+  group. `?grassSource=kit` draws the kit's grass patches instead of the field,
+  and so does a lane without `grassSupport`. The settings' quality also picks
+  the field's view.
+- **Kits** (#193, [ownership](ownership.md)). The wasm reads every kit through
+  render-engine's kit reader (`worldgen-scene`'s `kits`): per release the lane
+  fetches the files the wasm asks for (`kitNeeds`: the manifest, the
+  descriptor, then exactly the files the layers draw), and the wasm draws each
+  layer once all its kits are here and keeps them for a new device
+  (`RenderLane.readKits`, `compositionProtocol.ts`'s `fetchKits`). The rock
+  kits' collision meshes go to the page's Rapier colliders from the same read
+  (`rockCollisions`). On WebGL 2 all of it runs in the composition worker
+  (below), KTX2 maps transcoded to BC7 where the context has
+  `EXT_texture_compression_bptc`, else RGBA8; on WebGPU it runs on the main
+  thread, RGBA8 (render-engine#559 would let a worker transcode them).
+- **Light and view** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both
   lanes the same values, the native viewer's: sun, atmosphere or overcast sky,
-  metered EV100, the ring's edge fade and shadows to 200 m. The WebGPU lane binds
-  them through `worldgen_light::render`, as natively, with SSAO and a restrained
-  bloom; the WebGL 2 lane through three-lighting's `Lighting` (`sky`, `sun`,
-  `fog`), without SSAO and bloom, which it does not have. Tone mapping is Tony
-  McMapface, and the quality profile is `high`.
+  metered EV100, the ring's edge fade and shadows to 200 m. Both lanes bind
+  them through `worldgen_light::render`'s `Scene`. The view settings are one
+  `ViewSettings` (`ChunkScene::view_settings`: the grass field's view, the
+  breeze, the profile's water effects, the debanding), set on the WebGPU
+  viewport and carried by the mirror's frame on WebGL 2; water reflections,
+  SSAO, bloom and temporal anti-aliasing stay WebGPU's. Tone mapping is Tony
+  McMapface, and the quality profile is `high`, resolved in Rust against each
+  lane's capabilities (on WebGL 2 three-lighting's `webgl2Capabilities`).
+
+### WebGL 2 through the mirrored `World` (#193 part 3)
+
+`src/render/mirrorLane.ts` starts three's `WebGLRenderer` and a worker
+(`composition.worker.ts`) running `MirroredWorld`. The page posts it every
+composition call in order (`compositionProtocol.ts`), and once an animation
+frame the camera: the worker updates the levels of detail and meadow patches
+for it and answers with `World::mirror_frame`'s changes (one transferred
+buffer). The page applies every answered frame in order (`WorldMirror.apply`),
+sets `Lighting` to the frame (`WorldMirror.prepare`) and draws R3F's scene, the
+mirror's root among it, with `Lighting.render`. One frame is in flight at a
+time, so the composition trails the camera by a frame; the camera itself is the
+page's. The kits' fetching, reading and transcoding, the chunks' meshes and the
+mirror's batching all run in the worker; the main thread applies the changes.
+
+- **Batching.** Instances batch by mesh, material, fade and shadow casting
+  alone (`World::set_mirror_cell(INFINITY)`; `?mirrorCell=` takes metres): the
+  mirror's 64 m cells drew 2.4 times the batches on the route
+  (render-engine#560).
+- **Programs.** A new batch stays hidden until three-lighting has compiled its
+  programs in the background (`holdUncompiled`, a bridge until the mirror does,
+  render-engine#558); `pipelinesPending` counts them and the worker's calls not
+  yet applied, and the river route waits for 0.
+- **Levels of detail.** The forests, rocks and buildings keep the medium
+  profile's switch distances on WebGL 2 (`LOD_PROFILE`), as the lane did before.
 
 ## Fallback and recovery
 
@@ -255,6 +287,7 @@ repository.
 `bun run build:wasm` builds `apps/web-render` with wasm-pack, next to
 `worldgen-wasm` and the physics probe. wasm-pack takes the wasm-bindgen CLI
 version from `Cargo.lock`. render-engine-web pins wasm-bindgen exactly
-(0.2.130), so the workspace resolves that version. The page fetches the
-WebGPU lane's wasm (1.7 MB, 0.84 MB gzipped) only when it tries WebGPU.
-three-lighting's tone-mapping LUTs are bundled as assets.
+(0.2.130), so the workspace resolves that version. Both lanes fetch the
+composition's wasm (5.0 MB, 2.1 MB gzipped, on 2026-12-13), WebGPU on the main
+thread and WebGL 2 in its composition worker; three's Basis transcoder is no
+longer bundled. three-lighting's tone-mapping LUTs are bundled as assets.

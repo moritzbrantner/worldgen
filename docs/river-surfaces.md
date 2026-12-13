@@ -54,9 +54,9 @@ snapshot golden hashes were recaptured for the colours and water channels.
 
 ## What the renderers draw
 
-The native viewer (`apps/wgpu-viewer/src/scene.rs`), the browser's WebGPU lane
-(`apps/web-render/src/scene.rs`) and its WebGL 2 lane
-(`apps/web-three/src/render/webgl2Lane.ts`) build the same water mesh.
+The native viewer (`apps/wgpu-viewer/src/scene.rs`) and both browser lanes
+(`apps/web-render/src/scene.rs`; on WebGL 2 through a mirrored `World`, #193)
+build the same water mesh.
 
 The mesh carries:
 

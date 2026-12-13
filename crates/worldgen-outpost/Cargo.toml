@@ -6,8 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-# Composition has no renderer types, so `worldgen-wasm` can compose buildings for the WebGL 2
-# lane; `worldgen-scene` draws them through render-engine.
+# Composition has no renderer types; `worldgen-scene` draws the buildings through render-engine
+# on every lane.
 [dependencies]
 glam = "0.34"
 serde.workspace = true

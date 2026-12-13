@@ -98,7 +98,7 @@ export async function startWebGpuLane(
     clearFarTerrain: () => renderer.clearFarTerrain(),
     async readKits(choice) {
       // render-engine's kit reader reads every kit in the wasm (#193); KTX2 maps are transcoded
-      // there on the main thread (render-engine#558 would take them decoded in a worker).
+      // there on the main thread (render-engine#559 would take them decoded in a worker).
       const forest = await fetchKits(
         renderer,
         { ...choice, root: choice.root.href },

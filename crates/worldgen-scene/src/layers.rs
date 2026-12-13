@@ -1,7 +1,7 @@
 //! The layers a chunk draws and the one material each draws with (#123, #127): terrain,
 //! overhang, water, the primitives' trunks, crowns, shrubs and rock stand-ins, and the far
-//! terrain. The native viewer and the browser's WebGPU lane both build their `World`'s layers
-//! here ([`Layers::new`]); the WebGL 2 lane mirrors these values in three-lighting.
+//! terrain. The native viewer and both browser lanes build their `World`'s layers here
+//! ([`Layers::new`]); on WebGL 2 the same `World`, mirrored, carries these values to three-lighting.
 
 use std::collections::BTreeMap;
 
@@ -114,7 +114,7 @@ pub fn srgb(hex: u32) -> Vec4 {
     Vec4::new(channel(16), channel(8), channel(0), 1.0)
 }
 
-/// The river and lakes' water (#124; the WebGL 2 lane takes the same values). The mesh carries
+/// The river and lakes' water (#124). The mesh carries
 /// the flow plane as UVs in metres, u downstream, and the local current and the foam its shore
 /// allows as vertex colour: a clear stream, fastest mid-river, slack at the banks and still on
 /// the lakes, with small waves, foam only in the shallowest margins and caustics on the visible
@@ -280,7 +280,7 @@ fn world_mapped(detail: Option<Detail>) -> (Option<Sampling>, Option<DetailNorma
     (Some(sampling), Some(normal))
 }
 
-/// The ground (#127; the WebGL 2 lane takes the same values): the chunk's vertex colours, soil
+/// The ground (#127): the chunk's vertex colours, soil
 /// and litter detail, and wet banks from the vertex alpha (`ChunkSnapshot::wetness`). Wet ground
 /// is already darkened in the colours, so wetness only smooths it to a sheen. With the terrain
 /// kit's layers (`ground`), the ground is textured instead: the layers bring their own normals,
@@ -306,7 +306,7 @@ pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -
     }
 }
 
-/// The textured ground (#127; the WebGL 2 lane's `terrainKit.ts` blends the same):
+/// The textured ground (#127):
 /// asset-tooling's scanned ground materials as render-engine layers, mapped in the world so they
 /// run on across chunks. Grass lies everywhere; the forests' litter covers by each vertex's red
 /// mask, the banks' gravel by its blue and exposed rock by its green ([`Self::mask`]).

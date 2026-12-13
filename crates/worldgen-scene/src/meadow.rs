@@ -514,8 +514,8 @@ mod tests {
         assert!(luminance(humus[0].truncate()) < luminance(colors[1].truncate()));
     }
 
-    /// The grass field as the page's WebGL 2 lane mirrors it (#156,
-    /// `apps/web-three/src/world/grassField.ts`), in three-lighting's names:
+    /// The grass field as the page tints the ground under it (#156,
+    /// `apps/web-three/src/render/grassField.ts`), in three-lighting's names:
     /// the species, their ground colours and the ground tint of a sand
     /// vertex under a few covers, to six decimals.
     fn field_fixture() -> serde_json::Value {
@@ -571,7 +571,7 @@ mod tests {
         })
     }
 
-    /// The committed fixture the WebGL 2 lane's mirror is checked against
+    /// The committed fixture the page's ground tint is checked against
     /// (`apps/web-three/tests/grassField.test.ts`) holds these values;
     /// `WORLDGEN_WRITE_FIXTURES=1` rewrites it.
     #[test]

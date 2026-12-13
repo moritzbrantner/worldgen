@@ -58,7 +58,10 @@ export function mirrorUploadBudget(search: string): number {
 }
 
 /**
- * The mirror's default upload budget (MiB a frame): three-lighting's default until measured.
+ * The mirror's default upload budget (MiB a frame), three-lighting's own. On the river route 4,
+ * 16 and 64 MiB drew the flight alike (12–15 frames over 50 ms, p95 19–22 ms) and 16 started
+ * fastest (6.1 s, its longest frame 414 ms); without a budget the startup's longest frame took
+ * 650 ms and the flight's p50 rose to 15 ms (docs/acceptance/mirror-hold-hex-ground).
  */
 const MIRROR_UPLOAD_MIB = 16;
 

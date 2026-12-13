@@ -49,9 +49,12 @@ TypeScript kit readers and the WebGL 2 lane's own layers are gone. What is left 
   render-engine offers them: the rocks' 2048 px texture budget (render-engine#553), the terrain
   set's layers and their texture arrays (render-engine#554), and one material per kit material
   across scenes (render-engine#555).
-- **Bridges beside the mirror.** The WebGL 2 lane hides a batch until three-lighting has compiled
-  its programs (`mirrorLane.ts`'s `holdUncompiled`, render-engine#558), and batches by mesh and
-  material alone instead of the mirror's 64 m cells (render-engine#560).
+  The terrain set's per-layer `sampling` (hex tiling, render-engine#550) is read there too
+  (`ground_stochastic`), until the reader reads the set's layers.
+- **Bridges beside the mirror.** The WebGL 2 lane batches by mesh and material alone instead of
+  the mirror's 64 m cells (render-engine#560). Holding a batch until its programs have linked and
+  its resources are up is the mirror's own since render-engine#558 (`new WorldMirror({ renderer,
+  uploadBudget })`).
 - **The page's ground tint.** The terrain the page hands both lanes is tinted under the grass
   field and the forests' litter in TypeScript (`GroundTint`, `tintGround`, `tintLitter`), checked
   against `worldgen-meadow`'s and `worldgen-forest`'s fixtures; natively `worldgen-scene` tints it

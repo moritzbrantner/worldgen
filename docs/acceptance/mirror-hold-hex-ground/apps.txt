@@ -1,0 +1,11 @@
+start:
+17164, ptyxis
+27508, /opt/brave.com/brave/brave --type=gpu-process --gpu-recent-crash-count=0 
+28098, /usr/bin/resources
+390866, /snap/blender/8106/blender
+1872545, /home/moenarch/.cache/tmp/claude-1000/-home-moenarch--t3-worktrees-worl
+end:
+17164, ptyxis
+27508, /opt/brave.com/brave/brave --type=gpu-process --gpu-r
+28098, /usr/bin/resources
+390866, /snap/blender/8106/blender

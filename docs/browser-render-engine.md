@@ -253,6 +253,13 @@ Chromium at 1920 × 1080, device pixel ratio 1. The frame rate is uncapped
 between route frames show the headroom. It writes `report.json`,
 `frames.csv`, the stills and a `summary.json`.
 
+Each run starts from an empty browser profile: a first visit, with nothing cached. `--profile
+DIR` keeps each lane's profile in `DIR/<lane>` between runs, as a returning visitor's, with
+Chromium's HTTP, code and Dawn pipeline caches. On 2026-12-13 the WebGPU lane started in 8.2–8.4 s
+on a first visit and 7.6 s on a returning one (contaminated: Brave's GPU process ran). With
+Dawn's pipelines cached, a returning visit starts only 0.6–0.8 s sooner, so most of the startup
+is not pipeline compiles.
+
 Run once per lane on 2026-12-07: Chromium 159 (Playwright 1.65) with Vulkan on an
 RTX 3060 Ti, NVIDIA 595.99.02. The machine was shared with other agents under
 a thermal guard. `performance.now()` resolves 0.1 ms here.

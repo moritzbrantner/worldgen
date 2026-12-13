@@ -127,13 +127,10 @@ pub fn apply_water_reflections(
     viewport: &mut Viewport,
     quality: &ResolvedQuality,
 ) {
-    // Every plane draws: render-engine's hidden-water skip (`skip_hidden`, #307) begins
-    // occlusion queries in a main-pass part without a query set on WebGPU, which invalidates
-    // the frame's command buffer (a black frame).
-    let reflections = (quality.profile != QualityProfile::Low).then(|| WaterReflections {
-        skip_hidden: false,
-        ..WaterReflections::default()
-    });
+    // render-engine's defaults, the hidden-water skip among them: natively a plane whose water
+    // is hidden or a sliver draws no pass (#301, #357). It has no effect in browsers, where
+    // render-engine leaves the queries off (render-engine #317, #318).
+    let reflections = (quality.profile != QualityProfile::Low).then(WaterReflections::default);
     viewport.set_water_reflections(renderer, reflections);
 }
 

@@ -11,6 +11,7 @@ mod cut;
 mod gpu_timer;
 mod kits;
 mod mesh;
+mod pipeline_cache;
 mod pool_model;
 mod quality;
 mod river;
@@ -51,9 +52,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -107,6 +108,9 @@ struct App {
     /// How the ordinary world's edges are smoothed (#172): temporal
     /// anti-aliasing unless `--aa msaa`.
     anti_aliasing: worldgen_light::AntiAliasing,
+    /// Builds the pipelines from the last launch's (render-engine #391) unless
+    /// `--no-pipeline-cache`.
+    pipeline_cache: bool,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -219,6 +223,7 @@ impl App {
             far: far_terrain,
             forest,
             anti_aliasing,
+            pipeline_cache: true,
             camera,
             pressed: HashSet::new(),
             looking: false,
@@ -293,6 +298,7 @@ impl App {
                 .filter(|planned| !valley || streaming::in_valley_scene(planned.coord)),
         );
         display.chunks.show(&selection.keys);
+        display.store_pipelines_when_compiled();
         display
             .chunks
             .update_far(self.streamer.center(), &selection.keys, false);
@@ -368,6 +374,7 @@ impl ApplicationHandler for App {
             self.quality,
             (!self.valley).then_some(self.anti_aliasing),
             &self.kits,
+            self.pipeline_cache,
         );
         if !self.valley {
             // Before the grass: its wind blows through the foliage too. The rocks at the
@@ -433,6 +440,12 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(display) = self.display.as_ref() {
+            display.store_pipelines();
+        }
+    }
+
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
         if let Some(display) = self.display.as_ref() {
             display.window().request_redraw();
@@ -487,6 +500,8 @@ fn main() {
     let mut far = true;
     // The trees and shrubs from the Greyhaven kits (#155); `--no-forest` draws none (#194).
     let mut forest = true;
+    let mut pipeline_cache = true;
+    let mut route_pipeline_cache = None;
     let mut plain_ground = false;
     // Temporal anti-aliasing in place of 4× MSAA (#172).
     let mut anti_aliasing = worldgen_light::AntiAliasing::default();
@@ -566,6 +581,10 @@ fn main() {
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
             "--no-forest" => forest = false,
+            "--no-pipeline-cache" => pipeline_cache = false,
+            "--pipeline-cache" => {
+                route_pipeline_cache = Some(PathBuf::from(value("--pipeline-cache")))
+            }
             "--plain-ground" => plain_ground = true,
             "--aa" => {
                 let name = value("--aa");
@@ -617,7 +636,12 @@ fn main() {
         }
     }
 
-    let grass = grass.unwrap_or(MeadowQuality::from_name(quality.name()));
+    // The grass follows the profile, at most medium: high's longer, denser field cost 1–2 ms a
+    // view more and looked the same (measured after #206). `--grass high` still draws it.
+    let grass = grass.unwrap_or(match MeadowQuality::from_name(quality.name()) {
+        Some(MeadowQuality::High) => Some(MeadowQuality::Medium),
+        other => other,
+    });
     // The clock is the viewer's; each preset has its own hour unless `--hour` sets one.
     let hour = hour.unwrap_or_else(|| light.default_hour());
 
@@ -659,6 +683,7 @@ fn main() {
             plain_ground,
             view,
             anti_aliasing,
+            pipeline_cache: route_pipeline_cache,
         });
         println!(
             "{}",
@@ -689,5 +714,6 @@ fn main() {
         view,
         anti_aliasing,
     );
+    app.pipeline_cache = pipeline_cache;
     event_loop.run_app(&mut app).expect("run event loop");
 }

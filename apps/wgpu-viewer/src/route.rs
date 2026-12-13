@@ -152,6 +152,10 @@ pub struct RouteOptions {
     pub view: Option<ReviewView>,
     /// How the river route's edges are smoothed (#172, `--aa`).
     pub anti_aliasing: worldgen_light::AntiAliasing,
+    /// A pipeline cache file (`--pipeline-cache FILE`, render-engine #391): read before the
+    /// warm-up if it exists, written after it. Without one every pipeline compiles, as on a
+    /// first launch, so the warm-up stays comparable between runs.
+    pub pipeline_cache: Option<PathBuf>,
 }
 
 /// A review view of one spot (#168, `--view X,Z,YAW,PITCH[,HEIGHT]`): where it stands
@@ -523,7 +527,13 @@ pub fn run(options: &RouteOptions) -> Value {
     };
     let in_scene = |coord| river || in_valley_scene(coord);
 
-    let headless = Headless::new().expect("a wgpu adapter for render-engine");
+    let (headless, cache_read) = match &options.pipeline_cache {
+        Some(path) => crate::pipeline_cache::headless(path),
+        None => (
+            Headless::new().expect("a wgpu adapter for render-engine"),
+            false,
+        ),
+    };
     let renderer = headless.renderer();
     let (device, queue) = (renderer.device(), renderer.queue());
     let mut chunks = ChunkScene::new(renderer);
@@ -595,6 +605,17 @@ pub fn run(options: &RouteOptions) -> Value {
         },
     );
     let warm_up_ms = warm_up_started.elapsed().as_secs_f64() * 1000.0;
+    // What the warm-up compiled, for the next run's (render-engine #391).
+    let cache_stored = match (&options.pipeline_cache, renderer.pipeline_cache()) {
+        (Some(path), Some(cache)) => crate::pipeline_cache::store(cache, path),
+        _ => None,
+    };
+    let pipeline_cache = match (&options.pipeline_cache, renderer.pipeline_cache()) {
+        (None, _) => "none",
+        (Some(_), None) => "unsupported",
+        (Some(_), Some(_)) if cache_read => "read",
+        (Some(_), Some(_)) => "empty",
+    };
     let target = Offscreen::new(device, options.width, options.height);
     // The passes that draw the scene's geometry: shadows, the lit parts and water.
     let mut timer = GpuTimer::new(device, queue, |label| {
@@ -1059,7 +1080,12 @@ pub fn run(options: &RouteOptions) -> Value {
         "ringRadius": if options.mode == Mode::Lod { Some(VALLEY_RING) } else { None },
         "detailResolution": (!river).then(|| options.tier().detail_resolution()),
         "sourceTriangles": (!river).then(|| options.tier().source_triangles()),
-        "warmUp": { "ms": round(warm_up_ms), "pipelines": warm_up_pipelines },
+        "warmUp": {
+            "ms": round(warm_up_ms),
+            "pipelines": warm_up_pipelines,
+            "pipelineCache": pipeline_cache,
+            "pipelineCacheStoredBytes": cache_stored,
+        },
         "initialLoad": {
             "wallMs": round(initial_load_ms),
             "coverageMs": coverage_ms.map(round),

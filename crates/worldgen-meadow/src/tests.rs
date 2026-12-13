@@ -516,3 +516,114 @@ fn grass_fields_close_into_a_sward_and_thin_where_the_ecology_says() {
     assert!(rock(10.0).iter().all(|c| total(c) > 0.05 && total(c) < 0.4));
     assert!(rock(13.0).iter().all(|c| *c == [0; 4]));
 }
+
+/// The mean [`bloom`] over a lattice's vertices.
+fn mean_bloom(source: &Source) -> f32 {
+    let vertices = source.positions.len() / 3;
+    (0..vertices).map(|v| bloom(source, v)).sum::<f32>() / vertices as f32
+}
+
+#[test]
+fn meadows_bloom_in_patches_more_by_forests_and_houses() {
+    // Open plains bloom in patches: some vertices fully, many not at all.
+    let mut open = Vec::new();
+    for x in -4..4 {
+        let lattice = Lattice::flat([x, 3], 32);
+        let source = lattice.source();
+        open.extend((0..source.positions.len() / 3).map(|v| bloom(&source, v)));
+    }
+    let full = open.iter().filter(|&&b| b > 0.9).count() as f32 / open.len() as f32;
+    let none = open.iter().filter(|&&b| b == 0.0).count() as f32 / open.len() as f32;
+    assert!(
+        (0.05..0.4).contains(&full) && none > 0.4,
+        "{full} full, {none} none"
+    );
+    let plains = open.iter().sum::<f32>() / open.len() as f32;
+    // A forest edge's light shade blooms more; the forest's gloom not at all.
+    let mut edge = Lattice::flat([0, 3], 32);
+    edge.shade = vec![0.25; edge.biomes.len()];
+    let mut gloom = Lattice::flat([0, 3], 32);
+    gloom.shade = vec![0.8; gloom.biomes.len()];
+    let open_here = mean_bloom(&Lattice::flat([0, 3], 32).source());
+    assert!(mean_bloom(&edge.source()) > open_here + 0.1, "{plains}");
+    assert_eq!(mean_bloom(&gloom.source()), 0.0);
+    // Round a house's clearing, more than in the open; in it, nothing.
+    let lattice = Lattice::flat([1, -2], 32);
+    let clearings = [[64.0, -128.0, 6.0, 5.0, 0.6]];
+    let house = Source {
+        clearings: &clearings,
+        ..lattice.source()
+    };
+    let near = |source: &Source| {
+        let (mut sum, mut n) = (0.0, 0);
+        for v in 0..source.positions.len() / 3 {
+            let [x, z] = [0, 2].map(|k| source.positions[v * 3 + k]);
+            if (x - 64.0).abs() < 16.0 && (z + 128.0).abs() < 15.0 {
+                sum += bloom(source, v);
+                n += 1;
+            }
+            if house.cleared(x, z) {
+                assert_eq!(bloom(&house, v), 0.0);
+            }
+        }
+        sum / n as f32
+    };
+    assert!(near(&house) > near(&lattice.source()) + 0.1);
+    // Never in the forest's biome, under water, on rock or on steep ground.
+    let mut forest = Lattice::flat([0, 3], 32);
+    forest.biomes.fill(1);
+    assert_eq!(mean_bloom(&forest.source()), 0.0);
+    let wet = Lattice::new([0, 3], 32, |_, _| 2.0, |_, _| 0.5);
+    assert_eq!(mean_bloom(&wet.source()), 0.0);
+    let rock = Lattice::new([0, 3], 32, |_, _| 11.0, |_, _| 0.0);
+    assert_eq!(mean_bloom(&rock.source()), 0.0);
+    let mut steep = Lattice::flat([0, 3], 32);
+    for normal in steep.normals.chunks_exact_mut(3) {
+        normal.copy_from_slice(&[0.7, 0.71, 0.0]);
+    }
+    assert_eq!(mean_bloom(&steep.source()), 0.0);
+}
+
+#[test]
+fn blooming_meadows_grow_flowers_over_a_short_sward() {
+    use crate::field::{FieldSpecies, grass_cover};
+    let (mut blooming, mut flowers_in_bloom, mut flowers_elsewhere, mut elsewhere) = (0, 0, 0, 0);
+    for x in -4..4 {
+        let lattice = Lattice::flat([x, 3], 32);
+        let source = lattice.source();
+        let cover = grass_cover(&source);
+        for (vertex, shares) in cover.iter().enumerate() {
+            let b = bloom(&source, vertex);
+            let [plains, short] =
+                [FieldSpecies::Plains, FieldSpecies::Short].map(|s| f32::from(shares[s as usize]));
+            if b > 0.9 {
+                // The tall plains grass gives way to a short sward.
+                assert!(short > 2.0 * plains, "{shares:?} at bloom {b}");
+                blooming += 1;
+            } else if b == 0.0 {
+                assert_eq!(short, 0.0);
+            }
+        }
+        // The kit's flower clusters gather where the meadow blooms.
+        let side = 33;
+        for patch in place(&source) {
+            let [px, _, pz] = patch.position;
+            let column = ((px - (x as f32 * 64.0 - 32.0)) / 2.0).round() as usize;
+            let row = ((pz - (3.0 * 64.0 - 32.0)) / 2.0).round() as usize;
+            let b = bloom(&source, row.min(32) * side + column.min(32));
+            let flower = patch.species.is_flower();
+            if b > 0.7 {
+                flowers_in_bloom += usize::from(flower);
+            } else if b < 0.05 {
+                flowers_elsewhere += usize::from(flower);
+                elsewhere += 1;
+            }
+        }
+    }
+    assert!(blooming > 100, "{blooming}");
+    assert!(flowers_in_bloom > 1000, "{flowers_in_bloom}");
+    assert!(
+        flowers_elsewhere * 50 < elsewhere,
+        "{flowers_elsewhere} of {elsewhere}"
+    );
+}

@@ -46,7 +46,7 @@
       "name": "rock",
       "nearby": {
         "rocks": 17,
-        "shrubs": 0,
+        "shrubs": 13,
         "trees": 21
       },
       "pitch": -0.08,
@@ -66,7 +66,7 @@
       "name": "house",
       "nearby": {
         "rocks": 5,
-        "shrubs": 0,
+        "shrubs": 1,
         "trees": 20
       },
       "pitch": 0.016,
@@ -86,7 +86,7 @@
       "name": "landscape",
       "nearby": {
         "rocks": 5,
-        "shrubs": 6,
+        "shrubs": 39,
         "trees": 37
       },
       "pitch": -0.003,

@@ -189,7 +189,7 @@ function toEffective(values: Record<string, SettingValue>): EffectiveSettings {
       quality:
         quality?.type === "choice" && (GRASS_QUALITIES as readonly string[]).includes(quality.value)
           ? (quality.value as MeadowQuality)
-          : "high",
+          : "medium",
     },
     seedSpec: seedSpec?.type === "text" ? seedSpec.value : "",
   };

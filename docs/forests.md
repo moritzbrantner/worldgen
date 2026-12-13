@@ -110,6 +110,63 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **Collision.** None, as for the trees in the browser (`docs/terrain-collision.md`): the
   deadwood kit's `collisionMesh`es are a follow-up.
 
+## On the drawn ground, hedgerows and forest edges
+
+The owner's WebGPU still on seed `green hills` showed a woodland bush hanging a metre over a
+grassy bank by the river, its shadow on the slope below, and another sunk into a slope's edge:
+the holly at (102.8, 77.4) on the bank of the river, which stood 0.84 m over the 2 m lattice
+drawn there and 1.49 m over the 4 m one.
+
+- **The cause.** worldgen-core roots every tree and shrub on the exact surface
+  (`TerrainSurface::sample`), but a chunk draws its lattice: flat triangles 2, 4 or 8 m across
+  by ring. On folded ground (river banks, crags, ridges) the two differ by up to a metre on the
+  2 m lattice and 2–3 m on the coarser ones. A bush also stood on the height at its centre
+  alone, while a hazel or hawthorn spreads about 3 m: on a slope its downhill side hung over
+  the ground even where the centre was right. The understory already stood on the drawn
+  ground.
+- **The fix** (`worldgen_forest::root`, `Ground::foot`). The forests set each tree and bush on
+  the chunk's drawn triangulation at its level of detail: the height at its foot, lowered to
+  the lowest drawn ground under its foot's lower rim (eight points at 0.4 of its reach,
+  `Entry::reach`: half the wider side of the kit's declared footprint for a woodland bush, a
+  trunk's flare for a tree), by at most 0.3 of its reach. Its model, turn, scale and tint are
+  still hashed from worldgen-core's placement, so a plant is the same at every level of detail;
+  only its height follows the triangles drawn under it. `rooted` plants a chunk's trees and
+  shrubs so; the native viewer's chunk payload and `pack` (the page's generation worker, both
+  lanes) both take them from it. worldgen-core's placement and collision are untouched.
+- **More bushes** (`worldgen_core`'s `hedges`). The lattice grows one tree or shrub per 7 m
+  cell, which scatters bushes evenly. Bushes now also gather where they do in the country:
+  along forest edges (the plains within 7 m of the forest biome, half the candidates), as loose
+  hedgerows along the borders between fields (the open plains' Voronoi cells of a jittered
+  58 m grid, about half of the borders hedged, broken by gaps), and round houses (a band 1.8 to
+  3.8 m beyond the clearing, open in front of the door). Candidates sit on a world-space 3.5 m
+  grid, owned by the chunk their jittered point falls in, so they are the same at every level
+  of detail; none grows near water, on ground steeper than 0.7, within 2.4 m of a trunk or 2 m
+  of the lattice's shrubs, in a clearing or on a rock. They are ordinary shrubs, so the forests
+  give them the bush of the trees round them: hawthorn, bramble and elder in the open, hazel and
+  holly along broadleaf woods, juniper by conifers. The geological valley has none.
+- **Paths.** The ordinary world has no paths or roads yet, so nothing gathers along them.
+
+`cargo run --release -p worldgen-forest --example plant_grounding` measures the plants' bases
+against the drawn triangulation over every chunk the scene acceptance route streams, at every
+level it is drawn at (450 chunk levels), at worldgen-core's height (before) and rooted (after);
+`plants_stand_on_the_drawn_ground` checks the bounds (none floats, none sinks deeper than its
+foot asks, a bush's downhill rim hangs at most 0.55 m on ground gentler than about 45°). The
+same plants, this branch's (main's plus the hedges' bushes):
+
+| Kind | Lattice | Plants | Float (m) | Sunk (m) | Bush rim gap (m) | Rims over 0.25 m |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| bushes | 2 m | 588 | 0.90 → 0 | 1.08 → 0.55 | 1.50 → 0.73 | 58 → 9 |
+| bushes | 4 m | 1 280 | 2.06 → 0 | 1.64 → 0.56 | 2.66 → 0.75 | 171 → 11 |
+| bushes | 8 m | 2 016 | 2.90 → 0 | 1.75 → 0.43 | 3.19 → 0.23 | 504 → 0 |
+| trees | 2 m | 1 808 | 1.00 → 0 | 0.37 → 0.13 | | |
+| trees | 4 m | 2 927 | 1.38 → 0 | 0.74 → 0.13 | | |
+| trees | 8 m | 3 933 | 2.31 → 0 | 1.23 → 0.14 | | |
+| understory | 2 and 4 m | 13 097 | 0 → 0 | 0 → 0 | | |
+
+"Sunk" after is the foot lowered on purpose under its downhill rim; the rims that still hang
+stand on a bank's lip, where the foot stopped at 0.3 of its reach so the bush does not vanish
+into the bank. Evidence: [`acceptance/bushes-and-flowers/`](acceptance/bushes-and-flowers/README.md).
+
 ## Lanes
 
 - **Native** (`apps/wgpu-viewer`): render-engine's kit reader reads the kits

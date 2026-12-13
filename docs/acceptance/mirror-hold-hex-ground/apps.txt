@@ -1,0 +1,55 @@
+# GPU compute apps (nvidia-smi --query-compute-apps) before and after each run, besides the desktop's ptyxis and resources.
+# Brave's GPU process (12407) was on the GPU throughout. The first native-* runs (driver shader cache on) are not reported.
+before main/native-cold1 2026-12-13T20:08:59+01:00: 12407, /opt/brave.com/brave/brave gpu-process; 591231, ./after-viewer
+after main/native-cold1 2026-12-13T20:10:43+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/native-cold1 2026-12-13T20:10:43+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/native-cold1 2026-12-13T20:12:57+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/native-cold2 2026-12-13T20:12:57+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after main/native-cold2 2026-12-13T20:13:35+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/native-cold2 2026-12-13T20:13:35+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/native-cold2 2026-12-13T20:14:13+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/native-warm 2026-12-13T20:14:13+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after main/native-warm 2026-12-13T20:14:51+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/native-warm 2026-12-13T20:14:51+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/native-warm 2026-12-13T20:17:07+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/native-capture 2026-12-13T20:17:07+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after main/native-capture 2026-12-13T20:18:38+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/native-capture 2026-12-13T20:18:38+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/nc-cold1 2026-12-13T20:19:43+01:00: 12407, /opt/brave.com/brave/brave gpu-process; 602530, ./after-viewer
+after main/nc-cold1 2026-12-13T20:22:28+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/nc-cold1 2026-12-13T20:22:28+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/nc-cold1 2026-12-13T20:24:41+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/nc-cold2 2026-12-13T20:24:41+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after main/nc-cold2 2026-12-13T20:25:26+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/nc-cold2 2026-12-13T20:25:26+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/nc-cold2 2026-12-13T20:27:48+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/nc-warm 2026-12-13T20:27:48+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after main/nc-warm 2026-12-13T20:30:16+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/nc-warm 2026-12-13T20:30:16+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/nc-warm 2026-12-13T20:33:10+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/browser1 2026-12-13T20:33:15+01:00: 12407, /opt/brave.com/brave/brave gpu-process; 621448, ./after-viewer
+after main/browser1 2026-12-13T20:37:33+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/browser1 2026-12-13T20:37:33+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/browser1 2026-12-13T20:41:56+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before main/browser2 2026-12-13T20:41:56+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after main/browser2 2026-12-13T20:46:25+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/browser2 2026-12-13T20:46:25+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/browser2 2026-12-13T20:49:55+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before bump/nc-cold1 2026-12-13T20:53:09+01:00: 12407, /opt/brave.com/brave/brave gpu-process; 647480, /home/moenarch/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-s
+after bump/nc-cold1 2026-12-13T20:55:25+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/nc-cold3 2026-12-13T20:55:25+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/nc-cold3 2026-12-13T20:56:11+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before bump/nc-cold2 2026-12-13T20:56:11+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after bump/nc-cold2 2026-12-13T20:56:58+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/nc-cold4 2026-12-13T20:56:58+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/nc-cold4 2026-12-13T21:00:23+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before bump/browser1 2026-12-13T21:00:23+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after bump/browser1 2026-12-13T21:04:36+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/browser3 2026-12-13T21:04:36+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/browser3 2026-12-13T21:06:06+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before bump/browser2 2026-12-13T21:06:06+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after bump/browser2 2026-12-13T21:10:14+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before pr/browser4 2026-12-13T21:10:14+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after pr/browser4 2026-12-13T21:14:30+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+before profile 2026-12-13T21:14:30+01:00: 12407, /opt/brave.com/brave/brave gpu-process
+after profile 2026-12-13T21:17:46+01:00: 12407, /opt/brave.com/brave/brave gpu-process

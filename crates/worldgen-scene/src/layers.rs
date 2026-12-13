@@ -10,8 +10,9 @@ use glam::{Vec2, Vec3, Vec4};
 use render_engine::{
     layered::{Cover, LayerLibrary, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
     material::{
-        Channel, DetailNormal, FlowSpace, Mapping, Sampling, StandardMaterial, SurfaceMask,
-        TextureData, WaterMaterial, WaterReflections, Wetness,
+        Channel, DetailNormal, FlowSpace, HexRotation, HexTiling, HexWeight, Mapping, Sampling,
+        StandardMaterial, Stochastic, SurfaceMask, TextureData, WaterMaterial, WaterReflections,
+        Wetness,
     },
     mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
@@ -284,6 +285,46 @@ pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -
     }
 }
 
+/// Each ground layer's hex-tiling seed ([`TERRAIN_LAYERS`]' order, render-engine#550): grass and
+/// gravel share their 2 m tile, and layers sharing a seed and a tile share the lattice, so each
+/// gets its own.
+pub const GROUND_HEX_SEEDS: [u32; 4] = [0x9e37_79b9, 0x85eb_ca6b, 0xc2b2_ae35, 0x27d4_eb2f];
+
+/// A terrain layer's stochastic sampling from its descriptor entry's `sampling` (asset-tooling's
+/// `docs/material-sampling.md`: `stochastic`, `rotation`, `weight`, `latticeScaleRepeats`), with
+/// `seed`; render-engine's defaults for the rest. A layer the kit does not declare `hex` tiles
+/// plainly. A bridge beside the reader until it reads the terrain set's layers
+/// (render-engine#554).
+pub fn ground_stochastic(sampling: &serde_json::Value, seed: u32) -> Result<Stochastic, String> {
+    match sampling["stochastic"].as_str() {
+        Some("hex") => {}
+        None | Some("none") => return Ok(Stochastic::None),
+        Some(other) => return Err(format!("unknown stochastic sampling {other}")),
+    }
+    let defaults = HexTiling::default();
+    let rotation = match sampling["rotation"].as_str() {
+        None | Some("free") => HexRotation::Free,
+        Some("flip") => HexRotation::Flip,
+        Some("none") => HexRotation::None,
+        Some(other) => return Err(format!("unknown hex rotation {other}")),
+    };
+    let weight = match sampling["weight"].as_str() {
+        None | Some("luminance") => HexWeight::Luminance,
+        Some("height") => HexWeight::HeightAlpha,
+        Some(other) => return Err(format!("unknown hex weight {other}")),
+    };
+    let scale = sampling["latticeScaleRepeats"]
+        .as_f64()
+        .map_or(defaults.scale, |s| s as f32);
+    Ok(Stochastic::Hex(HexTiling {
+        scale,
+        rotation,
+        weight,
+        seed,
+        ..defaults
+    }))
+}
+
 /// The textured ground (#127):
 /// asset-tooling's scanned ground materials as render-engine layers, mapped in the world so they
 /// run on across chunks. Grass lies everywhere; the forests' litter covers by each vertex's red
@@ -374,9 +415,13 @@ impl GroundLayers {
                 .as_array()
                 .filter(|mean| mean.len() == 3)
                 .ok_or_else(|| format!("{key}: no meanColor"))?;
+            let seed = GROUND_HEX_SEEDS[layers.len()];
+            let stochastic =
+                ground_stochastic(&entry["sampling"], seed).map_err(|e| format!("{key}: {e}"))?;
             layers.push(SurfaceLayer {
                 normal,
                 perceptual_roughness: roughness,
+                stochastic,
                 ..SurfaceLayer::new(color, tile_metres)
             });
             means.push(Vec3::from_array(std::array::from_fn(|i| {
@@ -540,5 +585,32 @@ mod tests {
             GroundLayers::masks(2, &[9], &[1, 2, 3, 4]),
             [9, 1, 2, 0, 0, 3, 4, 0]
         );
+    }
+
+    #[test]
+    fn ground_layers_hex_tile_as_the_kit_declares_each_with_its_own_seed() {
+        let declared = serde_json::json!({
+            "latticeScaleRepeats": 1, "rotation": "free", "stochastic": "hex", "weight": "height",
+        });
+        let Stochastic::Hex(hex) = ground_stochastic(&declared, 7).unwrap() else {
+            panic!("hex declared");
+        };
+        assert_eq!(
+            hex,
+            HexTiling {
+                scale: 1.0,
+                rotation: HexRotation::Free,
+                weight: HexWeight::HeightAlpha,
+                seed: 7,
+                ..HexTiling::default()
+            }
+        );
+        assert_eq!(
+            ground_stochastic(&serde_json::Value::Null, 7),
+            Ok(Stochastic::None)
+        );
+        assert!(ground_stochastic(&serde_json::json!({ "stochastic": "wang" }), 7).is_err());
+        let seeds: BTreeSet<_> = GROUND_HEX_SEEDS.iter().collect();
+        assert_eq!(seeds.len(), GROUND_HEX_SEEDS.len());
     }
 }

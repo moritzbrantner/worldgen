@@ -288,6 +288,16 @@ fn the_fetched_ground_detail_and_buildings_load() {
         }
         let base = ground.surface.base;
         assert!(base.normal.is_some() && (0.2..=1.0).contains(&base.perceptual_roughness));
+        // The set declares every layer hex tiled (render-engine#550), each with its own seed.
+        let layers =
+            std::iter::once(base).chain(ground.surface.overlays.iter().flatten().map(|o| o.layer));
+        let seeds: Vec<u32> = layers
+            .map(|layer| match layer.stochastic {
+                render_engine::material::Stochastic::Hex(hex) => hex.seed,
+                other => panic!("not hex tiled: {other:?}"),
+            })
+            .collect();
+        assert_eq!(seeds, crate::layers::GROUND_HEX_SEEDS);
     }
     if let Some(kits) = kits(KitLayer::SurfaceDetail) {
         let dressing = Dressing::load(&mut world, &mut loader, kits.get(SURFACE_DETAIL).unwrap())

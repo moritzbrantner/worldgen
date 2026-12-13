@@ -1927,7 +1927,7 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7daa2144e75a9350ff3117a2697e500533f2b784"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -1946,7 +1946,7 @@ dependencies = [
 [[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7daa2144e75a9350ff3117a2697e500533f2b784"
 dependencies = [
  "basisu",
  "gltf",
@@ -1958,7 +1958,7 @@ dependencies = [
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7daa2144e75a9350ff3117a2697e500533f2b784"
 dependencies = [
  "js-sys",
  "render-engine",

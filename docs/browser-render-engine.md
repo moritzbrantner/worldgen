@@ -124,10 +124,22 @@ mirror's batching all run in the worker; the main thread applies the changes.
   alone (`World::set_mirror_cell(INFINITY)`; `?mirrorCell=` takes metres): the
   mirror's 64 m cells drew 2.4 times the batches on the route
   (render-engine#560).
-- **Programs.** A new batch stays hidden until three-lighting has compiled its
-  programs in the background (`holdUncompiled`, a bridge until the mirror does,
-  render-engine#558); `pipelinesPending` counts them and the worker's calls not
-  yet applied, and the river route waits for 0.
+- **Holding.** The mirror holds a new batch until its programs have linked
+  (compiled in the background, a few kinds a frame) and its geometry, instance
+  buffers and textures are uploaded, within an upload budget of bytes a frame;
+  a batch given a new material draws the old one until the new one is ready
+  (`new WorldMirror({ renderer, uploadBudget })`, render-engine#558).
+  `pipelinesPending` counts `mirror.pending` and the worker's calls not yet
+  applied, and the river route's stills wait for 0. `?mirrorUpload=` takes the
+  budget in MiB (`inf` for none); the default is `MIRROR_UPLOAD_MIB`
+  ([acceptance](acceptance/mirror-hold-hex-ground/README.md)). Since
+  render-engine#564, `prepare` also compiles and first uses every program and
+  uploads the shown batches' instance edits within the budget, so
+  `Lighting.render` neither compiles nor uploads the world. The flight has
+  fewer frames over 50 ms than with the earlier bridge, but its median frame spends
+  4.6 ms in `prepare`, most of it three-lighting's upload stand-ins. The
+  route's `frames.csv` splits each frame into `applyMs`, `prepareMs` and
+  `renderMs`.
 - **Levels of detail.** The forests, rocks and buildings keep the medium
   profile's switch distances on WebGL 2 (`LOD_PROFILE`), as the lane did before.
 

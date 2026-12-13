@@ -69,7 +69,9 @@ in degrees, with the yaw turning from +x towards +z
 without a route, the player starts there. The native viewer without `--route`
 starts its camera there. `scripts/scene-acceptance.py` leaves the still out of
 its sheets. The owner's forest floor for the grass (#168) is
-`-100,-80,180,-14`.
+`-100,-80,180,-14`. A fifth value, `X,Z,YAW,PITCH,HEIGHT`, raises the eye to HEIGHT metres
+above the ground (`worldgen_core::review_view_above`): the ground's tiling from 30–60 m up
+([ground dressing](ground-dressing.md#textured-ground)).
 
 `scripts/scene-acceptance.py` writes `manifest.json`, `summary.md`,
 `views.jpg` and `flight.jpg`. The manifest pins:

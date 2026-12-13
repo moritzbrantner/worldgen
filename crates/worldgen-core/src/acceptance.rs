@@ -236,8 +236,21 @@ fn clear_of_ground(surface: &TerrainSurface, x: f32, z: f32, height: f32) -> [f3
 /// review captures and times the same spot on every lane; its subject is the
 /// point 20 m ahead.
 pub fn review_view(world: WorldConfig, x: f32, z: f32, yaw: f32, pitch: f32) -> AcceptanceView {
+    review_view_above(world, x, z, yaw, pitch, EYE)
+}
+
+/// [`review_view`] with the eye `height` metres above the ground (or water) instead of at
+/// standing height: a review from the air, such as the ground's tiling seen from 30–60 m up.
+pub fn review_view_above(
+    world: WorldConfig,
+    x: f32,
+    z: f32,
+    yaw: f32,
+    pitch: f32,
+    height: f32,
+) -> AcceptanceView {
     let surface = TerrainSurface::new(world);
-    let eye = clear_of_ground(&surface, x, z, EYE);
+    let eye = clear_of_ground(&surface, x, z, height);
     let ahead = [
         yaw.cos() * pitch.cos(),
         pitch.sin(),
@@ -621,5 +634,14 @@ mod tests {
         assert!((view.subject[0] - (x - 20.0 * pitch.cos())).abs() < 1e-3);
         assert!((view.subject[2] - z).abs() < 1e-3);
         assert!(view.subject[1] < y);
+        // From the air: the same spot and direction, 40 m above the ground.
+        let above = review_view_above(world, -100.0, -80.0, yaw, pitch, 40.0);
+        let [ax, ay, az] = above.pose.position;
+        assert_eq!([ax, az], [x, z]);
+        assert!(
+            ay >= ground + 40.0 - 1e-4 && ay < ground + 41.5,
+            "{ay} over {ground}"
+        );
+        assert_eq!(above.pose.yaw, yaw);
     }
 }

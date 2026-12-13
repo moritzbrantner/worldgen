@@ -2,6 +2,6 @@ Scene acceptance (before, 2026-12-13): seed `green hills`, 1920 × 1080, quality
 
 | GPU ms at the view | water | grass | rock | house | landscape |
 | --- | --- | --- | --- | --- | --- |
-| native (median / p95 of 120 frames) | 5.89 / 11.95 | 6.14 / 6.26 | 5.46 / 5.47 | 7.58 / 7.68 | 8.01 / 8.05 |
-| webgpu (median of 120 frames) | 6.68 | 7.00 | 6.47 | 8.59 | 9.10 |
-| webgl2 (median of 120 frames) | wall 17.6 | wall 16.1 | wall 14.5 | wall 22.7 | wall 33.6 |
+| native (median / p95 of 120 frames) | 5.28 / 10.36 | 5.28 / 5.40 | 4.39 / 4.65 | 6.43 / 6.52 | 5.89 / 6.25 |
+| webgpu (median of 120 frames) | 6.01 | 6.07 | 5.17 | 7.34 | 6.98 |
+| webgl2 (median of 120 frames) | wall 11.7 | wall 12.0 | wall 10.4 | wall 14.3 | wall 17.5 |

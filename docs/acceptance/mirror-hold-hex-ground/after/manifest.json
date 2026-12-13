@@ -1,5 +1,5 @@
 {
-  "label": "mirror-hold-hex-ground",
+  "label": "after",
   "date": "2026-12-13",
   "concept": "every image is a capture of actual output; no concept art or generated images",
   "seed": "green hills",
@@ -13,7 +13,7 @@
     "atmosphere": true,
     "ev100": 14.939241409301758,
     "hour": 10.5,
-    "grass": "high",
+    "grass": "medium",
     "degradations": "[]"
   },
   "cameras": {
@@ -81,7 +81,7 @@
         ],
         "nearby": {
           "rocks": 17,
-          "shrubs": 0,
+          "shrubs": 13,
           "trees": 21
         }
       },
@@ -103,7 +103,7 @@
         ],
         "nearby": {
           "rocks": 5,
-          "shrubs": 0,
+          "shrubs": 1,
           "trees": 20
         }
       },
@@ -125,7 +125,7 @@
         ],
         "nearby": {
           "rocks": 5,
-          "shrubs": 6,
+          "shrubs": 39,
           "trees": 37
         }
       },
@@ -155,13 +155,13 @@
   },
   "pins": {
     "worldgen": {
-      "commit": "5f7b01fc8b24c870fd5d2b855cab604463eaad50",
-      "dirty": true
+      "commit": "dae5d2e41b92edf92b72effbf26e1135c6512348",
+      "dirty": false
     },
-    "renderEngine": "git+https://github.com/moritzbrantner/render-engine?branch=main#ef402716fcd0ff512848145e54e8412168e8fd03",
+    "renderEngine": "git+https://github.com/moritzbrantner/render-engine?branch=main#7daa2144e75a9350ff3117a2697e500533f2b784",
     "browserPackages": {
       "@moritzbrantner/settings-browser": "github:moritzbrantner/settings#3ccd2a7",
-      "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#144f871"
+      "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#1a484bf"
     },
     "meadowKit": {
       "release": "asset-tooling greyhaven-meadow (rolling)",
@@ -198,9 +198,9 @@
         },
         "generation": 1,
         "startupMs": {
-          "adapter": 0.6999999955296516,
-          "device": 92.30000000447035,
-          "renderer": 16.400000005960464
+          "adapter": 0.6999999992549419,
+          "device": 105.60000000149012,
+          "renderer": 25.300000000745058
         },
         "vendor": 0
       },
@@ -235,368 +235,368 @@
     },
     "overhangTriangles": 2504,
     "rocks": 2737,
-    "shrubs": 1758,
-    "snapshotDigest": "a116110a3938d64c",
+    "shrubs": 3496,
+    "snapshotDigest": "2362f6fc1693b35d",
     "terrainTriangles": 271488,
     "trees": 8338,
     "waterTriangles": 20106
   },
   "native": {
-    "startupMs": 97.523,
+    "startupMs": 98.41,
     "cpuMs": {
-      "median": 3.633,
-      "p95": 14.061,
-      "max": 129.524
+      "median": 3.648,
+      "p95": 7.494,
+      "max": 261.621
     },
     "gpuMs": {
-      "median": 5.936,
-      "p95": 7.183,
-      "max": 50.11
+      "median": 5.702,
+      "p95": 6.588,
+      "max": 44.842
     },
     "draws": {
-      "median": 256,
-      "p95": 325,
-      "max": 387
+      "median": 270,
+      "p95": 346,
+      "max": 395
     },
     "visibleInstances": {
-      "median": 952,
-      "p95": 1275,
-      "max": 1451
+      "median": 1027,
+      "p95": 1353,
+      "max": 1484
     },
     "triangles": {
-      "median": 614787,
-      "p95": 843153,
-      "max": 1009758
+      "median": 621446,
+      "p95": 842458,
+      "max": 996925
     },
     "uploadChunkMs": {
-      "median": 0.058,
-      "p95": 0.224,
-      "max": 2.221
+      "median": 0.053,
+      "p95": 0.178,
+      "max": 3.217
     },
-    "framesWithMissingChunks": 70,
+    "framesWithMissingChunks": 65,
     "processVramPeakMiB": 980,
-    "rssHighWaterKiB": 903536,
+    "rssHighWaterKiB": 917448,
     "views": {
       "water": {
         "gpuMs": {
-          "median": 6.067,
-          "p95": 6.333
+          "median": 5.488,
+          "p95": 17.31
         },
         "cpuMs": {
-          "median": 2.065,
-          "p95": 45.836
+          "median": 2.055,
+          "p95": 43.809
         },
-        "draws": 233,
-        "visibleInstances": 1066,
-        "triangles": 731923,
-        "shadowTriangles": 710413,
-        "meadowPatches": 425
+        "draws": 239,
+        "visibleInstances": 1043,
+        "triangles": 716959,
+        "shadowTriangles": 718439,
+        "meadowPatches": 311
       },
       "grass": {
         "gpuMs": {
-          "median": 6.365,
-          "p95": 6.466
+          "median": 5.54,
+          "p95": 5.652
         },
         "cpuMs": {
-          "median": 2.748,
-          "p95": 48.23
+          "median": 2.133,
+          "p95": 43.765
         },
-        "draws": 264,
-        "visibleInstances": 945,
-        "triangles": 592003,
-        "shadowTriangles": 785820,
-        "meadowPatches": 333
+        "draws": 263,
+        "visibleInstances": 885,
+        "triangles": 569507,
+        "shadowTriangles": 755536,
+        "meadowPatches": 75
       },
       "rock": {
         "gpuMs": {
-          "median": 5.622,
-          "p95": 5.637
+          "median": 4.552,
+          "p95": 4.807
         },
         "cpuMs": {
-          "median": 3.161,
-          "p95": 31.984
+          "median": 1.708,
+          "p95": 36.828
         },
-        "draws": 258,
-        "visibleInstances": 959,
-        "triangles": 401956,
-        "shadowTriangles": 628154,
-        "meadowPatches": 176
+        "draws": 269,
+        "visibleInstances": 1034,
+        "triangles": 413626,
+        "shadowTriangles": 504644,
+        "meadowPatches": 24
       },
       "house": {
         "gpuMs": {
-          "median": 7.804,
-          "p95": 7.9
+          "median": 6.656,
+          "p95": 6.77
         },
         "cpuMs": {
-          "median": 2.599,
-          "p95": 61.08
+          "median": 2.321,
+          "p95": 53.677
         },
-        "draws": 372,
-        "visibleInstances": 1611,
-        "triangles": 1062803,
-        "shadowTriangles": 1070535,
-        "meadowPatches": 100
+        "draws": 382,
+        "visibleInstances": 1619,
+        "triangles": 1060094,
+        "shadowTriangles": 1067326,
+        "meadowPatches": 0
       },
       "landscape": {
         "gpuMs": {
-          "median": 8.097,
-          "p95": 9.345
+          "median": 6.011,
+          "p95": 6.379
         },
         "cpuMs": {
-          "median": 2.297,
-          "p95": 64.793
+          "median": 1.934,
+          "p95": 46.756
         },
-        "draws": 341,
-        "visibleInstances": 1166,
-        "triangles": 790630,
-        "shadowTriangles": 1090566,
-        "meadowPatches": 288
+        "draws": 358,
+        "visibleInstances": 1246,
+        "triangles": 802321,
+        "shadowTriangles": 901016,
+        "meadowPatches": 188
       },
       "view": {
         "gpuMs": {
-          "median": 4.564,
-          "p95": 4.7
+          "median": 4.113,
+          "p95": 4.249
         },
         "cpuMs": {
-          "median": 1.951,
-          "p95": 35.975
+          "median": 1.887,
+          "p95": 32.395
         },
-        "draws": 149,
-        "visibleInstances": 312,
-        "triangles": 213101,
-        "shadowTriangles": 581433,
-        "meadowPatches": 115
+        "draws": 152,
+        "visibleInstances": 298,
+        "triangles": 212538,
+        "shadowTriangles": 580858,
+        "meadowPatches": 4
       }
     }
   },
   "browser": {
     "webgpu": {
-      "startupMs": 24202.303654994466,
+      "startupMs": 20598.68319599991,
       "intervalMs": {
-        "p50": 4.299999997019768,
-        "p95": 16.30000000447035,
-        "max": 66.39999999850988,
-        "mean": 6.131663941128678
+        "p50": 3.900000002235174,
+        "p95": 15,
+        "max": 58.399999998509884,
+        "mean": 5.489751098096632
       },
       "cpuMs": {
-        "p50": 4,
-        "p95": 18.80000000447035,
-        "max": 41.5,
-        "mean": 6.512055555590325
+        "p50": 3.600000001490116,
+        "p95": 17.700000002980232,
+        "max": 43.099999997764826,
+        "mean": 5.962166666701022
       },
       "draws": {
-        "p50": 1140,
-        "p95": 1459,
-        "max": 1830,
-        "mean": 1125.685
+        "p50": 1180,
+        "p95": 1512,
+        "max": 1885,
+        "mean": 1157.2633333333333
       },
-      "framesMissingChunks": 90,
-      "longFrames": 7,
+      "framesMissingChunks": 94,
+      "longFrames": 2,
       "uploads": {
-        "chunks": 678,
+        "chunks": 677,
         "ms": {
           "p50": 0.3999999985098839,
-          "p95": 7,
-          "max": 19.30000000447035,
-          "mean": 1.249557522040377
+          "p95": 6.399999998509884,
+          "max": 28.699999999254942,
+          "mean": 1.263072378124541
         },
-        "meanBytes": 40683.6401179941
+        "meanBytes": 40580.2540620384
       },
       "gpuMemoryMiB": {
-        "before": 2052,
-        "peak": 2975,
-        "delta": 923
+        "before": 1124,
+        "peak": 2056,
+        "delta": 932
       },
       "stills": {
         "low": {
-          "draws": 989,
-          "encodeMs": 0.30000000447034836,
+          "draws": 1048,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 5.437632000000001,
+          "gpuMs": 4.941919999999999,
           "prepareMs": 0.7000000029802322,
           "submitMs": 0,
-          "wallMs": 5.708333333333333
+          "wallMs": 5.181666666672876
         },
         "downstream": {
-          "draws": 1225,
-          "encodeMs": 0.30000000447034836,
+          "draws": 1251,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 7.514688,
+          "gpuMs": 6.751168000000001,
           "prepareMs": 1,
           "submitMs": 0,
-          "wallMs": 7.789999999975165
+          "wallMs": 7.015000000006209
         },
         "rise": {
-          "draws": 1034,
-          "encodeMs": 0.30000000447034836,
+          "draws": 1068,
+          "encodeMs": 0.5,
           "frames": 120,
-          "gpuMs": 5.273792,
-          "prepareMs": 0.9000000059604645,
+          "gpuMs": 5.019359999999999,
+          "prepareMs": 1.1000000014901161,
           "submitMs": 0,
-          "wallMs": 5.557500000049671
+          "wallMs": 5.279166666666667
         },
         "overview": {
-          "draws": 687,
-          "encodeMs": 0.29999999701976776,
+          "draws": 704,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 4.085920000000001,
-          "prepareMs": 0.7999999970197678,
+          "gpuMs": 4.024352,
+          "prepareMs": 0.6999999992549419,
           "submitMs": 0,
-          "wallMs": 4.342500000012418
+          "wallMs": 4.2391666666604575
         },
         "water": {
-          "draws": 1107,
-          "encodeMs": 0.3999999985098839,
+          "draws": 1112,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 7.097279999999999,
-          "prepareMs": 0.8999999985098839,
+          "gpuMs": 6.254655999999999,
+          "prepareMs": 0.8000000007450581,
           "submitMs": 0,
-          "wallMs": 7.375
+          "wallMs": 6.532500000018627
         },
         "grass": {
-          "draws": 1144,
-          "encodeMs": 0.30000000447034836,
+          "draws": 1108,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 7.3048959999999985,
+          "gpuMs": 6.350432,
           "prepareMs": 1,
           "submitMs": 0,
-          "wallMs": 7.59249999995033
+          "wallMs": 6.604166666666667
         },
         "rock": {
-          "draws": 1063,
-          "encodeMs": 0.30000000447034836,
+          "draws": 1102,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 6.686623999999999,
+          "gpuMs": 5.34864,
           "prepareMs": 0.7999999970197678,
           "submitMs": 0,
-          "wallMs": 6.973333333308498
+          "wallMs": 5.584166666679084
         },
         "house": {
-          "draws": 1473,
+          "draws": 1487,
           "encodeMs": 0.3999999985098839,
           "frames": 120,
-          "gpuMs": 9.011935999999999,
+          "gpuMs": 7.601535999999999,
           "prepareMs": 1,
           "submitMs": 0,
-          "wallMs": 9.285000000024835
+          "wallMs": 8.124166666685293
         },
         "landscape": {
-          "draws": 1462,
+          "draws": 1507,
           "encodeMs": 0.3999999985098839,
           "frames": 120,
-          "gpuMs": 9.276895999999999,
+          "gpuMs": 7.141151999999999,
           "prepareMs": 1,
           "submitMs": 0,
-          "wallMs": 9.571666666679084
+          "wallMs": 7.395833333333333
         },
         "view": {
-          "draws": 1003,
-          "encodeMs": 0.30000000447034836,
+          "draws": 1008,
+          "encodeMs": 0.30000000074505806,
           "frames": 120,
-          "gpuMs": 5.651584000000001,
-          "prepareMs": 1,
+          "gpuMs": 5.1213120000000005,
+          "prepareMs": 0.9000000022351742,
           "submitMs": 0,
-          "wallMs": 6.065000000037253
+          "wallMs": 5.520833333333333
         }
       }
     },
     "webgl2": {
-      "startupMs": 6559.8785139955,
+      "startupMs": 8073.810449997836,
       "intervalMs": {
-        "p50": 8.200000002980232,
-        "p95": 20.399999998509884,
-        "max": 179.79999999701977,
-        "mean": 10.007841174507842
+        "p50": 9.599999997764826,
+        "p95": 24.400000002235174,
+        "max": 290.0999999977648,
+        "mean": 11.722430636967275
       },
       "cpuMs": {
-        "p50": 10.300000004470348,
-        "p95": 20.5,
-        "max": 169.39999999850988,
-        "mean": 11.560833333370587
+        "p50": 13,
+        "p95": 23.599999997764826,
+        "max": 164.59999999776483,
+        "mean": 13.231277777798887
       },
       "draws": {
-        "p50": 1020,
-        "p95": 1175,
-        "max": 1318,
-        "mean": 988.585
+        "p50": 1028,
+        "p95": 1251,
+        "max": 1392,
+        "mean": 1009.7733333333333
       },
-      "framesMissingChunks": 91,
-      "longFrames": 13,
+      "framesMissingChunks": 80,
+      "longFrames": 6,
       "uploads": {
-        "chunks": 676,
+        "chunks": 677,
         "ms": {
           "p50": 0.10000000149011612,
-          "p95": 0.6999999955296516,
-          "max": 3.1999999955296516,
-          "mean": 0.23579881645562734
+          "p95": 0.5,
+          "max": 1.6000000014901161,
+          "mean": 0.19113737075112242
         },
-        "meanBytes": 103788.34319526626
+        "meanBytes": 104071.65140324963
       },
       "gpuMemoryMiB": {
-        "before": 2052,
-        "peak": 3121,
-        "delta": 1069
+        "before": 1131,
+        "peak": 2212,
+        "delta": 1081
       },
       "stills": {
         "low": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 4,
-          "wallMs": 10.700000002980232
+          "cpuMs": 3.400000002235174,
+          "wallMs": 9.300000000745058
         },
         "downstream": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 5.399999998509884,
-          "wallMs": 17.799999997019768
+          "cpuMs": 4.199999999254942,
+          "wallMs": 14.899999998509884
         },
         "rise": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 3.8000000044703484,
-          "wallMs": 11.899999998509884
+          "cpuMs": 3.5,
+          "wallMs": 11
         },
         "overview": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 4.200000002980232,
-          "wallMs": 10.299999997019768
+          "cpuMs": 2.800000000745058,
+          "wallMs": 8.399999998509884
         },
         "water": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 4.399999998509884,
-          "wallMs": 14.699999995529652
+          "cpuMs": 3.800000000745058,
+          "wallMs": 12.100000001490116
         },
         "grass": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 6.100000001490116,
-          "wallMs": 16.799999997019768
+          "cpuMs": 3.899999998509884,
+          "wallMs": 12.300000000745058
         },
         "rock": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 3.8000000044703484,
-          "wallMs": 12.700000002980232
+          "cpuMs": 3.800000000745058,
+          "wallMs": 10.399999998509884
         },
         "house": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 7,
-          "wallMs": 18.69999999552965
+          "cpuMs": 4.799999997019768,
+          "wallMs": 14.400000002235174
         },
         "landscape": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 7.299999997019768,
-          "wallMs": 22.399999998509884
+          "cpuMs": 5,
+          "wallMs": 17.199999999254942
         },
         "view": {
           "frames": 120,
           "gpuMs": null,
-          "cpuMs": 3.7000000029802322,
-          "wallMs": 11.699999995529652
+          "cpuMs": 3.300000000745058,
+          "wallMs": 10.400000002235174
         }
       }
     }

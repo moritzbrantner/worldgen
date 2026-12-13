@@ -132,11 +132,14 @@ mirror's batching all run in the worker; the main thread applies the changes.
   `pipelinesPending` counts `mirror.pending` and the worker's calls not yet
   applied, and the river route's stills wait for 0. `?mirrorUpload=` takes the
   budget in MiB (`inf` for none); the default is `MIRROR_UPLOAD_MIB`
-  ([acceptance](acceptance/mirror-hold-hex-ground/README.md)). The flight
-  still hitches in `Lighting.render`. Shown batches' instance edits upload at
-  draw outside the budget, and some shadow and first-use programs compile or
-  link there (render-engine#564). The route's `frames.csv` splits each frame
-  into `applyMs`, `prepareMs` and `renderMs`.
+  ([acceptance](acceptance/mirror-hold-hex-ground/README.md)). Since
+  render-engine#564, `prepare` also compiles and first uses every program and
+  uploads the shown batches' instance edits within the budget, so
+  `Lighting.render` neither compiles nor uploads the world. The flight has
+  fewer frames over 50 ms than with the earlier bridge, but its median frame spends
+  4.6 ms in `prepare`, most of it three-lighting's upload stand-ins. The
+  route's `frames.csv` splits each frame into `applyMs`, `prepareMs` and
+  `renderMs`.
 - **Levels of detail.** The forests, rocks and buildings keep the medium
   profile's switch distances on WebGL 2 (`LOD_PROFILE`), as the lane did before.
 

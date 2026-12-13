@@ -254,13 +254,14 @@ before and after
 
 ![Up close](acceptance/mirror-hold-hex-ground/up-close-view.jpg)
 
-- **GPU.** Natively, +0.09 to +0.23 ms a view (two alternated rounds),
-  mostly in the lit opaque pass (+0.24 ms from the air). On WebGPU, +0.12 to
-  +0.38 ms. The ground's three world projections cost more than
-  render-engine's one-projection figure (0.31 → 0.41 ms).
-- **Compile time.** The hex-tiled ground's pipelines compile much more
-  slowly. Native warm-up went from 4.5–4.7 s to 9.9–10.2 s, and the WebGPU
-  startup went from 8.6–11.4 s to 13.8–24.2 s (render-engine#563).
+- **GPU.** Natively, +0.03 to +0.20 ms a view against the same render-engine
+  without hex tiling, mostly in the lit opaque pass. On WebGPU, −0.08 to +0.24
+  ms. The ground's three world projections cost more than render-engine's
+  one-projection figure (0.31 → 0.41 ms).
+- **Compile time.** None added since render-engine#563, which reads the
+  layers in one loop: the native warm-up of 58 pipelines takes 5.9–6.4 s
+  against 6.1–6.2 s without hex tiling (6.6 s on render-engine `da47d02`), and
+  the WebGPU first visit's fastest startup 17.8 s against 17.7 s.
 
 ### Not covered
 

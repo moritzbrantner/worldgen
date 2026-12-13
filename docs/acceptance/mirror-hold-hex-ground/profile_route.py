@@ -1,6 +1,7 @@
 """CPU-profile one WebGL 2 river-route flight and name what the long render frames spend.
 
-Usage: profile_route.py URL OUT.json  (then analyse with --analyse OUT.json)
+Usage: profile_route.py URL OUT.json  (then analyse with --analyse OUT.json, or
+--breakdown OUT.json prepare render apply for where each function's time goes over the flight)
 """
 
 import json
@@ -91,8 +92,50 @@ def analyse(path, threshold_ms=40.0):
     print("== all stretches, inclusive:", "; ".join(f"{k} {v:.0f}" for k, v in total_incl.most_common(30)))
 
 
+def breakdown(path, roots):
+    """Where the whole flight's time under each named function (`prepare`, `render`, `apply`) goes."""
+    profile = json.load(open(path))
+    nodes = {n["id"]: n for n in profile["nodes"]}
+    parent = {}
+    for n in profile["nodes"]:
+        for c in n.get("children", []):
+            parent[c] = n["id"]
+
+    def stack(node_id):
+        names = []
+        while node_id in nodes:
+            f = nodes[node_id]["callFrame"]
+            names.append(f"{f['functionName'] or '(anon)'}@{f['url'].rsplit('/', 1)[-1]}:{f['lineNumber']}")
+            node_id = parent.get(node_id)
+        return names
+
+    samples, deltas = profile["samples"], profile["timeDeltas"]
+    print(f"{sum(deltas) / 1000:.0f} ms profiled")
+    for root in roots:
+        total, self_c, child, incl = 0.0, Counter(), Counter(), Counter()
+        for i, sid in enumerate(samples):
+            dt = deltas[i + 1] / 1000 if i + 1 < len(deltas) else 0
+            st = stack(sid)
+            hits = [k for k, s in enumerate(st) if s.startswith(root + "@")]
+            if not hits:
+                continue
+            top = hits[-1]  # the outermost call
+            total += dt
+            self_c[st[0]] += dt
+            if top > 0:
+                child[st[top - 1]] += dt
+            for name in set(st[:top]):
+                incl[name] += dt
+        print(f"\n== {root}: {total:.0f} ms")
+        print("   direct children: " + "; ".join(f"{k} {v:.0f}" for k, v in child.most_common(8)))
+        print("   self: " + "; ".join(f"{k} {v:.0f}" for k, v in self_c.most_common(12)))
+        print("   inclusive: " + "; ".join(f"{k} {v:.0f}" for k, v in incl.most_common(20)))
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--analyse":
         analyse(sys.argv[2])
+    elif sys.argv[1] == "--breakdown":
+        breakdown(sys.argv[2], sys.argv[3:])
     else:
         record(sys.argv[1], sys.argv[2])

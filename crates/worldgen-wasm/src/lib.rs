@@ -146,17 +146,23 @@ pub fn acceptance_views(seed: &str) -> Vec<f32> {
 
 /// A review view of any spot for a text seed (#168,
 /// `worldgen_core::review_view`), as `[x, y, z, yaw, pitch]`: the eye at
-/// standing height above `(x, z)`, looking along `yaw` and `pitch` (radians).
+/// standing height above `(x, z)`, or `height` metres up
+/// (`worldgen_core::review_view_above`), looking along `yaw` and `pitch` (radians).
 #[wasm_bindgen]
-pub fn review_view(seed: &str, x: f32, z: f32, yaw: f32, pitch: f32) -> Vec<f32> {
+pub fn review_view(
+    seed: &str,
+    x: f32,
+    z: f32,
+    yaw: f32,
+    pitch: f32,
+    height: Option<f32>,
+) -> Vec<f32> {
     console_error_panic_hook::set_once();
-    let view = worldgen_core::review_view(
-        worldgen_core::WorldConfig::from_seed_text(seed),
-        x,
-        z,
-        yaw,
-        pitch,
-    );
+    let world = worldgen_core::WorldConfig::from_seed_text(seed);
+    let view = match height {
+        Some(height) => worldgen_core::review_view_above(world, x, z, yaw, pitch, height),
+        None => worldgen_core::review_view(world, x, z, yaw, pitch),
+    };
     let [x, y, z] = view.pose.position;
     vec![x, y, z, view.pose.yaw, view.pose.pitch]
 }

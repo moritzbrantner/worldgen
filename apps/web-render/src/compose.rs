@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use glam::Vec3;
 use render_engine::{mesh::MeshData, quality::QualityProfile};
 use render_engine_kits::Kit as ReadKit;
-use worldgen_forest::{KitName as ForestKitName, Model};
+use worldgen_forest::{KitName as ForestKitName, Model, PieceFit};
 use worldgen_light::SceneLight;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
@@ -89,11 +89,11 @@ pub struct Composition {
     /// The kits the page asked for that could not be read, each with its fetch script: the kits
     /// are required (#194), so the page shows them as an error ([`Self::kit_errors`]).
     kit_errors: BTreeSet<String>,
-    /// The footprints each forest release declares (#205), read from its manifest and descriptor
+    /// The fits each forest release declares (#205), read from its manifest and descriptor
     /// as soon as they are here, before its models: the plants' fit the page hands its
     /// generation worker ([`Self::plant_fit`]). Errors for a release that is not there or
     /// declares none.
-    forest_footprints: BTreeMap<ForestKitName, Result<Vec<(Model, [f32; 2])>, Vec<String>>>,
+    forest_footprints: BTreeMap<ForestKitName, Result<Vec<(Model, PieceFit)>, Vec<String>>>,
     pub stats: Stats,
     /// The page's clock (ms): `performance.now()` in the browser.
     now: fn() -> f64,

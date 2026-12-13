@@ -2,19 +2,21 @@
 # Fetches asset-tooling's Greyhaven tree, pine and nature kits (their rolling releases, followed by
 # branch) for the forests (#155): broadleaves grown by space colonisation with twig-cluster crowns
 # (asset-tooling#1015, #1020), whorled conifers with sprig sprays (#1016), three individuals per
-# species with `_WIND` weights, and the nature kit's bushes. The page serves them from
+# species with `_WIND` weights, the nature kit's bushes, the woodland bushes, the old-growth,
+# forest-floor and deadwood kits of the understory, and the ivy and moss kits that climb the
+# trunks, walls and rocks (docs/ivy-and-moss.md). The page serves them from
 # public/kits/<release>, and the native viewer reads the same directories. The trees and bushes are
 # drawn from these kits alone: without one the viewer stops and the page shows an error naming this
 # script (#194).
 #
-#   apps/web-three/scripts/fetch-forest-kits.sh                   # all three
+#   apps/web-three/scripts/fetch-forest-kits.sh                   # all of them
 #   apps/web-three/scripts/fetch-forest-kits.sh greyhaven-pines   # only the named ones
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 releases=("$@")
 [ ${#releases[@]} -gt 0 ] || releases=(greyhaven-trees greyhaven-pines greyhaven-nature woodland-bushes
-  greyhaven-old-growth greyhaven-forest-floor greyhaven-deadwood)
+  greyhaven-old-growth greyhaven-forest-floor greyhaven-deadwood ivy moss)
 
 for release in "${releases[@]}"; do
   case "$release" in
@@ -25,6 +27,8 @@ for release in "${releases[@]}"; do
     greyhaven-old-growth) tar=greyhaven-old-growth.kit.tar ;;
     greyhaven-forest-floor) tar=greyhaven-forest-floor.kit.tar ;;
     greyhaven-deadwood) tar=greyhaven-deadwood.kit.tar ;;
+    ivy) tar=ivy.kit.tar ;;
+    moss) tar=moss.kit.tar ;;
     *)
       echo "unknown kit $release" >&2
       exit 2

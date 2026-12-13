@@ -52,9 +52,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH] [--aa taa|msaa] [--no-pipeline-cache]
+  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -615,14 +615,19 @@ fn main() {
                     .map(|v| v.trim().parse::<f32>())
                     .collect::<Result<_, _>>()
                     .unwrap_or_default();
-                let [x, z, yaw, pitch] = values[..] else {
-                    usage("--view needs X,Z,YAW,PITCH (metres, degrees)")
+                let (&[x, z, yaw, pitch], height) = match values[..] {
+                    [ref view @ .., height] if view.len() == 4 && height > 0.0 => {
+                        (view.try_into().unwrap(), Some(height))
+                    }
+                    ref view if view.len() == 4 => (view.try_into().unwrap(), None),
+                    _ => usage("--view needs X,Z,YAW,PITCH[,HEIGHT] (metres, degrees)"),
                 };
                 view = Some(route::ReviewView {
                     x,
                     z,
                     yaw: yaw.to_radians(),
                     pitch: pitch.to_radians(),
+                    height,
                 });
             }
             "--help" | "-h" => usage(""),

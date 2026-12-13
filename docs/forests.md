@@ -110,6 +110,14 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **Collision.** None, as for the trees in the browser (`docs/terrain-collision.md`): the
   deadwood kit's `collisionMesh`es are a follow-up.
 
+## Ivy and moss
+
+asset-tooling's `ivy` and `moss` kits (fetched by `fetch-forest-kits.sh`) are forest entries of
+their own roles (`Role::Climber`, `Role::Mat`): ivy on grown trunks, houses' plain walls and corners and
+creeping out of the woods' edges, moss on rock tops, round stones' and trees' feet, along the
+houses' north foundations and on damp, shaded ground (`worldgen_forest::overgrowth`). They draw
+like ground cover through this layer. See [ivy and moss](ivy-and-moss.md).
+
 ## On the drawn ground, hedgerows and forest edges
 
 The owner's WebGPU still on seed `green hills` showed a woodland bush hanging a metre over a
@@ -195,8 +203,9 @@ shades the grass (below).
 ## The kits' fit, read once (#205)
 
 Placement sizes the plants by what their kits declare, not by copies in code: each forest
-model's footprint (`assets[].footprint`, width and depth). A bush's foot on sloping ground is
-half the wider side of its footprint (`PlantFit::reach`), a tree's crown, under which the litter
+model's footprint (`assets[].footprint`: width, depth and height) and, for the ivy and moss
+pieces fitted to a host, the length their `fit` declares (`docs/ivy-and-moss.md`). A bush's foot
+on sloping ground is half the wider side of its footprint (`PlantFit::reach`), a tree's crown, under which the litter
 lies and the grass is shaded, half the wider side of its own (`PlantFit::crown_reach`, at most
 5.5 m scaled as before), and an understory piece clears the core of its footprint of grass
 when its wider side is at least a metre (`floor_clearings`; hart's-tongue and mushrooms clear
@@ -206,10 +215,11 @@ the crowns' densities.
 - **Read where the kits are read.** Generation reads no kit. The apps read the footprints through
   render-engine's kit reader where they already load the kits (`worldgen_scene::forest`'s
   `plant_fit` and `kit_footprints`; the footprint itself is read beside the reader until it offers
-  one, render-engine#566) and hand generation a `worldgen_forest::PlantFit`: plain numbers, two
-  per model, no render-engine or glTF types.
+  one, and the attachment and fit beside it too, render-engine#566 and #568) and hand generation
+  a `worldgen_forest::PlantFit`: plain numbers, four per model, no render-engine or glTF types.
 - **Natively** the viewer reads it once from the opened kits and gives it to its generation pool
-  (`ChunkSource::World`); a forest kit that is missing or declares no footprint stops it, naming
+  (`ChunkSource::World`); a forest kit that is missing or declares no footprint (or, for a piece
+  fitted to a host, no fit) stops it, naming
   `fetch-forest-kits.sh` (#194).
 - **In the browser** the lane's wasm composition notes each forest release's footprints as soon
   as its manifest and descriptor are fetched, before its models (`Composition::plant_fit`), and

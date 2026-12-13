@@ -151,6 +151,18 @@ purpose. The Pages build fetches it.
 
   Each layer brings its own normal map. Its roughness is the mean of its ARM
   map. The ground therefore takes no detail normal while textured.
+- **Hex tiling.** Each layer is hex tiled (render-engine#550,
+  `SurfaceLayer::stochastic: Stochastic::Hex`): every read blends three
+  randomly offset and rotated copies of the layer's maps on a triangle
+  lattice, the higher detail (the colour map's alpha as height) winning at the
+  seams, so the tiles' repeat does not show from the air. The parameters are
+  the ones the set declares per layer (`sampling`: `stochastic: hex`, free
+  rotation, `weight: height`, one repeat a lattice cell), with render-engine's
+  defaults for the rest (exponent 7, contrast 0.6, copies under 1e-3
+  skipped). `GroundLayers::load` reads them (`ground_stochastic`, a bridge
+  until render-engine#554). Each layer has its own seed
+  (`GROUND_HEX_SEEDS`): grass and gravel share the 2 m tile, and layers
+  sharing a seed and a tile share the lattice.
 - **Masks.** Each terrain vertex carries four mask bytes (`_SURFACE_MASK`). Red
   is the litter under the kits' crowns (`worldgen_forest::floor_canopy`, only
   where the forest kits draw). Green and blue come from `worldgen-core`:
@@ -228,11 +240,31 @@ lanes ran one round each.
 - **Same seed.** Generation is unchanged: `ground` is new presentation data
   beside the snapshot, and the colours, heights and collision are untouched.
 
+### Hex tiling (render-engine#550)
+
+Before, the grass layer's bright tufts sat on a regular 2 m grid seen from
+the air. With hex tiling the grid is gone on every lane, and up close the
+twigs, grit and pebbles stay as sharp. The stills were taken from 40 m up
+over a meadow and a gravel bank (`--view -90,-150,-125,-43,40`) and up close
+with the grass field off. Rows are native, WebGPU and WebGL 2; columns are
+before and after
+([acceptance](acceptance/mirror-hold-hex-ground/README.md)):
+
+![From the air, detail](acceptance/mirror-hold-hex-ground/from-above-detail.jpg)
+
+![Up close](acceptance/mirror-hold-hex-ground/up-close-view.jpg)
+
+- **GPU.** Natively, +0.03 to +0.20 ms a view against the same render-engine
+  without hex tiling, mostly in the lit opaque pass. On WebGPU, −0.08 to +0.24
+  ms. The ground's three world projections cost more than render-engine's
+  one-projection figure (0.31 → 0.41 ms).
+- **Compile time.** None added since render-engine#563, which reads the
+  layers in one loop: the native warm-up of 58 pipelines takes 5.9–6.4 s
+  against 6.1–6.2 s without hex tiling (6.6 s on render-engine `da47d02`), and
+  the WebGPU first visit's fastest startup 17.8 s against 17.7 s.
+
 ### Not covered
 
-- **Hex tiling.** A layered material reads no `Sampling`, so the layers tile
-  plainly. The vertex colours' variation breaks up the repeats at eye height;
-  from the air the grass layer's tiles can show.
 - **More layers.** render-engine blends a base and three overlays, so the
   set's path, mud and sand layers are unused. Mud and sand are covered by the
   gravel layer with the shore's colours, and the wetness sheen stays on top.

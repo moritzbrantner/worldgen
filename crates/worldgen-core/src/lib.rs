@@ -24,7 +24,7 @@ mod valley;
 
 pub use acceptance::{
     ACCEPTANCE_NEARBY_RADIUS, ACCEPTANCE_VIEWS, AcceptanceView, acceptance_views, building_views,
-    review_view,
+    review_view, review_view_above,
 };
 pub use amplify::{
     AMPLIFIED_FORMAT, AMPLIFIED_VERSION, AMPLIFY_REVISION, AmplifiedGrid, AmplifiedHeader,

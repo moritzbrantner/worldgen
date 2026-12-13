@@ -129,6 +129,7 @@ fn main() {
                     plant_shrub(&chunk.shrubs[i], &chunk.trees).origin.y,
                 ),
                 Source::Cover(_) => ("understory", plant.origin.y),
+                Source::Overgrowth(_) => continue,
             };
             let (count, was, is) = worst.entry((kind, res)).or_default();
             *count += 1;

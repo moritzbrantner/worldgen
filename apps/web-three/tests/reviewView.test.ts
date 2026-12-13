@@ -12,6 +12,12 @@ describe("review views (#168)", () => {
     expect(reviewViewParam("?view=a,2,3,4")).toBeNull();
   });
 
+  test("?view= takes the eye's height above the ground as a fifth value", () => {
+    expect(reviewViewParam("?view=10,20,90,-40,45")).toEqual([10, 20, 90, -40, 45]);
+    expect(reviewViewParam("?view=10,20,90,-40,0")).toBeNull();
+    expect(reviewViewParam("?view=10,20,90,-40,45,1")).toBeNull();
+  });
+
   test("the camera looks along the view's yaw from +x towards +z, as natively", () => {
     const forward = (view: [number, number, number, number]) => {
       const [x, y] = reviewViewRotation(view);

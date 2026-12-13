@@ -63,14 +63,17 @@ export async function getWorldStreamingPlanner(): Promise<WorldStreamingPlanner>
   return plannerPromise;
 }
 
-/** A review view's pose for a text seed (#168): `[x, y, z, yaw, pitch]`, radians, at eye height. */
+/**
+ * A review view's pose for a text seed (#168): `[x, y, z, yaw, pitch]`, radians, at eye height or
+ * the view's height above the ground.
+ */
 export async function reviewView(
   seed: string,
-  [x, z, yaw, pitch]: ReviewView,
+  [x, z, yaw, pitch, height]: ReviewView,
 ): Promise<Float32Array> {
   const module = await loadWasm();
   const radians = Math.PI / 180;
-  return module.review_view(seed, x, z, yaw * radians, pitch * radians);
+  return module.review_view(seed, x, z, yaw * radians, pitch * radians, height);
 }
 
 export async function loadWorld(seed: string): Promise<WorldSnapshot> {

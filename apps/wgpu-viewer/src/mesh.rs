@@ -42,14 +42,17 @@ pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload 
             fit,
         );
         canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory, fit);
-        // The kits' plants (#155) on the drawn ground, as the page's generation worker packs
-        // them (`worldgen_forest::pack`).
+        // The kits' plants (#155) on the drawn ground, and the ivy and moss on them, the rocks
+        // and the buildings (`docs/ivy-and-moss.md`), as the page's generation worker packs them
+        // (`worldgen_forest::pack`).
         let (trees, shrubs) = worldgen_forest::rooted(&chunk.trees, &chunk.shrubs, &ground, fit);
+        let overgrowth = worldgen_forest::overgrowth(&chunk.trees, &ground, fit);
         plants = trees
             .into_iter()
             .flatten()
             .chain(shrubs)
             .chain(understory)
+            .chain(overgrowth)
             .collect();
     }
     let source = worldgen_meadow::Source {
@@ -252,11 +255,25 @@ fn with_alpha(mut mesh: MeshData, alpha: &[f32]) -> MeshData {
 /// about the kits' sizes. The viewer plants with the kits' own (`worldgen_scene::forest::plant_fit`).
 #[cfg(test)]
 pub fn test_fit() -> PlantFit {
-    use worldgen_forest::Role;
+    use worldgen_forest::{PieceFit, Role};
     PlantFit::from_fn(|model| match model.role() {
-        Role::Tree => [8.0, 8.0],
-        Role::Bush => [2.0, 2.0],
-        Role::Cover | Role::Wood => [1.5, 1.5],
+        Role::Tree => PieceFit {
+            footprint: [8.0, 8.0, 15.0],
+            fitted: 0.0,
+        },
+        Role::Bush => PieceFit {
+            footprint: [2.0, 2.0, 2.0],
+            fitted: 0.0,
+        },
+        Role::Cover | Role::Wood => PieceFit {
+            footprint: [1.5, 1.5, 0.5],
+            fitted: 0.0,
+        },
+        // The ivy's and moss's pieces fitted to a host are sized by their fit: give them one.
+        Role::Climber | Role::Mat => PieceFit {
+            footprint: [1.0, 1.0, 2.0],
+            fitted: 0.4,
+        },
     })
 }
 

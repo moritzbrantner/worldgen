@@ -95,7 +95,9 @@ export type ShowStats = { added: number; removed: number; uploadMs: number; uplo
  * on WebGL 2 `WorldMirror.apply`, `prepare` and three-lighting's `render`), draw calls and
  * triangles. WebGPU separates the main view's triangles from the shadow views'; WebGL 2 counts every
  * pass in `triangles`, and its `applyMs` is the part of `cpuMs` that applied the composition's
- * changes (the streaming's cost on the main thread).
+ * changes (the streaming's cost on the main thread), `prepareMs` the mirror's `prepare` (with the
+ * programs it started compiling, `compiles`, and the bytes it uploaded for held batches,
+ * `heldUploadBytes`) and `renderMs` three-lighting's `render`.
  */
 export type FrameWork = {
   cpuMs: number;
@@ -103,6 +105,12 @@ export type FrameWork = {
   triangles: number;
   shadowTriangles: number | null;
   applyMs?: number;
+  prepareMs?: number;
+  renderMs?: number;
+  compiles?: number;
+  heldUploadBytes?: number;
+  /** The context's linked programs after the frame (WebGL 2). */
+  programs?: number;
 };
 
 /** A started lane and the backends tried before it. */

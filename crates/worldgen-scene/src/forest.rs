@@ -22,7 +22,7 @@ use render_engine_kits::{Files, Kit, Loader, Model as KitScene, presets};
 
 pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
 
-use worldgen_forest::{KitName, LevelState, Model, Plant, PlantFit, Role, levels_at};
+use worldgen_forest::{KitName, LevelState, Model, PieceFit, Plant, PlantFit, Role, levels_at};
 
 use crate::{
     chunks::missing_kit,
@@ -141,29 +141,55 @@ impl ForestKit {
     }
 }
 
-/// A piece's footprint as its kit declares it (`assets[].footprint`: width along x, depth
-/// along z, m, unscaled). A bridge beside the reader until it offers the footprint
-/// (render-engine#566).
-fn footprint<F: Files>(kit: &Kit<F>, key: &str) -> Option<[f32; 2]> {
-    let footprint = &kit.piece(key)?.json["footprint"];
-    let side = |name: &str| footprint[name].as_f64().map(|v| v as f32);
-    Some([side("width")?, side("depth")?]).filter(|f| f.iter().all(|s| s.is_finite() && *s > 0.0))
+/// A piece's fit as its kit declares it: its footprint (`assets[].footprint`: width along x,
+/// depth along z, height, m, unscaled) and, for a piece fitted to a host, the length its `fit`
+/// declares for how it attaches (`assets[].attach`: a `column`'s `radius`, a `corner`'s `front`,
+/// a `foot` ring's `halfWidth`). A bridge beside the reader until it offers the footprint, the
+/// attachment and the fit (render-engine#566, render-engine#568).
+fn piece_fit<F: Files>(kit: &Kit<F>, key: &str) -> Result<PieceFit, &'static str> {
+    let json = &kit.piece(key).ok_or("not in its kit")?.json;
+    let length = |value: &serde_json::Value| {
+        value
+            .as_f64()
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let footprint = &json["footprint"];
+    let side = |name: &str| length(&footprint[name]);
+    let (Some(width), Some(depth), Some(height)) = (side("width"), side("depth"), side("height"))
+    else {
+        return Err("no footprint");
+    };
+    let fitted = match json["attach"].as_str() {
+        Some("column") => Some("radius"),
+        Some("corner") => Some("front"),
+        Some("foot") => Some("halfWidth"),
+        _ => None,
+    };
+    let fitted = match fitted {
+        Some(name) => length(&json["fit"][name]).ok_or("no fit")?,
+        None => 0.0,
+    };
+    Ok(PieceFit {
+        footprint: [width, depth, height],
+        fitted,
+    })
 }
 
-/// The footprints `kit`, the forests' release `name`, declares for each of its models
+/// The fit `kit`, the forests' release `name`, declares for each of its models
 /// ([`Model::all`]), or the models it declares none for, each an error naming the fetch script.
 pub fn kit_footprints<F: Files>(
     name: KitName,
     kit: &Kit<F>,
-) -> Result<Vec<(Model, [f32; 2])>, Vec<String>> {
+) -> Result<Vec<(Model, PieceFit)>, Vec<String>> {
     let (mut found, mut errors) = (Vec::new(), Vec::new());
     for model in Model::all().filter(|m| m.entry().kit == name) {
         let key = model.key();
-        match footprint(kit, &key) {
-            Some(footprint) => found.push((model, footprint)),
-            None => errors.push(missing_kit(
+        match piece_fit(kit, &key) {
+            Ok(fit) => found.push((model, fit)),
+            Err(error) => errors.push(missing_kit(
                 KitLayer::Forest,
-                &format!("{key}: no footprint in {}", name.release()),
+                &format!("{key}: {error} in {}", name.release()),
             )),
         }
     }
@@ -176,7 +202,7 @@ pub fn kit_footprints<F: Files>(
 
 /// The plants' fit from the footprints of every forest release ([`kit_footprints`]): what
 /// generation roots, litters and clears by (#205), as plain numbers.
-pub fn fit_of(footprints: &BTreeMap<Model, [f32; 2]>) -> Option<PlantFit> {
+pub fn fit_of(footprints: &BTreeMap<Model, PieceFit>) -> Option<PlantFit> {
     Model::all()
         .all(|m| footprints.contains_key(&m))
         .then(|| PlantFit::from_fn(|m| footprints[&m]))
@@ -221,7 +247,11 @@ impl Bark {
         match kit {
             KitName::Trees | KitName::OldGrowth | KitName::Deadwood => self.broadleaf,
             KitName::Pines => self.conifer,
-            KitName::Nature | KitName::WoodlandBushes | KitName::ForestFloor => None,
+            KitName::Nature
+            | KitName::WoodlandBushes
+            | KitName::ForestFloor
+            | KitName::Ivy
+            | KitName::Moss => None,
         }
     }
 }
@@ -276,8 +306,9 @@ pub fn foliage_material(
 }
 
 /// A material of `role`: trees and bushes take the foliage treatment ([`foliage_material`]);
-/// ground cover its cards alike, but its opaque parts (roots, stems, mushrooms) stay still; dead
-/// wood is bark without wind. Neither has a crown.
+/// ground cover and ivy their cards alike, but their opaque parts (roots, stems, mushrooms) stay
+/// still; dead wood is bark without wind; moss mats are the kit's material as it states it. None
+/// has a crown.
 pub fn material_for(
     role: Role,
     material: &StandardMaterial,
@@ -287,10 +318,12 @@ pub fn material_for(
     let detail = bark.map(|t| DetailNormal::bark(t, BARK_DETAIL_REPEATS));
     match role {
         Role::Tree | Role::Bush => foliage_material(material, plant, bark),
-        Role::Cover if material.alpha_mode != AlphaMode::Opaque => {
+        Role::Cover | Role::Climber if material.alpha_mode != AlphaMode::Opaque => {
             foliage_material(material, plant, None)
         }
-        Role::Cover | Role::Wood => material.clone().bark(None, detail),
+        Role::Cover | Role::Wood | Role::Climber => material.clone().bark(None, detail),
+        // Moss: the kit's mats as it states them.
+        Role::Mat => material.clone(),
     }
 }
 
@@ -329,6 +362,16 @@ pub fn declared_materials() -> Vec<StandardMaterial> {
         .chain([
             material_for(Role::Cover, &card, &cover, None),
             material_for(Role::Wood, &bark, &cover, None),
+            // The moss's mats, single-sided.
+            material_for(
+                Role::Mat,
+                &StandardMaterial {
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    ..StandardMaterial::default()
+                },
+                &cover,
+                None,
+            ),
         ])
         .collect()
 }

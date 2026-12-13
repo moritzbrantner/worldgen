@@ -1,5 +1,5 @@
 /**
- * The plants' fit the forests' kits declare (#205): each forest model's footprint, read in the
+ * The plants' fit the forests' kits declare (#205): each forest model's footprint and fit, read in the
  * wasm composition through render-engine's kit reader (`worldgen_scene::forest::kit_footprints`)
  * and handed here as `worldgen_forest::PlantFit::to_floats`, opaque to the page. The generation
  * worker roots, litters and clears by it; it plants nothing until it has it, and an empty fit

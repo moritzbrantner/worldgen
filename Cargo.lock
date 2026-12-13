@@ -3146,6 +3146,7 @@ dependencies = [
  "glam 0.34.3",
  "serde_json",
  "worldgen-core",
+ "worldgen-rocks",
  "worldgen-runtime",
 ]
 

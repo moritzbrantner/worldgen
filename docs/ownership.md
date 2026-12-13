@@ -48,7 +48,12 @@ TypeScript kit readers and the WebGL 2 lane's own layers are gone. What is left 
 - **Bridges beside the reader.** Things `worldgen-scene` does around the reader until
   render-engine offers them: the rocks' 2048 px texture budget (render-engine#553), the terrain
   set's layers and their texture arrays (render-engine#554), and one material per kit material
-  across scenes (render-engine#555).
+  across scenes (render-engine#555). The ivy and moss kits' `attach` and `fit` are read beside
+  the reader in `worldgen-scene`'s kit tests (render-engine#568).
+- **Measured until declared.** No tree kit declares its trunk's radius and no rock kit where moss
+  may lie, so `worldgen-scene`'s `sites` measures them on the meshes through the reader into
+  `worldgen_forest::overgrowth`'s `TRUNKS` and `ROCK_TOPS` (asset-tooling#1135,
+  [ivy and moss](ivy-and-moss.md)).
 - **Bridges beside the mirror.** The WebGL 2 lane hides a batch until three-lighting has compiled
   its programs (`mirrorLane.ts`'s `holdUncompiled`, render-engine#558), and batches by mesh and
   material alone instead of the mirror's 64 m cells (render-engine#560).

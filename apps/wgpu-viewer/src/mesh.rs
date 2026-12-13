@@ -61,18 +61,18 @@ pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
             grass_cover.clone(),
         ))
     });
-    // The kits' plants (#155) on the drawn ground, as the page's generation worker packs them
+    // The kits' plants (#155) on the drawn ground, and the ivy and moss on them, the rocks and
+    // the buildings (`docs/ivy-and-moss.md`), as the page's generation worker packs them
     // (`worldgen_forest::pack`).
-    let (trees, shrubs) = worldgen_forest::rooted(
-        &chunk.trees,
-        &chunk.shrubs,
-        &worldgen_forest::Ground::of(&chunk),
-    );
+    let ground = worldgen_forest::Ground::of(&chunk);
+    let (trees, shrubs) = worldgen_forest::rooted(&chunk.trees, &chunk.shrubs, &ground);
+    let overgrowth = worldgen_forest::overgrowth(&chunk.trees, &ground);
     let plants = trees
         .into_iter()
         .flatten()
         .chain(shrubs)
         .chain(understory)
+        .chain(overgrowth)
         .collect();
     // The textured ground's masks (#127): the litter under the crowns, the exposed rock and
     // the banks' gravel.

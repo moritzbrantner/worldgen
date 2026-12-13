@@ -293,6 +293,72 @@
       "key": "greyhaven-deadwood.kit.branches-scatter",
       "kit": "greyhaven-deadwood",
       "role": "wood"
+    },
+    {
+      "individuals": 1,
+      "key": "ivy.kit.wall-patch",
+      "kit": "ivy",
+      "role": "climber"
+    },
+    {
+      "individuals": 1,
+      "key": "ivy.kit.runner",
+      "kit": "ivy",
+      "role": "climber"
+    },
+    {
+      "individuals": 1,
+      "key": "ivy.kit.corner-wrap",
+      "kit": "ivy",
+      "role": "climber"
+    },
+    {
+      "individuals": 1,
+      "key": "ivy.kit.column-wrap",
+      "kit": "ivy",
+      "role": "climber"
+    },
+    {
+      "individuals": 1,
+      "key": "ivy.kit.ground-creeper",
+      "kit": "ivy",
+      "role": "climber"
+    },
+    {
+      "individuals": 1,
+      "key": "moss.kit.top-cap",
+      "kit": "moss",
+      "role": "mat"
+    },
+    {
+      "individuals": 1,
+      "key": "moss.kit.foot-ring",
+      "kit": "moss",
+      "role": "mat"
+    },
+    {
+      "individuals": 1,
+      "key": "moss.kit.step-strip",
+      "kit": "moss",
+      "role": "mat"
+    },
+    {
+      "individuals": 1,
+      "key": "moss.kit.corner-strip",
+      "kit": "moss",
+      "role": "mat"
+    },
+    {
+      "individuals": 1,
+      "key": "moss.kit.ground-mat",
+      "kit": "moss",
+      "role": "mat"
+    },
+    {
+      "individuals": 1,
+      "key": "moss.kit.scatter",
+      "kit": "moss",
+      "role": "mat"
     }
   ],
   "fade": {

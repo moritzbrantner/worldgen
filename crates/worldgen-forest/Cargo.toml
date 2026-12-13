@@ -11,6 +11,8 @@ license.workspace = true
 [dependencies]
 glam = "0.34"
 worldgen-core = { path = "../worldgen-core" }
+# The rocks' placement, which the moss lies on (`overgrowth`).
+worldgen-rocks = { path = "../worldgen-rocks" }
 
 [dev-dependencies]
 # The fixture the page's litter tint is checked against (#155).

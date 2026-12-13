@@ -300,3 +300,199 @@ fn the_fetched_ground_detail_and_buildings_load() {
             .expect("the outpost kit");
     }
 }
+
+/// One piece's descriptor entry (`assets[]`), read beside the reader, which does not state
+/// `attach` and `fit` (render-engine#566's bridge, as for the footprints).
+fn entry<'a, F: Files>(kit: &'a Kit<F>, key: &str) -> &'a serde_json::Value {
+    &kit.piece(key)
+        .unwrap_or_else(|| panic!("{key} not in its kit"))
+        .json
+}
+
+fn close(value: &serde_json::Value, expected: f32, what: &str) {
+    let value = value.as_f64().unwrap_or_else(|| panic!("{what}: {value}")) as f32;
+    assert!(
+        (value - expected).abs() < 2e-3,
+        "{what}: the kit has {value}, placement {expected}"
+    );
+}
+
+/// The ivy and moss kits' fits and sizes `worldgen_forest::overgrowth` places by, against the
+/// fetched descriptors: each piece where its `attach` says its origin goes. Skipped where they
+/// were not fetched.
+#[test]
+fn the_overgrowth_fits_are_the_fetched_kits() {
+    use worldgen_forest::overgrowth::*;
+    let Some(kits) = kits(KitLayer::Forest) else {
+        return;
+    };
+    let (ivy, moss) = (kits.get("ivy").unwrap(), kits.get("moss").unwrap());
+    let attach = [
+        (ivy, "ivy.kit.wall-patch", "wall"),
+        (ivy, "ivy.kit.runner", "wall"),
+        (ivy, "ivy.kit.corner-wrap", "corner"),
+        (ivy, "ivy.kit.column-wrap", "column"),
+        (ivy, "ivy.kit.ground-creeper", "ground"),
+        (moss, "moss.kit.top-cap", "top"),
+        (moss, "moss.kit.foot-ring", "foot"),
+        (moss, "moss.kit.step-strip", "block-foot"),
+        (moss, "moss.kit.corner-strip", "block-foot"),
+        (moss, "moss.kit.ground-mat", "ground"),
+        (moss, "moss.kit.scatter", "ground"),
+    ];
+    for (kit, key, expected) in attach {
+        assert_eq!(entry(kit, key)["attach"], expected, "{key}");
+    }
+    let bounds = |kit, key| kit_bounds(kit, key);
+    close(
+        &entry(ivy, "ivy.kit.column-wrap")["fit"]["radius"],
+        WRAP_RADIUS,
+        "wrap radius",
+    );
+    close(
+        &entry(ivy, "ivy.kit.corner-wrap")["fit"]["front"],
+        CORNER_FRONT,
+        "corner front",
+    );
+    let (min, max) = bounds(ivy, "ivy.kit.corner-wrap");
+    assert!((-min.z - CORNER_SIDE).abs() < 2e-3 && (max.y - CORNER_HEIGHT).abs() < 2e-3);
+    for (key, ([lo, hi], height)) in [
+        ("ivy.kit.wall-patch", WALL_PATCH),
+        ("ivy.kit.runner", RUNNER),
+    ] {
+        let (min, max) = bounds(ivy, key);
+        let found = [min.x, max.x, max.y];
+        let expected = [lo, hi, height];
+        assert!(
+            found
+                .iter()
+                .zip(expected)
+                .all(|(f, e)| (f - e).abs() < 2e-3),
+            "{key}: {found:?} {expected:?}"
+        );
+    }
+    let (min, _) = bounds(ivy, "ivy.kit.ground-creeper");
+    assert!((-min.z - CREEPER_BACK).abs() < 2e-3, "{min}");
+    close(
+        &entry(moss, "moss.kit.foot-ring")["fit"]["halfWidth"],
+        RING_HALF_WIDTH,
+        "ring",
+    );
+    for (key, half) in [
+        ("moss.kit.step-strip", STEP_STRIP_HALF),
+        ("moss.kit.corner-strip", CORNER_STRIP_HALF),
+    ] {
+        let (min, max) = bounds(moss, key);
+        assert!(
+            (max.x - half).abs() < 2e-3 && (min.x + half).abs() < 2e-3,
+            "{key}"
+        );
+    }
+}
+
+fn kit_bounds<F: Files>(kit: &Kit<F>, key: &str) -> (glam::Vec3, glam::Vec3) {
+    kit.piece(key)
+        .and_then(|p| p.bounds())
+        .unwrap_or_else(|| panic!("{key}: no bounds"))
+}
+
+/// The openings the ivy and moss keep clear of are the outpost kit's: every window, door and
+/// chimney its compositions put in a wall. Skipped where the kit was not fetched.
+#[test]
+fn the_overgrowth_openings_are_the_fetched_compositions() {
+    use worldgen_core::BuildingPlan;
+    use worldgen_forest::overgrowth::{Side, openings};
+    let Some(kits) = kits(KitLayer::Buildings) else {
+        return;
+    };
+    let descriptor = kits.get(OUTPOST).unwrap().descriptor().unwrap();
+    for plan in BuildingPlan::ALL {
+        let composition = &descriptor["compositions"][plan.composition()];
+        let [width, depth] = plan.footprint();
+        let mut found = Vec::new();
+        for item in composition["items"].as_array().unwrap() {
+            let module = item["key"].as_str().unwrap().rsplit('.').next().unwrap();
+            if !matches!(module, "wall-window" | "wall-door" | "chimney") {
+                continue;
+            }
+            let t = &item["translation"];
+            let (x, z) = (t[0].as_f64().unwrap() as f32, t[2].as_f64().unwrap() as f32);
+            let (side, s) = if (z - depth * 0.5).abs() < 1e-3 {
+                (Side::Front, x)
+            } else if (z + depth * 0.5).abs() < 1e-3 {
+                (Side::Back, x)
+            } else if (x - width * 0.5).abs() < 1e-3 {
+                (Side::East, z)
+            } else {
+                assert!((x + width * 0.5).abs() < 1e-3, "{plan:?} {item}");
+                (Side::West, z)
+            };
+            found.push((side, s, module));
+        }
+        assert_eq!(found.len(), openings(plan).len(), "{plan:?} {found:?}");
+        for (side, s, module) in found {
+            assert!(
+                openings(plan)
+                    .iter()
+                    .any(|&(o, c, _)| o == side && (c - s).abs() < 1e-3),
+                "{plan:?}: {module} at {side:?} {s} is not an opening"
+            );
+        }
+    }
+}
+
+/// `worldgen_forest::overgrowth`'s measured tables against the fetched kits' meshes: each
+/// trunk's radius and axis as `sites::trunk` measures it, and every moss cap hanging nowhere
+/// over its stone by more than its tolerance. Skipped where the kits were not fetched.
+#[test]
+fn the_overgrowth_sites_are_the_fetched_meshes() {
+    use crate::sites::{self, Site, Surface};
+    use worldgen_forest::overgrowth::{ROCK_TOPS, TRUNKS};
+    let (Some(forest), Some(rocks)) = (kits(KitLayer::Forest), kits(KitLayer::Rocks)) else {
+        return;
+    };
+    for trunk in TRUNKS {
+        let release = Model::all()
+            .find(|m| m.key() == trunk.key)
+            .unwrap()
+            .entry()
+            .kit
+            .release();
+        let (foot, middle, axis) = sites::trunk(forest.get(release).unwrap(), trunk.key)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{}: no trunk", trunk.key));
+        let measured = [foot, middle, axis.x, axis.y];
+        let table = [trunk.foot, trunk.middle, trunk.centre[0], trunk.centre[1]];
+        assert!(
+            measured
+                .iter()
+                .zip(table)
+                .all(|(m, t)| (m - t).abs() < 0.01),
+            "{}: measured {measured:?}, table {table:?}",
+            trunk.key
+        );
+    }
+    let cap = sites::moss_cap(forest.get("moss").unwrap()).unwrap();
+    let mut surfaces = HashMap::new();
+    for top in ROCK_TOPS {
+        let piece = PIECES.iter().find(|p| p.key == top.key).unwrap();
+        let release = piece.kit.release();
+        let surface = surfaces
+            .entry(top.key)
+            .or_insert_with(|| Surface::of(rocks.get(release).unwrap(), top.key).unwrap());
+        let site = Site {
+            centre: glam::Vec3::from_array(top.centre),
+            normal: glam::Vec3::from_array(top.normal),
+            scale: top.scale,
+            turn: top.turn,
+        };
+        let (gap, poking) = sites::cap_gap(surface, cap, site)
+            .unwrap_or_else(|| panic!("{top:?}: runs off its stone"));
+        // The table rounds to the millimetre.
+        assert!(
+            gap <= sites::float_tolerance(release) + 0.004,
+            "{top:?}: hangs {gap} m over"
+        );
+        assert!(poking <= 0.05, "{top:?}: the stone pokes through {poking}");
+    }
+}

@@ -8,6 +8,7 @@ mod buildings;
 mod ecology;
 mod erosion;
 mod far;
+mod hedges;
 mod imported;
 mod map;
 mod review;
@@ -578,7 +579,9 @@ fn vertex_world_coordinate(
 /// Placement does not depend on `config.resolution`. Public so consumers and
 /// benchmarks can measure or stage it (#38).
 ///
-/// Trees and shrubs grow one per cell of a 7 m lattice; rocks lie where their
+/// Trees and shrubs grow one per cell of a 7 m lattice, and more bushes along
+/// the forests' edges, the fields' hedgerows and round the houses
+/// (`hedges`); rocks lie where their
 /// geology puts them, in world space and clear of the trunks
 /// ([`generate_rocks`], `docs/rocks.md`).
 pub fn generate_instances(
@@ -614,6 +617,15 @@ pub fn generate_instances(
         }
     }
     let rocks = rocks::rocks_of(coord, &mut lattice, &mut water_memo);
+    // Then the bushes of the forests' edges, the fields' hedgerows and the
+    // houses' gardens, after the lattice's shrubs (`hedges`).
+    shrubs.extend(hedges::hedge_shrubs(
+        coord,
+        building.as_ref(),
+        &rocks,
+        &mut lattice,
+        &mut water_memo,
+    ));
     (trees, shrubs, rocks)
 }
 
@@ -1298,7 +1310,14 @@ mod tests {
         assert_eq!(first.shrubs, second.shrubs);
         assert_eq!(first.rocks, second.rocks);
         let [origin_x, origin_z] = chunk_origin(coord, config.size);
-        for instance in first.trees.iter().chain(&first.shrubs) {
+        // The lattice's trees keep its inset; the hedges' bushes (`hedges`)
+        // lie anywhere the chunk owns.
+        for instance in &first.shrubs {
+            let [x, _, z] = instance.position;
+            assert!((origin_x..origin_x + config.size).contains(&x));
+            assert!((origin_z..origin_z + config.size).contains(&z));
+        }
+        for instance in &first.trees {
             assert!(
                 instance.position[0] > origin_x + 4.0
                     && instance.position[0] < origin_x + config.size - 4.0
@@ -1499,14 +1518,15 @@ mod tests {
     /// the terrain, its normals, climate, water depths, overhangs and
     /// scenery, and so collision, are unchanged by them. Recaptured for the
     /// rocks (`docs/rocks.md`): the trees and shrubs are main's, checked
-    /// before recapture; only the rocks changed.
+    /// before recapture; only the rocks changed. Recaptured again for the
+    /// hedges' bushes (`hedges`): only the shrubs changed.
     #[test]
     fn ground_channels_match_main_before_the_shores() {
         for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-            (0xa82f_9a7d_2f8c_1201, 0x781e_3ae0_76fe_7ddb),
+            (0x403d_8b0e_9d63_4ea2, 0x781e_3ae0_76fe_7ddb),
             (0x2fe3_05ec_5be7_12f5, 0x9aa7_2aaa_0487_3dc0),
             (0x2c0a_9836_cb48_2a09, 0x4c18_ab2b_c7ff_9563),
-            (0xc5fc_cfe2_2b47_9728, 0x35f5_697e_afa3_1947),
+            (0xb22e_e273_3e2d_16d8, 0x35f5_697e_afa3_1947),
             (0xc688_85bb_a29f_ff50, 0x14d1_fc2d_eef9_bc9c),
             (0xe67c_52c9_ad19_4be7, 0x3216_d17e_2750_724f),
         ]) {
@@ -1555,7 +1575,7 @@ mod tests {
                 64.0,
                 16,
                 0x6d3a_faa3_8c5d_7cc5,
-                Some(0x31b0_0f48_33aa_99a8),
+                Some(0x9fac_c50a_d496_1407),
             ),
             (
                 "same seed",
@@ -1579,7 +1599,7 @@ mod tests {
                 120.0,
                 48,
                 0x00de_ca26_9f78_82ba,
-                Some(0xcd3e_b54d_d9e1_3e9e),
+                Some(0x3a04_3045_8d51_d60e),
             ),
             ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
             ("same seed", (-6, -3), 64.0, 16, 0x13a5_40ab_a923_8d1c, None),
@@ -1626,7 +1646,8 @@ mod tests {
     /// before the geological valley surface source existed and recaptured for
     /// 64-bit keys and rust-kernels noise (#130). Recaptured for the water
     /// surface and shore colours of #124; [`ground_channels_match_main_before_the_shores`]
-    /// pins every other channel to the earlier output. The default output must stay
+    /// pins every other channel to the earlier output. Recaptured for the bushes of
+    /// the forest edges, hedgerows and gardens (`hedges`). The default output must stay
     /// byte-identical; only the opt-in valley adds output.
     #[test]
     fn default_output_matches_the_main_golden_hash() {
@@ -1635,10 +1656,10 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x31b0_0f48_33aa_99a8,
+                0x9fac_c50a_d496_1407,
                 0x4b74_3970_e5e0_9847,
                 0x07bd_66f1_7b25_a383,
-                0xcd3e_b54d_d9e1_3e9e,
+                0x3a04_3045_8d51_d60e,
                 0xf9d8_ad43_a66d_5400,
                 0xc3f4_4973_0998_bb7d,
             ],

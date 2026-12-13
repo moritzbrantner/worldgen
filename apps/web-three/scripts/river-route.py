@@ -21,9 +21,10 @@ the before-and-after-without-a-layer comparisons use it.
 `--aa msaa` keeps render-engine's 4× MSAA on WebGPU instead of its temporal anti-aliasing (#172,
 `?aa=`, the native viewer's `--aa`).
 
-`--view X,Z,YAW,PITCH` flies a review view of one spot after the acceptance views, the still
-`view` (#168, `?view=`, the native viewer's `--view`): metres, and degrees with the yaw from +x
-towards +z. The owner's forest floor is `--view=-100,-80,180,-14`.
+`--view X,Z,YAW,PITCH[,HEIGHT]` flies a review view of one spot after the acceptance views, the
+still `view` (#168, `?view=`, the native viewer's `--view`): metres, and degrees with the yaw
+from +x towards +z, at eye height or HEIGHT m up. The owner's forest floor is
+`--view=-100,-80,180,-14`.
 
 `--grass-source kit` draws the meadow kit's grass patches instead of the grass field (#156). On
 WebGL 2 each still waits until the field's blades are placed, and `frames.csv` records its squares
@@ -271,7 +272,7 @@ def main():
     )
     parser.add_argument(
         "--view",
-        metavar="X,Z,YAW,PITCH",
+        metavar="X,Z,YAW,PITCH[,HEIGHT]",
         help="flies a review view of one spot last, the still `view` (#168), with ?view=",
     )
     parser.add_argument(

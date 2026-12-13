@@ -154,20 +154,27 @@ pub struct RouteOptions {
     pub anti_aliasing: worldgen_light::AntiAliasing,
 }
 
-/// A review view of one spot (#168, `--view X,Z,YAW,PITCH`): where it stands
-/// (m) and where it looks (radians, yaw from +x towards +z), at eye height
-/// (`worldgen_core::review_view`).
+/// A review view of one spot (#168, `--view X,Z,YAW,PITCH[,HEIGHT]`): where it stands
+/// (m) and where it looks (radians, yaw from +x towards +z), at eye height or HEIGHT m up
+/// (`worldgen_core::review_view`, `review_view_above`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReviewView {
     pub x: f32,
     pub z: f32,
     pub yaw: f32,
     pub pitch: f32,
+    /// The eye's height above the ground (m, the optional fifth value); `None` stands.
+    pub height: Option<f32>,
 }
 
 impl ReviewView {
     pub fn of(self, world: WorldConfig) -> worldgen_core::AcceptanceView {
-        worldgen_core::review_view(world, self.x, self.z, self.yaw, self.pitch)
+        match self.height {
+            Some(height) => worldgen_core::review_view_above(
+                world, self.x, self.z, self.yaw, self.pitch, height,
+            ),
+            None => worldgen_core::review_view(world, self.x, self.z, self.yaw, self.pitch),
+        }
     }
 }
 

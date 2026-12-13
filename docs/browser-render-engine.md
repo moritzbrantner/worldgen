@@ -49,19 +49,27 @@ mirrored (`World::mirrored`, render-engine#551). The page
   meshes and instances, and an unchanged one keeps its handles. A regenerated
   chunk is a new snapshot, so it gets a new id.
 - **Layers** (`worldgen-scene`'s `layers`, `chunks`). Terrain (vertex colours,
-  with the page's LOD skirts), overhang rock (flat-shaded, double-sided), water
+  with the page's LOD skirts), water
   through `WaterMaterial` (flow, waves, foam and caustics from the snapshot's
   `waterAttributes`, the depth as vertex alpha, local reflections on WebGPU
   only; [river surfaces](river-surfaces.md), #124), the Greyhaven kits' plants
   that the generation worker packs (`ChunkSnapshot.plants`, [forests](forests.md),
-  #155; `?forest=off` keeps the primitives' trunks, crowns and shrubs), the
+  #155; `?forest=off` draws none), the
   rock kits' pieces it places (`ChunkSnapshot.rockPlacements`,
-  [rocks](rocks.md); `?rocks=off` keeps the stand-ins), the outpost kit's
-  buildings ([buildings](buildings.md), #126) and, beyond the shown chunks, the
+  [rocks](rocks.md); `?rocks=off` draws none), the outpost kit's
+  buildings ([buildings](buildings.md), #126; their collision massing is Rapier's
+  alone) and, beyond the shown chunks, the
   [far terrain](far-terrain.md) (#150; `?far=off` draws the ring alone). Each
   layer has one material, the native viewer's. Water casts no shadow, and
   shrubs and rocks cast into the two nearest sun cascades only. Each chunk's
   meshes and instances are retained `World` handles on both lanes.
+- **Kits are required** (#194). Nothing stands in for a kit: until a layer's
+  kits are read it draws nothing, and a kit the page asked for that could not
+  be read is an error. The composition keeps each with the script that fetches
+  it (`Composition::kit_errors`, `kitErrors` on both lanes' wasm), `readKits`
+  resolves with them and the page shows them in a "Kits are missing" alert
+  (`data-kit-failure`) over the world. The switches `?forest=off` and
+  `?rocks=off` draw no trees or rocks, for comparisons without the layer.
 - **Meadow** ([grass lab](grass-lab.md), #125, #156). The generation worker
   places each chunk's `greyhaven-meadow` kit patches and computes its grass
   field's cover (`worldgen-meadow` through `worldgen-wasm`'s `meadow_patches`

@@ -7,21 +7,18 @@
 
 use std::collections::BTreeMap;
 
-use glam::{Vec2, Vec3};
-use render_engine::{
-    mesh::MeshData,
-    world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World},
-};
+use glam::Vec3;
+use render_engine::world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World};
 use render_engine_kits::{Files, Kit, Loader};
 use worldgen_core::BuildingPlacement;
 
-use worldgen_outpost::{Compositions, ModuleKey, Tier, foundation};
+use worldgen_outpost::{Compositions, ModuleKey, Tier};
 
-/// The kit in a [`World`]: every module primitive as a mesh and material, uploaded once.
+/// The kit in a [`World`]: every module primitive as a mesh and material, uploaded once. Its
+/// socles carry a building down a slope; nothing is drawn in their place (#194).
 pub struct BuildingLayer {
     modules: BTreeMap<ModuleKey, Vec<(MeshId, MaterialId)>>,
     compositions: Compositions,
-    stone: MaterialId,
     /// The shingle the kit's coarser roofs are in, and the slate drawn in
     /// its place on slate buildings.
     shingle_to_slate: Option<(MaterialId, MaterialId)>,
@@ -71,9 +68,6 @@ impl BuildingLayer {
                 .collect();
             modules.insert(key, parts);
         }
-        let stone = *named
-            .get("outpost-stone")
-            .ok_or("no outpost-stone material")?;
         let shingle_to_slate = named
             .get("outpost-shingle")
             .copied()
@@ -81,7 +75,6 @@ impl BuildingLayer {
         Ok(Self {
             modules,
             compositions,
-            stone,
             shingle_to_slate,
         })
     }
@@ -120,21 +113,6 @@ impl BuildingLayer {
             .level(building, view.eye, view.tan_half_fov, view.tier)
     }
 
-    /// The plain stone foundation's mesh under a building on a slope, for a
-    /// kit without socles; the caller owns it with the chunk and draws it with
-    /// [`Self::stone`].
-    pub fn foundation(&self, building: &BuildingPlacement) -> Option<MeshData> {
-        if self.compositions.has_socles() {
-            return None;
-        }
-        foundation_mesh(building)
-    }
-
-    /// The foundations' material.
-    pub fn stone(&self) -> MaterialId {
-        self.stone
-    }
-
     /// Removes the kit's meshes from `world` (materials and textures stay,
     /// as render-engine keeps them).
     pub fn remove(self, world: &mut World) {
@@ -142,25 +120,6 @@ impl BuildingLayer {
             world.remove_mesh(mesh);
         }
     }
-}
-
-/// [`foundation`] as render-engine mesh data, with tangents for the stone's
-/// normal map.
-pub fn foundation_mesh(building: &BuildingPlacement) -> Option<MeshData> {
-    let sides = foundation(building)?;
-    let mut mesh = MeshData {
-        positions: sides
-            .positions
-            .iter()
-            .map(|p| Vec3::from_array(*p))
-            .collect(),
-        normals: sides.normals.iter().map(|n| Vec3::from_array(*n)).collect(),
-        uvs: sides.uvs.iter().map(|uv| Vec2::from_array(*uv)).collect(),
-        indices: sides.indices,
-        ..MeshData::default()
-    };
-    mesh.generate_tangents().ok()?;
-    Some(mesh)
 }
 
 /// A shown chunk's buildings as retained instances at their level of detail

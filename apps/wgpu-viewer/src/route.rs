@@ -143,7 +143,7 @@ pub struct RouteOptions {
     /// views (#146, `worldgen_core::building_views`).
     pub building_shots: bool,
     /// Draws the river route's trees and shrubs from the Greyhaven kits
-    /// where they were fetched (#155); without it, the primitive shapes.
+    /// (#155); without it (`--no-forest`), none (#194).
     pub forest: bool,
     /// Keeps the river route's ground in its vertex colours (`--plain-ground`):
     /// without the terrain kit's textures (#127).
@@ -1120,19 +1120,19 @@ pub fn run(options: &RouteOptions) -> Value {
             "processVramPeakMiB": peak_vram_mib,
         },
         "meadow": meadow_report(options, meadow_kit.as_ref(), &records, &stills),
-        // The trees and shrubs (#155): from the kits, or the primitives.
+        // The trees and shrubs (#155): from the kits, or none with `--no-forest` (#194).
         "forest": json!({
-            "source": if chunks.has_forest() { "kits" } else { "primitives" },
+            "source": if chunks.has_forest() { "kits" } else { "none" },
             "loadMs": round(forest_load_ms),
             "lodScale": worldgen_forest::lod_scale(options.quality.name()),
             "views": views.iter().zip(&view_forest).map(|(view, (levels, fading))| {
                 (view.name.to_string(), json!({ "levels": levels, "crossFading": fading }))
             }).collect::<serde_json::Map<_, _>>(),
         }),
-        // The rocks (docs/rocks.md): the kits' pieces where fetched, else the
-        // stand-ins fitted to each piece.
+        // The rocks (docs/rocks.md): the kits' pieces, which the route requires
+        // (#194).
         "rocks": json!({
-            "source": if chunks.rock_pieces() > 0 { "kits" } else { "primitives" },
+            "source": if chunks.rock_pieces() > 0 { "kits" } else { "none" },
             "pieces": chunks.rock_pieces(),
             "loadMs": round(rocks_load_ms),
             "lodScale": worldgen_forest::lod_scale(options.quality.name()),
@@ -1141,7 +1141,6 @@ pub fn run(options: &RouteOptions) -> Value {
                     "levels": levels,
                     "beyondMaxDistance": hidden,
                     "kitInstances": instances.get(&crate::scene::Layer::Rocks).copied().unwrap_or(0),
-                    "standIns": instances.get(&crate::scene::Layer::Rock).copied().unwrap_or(0),
                 }))
             }).collect::<serde_json::Map<_, _>>(),
         }),

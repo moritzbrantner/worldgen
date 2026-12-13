@@ -2,8 +2,8 @@
 # Fetches asset-tooling's surface-detail set (its rolling release, followed by branch; asset-tooling
 # #1007) for the ground and rock dressing (#127): tiling detail normal maps per material class in
 # KTX2 (UASTC) with the descriptor of their recommended scale and strength. The native viewer and
-# both browser lanes read public/kits/surface-detail; without it, nothing else changes and no detail
-# normals are drawn.
+# both browser lanes read public/kits/surface-detail; without it the viewer stops and the page
+# shows an error naming this script (#194).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

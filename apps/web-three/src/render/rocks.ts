@@ -4,7 +4,7 @@ import { loadWasm } from "../world/loadWorld";
  * The rocks (`docs/rocks.md`): worldgen-core's rocks drawn from asset-tooling's rock kits, as
  * `crates/worldgen-rocks` draws them natively and on WebGPU. The page's generation worker places
  * each chunk's rocks (`worldgen-wasm` packs `ChunkSnapshot.rockPlacements`); the pieces' table
- * (kit, key, footprint, collision, stand-in) is `worldgen_rocks::pieces_json`, read from the
+ * (kit, key, footprint, collision, collision proxy) is `worldgen_rocks::pieces_json`, read from the
  * adapter, so neither lane nor the Rapier colliders repeat it.
  */
 
@@ -24,8 +24,8 @@ export type RockPiece = {
   mossy: boolean;
   /** The collision Rapier builds from it (`worldgen_rocks::Collider`). */
   collider: "hull" | "mesh" | "none";
-  /** Its stand-in where its kit was not fetched, in its frame. */
-  primitive: { positions: number[]; normals: number[]; indices: number[] };
+  /** Its collision proxy until its kit's collision mesh is read, in its frame (never drawn). */
+  primitive: { positions: number[]; indices: number[] };
 };
 
 export type RockTable = { rockFloats: number; switch: number[]; pieces: RockPiece[] };
@@ -78,7 +78,7 @@ const listeners = new Set<(collisions: RockCollisions) => void>();
  * The rock kits' collision meshes from the lane's composition (`rockCollisions`: the descriptors
  * render-engine's kit reader read, `worldgen_scene::kits::rock_collisions`), for the Rapier
  * colliders: JSON by piece index, flat `vertices` and `triangles`. Empty where the kits were not
- * read (`?rocks=off`, not fetched): every solid rock then collides as its stand-in.
+ * read (`?rocks=off`, not fetched): every solid rock then collides as its collision proxy.
  */
 export function publishRockCollisions(json: string): void {
   const parsed = JSON.parse(json) as Record<string, { vertices: number[]; triangles: number[] }>;
@@ -98,7 +98,7 @@ export function onRockCollisions(listener: (collisions: RockCollisions) => void)
   return () => listeners.delete(listener);
 }
 
-/** Whether the page draws the rocks from their kits; `?rocks=off` keeps the stand-ins. */
+/** Whether the page draws the rocks from their kits; `?rocks=off` draws none (#194). */
 export function rocksEnabled(search: string): boolean {
   return new URLSearchParams(search).get("rocks") !== "off";
 }

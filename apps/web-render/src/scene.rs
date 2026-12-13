@@ -5,9 +5,9 @@
 //! scene's composition, as the native viewer's `scene.rs` does (#123 PR A).
 //! The page shows the chunks its streaming chose (a chunk's own LOD, or a
 //! cached LOD standing in for it) and hands each one here once
-//! ([`ChunkScene::add`]): its terrain, overhang and water meshes are uploaded
-//! and retained instances draw them and its trees, shrubs and rocks, which
-//! are instances of meshes the whole world shares. A chunk the page stops
+//! ([`ChunkScene::add`]): its terrain and water meshes are uploaded and
+//! retained instances draw them and its kits' plants, rocks and buildings
+//! (none where a kit is not here, #194). A chunk the page stops
 //! showing is removed with every handle ([`ChunkScene::remove`]). Every layer
 //! has its own material, so later material work changes a layer without
 //! touching the chunk lifecycle.
@@ -28,7 +28,7 @@ use render_engine::{
     scene::{Camera, Scene, ShadowFilter, Tonemapping},
 };
 use worldgen_meadow::{MeadowChunk, field::GrassField};
-use worldgen_scene::{chunks::Upright, meadow::field_tile};
+use worldgen_scene::meadow::field_tile;
 pub use worldgen_scene::{
     chunks::{Chunk as ChunkPayload, ChunkHandles, UploadStats},
     layers::{Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water_reflections},
@@ -37,12 +37,11 @@ pub use worldgen_scene::{
 /// Floats per vertex of the snapshot's water attributes
 /// (`worldgen_core::WATER_ATTRIBUTES`): u, v, current, foam.
 pub const WATER_ATTRIBUTES: usize = 4;
-/// Floats per packed scenery instance: x, y, z, rotation, scale.
-pub const INSTANCE_FLOATS: usize = 5;
 
 /// One chunk as the page hands it over: the arrays of its snapshot (the terrain already built
-/// and tinted by the page's `terrainMesh`) and its scenery packed [`INSTANCE_FLOATS`] floats an
-/// instance, into `worldgen-scene`'s [`ChunkPayload`].
+/// and tinted by the page's `terrainMesh`) and its kit content packed by the generation crates,
+/// into `worldgen-scene`'s [`ChunkPayload`]. The buildings' collision massing stays with the
+/// page's Rapier world; it is not drawn (#194).
 pub trait PagePayload: Sized {
     #[allow(clippy::too_many_arguments)]
     fn from_arrays(
@@ -54,10 +53,6 @@ pub trait PagePayload: Sized {
         water_depths: &[f32],
         water_attributes: &[f32],
         water_indices: &[u32],
-        cave_positions: &[f32],
-        cave_indices: &[u32],
-        trees: &[f32],
-        shrubs: &[f32],
         rocks: &[f32],
         meadow: &[f32],
         buildings: &[f32],
@@ -68,7 +63,7 @@ pub trait PagePayload: Sized {
     fn with_surface_mask(self, mask: &[u8]) -> Self;
 
     /// The chunk's plants (#155), packed by `worldgen_forest::pack` in the generation worker;
-    /// malformed rows are left out (their primitives draw).
+    /// malformed rows are left out.
     fn with_plants(self, packed: &[f32]) -> Self;
 
     /// Grows the chunk's grass field (#156): `cover` (`worldgen_meadow`'s `grass_cover`, four
@@ -99,9 +94,9 @@ impl Payload {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 impl Payload {
-    /// The page's terrain mesh, the snapshot's water (with its #124 attributes) and overhang,
-    /// its trees, shrubs and rocks packed `x, y, z, rotation, scale`, its meadow patches packed
-    /// by `worldgen-meadow` (#125), its building packed `worldgen_outpost::BUILDING_FLOATS`
+    /// The page's terrain mesh, the snapshot's water (with its #124 attributes), its rocks
+    /// packed by `worldgen_rocks::pack`, its meadow patches packed by `worldgen-meadow` (#125),
+    /// its building packed `worldgen_outpost::BUILDING_FLOATS`
     /// floats (#126), its plants (#155), the textured ground's masks (#127) and `grass`, the
     /// cover of the grass field it grows (#156, `worldgen-wasm`'s `meadow_grass`, four bytes a
     /// lattice vertex; empty for none) on the lattice of the chunk at `x`, `z`, `size` metres
@@ -120,10 +115,6 @@ impl Payload {
         water_depths: &[f32],
         water_attributes: &[f32],
         water_indices: &[u32],
-        cave_positions: &[f32],
-        cave_indices: &[u32],
-        trees: &[f32],
-        shrubs: &[f32],
         rocks: &[f32],
         meadow: &[f32],
         buildings: &[f32],
@@ -145,10 +136,6 @@ impl Payload {
                 water_depths,
                 water_attributes,
                 water_indices,
-                cave_positions,
-                cave_indices,
-                trees,
-                shrubs,
                 rocks,
                 meadow,
                 buildings,
@@ -158,20 +145,6 @@ impl Payload {
             .with_surface_mask(surface_mask),
         )
     }
-}
-
-/// The page's packed placements ([`INSTANCE_FLOATS`] floats each).
-fn uprights(values: &[f32]) -> Vec<Upright> {
-    values
-        .as_chunks::<INSTANCE_FLOATS>()
-        .0
-        .iter()
-        .map(|[x, y, z, rotation, scale]| Upright {
-            position: Vec3::new(*x, *y, *z),
-            rotation: *rotation,
-            scale: *scale,
-        })
-        .collect()
 }
 
 impl PagePayload for ChunkPayload {
@@ -184,25 +157,18 @@ impl PagePayload for ChunkPayload {
         water_depths: &[f32],
         water_attributes: &[f32],
         water_indices: &[u32],
-        cave_positions: &[f32],
-        cave_indices: &[u32],
-        trees: &[f32],
-        shrubs: &[f32],
         rocks: &[f32],
         meadow: &[f32],
         buildings: &[f32],
     ) -> Self {
         Self {
             terrain: (!indices.is_empty()).then(|| channels(positions, normals, colors, indices)),
-            overhang: flat_shaded(cave_positions, cave_indices),
             water: water_surface(
                 water_positions,
                 water_depths,
                 water_attributes,
                 water_indices,
             ),
-            trees: uprights(trees),
-            shrubs: uprights(shrubs),
             // Malformed rows are left out.
             rocks: worldgen_rocks::unpack(rocks)
                 .into_iter()
@@ -226,6 +192,7 @@ impl PagePayload for ChunkPayload {
         self.plants = worldgen_forest::unpack(packed)
             .into_iter()
             .flatten()
+            .map(|(_, plant)| plant)
             .collect();
         self
     }
@@ -282,24 +249,6 @@ pub fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec
         indices,
         ..MeshData::default()
     }
-}
-
-/// The overhang trimesh with one normal per face, as the browser drew it.
-fn flat_shaded(positions: &[f32], indices: &[u32]) -> Option<MeshData> {
-    if indices.is_empty() {
-        return None;
-    }
-    let source = vectors(positions);
-    let mut mesh = MeshData::default();
-    for triangle in indices.as_chunks::<3>().0 {
-        let [a, b, c] = triangle.map(|index| source[index as usize]);
-        let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
-        let first = mesh.positions.len() as u32;
-        mesh.positions.extend([a, b, c]);
-        mesh.normals.extend([normal; 3]);
-        mesh.indices.extend([first, first + 1, first + 2]);
-    }
-    Some(mesh)
 }
 
 /// The water surface (#124): the flow plane's downstream and across metres
@@ -454,8 +403,7 @@ mod tests {
 
     use super::*;
 
-    /// A 2 × 2 cell chunk with a pond, an overhang triangle and one of each
-    /// scenery kind.
+    /// A 2 × 2 cell chunk with a pond and a rock.
     fn payload(x: f32) -> ChunkPayload {
         let mut positions = Vec::new();
         for z in 0..3 {
@@ -490,10 +438,6 @@ mod tests {
             &[1.5, 6.0, 0.0, 9.0],
             &[],
             &[0, 2, 1],
-            &[x, 0.0, 0.0, x, 1.0, 0.0, x, 0.0, 1.0],
-            &[0, 1, 2],
-            &[x, 0.5, 1.0, 0.3, 1.0],
-            &[x + 1.0, 0.5, 1.0, 0.0, 0.8],
             &rock(x),
             &[],
             &[],
@@ -513,7 +457,7 @@ mod tests {
     #[test]
     fn payloads_carry_every_layer() {
         let chunk = payload(0.0);
-        assert_eq!(chunk.triangles(), 8 + 1 + 1);
+        assert_eq!(chunk.triangles(), 8 + 1);
         let water = chunk.water.as_ref().unwrap();
         // The unreferenced fourth vertex is dropped; depth becomes alpha.
         assert_eq!(water.positions.len(), 3);
@@ -521,12 +465,6 @@ mod tests {
             water.colors.iter().map(|c| c.w).collect::<Vec<_>>(),
             [0.5, 0.0, 1.0]
         );
-        let overhang = chunk.overhang.as_ref().unwrap();
-        assert_eq!(overhang.normals, [Vec3::X; 3]);
-        assert_eq!((chunk.trees.len(), chunk.shrubs.len()), (1, 1));
-        // A crown stands 2.5 m × scale above its root.
-        let crown = chunk.trees[0].transform(2.5);
-        assert!((crown.w_axis.y - 3.0).abs() < 1e-6);
         // The rock is its piece at its transform.
         assert_eq!(chunk.rocks.len(), 1);
         assert_eq!(
@@ -546,13 +484,15 @@ mod tests {
         };
         let mut scene = ChunkScene::new(gpu.renderer());
         let upload = scene.add(1, &payload(0.0));
-        assert_eq!(upload.meshes, 3);
-        assert_eq!(upload.instances, 3 + 4);
+        // Its terrain and water; no rock without the rock kits (#194).
+        assert_eq!(upload.meshes, 2);
+        assert_eq!(upload.instances, 2);
         assert!(upload.bytes > 0);
         let first = scene.handles(1).unwrap();
         scene.add(2, &payload(64.0));
         assert_eq!(scene.handles(1), Some(first.clone()));
-        assert_eq!(scene.instances()[&Layer::Rock], 2);
+        assert_eq!(scene.instances()[&Layer::Terrain], 2);
+        assert!(!scene.instances().contains_key(&Layer::Rocks));
         assert!(scene.remove(2));
         assert!(!scene.remove(2));
         assert_eq!(scene.handles(1), Some(first));
@@ -560,7 +500,7 @@ mod tests {
         // Showing a chunk again replaces its handles.
         scene.add(1, &payload(0.0));
         assert_eq!(scene.chunks(), 1);
-        assert_eq!(scene.instances().values().sum::<u64>(), 7);
+        assert_eq!(scene.instances().values().sum::<u64>(), 2);
         assert!(scene.remove(1));
         assert_eq!(scene.triangles_and_bytes().0, 0);
         assert!(scene.instances().is_empty());

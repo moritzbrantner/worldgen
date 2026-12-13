@@ -15,8 +15,8 @@ frames one per animation frame, then settles at each still (`low`, `downstream`,
 `overview`) and at the scene acceptance views (`water`, `grass`, `rock`, `house`, `landscape`, #129), times 120 frames of it (`RenderLane.measure`: GPU timestamps on WebGPU, read-back
 synced wall time on WebGL 2) and holds it for this script's capture.
 
-`--no-forest` draws the trees and shrubs as the primitive shapes instead of the Greyhaven kits
-(#155, `?forest=off`).
+`--no-forest` draws no trees or shrubs instead of the Greyhaven kits (#194; #155, `?forest=off`):
+the before-and-after-without-a-layer comparisons use it.
 
 `--aa msaa` keeps render-engine's 4× MSAA on WebGPU instead of its temporal anti-aliasing (#172,
 `?aa=`, the native viewer's `--aa`).
@@ -267,7 +267,7 @@ def main():
     parser.add_argument(
         "--no-forest",
         action="store_true",
-        help="draws the trees and shrubs as primitives, not the Greyhaven kits (#155), with ?forest=off",
+        help="draws no trees or shrubs, not the Greyhaven kits (#155, #194), with ?forest=off",
     )
     parser.add_argument(
         "--view",

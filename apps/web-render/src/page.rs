@@ -343,6 +343,13 @@ impl WorldRenderer {
         })
     }
 
+    /// The kits that could not be read, each naming its fetch script (#194,
+    /// `Composition::kit_errors`).
+    #[wasm_bindgen(js_name = kitErrors)]
+    pub fn kit_errors(&self) -> Vec<String> {
+        self.running.with(|page, _| page.composition.kit_errors())
+    }
+
     /// A file of `release` the page fetched.
     #[wasm_bindgen(js_name = addKitFile)]
     pub fn add_kit_file(&self, release: &str, path: &str, bytes: Vec<u8>) {

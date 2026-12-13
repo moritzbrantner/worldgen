@@ -36,8 +36,8 @@ The renderers own the kit and fit its compositions to the placement.
   kit's descriptor.
 - **On the ground.** The base sits `PLINTH_BURY` (0.4 m) under the highest
   ground under the footprint, so the uphill side hides at most that much of
-  the kit's 0.5 m plinth. Where the ground falls further, a stone foundation
-  fills down to the lowest ground (`foundation`). Nothing floats, and nothing
+  the kit's 0.5 m plinth. Where the ground falls further, the kit's socles
+  reach down to the lowest ground (the placement's `foundation` depth). Nothing floats, and nothing
   is buried past its plinth. In front of the door, `door_drop` records how far
   the ground lies under the base (#146): the door steps go down that far, in
   the kit's 0.25 m treads, at most four.
@@ -53,7 +53,7 @@ The renderers own the kit and fit its compositions to the placement.
   its socle (a box out of its wall, from under the socle to the chimney top,
   12 triangles) and, where there are steps, a ramp from the threshold down to
   the ground in front (8 triangles). Rapier and the physics probe take it
-  unchanged.
+  unchanged. It is collision only: no lane draws it (#194).
 - **Snapshot.** `ChunkSnapshot.buildings` lists the chunk's placement (zero
   or one). It crosses to the browser with the trees in the chunk's header.
 
@@ -66,10 +66,10 @@ need a foundation under 1 m.
 `worldgen-outpost` composes every building for every renderer. It reads the
 descriptor's compositions and places each module on a building: plan
 transform × composition item, with the roof modules swapped to the
-building's variant. It also builds the stone foundation's sides (world-space
-UVs, metres / 2). `worldgen-scene`'s building layer uploads the
+building's variant, its socles reaching down a slope among them.
+`worldgen-scene`'s building layer uploads the
 kit's modules once (one mesh and one material per module primitive) and gives
-each building its instances and foundation mesh. The native viewer and the
+each building its instances. The native viewer and the
 browser's WebGPU lane share that layer, as they share the meadow's. The kit
 comes from `apps/web-three/public/kits/outpost`, which
 `apps/web-three/scripts/fetch-outpost-kit.sh` fills. The Pages build fetches
@@ -85,9 +85,10 @@ it too.
   buildings' instances at their level of detail, like the meadow's. On WebGL 2
   the same composition runs on a mirrored `World` in the page's composition
   worker and three-lighting draws it ([browser](browser-render-engine.md)).
-- **Order and fallback.** The kit loads after the first chunks. Until then,
-  and wherever it cannot be read, a lane draws each building's collision
-  massing in plain plaster. When the kit arrives, both browser lanes redraw
+- **Order; no fallback.** The kit loads after the first chunks; until then no
+  building is drawn. Where it cannot be read, the viewer stops and the page
+  shows an error naming `fetch-outpost-kit.sh` (#194): the plain plaster massing
+  and the stone foundation for kits without socles are gone. When the kit arrives, both browser lanes redraw
   the chunks already shown with their buildings.
 
 ## Levels, socles and steps (#146)
@@ -104,9 +105,10 @@ chain, socles and door steps, which `worldgen-outpost` reads:
   instances when its level changes (`ShownBuildings`, each frame like the
   meadow); the WebGL 2 lane builds each level's group once and shows one.
 - **Socles.** Under the walls, corners and chimney, the kit's
-  `foundation-*-<cm>` modules replace the plain stone box: the lowest height
+  `foundation-*-<cm>` modules reach down a slope: the lowest height
   (0.5–4 m) that reaches through the foundation and 0.2 m into the ground.
-  Uphill they run into the ground. A kit without socles keeps the box.
+  Uphill they run into the ground. The plain stone box drawn for a kit without
+  socles is gone (#194).
 - **Steps.** The kit's `steps-1` to `steps-4` at the door, one tread per
   0.25 m of door drop, on `lod0` and `lod1`.
 

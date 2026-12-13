@@ -135,6 +135,8 @@ export function App() {
   const [backend, setBackend] = useState<RendererBackend>("initializing");
   const [attempts, setAttempts] = useState<readonly Attempt[]>([]);
   const [laneFailure, setLaneFailure] = useState<string>();
+  /** The kits that could not be read (#194): required, so an error rather than stand-ins. */
+  const [kitErrors, setKitErrors] = useState<readonly string[]>([]);
   /** The lane failed after starting, or WebGPU spoiled the canvas: WebGL 2 for this session. */
   const [fallback, setFallback] = useState<{ reason: string; attempts: readonly Attempt[] }>();
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
@@ -335,6 +337,7 @@ export function App() {
           preference={preference}
           onLane={handleLane}
           onLaneFailure={handleLaneFailure}
+          onKitErrors={setKitErrors}
           benchmark={benchmark}
           riverRoute={riverRoute}
           physicsProbe={physicsProbe}
@@ -456,6 +459,27 @@ export function App() {
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">
           <div className="rounded-full border border-white/15 bg-slate-950/80 px-4 py-2 text-sm text-slate-200 backdrop-blur">
             Generating {worldLabel}…
+          </div>
+        </div>
+      )}
+
+      {kitErrors.length > 0 && !laneFailure && !error && (
+        <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/90 p-6">
+          <div
+            role="alert"
+            data-kit-failure
+            className="max-w-2xl rounded-2xl border border-red-400/30 bg-red-950/30 p-5"
+          >
+            <h1 className="font-semibold text-red-100">Kits are missing</h1>
+            <p className="mt-2 text-sm text-red-200/80">
+              The world draws its trees, rocks, buildings and ground from asset-tooling&apos;s kits
+              and has no stand-ins for them. Fetch these and reload:
+            </p>
+            <ul className="mt-3 space-y-1 font-mono text-xs break-words text-red-100/90">
+              {kitErrors.map((kitError) => (
+                <li key={kitError}>{kitError}</li>
+              ))}
+            </ul>
           </div>
         </div>
       )}

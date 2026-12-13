@@ -156,6 +156,12 @@ impl MirroredWorld {
         self.composition.has_forest(Some(&self.scene))
     }
 
+    /// The kits that could not be read, each naming its fetch script ([`Composition::kit_errors`]).
+    #[wasm_bindgen(js_name = kitErrors)]
+    pub fn kit_errors(&self) -> Vec<String> {
+        self.composition.kit_errors()
+    }
+
     /// The rock kits' collision meshes as JSON ([`Composition::rock_collisions`]).
     #[wasm_bindgen(js_name = rockCollisions)]
     pub fn rock_collisions(&self) -> String {

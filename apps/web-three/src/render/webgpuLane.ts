@@ -99,13 +99,9 @@ export async function startWebGpuLane(
     async readKits(choice) {
       // render-engine's kit reader reads every kit in the wasm (#193); KTX2 maps are transcoded
       // there on the main thread (render-engine#559 would take them decoded in a worker).
-      const forest = await fetchKits(
-        renderer,
-        { ...choice, root: choice.root.href },
-        () => disposed,
-      );
+      const read = await fetchKits(renderer, { ...choice, root: choice.root.href }, () => disposed);
       if (!disposed) publishRockCollisions(renderer.rockCollisions());
-      return forest;
+      return read;
     },
     setMeadow(quality, field) {
       renderer.setMeadow(quality, field);

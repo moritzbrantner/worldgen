@@ -6,7 +6,7 @@ import {
   retryOnFreshCanvas,
   startBackend,
 } from "../src/render/backend";
-import { INSTANCE_FLOATS, packInstances, ShownChunks } from "../src/render/lane";
+import { ShownChunks } from "../src/render/lane";
 import { clockHour, linearFromHex } from "../src/render/sceneLighting";
 import type { StreamedChunk } from "../src/world/activeChunks";
 import type { ChunkSnapshot } from "../src/world/types";
@@ -120,15 +120,6 @@ describe("shown chunks", () => {
     expect(third.removed).toEqual([2]);
     expect(third.added.map(([id]) => id)).toEqual([4]);
     expect(shown.size).toBe(2);
-  });
-
-  test("scenery packs five floats an instance", () => {
-    const packed = packInstances([
-      { position: [1, 2, 3], rotation: 0.5, scale: 1.5 },
-      { position: [4, 5, 6], rotation: 1, scale: 2 },
-    ]);
-    expect(packed.length).toBe(2 * INSTANCE_FLOATS);
-    expect([...packed]).toEqual([1, 2, 3, 0.5, 1.5, 4, 5, 6, 1, 2]);
   });
 });
 

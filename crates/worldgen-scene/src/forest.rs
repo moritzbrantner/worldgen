@@ -70,28 +70,24 @@ fn nothing() -> KitScene {
 
 impl ForestKit {
     /// Every model of `kits`' forest releases in `world` (textures once per kit through
-    /// `loader`), and the models or kits that could not be read, with why. A kit that is not
-    /// there leaves its plants to the primitives.
+    /// `loader`), and the models or kits that could not be read, with why: their plants are not
+    /// drawn (#194), and the consumer reports them as errors.
     pub fn load(world: &mut World, loader: &mut Loader, kits: &Kits) -> (Self, Vec<String>) {
         let mut forest = Self::default();
         let mut failed = Vec::new();
         for name in KitName::ALL {
             let Some(kit) = kits.get(name.release()) else {
+                failed.push(format!("{}: not fetched", name.release()));
                 continue;
             };
-            let mut found = 0;
             for model in Model::all().filter(|m| m.entry().kit == name) {
                 match Self::model(world, loader, kit, model) {
                     Ok(Some(loaded)) => {
                         forest.models.insert(model, loaded);
-                        found += 1;
                     }
-                    Ok(None) => {}
+                    Ok(None) => failed.push(format!("{}: not in {}", model.key(), name.release())),
                     Err(error) => failed.push(format!("{}: {error}", model.key())),
                 }
-            }
-            if found == 0 {
-                failed.push(format!("{}: none of the forests' entries", name.release()));
             }
         }
         (forest, failed)
@@ -277,7 +273,7 @@ pub const FAR_SHADOW_CASCADE: usize = 2;
 /// ([`FAR_SHADOW_CASCADE`] on) through the same part of the last level, the trunk and crown
 /// shell (render-engine `ShadowCasting::proxies`), and the leaf and needle cards, which the shell
 /// replaces, not at all: fewer, smoother crown shadows at distance, and cheaper. Bushes stay out
-/// of the far cascades, as the primitives' shrubs did.
+/// of the far cascades.
 fn casting(
     model: Model,
     levels: &[Vec<LayerPart>],
@@ -459,7 +455,7 @@ impl ForestLayer {
     }
 
     /// The model a plant of `model` draws: itself, else its entry's first individual, else none
-    /// (its kit was not read: the consumer draws its primitive).
+    /// (its kit was not read, and the plant is not drawn).
     pub fn resolve(&self, model: Model) -> Option<Model> {
         [model, model.first()]
             .into_iter()

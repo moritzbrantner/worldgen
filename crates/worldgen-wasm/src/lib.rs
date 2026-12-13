@@ -688,7 +688,7 @@ impl FarTerrainBuilder {
 }
 
 /// The rocks' kit pieces (`docs/rocks.md`) as JSON (`worldgen_rocks::pieces_json`): each one's
-/// release, key, kind, footprint, collision and primitive stand-in, so both browser lanes and
+/// release, key, kind, footprint, collision and collision proxy, so both browser lanes and
 /// the Rapier world read one table.
 #[wasm_bindgen]
 pub fn rock_pieces() -> String {

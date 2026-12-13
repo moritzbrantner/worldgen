@@ -20,8 +20,8 @@
 //! The kinds' pieces ([`RockShape`]) are the footprints and heights of
 //! asset-tooling's rock kits (`limestone-rocks`, `river-stones`, `crag-kit`'s
 //! outcrops, `greyhaven-old-growth`'s stones) at scale 1, so a rock's extent
-//! is known here without any renderer: the viewers draw the kit pieces, or a
-//! primitive fitted to the same shape, at the same transform. Presentation
+//! is known here without any renderer: the viewers draw the kit pieces at the
+//! same transform, and nothing without them (#194). Presentation
 //! picks the kit; placement, scale and collision follow from this module.
 
 use serde::Serialize;

@@ -55,8 +55,9 @@ their output was checked against `main` before the golden hashes were recaptured
 
 `crates/worldgen-rocks` maps each kind and variant to a kit piece (`PIECES`) and holds what every
 lane shares: the transform (`place`: `translate · arc(+y → up) · rotate_y · scale`), the packing
-the generation worker hands both browser lanes (`pack`, `ROCK_FLOATS`), each piece's stand-in
-(`primitive`: an icosahedron fitted to its footprint and height) and, with `render`, the
+the generation worker hands both browser lanes (`pack`, `ROCK_FLOATS`), each solid piece's collision
+proxy (`primitive`: an icosahedron fitted to its footprint and height, collision only) and, with
+`worldgen-scene`, the
 render-engine layer (`RockLayer`, `ShownRocks`).
 
 | Kind | Kit | Pieces | Collision |
@@ -77,8 +78,9 @@ render-engine layer (`RockLayer`, `ShownRocks`).
 | Pebbles | `greyhaven-old-growth` | `pebbles` | none |
 
 Fetch them with `apps/web-three/scripts/fetch-rock-kits.sh` (the Pages build does). A kit that is
-not fetched leaves its pieces to their stand-ins, and the console or the viewer's log says which.
-`?rocks=off` keeps the stand-ins in the browser.
+not fetched is an error naming that script (#194): the viewer stops and the page shows it. Nothing
+stands in for its pieces.
+`?rocks=off` draws no rocks in the browser, for the comparisons without the layer.
 
 - **Levels of detail.** Each piece's levels from its descriptor's LOD chain, switching at its
   `referenceMaxDistance`s times the instance's scale (and the forests' quality scale); the pebbles
@@ -90,7 +92,7 @@ not fetched leaves its pieces to their stand-ins, and the console or the viewer'
   ([ground dressing](ground-dressing.md)). The river stones and the old-growth stones keep the
   colour they were baked with (their moss is painted). One material per kit material.
 - **Shadows.** Solid rocks cast into the far cascades through their last level; debris only into
-  the two nearest, as the primitives did.
+  the two nearest.
 - **Readers.** Natively and on both browser lanes through render-engine-kits (`worldgen-scene`'s
   `RockKit::load`, #193): over the fetched directories, and in the wasm over the files the page
   fetches as it asks; the materials as the kits state them, occlusion maps included, textures
@@ -98,7 +100,7 @@ not fetched leaves its pieces to their stand-ins, and the console or the viewer'
   render-engine#553). On WebGL 2 the same layer draws through a mirrored `World`.
 - **Collision.** The page's Rapier colliders take each solid piece's declared `collisionMesh`
   from the same read kits (`worldgen_scene::kits::rock_collisions`, the lane's
-  `rockCollisions`), its stand-in's hull until they are read or where they are not fetched.
+  `rockCollisions`), its collision proxy's hull until they are read.
 
 **Not used: `sandstone-kit`.** asset-tooling's `sandstone-kit` release is the red sandstone
 *building* kit (walls, windows, doors, gables, roofs and a chimney, `sandstone.kit.*`), not rock:
@@ -109,7 +111,7 @@ geology.
 
 Rapier collides with the solid rocks of the near-field chunks ([terrain
 collision](terrain-collision.md)): each piece's declared collision mesh at the rock's transform, a
-convex hull for compact stones and the closed mesh for outcrops and blocks, or its stand-in's hull
+convex hull for compact stones and the closed mesh for outcrops and blocks, or its collision proxy's hull
 before the kits arrive. Debris is walk-on. The native viewer has no physics, and its same-seed
 collision digest (heightfields and overhangs) is unchanged.
 

@@ -10,6 +10,5 @@ license.workspace = true
 # on every lane.
 [dependencies]
 glam = "0.34"
-serde.workspace = true
 serde_json.workspace = true
 worldgen-core = { path = "../worldgen-core" }

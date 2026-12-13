@@ -10,8 +10,8 @@
 //! - [`place`]: a rock's transform, the same in every lane and for its collider;
 //! - [`pack`] and [`unpack`]: a chunk's placed rocks as the page's generation worker hands them
 //!   to both browser lanes ([`ROCK_FLOATS`] floats each);
-//! - [`primitive`]: the shape a lane draws for a piece whose kit was not fetched, fitted to the
-//!   piece's footprint and height;
+//! - [`primitive`]: a solid piece's collision proxy until its kit's collision mesh is read,
+//!   fitted to the piece's footprint and height (collision only; nothing draws it, #194);
 //!
 //! `worldgen-scene`'s rock layer uploads the kits' pieces once into a render-engine `World` and
 //! keeps each shown chunk's rocks as retained instances at their levels of detail.
@@ -255,10 +255,11 @@ pub fn unpack(packed: &[f32]) -> Vec<Option<(usize, Rock)>> {
         .collect()
 }
 
-/// A piece's stand-in where its kit was not fetched, in the piece's frame: a flat-shaded
-/// icosahedron fitted to its footprint and height, its foot sunk a quarter of its height as the
-/// kits bury theirs. Positions, normals and indices.
-pub fn primitive(piece: usize) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>) {
+/// A solid piece's collision proxy until its kit's declared collision mesh is read, in the
+/// piece's frame: an icosahedron fitted to its footprint and height, its foot sunk a quarter of
+/// its height as the kits bury theirs. Positions and indices. Collision only: nothing draws it
+/// (#194).
+pub fn primitive(piece: usize) -> (Vec<[f32; 3]>, Vec<u32>) {
     let p = PIECES[piece];
     let shape = p.kind.shape(p.variant);
     let [hx, hz] = shape.half;
@@ -302,22 +303,16 @@ pub fn primitive(piece: usize) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>) {
         [8, 6, 7],
         [9, 8, 1],
     ];
-    let mut positions = Vec::with_capacity(60);
-    let mut normals = Vec::with_capacity(60);
-    for [a, b, c] in FACES {
-        let (a, b, c) = (corners[a], corners[b], corners[c]);
-        let normal = (b - a).cross(c - a).normalize();
-        for v in [a, b, c] {
-            positions.push(v.to_array());
-            normals.push(normal.to_array());
-        }
-    }
+    let positions: Vec<[f32; 3]> = FACES
+        .iter()
+        .flat_map(|face| face.map(|corner| corners[corner].to_array()))
+        .collect();
     let indices = (0..positions.len() as u32).collect();
-    (positions, normals, indices)
+    (positions, indices)
 }
 
 /// The pieces as the page reads them (`worldgen-wasm`'s `rock_pieces`): each one's kit release,
-/// key, kind, variant, footprint and height, collision and stand-in, so the browser's lanes and
+/// key, kind, variant, footprint and height, collision and collision proxy, so the browser's lanes and
 /// its Rapier world read one table.
 pub fn pieces_json() -> serde_json::Value {
     let pieces: Vec<_> = PIECES
@@ -325,7 +320,7 @@ pub fn pieces_json() -> serde_json::Value {
         .enumerate()
         .map(|(index, p)| {
             let shape = p.kind.shape(p.variant);
-            let (positions, normals, indices) = primitive(index);
+            let (positions, indices) = primitive(index);
             json!({
                 "release": p.kit.release(),
                 "key": p.key,
@@ -343,7 +338,6 @@ pub fn pieces_json() -> serde_json::Value {
                 },
                 "primitive": {
                     "positions": positions.concat(),
-                    "normals": normals.concat(),
                     "indices": indices,
                 },
             })
@@ -446,12 +440,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stand_in_fits_its_piece() {
+    fn a_collision_proxy_fits_its_piece() {
         for (index, p) in PIECES.iter().enumerate() {
             let shape = p.kind.shape(p.variant);
-            let (positions, normals, indices) = primitive(index);
-            assert_eq!(indices.len(), 60);
-            assert_eq!(normals.len(), positions.len());
+            let (positions, indices) = primitive(index);
+            assert_eq!((indices.len(), positions.len()), (60, 60));
             let top = positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
             let foot = positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
             let wide = positions.iter().map(|p| p[0].abs()).fold(0.0, f32::max);
@@ -459,11 +452,10 @@ mod tests {
             assert!((0.85..=1.0).contains(&(top / shape.height)), "{p:?} {top}");
             assert!(foot < 0.0 && wide <= shape.half[0] + 1e-4, "{p:?}");
             // Faces wind outward.
-            for (tri, n) in positions.chunks(3).zip(normals.chunks(3)) {
-                let centre =
-                    Vec3::from_array(tri[0]) + Vec3::from_array(tri[1]) + Vec3::from_array(tri[2]);
-                let centre = centre / 3.0 - Vec3::Y * shape.height * 0.38;
-                assert!(centre.dot(Vec3::from_array(n[0])) > 0.0);
+            for tri in positions.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from_array(tri[i]));
+                let centre = (a + b + c) / 3.0 - Vec3::Y * shape.height * 0.38;
+                assert!(centre.dot((b - a).cross(c - a)) > 0.0);
             }
         }
         let json = pieces_json();
@@ -472,7 +464,7 @@ mod tests {
     }
 
     /// What the browser's mirror is checked against (`apps/web-three/tests/rocks.test.ts`): the
-    /// pieces' table, a chunk's packed rocks, the stand-in collider of its first solid rock in
+    /// pieces' table, a chunk's packed rocks, the proxy collider of its first solid rock in
     /// the world, and the level choice.
     fn rocks_fixture() -> serde_json::Value {
         // The first chunk east of the origin with a solid rock.
@@ -492,7 +484,7 @@ mod tests {
             .into_iter()
             .find(|(_, rock)| PIECES[rock.piece].kind.solid())
             .expect("a solid rock");
-        let (positions, _, _) = primitive(solid.piece);
+        let (positions, _) = primitive(solid.piece);
         let world: Vec<f32> = positions
             .iter()
             .flat_map(|p| {

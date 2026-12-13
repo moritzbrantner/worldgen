@@ -1,6 +1,6 @@
 import type { PerspectiveCamera, Scene } from "three";
 import type { StreamedChunk } from "../world/activeChunks";
-import type { ChunkSnapshot, FarTerrainPart, WorldInstance } from "../world/types";
+import type { ChunkSnapshot, FarTerrainPart } from "../world/types";
 import type { Attempt, Backend } from "./backend";
 import type { MeadowQuality } from "../world/meadow";
 import type { GrassSource } from "./grassField";
@@ -39,9 +39,11 @@ export interface RenderLane {
   /**
    * Reads asset-tooling's kits (#193, `docs/ownership.md`): the composition reads them through
    * render-engine's kit reader in the wasm, fetching from `choice.root` the files it asks for,
-   * and draws each layer once its kits are here.
+   * and draws each layer once its kits are here. The kits are required (#194): resolves with
+   * those that could not be read, each naming its `scripts/fetch-*.sh` (none when all were);
+   * nothing stands in for them.
    */
-  readKits(choice: KitChoice): void;
+  readKits(choice: KitChoice): Promise<readonly string[]>;
   /** Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU). */
   frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState;
   /** The last frame's work; cheap enough to read every frame. */
@@ -75,8 +77,9 @@ export type MeadowChoice = { quality: MeadowQuality | null; source: GrassSource 
 
 /**
  * Which kits the composition reads (`RenderLane.readKits`): the forests unless
- * `?forest=off`, the rocks unless `?rocks=off`, the textured ground unless `?ground=plain`, and
- * always the buildings, surface detail and meadow; each release's directory under `root`.
+ * `?forest=off`, the rocks unless `?rocks=off` (each draws nothing when off, #194), the textured
+ * ground unless `?ground=plain`, and always the buildings, surface detail and meadow; each
+ * release's directory under `root`.
  */
 export type KitChoice = { root: URL; forest: boolean; rocks: boolean; ground: boolean };
 
@@ -186,23 +189,6 @@ export const farTerrainLog = {
  * its stills show the whole field. `squares` are the squares in view.
  */
 export const grassFieldLog = { pending: 0, squares: 0 };
-
-/** Floats per packed scenery instance: x, y, z, rotation, scale. */
-export const INSTANCE_FLOATS = 5;
-
-/** Instances packed for the composition, {@link INSTANCE_FLOATS} floats each. */
-export function packInstances(instances: readonly WorldInstance[]): Float32Array {
-  const packed = new Float32Array(instances.length * INSTANCE_FLOATS);
-  instances.forEach((instance, index) => {
-    const at = index * INSTANCE_FLOATS;
-    packed[at] = instance.position[0];
-    packed[at + 1] = instance.position[1];
-    packed[at + 2] = instance.position[2];
-    packed[at + 3] = instance.rotation;
-    packed[at + 4] = instance.scale;
-  });
-  return packed;
-}
 
 /** `?debug=` colours terrain by biome or climate channel (`terrainMesh`). */
 export function terrainDebug(search: string): string | null {

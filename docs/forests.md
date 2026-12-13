@@ -3,14 +3,16 @@
 The viewers draw worldgen-core's trees and shrubs from asset-tooling's Greyhaven kits with
 render-engine's foliage treatment, as render-engine's vegetation benchmark
 (`examples/vegetation.rs`) draws worldgen's synthetic valley. Before, every tree was a cylinder and
-a cone and every shrub a sphere, four meshes the whole world shared.
+a cone and every shrub a sphere, four meshes the whole world shared; since #194 those stand-ins
+are gone and the kits are required.
 
 - **Kits.** `greyhaven-trees` (broadleaves grown by space colonisation with twig-cluster crowns,
   asset-tooling#1015, #1020), `greyhaven-pines` (whorled conifers with sprig sprays, #1016) and
   `greyhaven-nature`'s bushes (now woodland bushes, below).
   `apps/web-three/scripts/fetch-forest-kits.sh` fetches their rolling releases into
   `public/kits/<release>`, which the page serves and the native viewer reads. A kit that is not
-  fetched leaves its trees or bushes to the primitive shapes (the understory to nothing).
+  fetched is an error naming that script (#194): the viewer stops, the page shows it. Nothing
+  stands in for its trees or bushes.
 - **Species.** `worldgen_core::tree_species` gives each tree a species from the ground's ecology:
   conifers on thin soil (steep or rugged ground), in the cold, the mountains and the drylands;
   broadleaves on deeper soil. Scots pines take the dry and thinnest ground, spruces the cold and
@@ -113,7 +115,7 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **Native** (`apps/wgpu-viewer`): render-engine's kit reader reads the kits
   (`worldgen-scene`'s `ForestKit::load`), `worldgen-scene`'s chunk scene keeps each shown
   chunk's plants as retained instances (`ShownForest`) and updates their levels each frame
-  (`ChunkScene::update_forest`). `--no-forest` draws the primitives. The interactive window
+  (`ChunkScene::update_forest`). `--no-forest` draws no trees or shrubs (#194). The interactive window
   compiles pipelines in the background (`Renderer::set_async_pipelines`, render-engine #339); the
   route warms the forests' materials up before it flies.
 - **WebGPU** (`apps/web-render`): the same layer, its kits read in the wasm by the same reader
@@ -129,7 +131,8 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
   prepass, and at the high profile's its flight frames took 9.7 ms (p50) against 2.5 with the
   primitives, at the medium's 6.0.
 
-`?forest=off` keeps the primitives in both browser lanes.
+`?forest=off` draws no trees or shrubs in both browser lanes (#194), for the comparisons without
+the layer.
 
 **The kit reader** (#172, #193). render-engine's shared kit reader (`render-engine-kits`,
 render-engine#347) reads the kits natively and on both browser lanes: its `Loader` uploads every level into
@@ -143,7 +146,8 @@ ships no `descriptor.json` (`fetch-forest-kits.sh` writes its manifest's descrip
 ## Evidence
 
 The [scene acceptance route](scene-acceptance.md) on seed `green hills` at 1920 × 1080, quality
-high, daylight, RTX 3060 Ti, before (`--no-forest`, `?forest=off`: the primitives) and after, in
+high, daylight, RTX 3060 Ti, before (`--no-forest`, `?forest=off`: then the primitives, which #194
+removed) and after, in
 `docs/acceptance/forests-before` and `docs/acceptance/forests`. Other agents shared the GPU and
 CPU, so the native runs alternated before and after three times; the ranges are the three rounds'
 medians.

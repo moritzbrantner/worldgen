@@ -9,7 +9,6 @@
 use std::collections::BTreeMap;
 
 use glam::{Mat4, Quat, Vec3};
-use serde::Serialize;
 use serde_json::Value;
 use worldgen_core::MAX_TREADS;
 pub use worldgen_core::{BuildingPlacement, BuildingPlan, RoofVariant};
@@ -440,58 +439,6 @@ pub fn building_transform(building: &BuildingPlacement) -> Mat4 {
     )
 }
 
-/// The stone foundation's sides under a building on a slope, in world space:
-/// its footprint and 0.1 m all round, from 0.2 m under the lowest ground up
-/// to 0.1 m above the base, under the kit's plinth. UVs are metres / 2, so
-/// the kit's stone keeps its scale. No top or bottom: the plinth and the
-/// ground hide them. `None` where the ground is flat enough for the plinth.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Foundation {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub uvs: Vec<[f32; 2]>,
-    pub indices: Vec<u32>,
-}
-
-/// How deep a foundation must be before one is drawn, metres.
-pub const FOUNDATION_MIN: f32 = 0.02;
-
-pub fn foundation(building: &BuildingPlacement) -> Option<Foundation> {
-    if building.foundation <= FOUNDATION_MIN {
-        return None;
-    }
-    let [width, depth] = building.plan.footprint();
-    let (hx, hz) = (width * 0.5 + 0.1, depth * 0.5 + 0.1);
-    let (bottom, top) = (-building.foundation - 0.2, 0.1);
-    let mut mesh = Foundation {
-        positions: Vec::new(),
-        normals: Vec::new(),
-        uvs: Vec::new(),
-        indices: Vec::new(),
-    };
-    for (a, b, normal) in [
-        ([-hx, hz], [hx, hz], [0.0, 1.0]),
-        ([hx, hz], [hx, -hz], [1.0, 0.0]),
-        ([hx, -hz], [-hx, -hz], [0.0, -1.0]),
-        ([-hx, -hz], [-hx, hz], [-1.0_f32, 0.0_f32]),
-    ] {
-        let base = mesh.positions.len() as u32;
-        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let n = Vec3::from_array(building.to_world([normal[0], 0.0, normal[1]]))
-            - Vec3::from_array(building.position);
-        for (along, y) in [(0.0, bottom), (1.0, bottom), (1.0, top), (0.0, top)] {
-            let x = a[0] + (b[0] - a[0]) * along;
-            let z = a[1] + (b[1] - a[1]) * along;
-            mesh.positions.push(building.to_world([x, y, z]));
-            mesh.normals.push(n.normalize().to_array());
-            mesh.uvs.push([along * length * 0.5, y * 0.5]);
-        }
-        mesh.indices
-            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    Some(mesh)
-}
-
 /// Floats per building of [`pack`]: x, y, z, quarter, plan, roof,
 /// foundation, ground rise, door drop.
 pub const BUILDING_FLOATS: usize = 9;
@@ -565,22 +512,6 @@ mod tests {
     fn packing_round_trips() {
         let buildings = vec![building(1, 0.0), building(3, 1.25)];
         assert_eq!(unpack(&pack(&buildings)), buildings);
-    }
-
-    #[test]
-    fn foundations_reach_under_the_lowest_ground_and_face_out() {
-        assert!(foundation(&building(0, 0.0)).is_none());
-        for quarter in 0..4 {
-            let b = building(quarter, 1.5);
-            let mesh = foundation(&b).unwrap();
-            let low = mesh.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
-            assert!((low - (2.0 - 1.5 - 0.2)).abs() < 1e-5);
-            for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
-                // Outward: from the centre towards the side.
-                let out = (p[0] - 10.0) * n[0] + (p[2] + 4.0) * n[2];
-                assert!(out > 0.0, "{quarter} {p:?} {n:?}");
-            }
-        }
     }
 
     #[test]

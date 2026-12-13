@@ -1,30 +1,19 @@
 //! CPU-side chunk payloads, built on the generation threads as render-engine
 //! mesh data (#123), so the main thread only hands them to the `World`
-//! ([`crate::scene`]): terrain, overhang and water meshes in world space, and
-//! the scenery's placements and plants, as `worldgen-scene`'s [`Chunk`].
+//! ([`crate::scene`]): terrain and water meshes in world space, and the kits'
+//! plants, rocks and buildings, as `worldgen-scene`'s [`Chunk`]. The
+//! buildings' collision massing is collision's alone; it is not drawn (#194).
 
 use glam::{Vec2, Vec3, Vec4};
 use render_engine::mesh::MeshData;
-use worldgen_core::{ChunkSnapshot, ValleyDetailMesh, WorldInstance};
-use worldgen_forest::Source;
+use worldgen_core::{ChunkSnapshot, ValleyDetailMesh};
 use worldgen_meadow::MeadowChunk;
-use worldgen_scene::{
-    chunks::{Chunk, Upright},
-    layers::GroundLayers,
-};
+use worldgen_scene::{chunks::Chunk, layers::GroundLayers};
 
 pub use worldgen_scene::layers::{POSITION_QUANTUM, WATER_FALLBACK_DEPTH};
 
 /// One generated chunk as the scene uploads it.
 pub type ChunkPayload = Chunk;
-
-fn upright(instance: &WorldInstance) -> Upright {
-    Upright {
-        position: Vec3::from_array(instance.position),
-        rotation: instance.rotation,
-        scale: instance.scale,
-    }
-}
 
 /// Every resource of an ordinary world chunk.
 pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
@@ -72,25 +61,19 @@ pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
             grass_cover.clone(),
         ))
     });
-    // The kits' plants (#155), each with the primitive it replaces, as the page's generation
-    // worker packs them (`worldgen_forest::pack`).
+    // The kits' plants (#155), as the page's generation worker packs them
+    // (`worldgen_forest::pack`).
     let plants = chunk
         .trees
         .iter()
-        .enumerate()
-        .filter_map(|(i, tree)| Some((Source::Tree(i), worldgen_forest::plant_tree(tree)?)))
-        .chain(chunk.shrubs.iter().enumerate().map(|(i, shrub)| {
-            (
-                Source::Shrub(i),
-                worldgen_forest::plant_shrub(shrub, &chunk.trees),
-            )
-        }))
+        .filter_map(worldgen_forest::plant_tree)
         .chain(
-            understory
-                .into_iter()
-                .enumerate()
-                .map(|(i, plant)| (Source::Cover(i), plant)),
+            chunk
+                .shrubs
+                .iter()
+                .map(|shrub| worldgen_forest::plant_shrub(shrub, &chunk.trees)),
         )
+        .chain(understory)
         .collect();
     // The textured ground's masks (#127): the litter under the crowns, the exposed rock and
     // the banks' gravel.
@@ -113,15 +96,12 @@ pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
             &chunk.wetness,
         )),
         skirt_triangles: 0,
-        overhang: flat_shaded(&chunk.cave_positions, &chunk.cave_indices),
         water: water_surface(
             &chunk.water_positions,
             &chunk.water_depths,
             &chunk.water_attributes,
             &chunk.water_indices,
         ),
-        trees: chunk.trees.iter().map(upright).collect(),
-        shrubs: chunk.shrubs.iter().map(upright).collect(),
         plants,
         rocks: worldgen_rocks::rocks(&chunk.rocks)
             .into_iter()
@@ -172,25 +152,6 @@ fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec<u32
         indices,
         ..MeshData::default()
     }
-}
-
-/// A trimesh with one face normal per triangle (its vertices repeated), or
-/// `None` without triangles.
-fn flat_shaded(positions: &[f32], indices: &[u32]) -> Option<MeshData> {
-    if indices.is_empty() {
-        return None;
-    }
-    let source = vectors(positions);
-    let mut mesh = MeshData::default();
-    for triangle in indices.as_chunks::<3>().0 {
-        let [a, b, c] = triangle.map(|index| source[index as usize]);
-        let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
-        let first = mesh.positions.len() as u32;
-        mesh.positions.extend([a, b, c]);
-        mesh.normals.extend([normal; 3]);
-        mesh.indices.extend([first, first + 1, first + 2]);
-    }
-    Some(mesh)
 }
 
 /// The water surface's used vertices, facing up (#124): the flow plane's
@@ -341,9 +302,10 @@ mod tests {
             .map(|z| generate_chunk(world, ChunkCoord::new(0, z), config).unwrap())
             .find(|chunk| !chunk.water_indices.is_empty())
             .expect("a river chunk");
-        let (water_triangles, scenery) = (
+        let (water_triangles, shrubs, rocks) = (
             chunk.water_indices.len() / 3,
-            (chunk.trees.len(), chunk.shrubs.len(), chunk.rocks.len()),
+            chunk.shrubs.len(),
+            chunk.rocks.len(),
         );
         let payload = from_chunk(chunk);
         assert_eq!(payload.terrain.as_ref().unwrap().positions.len(), 17 * 17);
@@ -365,22 +327,8 @@ mod tests {
                 .any(|color| color.w == 0.0 && color.x == 0.0)
         );
         assert_eq!(water.uvs.len(), water.positions.len());
-        assert_eq!(
-            (
-                payload.trees.len(),
-                payload.shrubs.len(),
-                payload.rocks.len()
-            ),
-            scenery
-        );
-    }
-
-    #[test]
-    fn overhangs_are_flat_shaded_with_outward_normals() {
-        let positions = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-        let mesh = flat_shaded(&positions, &[0, 2, 1]).expect("one triangle");
-        assert_eq!(mesh.positions.len(), 3);
-        assert_eq!(mesh.normals, vec![Vec3::Y; 3]);
-        assert!(flat_shaded(&positions, &[]).is_none());
+        // Every shrub is a kit plant, as are the trees and the understory; every rock a piece.
+        assert!(payload.plants.len() >= shrubs);
+        assert_eq!(payload.rocks.len(), rocks);
     }
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Fetches asset-tooling's modular outpost-kit (its rolling release, followed by branch) for the
 # buildings that stand where the overhang arches stood (#126): the modules, their KTX2 textures and
-# the descriptor with the compositions. The native viewer reads public/kits/outpost; without it, it
-# draws each building's collision massing instead.
+# the descriptor with the compositions. The page serves public/kits/outpost and the native viewer
+# reads it; the buildings are drawn from it alone, and without it the viewer stops and the page
+# shows an error naming this script (#194). Their collision massing is collision only.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

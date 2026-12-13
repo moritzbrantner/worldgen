@@ -350,6 +350,13 @@ impl WorldRenderer {
         self.running.with(|page, _| page.composition.kit_errors())
     }
 
+    /// The plants' fit the forests' kits declare (#205), for the page's generation worker:
+    /// `undefined` until it is known ([`Composition::plant_fit`]).
+    #[wasm_bindgen(js_name = plantFit)]
+    pub fn plant_fit(&self) -> Option<Vec<f32>> {
+        self.running.with(|page, _| page.composition.plant_fit())
+    }
+
     /// A file of `release` the page fetched.
     #[wasm_bindgen(js_name = addKitFile)]
     pub fn add_kit_file(&self, release: &str, path: &str, bytes: Vec<u8>) {

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use render_engine::quality::QualityProfile;
 use render_engine_kits::Dir;
+use worldgen_forest::PlantFit;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
     chunks::missing_kit,
@@ -65,6 +66,22 @@ pub fn meadow(kits: &Kits, grass: Option<MeadowQuality>) -> Option<MeadowKit> {
         Ok(kit) => Some(kit),
         Err(error) => {
             require(vec![missing_kit(KitLayer::Meadow, &error)]);
+            None
+        }
+    }
+}
+
+/// The plants' fit the forests' kits declare (#205), read once and handed to the generation
+/// pool as plain numbers, when the forests are drawn (`forest`); a forest kit that is not there
+/// or declares none stops the viewer ([`require`]). Without the forests, none: nothing is planted.
+pub fn plant_fit(kits: &Kits, forest: bool) -> Option<&'static PlantFit> {
+    if !forest {
+        return None;
+    }
+    match worldgen_scene::forest::plant_fit(kits) {
+        Ok(fit) => Some(Box::leak(Box::new(fit))),
+        Err(errors) => {
+            require(errors);
             None
         }
     }

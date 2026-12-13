@@ -6,13 +6,13 @@ use std::collections::HashMap;
 
 use render_engine::{headless::Headless, material::NormalMapSpace, world::World};
 use render_engine_kits::{Files, Kit, Loader};
-use worldgen_forest::{KitName as ForestKitName, Model};
+use worldgen_forest::{KitName as ForestKitName, Model, PlantFit};
 use worldgen_meadow::Species;
 use worldgen_rocks::{KitName as RockKitName, PIECES};
 
 use super::*;
 use crate::{
-    forest::ForestKit,
+    forest::{ForestKit, fit_of, kit_footprints, plant_fit},
     layers::{Dressing, GroundLayers},
     meadow::Kit as MeadowKit,
     outpost::BuildingLayer,
@@ -58,6 +58,46 @@ fn as_fetched(release: &str) -> HashMap<String, Vec<u8>> {
         files.insert(path, bytes.into_owned());
     }
     files
+}
+
+/// The plants' fit generation is given (#205) is what the fetched forest kits declare: natively
+/// from their directories ([`plant_fit`]) and as the page reads it from their manifests and
+/// descriptors alone, before any model ([`kit_footprints`]), through the floats the page hands
+/// its generation worker; each model's footprint the descriptor's own, a bush's foot half its
+/// wider side. Skipped where a forest kit was not fetched.
+#[test]
+fn generation_is_given_the_fit_the_kits_declare() {
+    let Some(kits) = kits(KitLayer::Forest) else {
+        return;
+    };
+    let fit = plant_fit(&kits).expect("every forest kit declares its fit");
+    let mut staged = BTreeMap::new();
+    for name in ForestKitName::ALL {
+        let dir = Dir(fetched().join(name.release()));
+        let manifest = dir.read("manifest.json").unwrap().into_owned();
+        let mut files = HashMap::new();
+        for path in Kit::<HashMap<String, Vec<u8>>>::descriptor_paths(&manifest).unwrap() {
+            files.insert(path.clone(), dir.read(&path).unwrap().into_owned());
+        }
+        files.insert("manifest.json".to_owned(), manifest);
+        staged.extend(kit_footprints(name, &Kit::open(&files).unwrap()).unwrap());
+    }
+    assert_eq!(fit_of(&staged).as_ref(), Some(&fit));
+    assert_eq!(PlantFit::from_floats(&fit.to_floats()), Ok(fit.clone()));
+    let mut bushes = 0;
+    for model in Model::all() {
+        let release = model.entry().kit.release();
+        let piece = kits.get(release).unwrap().piece(&model.key()).unwrap();
+        let declared = &piece.json["footprint"];
+        let side = |name: &str| declared[name].as_f64().unwrap() as f32;
+        let [width, depth] = fit.footprint(model);
+        assert_eq!([width, depth], [side("width"), side("depth")], "{model:?}");
+        if model.is_bush() {
+            assert_eq!(fit.reach(model), 0.5 * width.max(depth), "{model:?}");
+            bushes += 1;
+        }
+    }
+    assert!(bushes >= 12, "{bushes} bushes");
 }
 
 /// The page's fetch set reads every layer as the directories do.

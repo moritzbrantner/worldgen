@@ -10,14 +10,19 @@ pub fn generate_world(seed: &str) -> Result<JsValue, JsValue> {
 
 /// Generates one deterministic world chunk. The generation algorithm stays in
 /// `worldgen-core`; this adapter only translates JavaScript values at the WASM
-/// boundary.
+/// boundary. `plant_fit` is the fit the forests' kits declare
+/// (`worldgen_forest::PlantFit::to_floats`, #205), which the page's composition
+/// read through render-engine's kit reader and handed the generation worker;
+/// empty without the forests, when the chunk has no plants, litter or shade.
 #[wasm_bindgen]
 pub fn generate_chunk(
     seed: &str,
     coordinate: JsValue,
     config: JsValue,
+    plant_fit: &[f32],
 ) -> Result<JsValue, JsValue> {
     console_error_panic_hook::set_once();
+    let fit = fit_of(plant_fit)?;
     let coordinate = serde_wasm_bindgen::from_value(coordinate)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let config = serde_wasm_bindgen::from_value(config)
@@ -26,19 +31,31 @@ pub fn generate_chunk(
     let chunk = worldgen_core::generate_chunk(world, coordinate, config)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
-    chunk_to_js(&chunk)
+    chunk_to_js(&chunk, fit.as_ref())
+}
+
+/// The plants' fit the page handed over as floats, `None` for none (no forests).
+fn fit_of(floats: &[f32]) -> Result<Option<worldgen_forest::PlantFit>, JsValue> {
+    if floats.is_empty() {
+        return Ok(None);
+    }
+    worldgen_forest::PlantFit::from_floats(floats)
+        .map(Some)
+        .map_err(|error| JsValue::from_str(&error))
 }
 
 /// Generates one chunk of the opt-in geological valley surface source. It
 /// goes through the same final-surface sampler as `generate_chunk`, which
-/// stays the default.
+/// stays the default. `plant_fit` as [`generate_chunk`]'s.
 #[wasm_bindgen]
 pub fn generate_valley_chunk(
     seed: &str,
     coordinate: JsValue,
     config: JsValue,
+    plant_fit: &[f32],
 ) -> Result<JsValue, JsValue> {
     console_error_panic_hook::set_once();
+    let fit = fit_of(plant_fit)?;
     let coordinate = serde_wasm_bindgen::from_value(coordinate)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let config = serde_wasm_bindgen::from_value(config)
@@ -49,7 +66,7 @@ pub fn generate_valley_chunk(
         .generate_chunk(coordinate, config)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
-    chunk_to_js(&chunk)
+    chunk_to_js(&chunk, fit.as_ref())
 }
 
 /// Generates the visual detail mesh of one geological-valley chunk. It is not
@@ -204,7 +221,8 @@ pub struct MeadowGrass {
 /// field (#156). The ecology stays in `worldgen-meadow`; the page's
 /// generation worker calls this with the snapshot's own arrays, as it calls
 /// [`meadow_patches`], `plants` being the forests' packed plants
-/// (`worldgen_forest::pack`), whose crowns shade the grass (#168).
+/// (`worldgen_forest::pack`), whose crowns shade the grass (#168), sized by
+/// `plant_fit` ([`generate_chunk`]'s); without one, no plants shade or clear it.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn meadow_grass(
@@ -215,21 +233,26 @@ pub fn meadow_grass(
     water_depths: &[f32],
     wetness: &[f32],
     plants: &[f32],
+    plant_fit: &[f32],
     x: i32,
     z: i32,
     size: f32,
     resolution: u32,
     buildings: JsValue,
-) -> MeadowGrass {
-    let plants: Vec<worldgen_forest::Plant> = worldgen_forest::unpack(plants)
-        .into_iter()
-        .flatten()
-        .map(|(_, plant)| plant)
-        .collect();
+) -> Result<MeadowGrass, JsValue> {
+    let fit = fit_of(plant_fit)?;
     // The buildings' clearings, and the forest floor's pieces, to which the grass gives way.
     let mut clearings = clearings(buildings);
-    clearings.extend(worldgen_forest::floor_clearings(&plants));
-    let shade = worldgen_forest::shade(positions, size, resolution, &plants);
+    let mut shade = vec![0.0; positions.len() / 3];
+    if let Some(fit) = &fit {
+        let plants: Vec<worldgen_forest::Plant> = worldgen_forest::unpack(plants)
+            .into_iter()
+            .flatten()
+            .map(|(_, plant)| plant)
+            .collect();
+        clearings.extend(worldgen_forest::floor_clearings(&plants, fit));
+        shade = worldgen_forest::shade(positions, size, resolution, &plants, fit);
+    }
     let source = worldgen_meadow::Source {
         coord: [x, z],
         size,
@@ -244,10 +267,10 @@ pub fn meadow_grass(
         clearings: &clearings,
     };
     let cover = worldgen_meadow::field::grass_cover(&source);
-    MeadowGrass {
+    Ok(MeadowGrass {
         field: worldgen_meadow::field::grows_field(&source, &cover),
         cover: cover.into_flattened(),
-    }
+    })
 }
 
 /// Stateful logical streaming policy. Platform execution, rendering, physics,
@@ -332,8 +355,11 @@ struct ChunkHeader<'a> {
 /// buffer becomes a typed array, copied once out of WASM memory into a
 /// JS-owned buffer that the worker transfers as is. Before, `serde_wasm_bindgen`
 /// built a JS array of boxed numbers per buffer and the worker copied it into
-/// a typed array again.
-fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue> {
+/// a typed array again. Its forests are planted by `fit` ([`generate_chunk`]).
+fn chunk_to_js(
+    chunk: &worldgen_core::ChunkSnapshot,
+    fit: Option<&worldgen_forest::PlantFit>,
+) -> Result<JsValue, JsValue> {
     let object = serde_wasm_bindgen::to_value(&ChunkHeader {
         coord: &chunk.coord,
         config: &chunk.config,
@@ -383,29 +409,29 @@ fn chunk_to_js(chunk: &worldgen_core::ChunkSnapshot) -> Result<JsValue, JsValue>
         &js_sys::Uint8Array::from(chunk.ground.as_slice()),
     )?;
     // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
-    // trees and under the understory's pieces, where the grass gives way.
-    let understory =
-        worldgen_forest::understory(&chunk.trees, &worldgen_forest::Ground::of(&chunk));
+    // trees and under the understory's pieces, where the grass gives way, and the forests'
+    // plants: the kits' trees, bushes and understory, planted here for both lanes by the fit
+    // their kits declare (#205). Without it, neither.
+    let ground = worldgen_forest::Ground::of(chunk);
+    let (canopy, plants) = match fit {
+        Some(fit) => {
+            let understory = worldgen_forest::understory(&chunk.trees, &ground);
+            (
+                worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory, fit),
+                worldgen_forest::pack(&chunk.trees, &chunk.shrubs, &ground, fit),
+            )
+        }
+        None => (vec![0; chunk.positions.len() / 3], Vec::new()),
+    };
     set(
         &object,
         "canopy",
-        &js_sys::Uint8Array::from(
-            worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory).as_slice(),
-        ),
+        &js_sys::Uint8Array::from(canopy.as_slice()),
     )?;
-    // The forests' plants (#155): the kits' trees, bushes and understory, planted here for
-    // both lanes.
     set(
         &object,
         "plants",
-        &js_sys::Float32Array::from(
-            worldgen_forest::pack(
-                &chunk.trees,
-                &chunk.shrubs,
-                &worldgen_forest::Ground::of(&chunk),
-            )
-            .as_slice(),
-        ),
+        &js_sys::Float32Array::from(plants.as_slice()),
     )?;
     // The rocks (`docs/rocks.md`): each one's kit piece and transform, placed here for both
     // lanes and the Rapier colliders.
@@ -546,14 +572,21 @@ impl SeededChunkGenerator {
         })
     }
 
-    pub fn generate_chunk(&self, coordinate: JsValue, config: JsValue) -> Result<JsValue, JsValue> {
+    /// A chunk of this world, its forests planted by `plant_fit` ([`generate_chunk`]'s).
+    pub fn generate_chunk(
+        &self,
+        coordinate: JsValue,
+        config: JsValue,
+        plant_fit: &[f32],
+    ) -> Result<JsValue, JsValue> {
+        let fit = fit_of(plant_fit)?;
         let coordinate = serde_wasm_bindgen::from_value(coordinate).map_err(js_error)?;
         let config = serde_wasm_bindgen::from_value(config).map_err(js_error)?;
         let chunk = self
             .world
             .generate_chunk(coordinate, config)
             .map_err(js_error)?;
-        chunk_to_js(&chunk)
+        chunk_to_js(&chunk, fit.as_ref())
     }
 
     /// The map tile of chunk `(x, z)` of this world, like [`map_tile`].

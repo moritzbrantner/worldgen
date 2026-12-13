@@ -127,7 +127,7 @@ drawn there and 1.49 m over the 4 m one.
 - **The fix** (`worldgen_forest::root`, `Ground::foot`). The forests set each tree and bush on
   the chunk's drawn triangulation at its level of detail: the height at its foot, lowered to
   the lowest drawn ground under its foot's lower rim (eight points at 0.4 of its reach,
-  `Entry::reach`: half the wider side of the kit's declared footprint for a woodland bush, a
+  `PlantFit::reach`: half the wider side of the kit's declared footprint for a bush, a
   trunk's flare for a tree), by at most 0.3 of its reach. Its model, turn, scale and tint are
   still hashed from worldgen-core's placement, so a plant is the same at every level of detail;
   only its height follows the triangles drawn under it. `rooted` plants a chunk's trees and
@@ -146,7 +146,7 @@ drawn there and 1.49 m over the 4 m one.
   holly along broadleaf woods, juniper by conifers. The geological valley has none.
 - **Paths.** The ordinary world has no paths or roads yet, so nothing gathers along them.
 
-`cargo run --release -p worldgen-forest --example plant_grounding` measures the plants' bases
+`cargo run --release -p worldgen-scene --example plant_grounding` measures the plants' bases
 against the drawn triangulation over every chunk the scene acceptance route streams, at every
 level it is drawn at (450 chunk levels), at worldgen-core's height (before) and rooted (after);
 `plants_stand_on_the_drawn_ground` checks the bounds (none floats, none sinks deeper than its
@@ -189,7 +189,45 @@ into the bank. Evidence: [`acceptance/bushes-and-flowers/`](acceptance/bushes-an
   primitives, at the medium's 6.0.
 
 `?forest=off` draws no trees or shrubs in both browser lanes (#194), for the comparisons without
-the layer.
+the layer; like `--no-forest` it plants none either, so no litter tints the ground and no crown
+shades the grass (below).
+
+## The kits' fit, read once (#205)
+
+Placement sizes the plants by what their kits declare, not by copies in code: each forest
+model's footprint (`assets[].footprint`, width and depth). A bush's foot on sloping ground is
+half the wider side of its footprint (`PlantFit::reach`), a tree's crown, under which the litter
+lies and the grass is shaded, half the wider side of its own (`PlantFit::crown_reach`, at most
+5.5 m scaled as before), and an understory piece clears the core of its footprint of grass
+when its wider side is at least a metre (`floor_clearings`; hart's-tongue and mushrooms clear
+none). A trunk's flare (0.45 m, an ancient tree's 1 m) is no kit's, so it stays in code, as do
+the crowns' densities.
+
+- **Read where the kits are read.** Generation reads no kit. The apps read the footprints through
+  render-engine's kit reader where they already load the kits (`worldgen_scene::forest`'s
+  `plant_fit` and `kit_footprints`; the footprint itself is read beside the reader until it offers
+  one, render-engine#566) and hand generation a `worldgen_forest::PlantFit`: plain numbers, two
+  per model, no render-engine or glTF types.
+- **Natively** the viewer reads it once from the opened kits and gives it to its generation pool
+  (`ChunkSource::World`); a forest kit that is missing or declares no footprint stops it, naming
+  `fetch-forest-kits.sh` (#194).
+- **In the browser** the lane's wasm composition notes each forest release's footprints as soon
+  as its manifest and descriptor are fetched, before its models (`Composition::plant_fit`), and
+  the page posts them to the generation worker (`plantFit.ts`, the worker's `plants` message),
+  which generates no chunk before it has them. A forest kit that could not be read is an error
+  on the page; the worker then plants no forests, as with `?forest=off`.
+- **Deterministic** for a seed, configuration and table. `worldgen-scene`'s
+  `generation_is_given_the_fit_the_kits_declare` checks that the fetched kits' table, natively and
+  as the page stages it, through the floats the worker gets, is each model's declared footprint
+  (skipped without the kits). worldgen-forest's tests plant with an explicit test table, so they
+  run without kits.
+- **What changed.** The bushes' reaches were the woodland kit's footprints already, so bushes
+  stand where they stood. The crowns' reaches were hand-set (oak 6 m, beech 5.5 m, others
+  3.5 m); now they are the kits' (oak 6.0, beech 4.7, Scots pine 5.7, spruce 4.3, birch 2.7 m
+  unscaled), so the litter and the grass's shade under some species reach a little further or
+  less far. The understory's clearings are the kits' footprints, not their docs' rounded ones.
+  Snapshot and collision digests are unchanged: they hash worldgen-core's chunks, which no fit
+  touches.
 
 **The kit reader** (#172, #193). render-engine's shared kit reader (`render-engine-kits`,
 render-engine#347) reads the kits natively and on both browser lanes: its `Loader` uploads every level into

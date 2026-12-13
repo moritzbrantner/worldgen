@@ -37,7 +37,19 @@ type FarRequest = {
   /** Builds even when nothing changed since the last build: the page drew none since. */
   fresh: boolean;
 };
-type Request = GenerateRequest | ResetRequest | CancelRequest | ReprioritizeRequest | FarRequest;
+/** The plants' fit the forests' kits declare (#205, `plantFit.ts`). */
+type PlantsRequest = { type: "plants"; fit: Float32Array };
+type Request =
+  | GenerateRequest
+  | ResetRequest
+  | CancelRequest
+  | ReprioritizeRequest
+  | FarRequest
+  | PlantsRequest;
+
+// The plants' fit: no chunk is generated before it is here, so every chunk's plants are set by
+// the kits' own sizes (empty: no forests).
+let plantFit: Float32Array | undefined;
 
 // Only the latest far terrain request is built; it goes before the next chunk.
 let farRequest: FarRequest | undefined;
@@ -83,13 +95,18 @@ const wasmReady = init();
 // One resolved seed tree, kept while consecutive requests share its spec.
 let seeded: { spec: string; generator: SeededChunkGenerator } | undefined;
 
-function generate(source: WorldSource, coordinate: ChunkCoord, config: ChunkConfig): unknown {
-  if (source.kind === "text") return generate_chunk(source.seed, coordinate, config);
+function generate(
+  source: WorldSource,
+  coordinate: ChunkCoord,
+  config: ChunkConfig,
+  fit: Float32Array,
+): unknown {
+  if (source.kind === "text") return generate_chunk(source.seed, coordinate, config, fit);
   if (seeded?.spec !== source.spec) {
     seeded?.generator.free();
     seeded = { spec: source.spec, generator: new SeededChunkGenerator(source.spec) };
   }
-  return seeded.generator.generate_chunk(coordinate, config);
+  return seeded.generator.generate_chunk(coordinate, config, fit);
 }
 
 function send(message: unknown, transfer: Transferable[] = []) {
@@ -115,6 +132,8 @@ function processNext() {
       });
     return;
   }
+  const fit = plantFit;
+  if (!fit) return;
   const next = requests
     .filter((request) => request.revision >= minimumRevision)
     .sort(
@@ -131,7 +150,7 @@ function processNext() {
       const startedAt = performance.now();
       // The adapter already returns JS-owned typed arrays (#29): transfer
       // their buffers as they are, no second copy.
-      const chunk = generate(next.source, next.coordinate, next.config) as ChunkSnapshot;
+      const chunk = generate(next.source, next.coordinate, next.config, fit) as ChunkSnapshot;
       // Grass Lab's meadow (#125): placed here, off the main thread, from the
       // snapshot's own arrays.
       chunk.meadow = meadow_patches(
@@ -157,6 +176,7 @@ function processNext() {
         chunk.waterDepths,
         chunk.wetness,
         chunk.plants ?? new Float32Array(),
+        fit,
         chunk.coord.x,
         chunk.coord.z,
         chunk.config.size,
@@ -192,6 +212,12 @@ function processNext() {
 }
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
+  if (data.type === "plants") {
+    plantFit = data.fit;
+    processNext();
+    return;
+  }
+
   if (data.type === "far") {
     farRequest = data;
     processNext();

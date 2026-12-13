@@ -2,17 +2,33 @@
 //! seed's world at a lattice resolution, as the viewers build it (`grass_cover` with the crowns'
 //! shade and the ground's wetness):
 //!
-//!     cargo run --release -p worldgen-meadow --example grass_coverage -- [SEED] [RADIUS] [RESOLUTION]
+//!     cargo run --release -p worldgen-scene --example grass_coverage -- [SEED] [RADIUS] [RESOLUTION]
 //!
 //! Defaults: `green hills`, chunks −6..=6 on both axes (832 m square), resolution 32 (2 m, the
 //! nearest ring's). Per kind: its lattice vertices, their mean coverage (the four species' sum,
 //! at most 1), the shares at a sward (≥ 0.85) and bare (≤ 0.15), its mean bloom
-//! (`worldgen_meadow::bloom`) and the share in full bloom (> 0.9). Evidence, not a gate.
+//! (`worldgen_meadow::bloom`) and the share in full bloom (> 0.9). The crowns shade by the fit
+//! the fetched forest kits declare (#205). Evidence, not a gate.
 
 use std::collections::BTreeMap;
 
 use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk};
 use worldgen_meadow::{Source, bloom, field::grass_cover};
+
+/// The plants' fit the fetched forest kits declare (`apps/web-three/scripts/fetch-*.sh`), read
+/// as the native viewer reads it; without them the example stops, naming the fetch script.
+fn fetched_fit() -> worldgen_forest::PlantFit {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits");
+    let (kits, _) =
+        worldgen_scene::kits::Kits::dir(&root, [worldgen_scene::kits::KitLayer::Forest]);
+    worldgen_scene::forest::plant_fit(&kits).unwrap_or_else(|errors| {
+        for error in errors {
+            eprintln!("error: kits: {error}");
+        }
+        std::process::exit(1)
+    })
+}
 
 #[derive(Default)]
 struct Kind {
@@ -30,6 +46,7 @@ fn main() {
     let radius: i32 = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(6);
     let resolution: u32 = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(32);
     let world = WorldConfig::from_seed_text(seed);
+    let fit = fetched_fit();
     let config = ChunkConfig::new(64.0, resolution).expect("a chunk config");
     let mut kinds: BTreeMap<&str, Kind> = BTreeMap::new();
     for cz in -radius..=radius {
@@ -42,6 +59,7 @@ fn main() {
                 config.size,
                 resolution,
                 &worldgen_forest::plants(&chunk.trees, &[]),
+                &fit,
             );
             let source = Source {
                 coord: [cx, cz],

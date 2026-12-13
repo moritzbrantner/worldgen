@@ -10,6 +10,7 @@ import type {
   WorldSource,
 } from "./types";
 import { ChunkGenerator } from "./chunkGenerator";
+import { onPlantFit } from "./plantFit";
 import { reviewViewParam, type ReviewView } from "./reviewView";
 
 type WasmModule = typeof import("../generated/worldgen_wasm/worldgen_wasm.js");
@@ -18,6 +19,8 @@ type WasmStreamingRuntime = InstanceType<WasmModule["WorldStreamingRuntime"]>;
 let modulePromise: Promise<WasmModule> | undefined;
 let plannerPromise: Promise<WorldStreamingPlanner> | undefined;
 const chunks = new ChunkGenerator();
+// The forests' kits' fit, once the lane's composition read it (#205).
+onPlantFit((fit) => chunks.setPlantFit(fit));
 
 export async function loadWasm(): Promise<WasmModule> {
   modulePromise ??= import("../generated/worldgen_wasm/worldgen_wasm.js").then(async (module) => {

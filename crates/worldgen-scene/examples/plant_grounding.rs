@@ -2,24 +2,40 @@
 //! route streams (`docs/scene-acceptance.md`), each at the level of detail the streaming
 //! profile gives it from every camera of the flight and its close views:
 //!
-//!     cargo run --release -p worldgen-forest --example plant_grounding -- [SEED]
+//!     cargo run --release -p worldgen-scene --example plant_grounding -- [SEED]
 //!
 //! Per kind (trees, bushes, understory) and lattice step: the plants, the largest height of a
 //! base above the drawn triangulation at its foot (`float`) and below it (`sunk`), and for the
 //! bushes the largest gap between the base and the lowest drawn ground under the rim of the
 //! bush's footprint (`rim gap`, at 0.6 of its half-width: the lower leaves on the downhill
 //! side), each twice: `before` at worldgen-core's exact surface (`WorldInstance::position`, as
-//! the plants stood until they were rooted), `after` as [`pack`] roots them ([`root`]). The
-//! worst bush of each is printed with its position. Evidence, not a gate: the crate's tests
-//! check the bounds.
+//! the plants stood until they were rooted), `after` as `worldgen_forest::pack` roots them
+//! (`worldgen_forest::root`), by the fit the fetched forest kits declare (#205). The worst bush
+//! of each is printed with its position. Evidence, not a gate: worldgen-forest's tests check the
+//! bounds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use worldgen_core::{
     ChunkConfig, ChunkCoord, WorldConfig, acceptance_views, generate_chunk, river_route,
 };
-use worldgen_forest::{Ground, Plant, Source, pack, plant_shrub, plant_tree, unpack};
+use worldgen_forest::{Ground, Plant, PlantFit, Source, pack, plant_shrub, plant_tree, unpack};
 use worldgen_runtime::{ACTIVE_RADIUS, CHUNK_SIZE, StreamingProfile};
+
+/// The plants' fit the fetched forest kits declare (`apps/web-three/scripts/fetch-*.sh`), read
+/// as the native viewer reads it; without them the example stops, naming the fetch script.
+fn fetched_fit() -> PlantFit {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits");
+    let (kits, _) =
+        worldgen_scene::kits::Kits::dir(&root, [worldgen_scene::kits::KitLayer::Forest]);
+    worldgen_scene::forest::plant_fit(&kits).unwrap_or_else(|errors| {
+        for error in errors {
+            eprintln!("error: kits: {error}");
+        }
+        std::process::exit(1)
+    })
+}
 
 #[derive(Default, Clone, Copy)]
 struct Worst {
@@ -31,7 +47,7 @@ struct Worst {
 }
 
 impl Worst {
-    fn add(&mut self, plant: &Plant, base: f32, ground: &Ground) {
+    fn add(&mut self, plant: &Plant, base: f32, ground: &Ground, fit: &PlantFit) {
         let o = plant.origin;
         let Some((height, _)) = ground.sample(o.x, o.z) else {
             return;
@@ -45,7 +61,7 @@ impl Worst {
             self.sunk = (-offset, at);
         }
         if plant.model.is_bush() {
-            let rim = 0.6 * plant.model.entry().reach() * plant.scale;
+            let rim = 0.6 * fit.reach(plant.model) * plant.scale;
             let lowest = (0..8)
                 .filter_map(|i| {
                     let a = i as f32 * std::f32::consts::FRAC_PI_4;
@@ -66,6 +82,7 @@ fn main() {
         .nth(1)
         .unwrap_or_else(|| "green hills".to_owned());
     let world = WorldConfig::from_seed_text(&seed);
+    let fit = fetched_fit();
     let profile = StreamingProfile::WORLD;
     let resolution = |distance: u32| {
         profile
@@ -98,7 +115,7 @@ fn main() {
         let config = ChunkConfig::new(CHUNK_SIZE, res).expect("a chunk config");
         let chunk = generate_chunk(world, ChunkCoord::new(cx, cz), config).expect("a chunk");
         let ground = Ground::of(&chunk);
-        let packed = pack(&chunk.trees, &chunk.shrubs, &ground);
+        let packed = pack(&chunk.trees, &chunk.shrubs, &ground, &fit);
         for (source, plant) in unpack(&packed).into_iter().flatten() {
             // Where it stood before it was rooted: worldgen-core's exact surface for trees and
             // shrubs; the understory always stood on the drawn ground.
@@ -115,8 +132,8 @@ fn main() {
             };
             let (count, was, is) = worst.entry((kind, res)).or_default();
             *count += 1;
-            was.add(&plant, before, &ground);
-            is.add(&plant, plant.origin.y, &ground);
+            was.add(&plant, before, &ground, &fit);
+            is.add(&plant, plant.origin.y, &ground, &fit);
         }
     }
     println!(

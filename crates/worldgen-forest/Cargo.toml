@@ -15,5 +15,3 @@ worldgen-core = { path = "../worldgen-core" }
 [dev-dependencies]
 # The fixture the page's litter tint is checked against (#155).
 serde_json.workspace = true
-# The streaming profile the `plant_grounding` example measures the route with.
-worldgen-runtime = { path = "../worldgen-runtime" }

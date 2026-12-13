@@ -30,6 +30,7 @@ import {
   type MeadowChoice,
   type RenderLane,
 } from "./lane";
+import { publishPlantFit } from "../world/plantFit";
 import { publishRockCollisions } from "./rocks";
 
 /**
@@ -148,6 +149,9 @@ export async function startMirrorLane(
           workerFrame.ms = reply.ms;
           workerFrame.maxMs = Math.max(workerFrame.maxMs, reply.ms);
           if (reply.report) workerReport = JSON.parse(reply.report) as Record<string, unknown>;
+          break;
+        case "plantFit":
+          publishPlantFit(reply.fit);
           break;
         case "kits":
           publishRockCollisions(reply.rocks);

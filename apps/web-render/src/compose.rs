@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use glam::Vec3;
 use render_engine::{mesh::MeshData, quality::QualityProfile};
 use render_engine_kits::Kit as ReadKit;
+use worldgen_forest::{KitName as ForestKitName, Model};
 use worldgen_light::SceneLight;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
@@ -88,6 +89,11 @@ pub struct Composition {
     /// The kits the page asked for that could not be read, each with its fetch script: the kits
     /// are required (#194), so the page shows them as an error ([`Self::kit_errors`]).
     kit_errors: BTreeSet<String>,
+    /// The footprints each forest release declares (#205), read from its manifest and descriptor
+    /// as soon as they are here, before its models: the plants' fit the page hands its
+    /// generation worker ([`Self::plant_fit`]). Errors for a release that is not there or
+    /// declares none.
+    forest_footprints: BTreeMap<ForestKitName, Result<Vec<(Model, [f32; 2])>, Vec<String>>>,
     pub stats: Stats,
     /// The page's clock (ms): `performance.now()` in the browser.
     now: fn() -> f64,
@@ -119,9 +125,40 @@ impl Composition {
             kit_layers: BTreeSet::new(),
             whole_layers: BTreeSet::new(),
             kit_errors: BTreeSet::new(),
+            forest_footprints: BTreeMap::new(),
             stats: Stats::default(),
             now,
         }
+    }
+
+    /// The plants' fit the forests' kits declare (#205), as the floats the page hands its
+    /// generation worker (`worldgen_forest::PlantFit::to_floats`): `None` until every forest
+    /// release's manifest and descriptor are here, then the fit, or empty when the page draws
+    /// no forests (`?forest=off`) or a forest kit is not there or declares none (each an error,
+    /// [`Self::kit_errors`]); generation then plants nothing.
+    pub fn plant_fit(&mut self) -> Option<Vec<f32>> {
+        if !self.kit_layers.contains(&KitLayer::Forest) {
+            return Some(Vec::new());
+        }
+        if self.forest_footprints.len() < ForestKitName::ALL.len() {
+            return None;
+        }
+        let mut footprints = BTreeMap::new();
+        let mut errors = Vec::new();
+        for read in self.forest_footprints.values() {
+            match read {
+                Ok(found) => footprints.extend(found.iter().copied()),
+                Err(missing) => errors.extend(missing.iter().cloned()),
+            }
+        }
+        for error in errors {
+            self.kit_error(error);
+        }
+        Some(
+            worldgen_scene::forest::fit_of(&footprints)
+                .map(|fit| fit.to_floats())
+                .unwrap_or_default(),
+        )
     }
 
     /// The shown chunks.
@@ -276,6 +313,18 @@ impl Composition {
     /// [`Self::kits`]) or not there.
     fn kit_stage(&mut self, release: &str) -> Vec<String> {
         let layers: Vec<KitLayer> = self.kit_layers.iter().copied().collect();
+        // A forest release whose footprints are still to be noted ([`Self::plant_fit`]).
+        let forest = ForestKitName::ALL
+            .into_iter()
+            .find(|name| name.release() == release)
+            .filter(|name| !self.forest_footprints.contains_key(name));
+        let footprints = &mut self.forest_footprints;
+        let mut unread = |error: &str| {
+            if let Some(name) = forest {
+                let error = missing_kit(KitLayer::Forest, &format!("{release}: {error}"));
+                footprints.insert(name, Err(vec![error]));
+            }
+        };
         let stage = self.kit_files.entry(release.to_owned()).or_default();
         if stage.done {
             return Vec::new();
@@ -290,6 +339,7 @@ impl Composition {
         let Some(manifest) = stage.files.get("manifest.json") else {
             if stage.missing.contains("manifest.json") {
                 stage.done = true;
+                unread("not fetched");
                 warn("not fetched".into());
                 return Vec::new();
             }
@@ -299,6 +349,7 @@ impl Composition {
             Ok(paths) => pending(paths, stage),
             Err(error) => {
                 stage.done = true;
+                unread(&error.to_string());
                 warn(error.to_string());
                 return Vec::new();
             }
@@ -307,9 +358,17 @@ impl Composition {
             return next;
         }
         let next = match ReadKit::open(&stage.files) {
-            Ok(kit) => pending(worldgen_scene::kits::wanted(release, &kit, &layers), stage),
+            Ok(kit) => {
+                // The manifest and descriptor are here: the plants' fit needs no more (#205).
+                if let Some(name) = forest {
+                    let read = worldgen_scene::forest::kit_footprints(name, &kit);
+                    footprints.insert(name, read);
+                }
+                pending(worldgen_scene::kits::wanted(release, &kit, &layers), stage)
+            }
             Err(error) => {
                 stage.done = true;
+                unread(&error.to_string());
                 warn(error.to_string());
                 return Vec::new();
             }

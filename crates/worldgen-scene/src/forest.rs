@@ -22,9 +22,12 @@ use render_engine_kits::{Files, Kit, Loader, Model as KitScene, presets};
 
 pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
 
-use worldgen_forest::{KitName, LevelState, Model, Plant, Role, levels_at};
+use worldgen_forest::{KitName, LevelState, Model, Plant, PlantFit, Role, levels_at};
 
-use crate::kits::{Kits, forest_levels};
+use crate::{
+    chunks::missing_kit,
+    kits::{KitLayer, Kits, forest_levels},
+};
 
 /// One kit model in the world: its levels, finest first, as render-engine's kit reader added
 /// them, the distances where each coarser one takes over for an unscaled instance (the
@@ -135,6 +138,71 @@ impl ForestKit {
             switch,
             crown,
         }))
+    }
+}
+
+/// A piece's footprint as its kit declares it (`assets[].footprint`: width along x, depth
+/// along z, m, unscaled). A bridge beside the reader until it offers the footprint
+/// (render-engine#566).
+fn footprint<F: Files>(kit: &Kit<F>, key: &str) -> Option<[f32; 2]> {
+    let footprint = &kit.piece(key)?.json["footprint"];
+    let side = |name: &str| footprint[name].as_f64().map(|v| v as f32);
+    Some([side("width")?, side("depth")?]).filter(|f| f.iter().all(|s| s.is_finite() && *s > 0.0))
+}
+
+/// The footprints `kit`, the forests' release `name`, declares for each of its models
+/// ([`Model::all`]), or the models it declares none for, each an error naming the fetch script.
+pub fn kit_footprints<F: Files>(
+    name: KitName,
+    kit: &Kit<F>,
+) -> Result<Vec<(Model, [f32; 2])>, Vec<String>> {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for model in Model::all().filter(|m| m.entry().kit == name) {
+        let key = model.key();
+        match footprint(kit, &key) {
+            Some(footprint) => found.push((model, footprint)),
+            None => errors.push(missing_kit(
+                KitLayer::Forest,
+                &format!("{key}: no footprint in {}", name.release()),
+            )),
+        }
+    }
+    if errors.is_empty() {
+        Ok(found)
+    } else {
+        Err(errors)
+    }
+}
+
+/// The plants' fit from the footprints of every forest release ([`kit_footprints`]): what
+/// generation roots, litters and clears by (#205), as plain numbers.
+pub fn fit_of(footprints: &BTreeMap<Model, [f32; 2]>) -> Option<PlantFit> {
+    Model::all()
+        .all(|m| footprints.contains_key(&m))
+        .then(|| PlantFit::from_fn(|m| footprints[&m]))
+}
+
+/// The plants' fit as the forests' kits in `kits` declare it (#205), which the native viewer
+/// hands its generation pool, or the kits that are not there or declare no fit, each an error
+/// naming the fetch script (#194): generation plants nothing without it.
+pub fn plant_fit(kits: &Kits) -> Result<PlantFit, Vec<String>> {
+    let (mut footprints, mut errors) = (BTreeMap::new(), Vec::new());
+    for name in KitName::ALL {
+        let Some(kit) = kits.get(name.release()) else {
+            errors.push(missing_kit(
+                KitLayer::Forest,
+                &format!("{}: not fetched", name.release()),
+            ));
+            continue;
+        };
+        match kit_footprints(name, kit) {
+            Ok(found) => footprints.extend(found),
+            Err(missing) => errors.extend(missing),
+        }
+    }
+    match fit_of(&footprints) {
+        Some(fit) if errors.is_empty() => Ok(fit),
+        _ => Err(errors),
     }
 }
 

@@ -65,6 +65,8 @@ export interface KitReader {
   kitFileMissing(release: string, path: string): void;
   hasForest(): boolean;
   kitErrors(): string[];
+  /** The plants' fit the forests' kits declare (#205), `undefined` until it is known. */
+  plantFit(): Float32Array | undefined;
 }
 
 /** Which kits to read, each release's directory under `root` (an absolute URL). */
@@ -81,12 +83,25 @@ export type KitsRead = { forest: boolean; errors: string[] };
  * asks for (its manifest, its descriptor, then those its layers draw) from the release's directory
  * under `root`; the composition reads each kit through render-engine's kit reader and draws each
  * layer once all its kits are here. Resolves with what that gave ({@link KitsRead}).
+ *
+ * `onPlantFit` gets the plants' fit the forests' kits declare (#205) once, as soon as their
+ * manifests and descriptors are read, before their models: the page's generation worker plants by
+ * it. It is empty when the forests are not drawn or a forest kit could not be read (an error).
  */
 export async function fetchKits(
   reader: KitReader,
   choice: KitRequest,
   stopped: () => boolean,
+  onPlantFit: (fit: Float32Array) => void,
 ): Promise<KitsRead> {
+  let fitSent = false;
+  const sendFit = (whatever: boolean) => {
+    if (fitSent || stopped()) return;
+    const fit = reader.plantFit() ?? (whatever ? new Float32Array() : undefined);
+    if (!fit) return;
+    fitSent = true;
+    onPlantFit(fit);
+  };
   const read = async (release: string) => {
     const base = new URL(`${release}/`, choice.root);
     let need = reader.kitNeeds(release);
@@ -104,9 +119,13 @@ export async function fetchKits(
       );
       if (stopped()) return;
       need = reader.kitNeeds(release);
+      sendFit(false);
     }
   };
-  await Promise.all(reader.kitReleases(choice.forest, choice.rocks, choice.ground).map(read));
+  const releases = reader.kitReleases(choice.forest, choice.rocks, choice.ground);
+  sendFit(false);
+  await Promise.all(releases.map(read));
+  sendFit(true);
   if (stopped()) return { forest: false, errors: [] };
   return { forest: reader.hasForest(), errors: reader.kitErrors() };
 }
@@ -168,6 +187,11 @@ export type CompositionReply =
       /** The worker's milliseconds for the frame (the composition's updates and the changes). */
       ms: number;
       report: string | null;
+    }
+  | {
+      op: "plantFit";
+      /** The plants' fit the forests' kits declare (#205), for the generation worker. */
+      fit: Float32Array;
     }
   | {
       op: "kits";

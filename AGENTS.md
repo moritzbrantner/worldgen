@@ -27,7 +27,7 @@ What lives where across asset-tooling, render-engine and worldgen, and what does
 ## Proven techniques
 
 - Do not reinvent the wheel. Build each feature from a technique or tool others have shown to work (talks, papers, open-source tools, well-known tutorials); novelty is not a goal. Check [techniques](docs/techniques.md) first, research when it has nothing, name the reference you follow in the issue, brief and PR, and add new references there.
-- Prefer CC0 assets (Poly Haven, ambientCG) and existing open-source generators in asset-tooling over writing new generators: the golden-standard tool per asset type in [techniques](docs/techniques.md) is the baseline, and our own tooling improves on it later instead of starting from zero (MTree for trees).
+- Prefer CC0 assets (Poly Haven, ambientCG) and existing open-source generators in asset-tooling over writing new generators: the golden-standard tool per asset type in [techniques](docs/techniques.md) is the baseline, and our own tooling improves on it later instead of starting from zero (MTree for trees). No paid tools; an asset library we cannot ship serves only as a golden test to compare against.
 
 ## Rendering
 

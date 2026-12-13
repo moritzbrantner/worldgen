@@ -1,0 +1,116 @@
+{
+ "wg2var": {
+  "low": {
+   "mean": 2.33,
+   "over8": 11.0
+  },
+  "downstream": {
+   "mean": 1.15,
+   "over8": 4.8
+  },
+  "rise": {
+   "mean": 0.84,
+   "over8": 3.7
+  },
+  "overview": {
+   "mean": 0.45,
+   "over8": 1.9
+  },
+  "water": {
+   "mean": 5.42,
+   "over8": 24.6
+  },
+  "grass": {
+   "mean": 8.88,
+   "over8": 39.1
+  },
+  "rock": {
+   "mean": 2.85,
+   "over8": 13.4
+  },
+  "house": {
+   "mean": 4.69,
+   "over8": 22.3
+  },
+  "landscape": {
+   "mean": 4.4,
+   "over8": 20.2
+  }
+ },
+ "gpuvar": {
+  "low": {
+   "mean": 0.95,
+   "over8": 4.1
+  },
+  "downstream": {
+   "mean": 2.47,
+   "over8": 9.7
+  },
+  "rise": {
+   "mean": 0.5,
+   "over8": 1.3
+  },
+  "overview": {
+   "mean": 0.21,
+   "over8": 0.2
+  },
+  "water": {
+   "mean": 2.7,
+   "over8": 11.8
+  },
+  "grass": {
+   "mean": 7.94,
+   "over8": 33.9
+  },
+  "rock": {
+   "mean": 3.45,
+   "over8": 17.4
+  },
+  "house": {
+   "mean": 4.22,
+   "over8": 20.7
+  },
+  "landscape": {
+   "mean": 3.74,
+   "over8": 16.1
+  }
+ },
+ "natvar": {
+  "low": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "downstream": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "rise": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "overview": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "water": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "grass": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "rock": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "house": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "landscape": {
+   "mean": 0.0,
+   "over8": 0.0
+  }
+ }
+}

@@ -1,0 +1,116 @@
+{
+ "native": {
+  "low": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "downstream": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "rise": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "overview": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "water": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "grass": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "rock": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "house": {
+   "mean": 0.0,
+   "over8": 0.0
+  },
+  "landscape": {
+   "mean": 0.0,
+   "over8": 0.0
+  }
+ },
+ "webgpu": {
+  "low": {
+   "mean": 2.16,
+   "over8": 9.9
+  },
+  "downstream": {
+   "mean": 1.15,
+   "over8": 3.7
+  },
+  "rise": {
+   "mean": 0.27,
+   "over8": 0.3
+  },
+  "overview": {
+   "mean": 0.29,
+   "over8": 0.5
+  },
+  "water": {
+   "mean": 3.17,
+   "over8": 14.2
+  },
+  "grass": {
+   "mean": 6.69,
+   "over8": 28.4
+  },
+  "rock": {
+   "mean": 2.42,
+   "over8": 10.9
+  },
+  "house": {
+   "mean": 3.67,
+   "over8": 17.6
+  },
+  "landscape": {
+   "mean": 2.78,
+   "over8": 10.4
+  }
+ },
+ "sheet": {
+  "low": {
+   "mean": 4.04,
+   "over8": 17.4
+  },
+  "downstream": {
+   "mean": 3.32,
+   "over8": 13.7
+  },
+  "rise": {
+   "mean": 1.09,
+   "over8": 3.7
+  },
+  "overview": {
+   "mean": 0.89,
+   "over8": 2.0
+  },
+  "water": {
+   "mean": 5.72,
+   "over8": 25.7
+  },
+  "grass": {
+   "mean": 8.72,
+   "over8": 38.7
+  },
+  "rock": {
+   "mean": 5.64,
+   "over8": 27.4
+  },
+  "house": {
+   "mean": 5.17,
+   "over8": 24.5
+  },
+  "landscape": {
+   "mean": 3.68,
+   "over8": 17.8
+  }
+ }
+}

@@ -441,9 +441,11 @@ only its species shift. `meadows_bloom_in_patches_more_by_forests_and_houses` an
 
 ## Quality ladder
 
-asset-tooling #960's tiers. The native viewer's rung follows `--quality` unless
+asset-tooling #960's tiers. The native viewer's rung follows `--quality`, at most medium, unless
 `--grass off|low|medium|high` says otherwise. The page's is the Grass quality
-setting (default high), pinned by `?grass=off|low|medium|high`. Grass Lab's
+setting (default medium), pinned by `?grass=off|low|medium|high`. Medium is the default since
+2026-12-13: on the river route's views high cost 0.9–1.9 ms more natively than medium (landscape
+6.32 against 4.45 ms at 1280 × 720) and looked the same; only the far dry grass thins a little. Grass Lab's
 former preset names still work (`performance` low, `baseline` medium, `quality`
 high). With the grass field, the rung also picks render-engine's grass view of
 the same name in every lane (full density to 6, 9 and 12 m, thinning out to 60,

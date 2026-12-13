@@ -91,7 +91,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
   {
     id: SETTING_IDS.grassQuality,
     kind: { type: "choice", options: [...GRASS_QUALITIES] },
-    default: { type: "choice", value: "high" },
+    default: { type: "choice", value: "medium" },
     scope: "session",
     apply_mode: "immediate",
   },

@@ -631,7 +631,12 @@ fn main() {
         }
     }
 
-    let grass = grass.unwrap_or(MeadowQuality::from_name(quality.name()));
+    // The grass follows the profile, at most medium: high's longer, denser field cost 1–2 ms a
+    // view more and looked the same (measured after #206). `--grass high` still draws it.
+    let grass = grass.unwrap_or(match MeadowQuality::from_name(quality.name()) {
+        Some(MeadowQuality::High) => Some(MeadowQuality::Medium),
+        other => other,
+    });
     // The clock is the viewer's; each preset has its own hour unless `--hour` sets one.
     let hour = hour.unwrap_or_else(|| light.default_hour());
 

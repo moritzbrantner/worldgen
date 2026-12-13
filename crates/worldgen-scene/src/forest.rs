@@ -22,9 +22,12 @@ use render_engine_kits::{Files, Kit, Loader, Model as KitScene, presets};
 
 pub use render_engine_kits::presets::{BARK_DETAIL_REPEATS, Plant as FoliagePlant};
 
-use worldgen_forest::{KitName, LevelState, Model, Plant, Role, levels_at};
+use worldgen_forest::{KitName, LevelState, Model, PieceFit, Plant, PlantFit, Role, levels_at};
 
-use crate::kits::{Kits, forest_levels};
+use crate::{
+    chunks::missing_kit,
+    kits::{KitLayer, Kits, forest_levels},
+};
 
 /// One kit model in the world: its levels, finest first, as render-engine's kit reader added
 /// them, the distances where each coarser one takes over for an unscaled instance (the
@@ -135,6 +138,97 @@ impl ForestKit {
             switch,
             crown,
         }))
+    }
+}
+
+/// A piece's fit as its kit declares it: its footprint (`assets[].footprint`: width along x,
+/// depth along z, height, m, unscaled) and, for a piece fitted to a host, the length its `fit`
+/// declares for how it attaches (`assets[].attach`: a `column`'s `radius`, a `corner`'s `front`,
+/// a `foot` ring's `halfWidth`). A bridge beside the reader until it offers the footprint, the
+/// attachment and the fit (render-engine#566, render-engine#568).
+fn piece_fit<F: Files>(kit: &Kit<F>, key: &str) -> Result<PieceFit, &'static str> {
+    let json = &kit.piece(key).ok_or("not in its kit")?.json;
+    let length = |value: &serde_json::Value| {
+        value
+            .as_f64()
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let footprint = &json["footprint"];
+    let side = |name: &str| length(&footprint[name]);
+    let (Some(width), Some(depth), Some(height)) = (side("width"), side("depth"), side("height"))
+    else {
+        return Err("no footprint");
+    };
+    let fitted = match json["attach"].as_str() {
+        Some("column") => Some("radius"),
+        Some("corner") => Some("front"),
+        Some("foot") => Some("halfWidth"),
+        _ => None,
+    };
+    let fitted = match fitted {
+        Some(name) => length(&json["fit"][name]).ok_or("no fit")?,
+        None => 0.0,
+    };
+    Ok(PieceFit {
+        footprint: [width, depth, height],
+        fitted,
+    })
+}
+
+/// The fit `kit`, the forests' release `name`, declares for each of its models
+/// ([`Model::all`]), or the models it declares none for, each an error naming the fetch script.
+pub fn kit_footprints<F: Files>(
+    name: KitName,
+    kit: &Kit<F>,
+) -> Result<Vec<(Model, PieceFit)>, Vec<String>> {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for model in Model::all().filter(|m| m.entry().kit == name) {
+        let key = model.key();
+        match piece_fit(kit, &key) {
+            Ok(fit) => found.push((model, fit)),
+            Err(error) => errors.push(missing_kit(
+                KitLayer::Forest,
+                &format!("{key}: {error} in {}", name.release()),
+            )),
+        }
+    }
+    if errors.is_empty() {
+        Ok(found)
+    } else {
+        Err(errors)
+    }
+}
+
+/// The plants' fit from the footprints of every forest release ([`kit_footprints`]): what
+/// generation roots, litters and clears by (#205), as plain numbers.
+pub fn fit_of(footprints: &BTreeMap<Model, PieceFit>) -> Option<PlantFit> {
+    Model::all()
+        .all(|m| footprints.contains_key(&m))
+        .then(|| PlantFit::from_fn(|m| footprints[&m]))
+}
+
+/// The plants' fit as the forests' kits in `kits` declare it (#205), which the native viewer
+/// hands its generation pool, or the kits that are not there or declare no fit, each an error
+/// naming the fetch script (#194): generation plants nothing without it.
+pub fn plant_fit(kits: &Kits) -> Result<PlantFit, Vec<String>> {
+    let (mut footprints, mut errors) = (BTreeMap::new(), Vec::new());
+    for name in KitName::ALL {
+        let Some(kit) = kits.get(name.release()) else {
+            errors.push(missing_kit(
+                KitLayer::Forest,
+                &format!("{}: not fetched", name.release()),
+            ));
+            continue;
+        };
+        match kit_footprints(name, kit) {
+            Ok(found) => footprints.extend(found),
+            Err(missing) => errors.extend(missing),
+        }
+    }
+    match fit_of(&footprints) {
+        Some(fit) if errors.is_empty() => Ok(fit),
+        _ => Err(errors),
     }
 }
 

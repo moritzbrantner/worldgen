@@ -82,12 +82,18 @@ strips) are laid on the chunks that carry an understory (the 2 and 4 m lattices,
 `overgrowth_is_the_same_at_every_level_of_detail` holds the 2, 4 and 8 m lattices of 49 chunks
 to it.
 
-**What the kits declare, as plain numbers.** The generation worker reads no kit, so the ivy and
-moss kits' fits and sizes it places by are constants in `overgrowth` (`WRAP_RADIUS`,
-`CORNER_FRONT`, `RING_HALF_WIDTH`, the wall pieces' and strips' extents), which
-`worldgen-scene`'s `the_overgrowth_fits_are_the_fetched_kits` holds to the fetched
-descriptors, each piece's `attach` included. When the kits' fit reaches generation the way the
-plants' footprints do (#205), these join it.
+**What the kits declare comes with the plants' fit.** The generation worker reads no kit. What
+the ivy and moss kits declare of the pieces it places by reaches it with the plants' fit, as the
+other forest models' footprints do (#205, `docs/forests.md`): each piece's footprint (width,
+depth and height) and the length its `fit` sizes it for by how it attaches (the
+`column-wrap`'s `radius`, the `corner-wrap`'s `front`, the `foot-ring`'s `halfWidth`).
+`overgrowth::Sizes` derives from them the wrap and ring scales, the corner's and wall pieces'
+heights, the wall pieces' widths and the strips' half widths. The few bounds no kit declares
+(how far the `corner-wrap` runs back, where the wall pieces start along the wall, how far the
+`ground-creeper` reaches back) stay constants measured on the meshes (`CORNER_SIDE`,
+`WALL_PATCH_LEFT`, `RUNNER_LEFT`, `CREEPER_BACK`). `worldgen-scene`'s
+`the_overgrowth_fits_are_the_fetched_kits` holds both to the fetched kits, each piece's `attach`
+included.
 
 **Measured until declared (a bridge).** No tree kit declares its trunk's radius and no rock kit
 where moss may lie, so `worldgen-scene`'s `sites` module measures them on the kits' meshes

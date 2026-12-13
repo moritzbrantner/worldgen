@@ -323,7 +323,7 @@ browser lanes get the same cover from the generation worker: `meadow_grass`
 now also takes the snapshot's wetness and the packed plants.
 
 Coverage by ground, over seed `green hills`' 13 × 13 chunks about the origin at
-the nearest ring's 2 m lattice (`cargo run --release -p worldgen-meadow --example
+the nearest ring's 2 m lattice (`cargo run --release -p worldgen-scene --example
 grass_coverage`): the mean of the four species' sum, and the shares at a sward
 (≥ 0.85) and bare (≤ 0.15). The 4 m ring's lattice gives the same within 0.03.
 
@@ -430,7 +430,7 @@ The kit's flowers end at its 60 m (`KIT_MAX_DISTANCE`), the field reaches 120 m.
 no paths yet, so none bloom along them.
 
 Over seed `green hills`' 13 × 13 chunks about the origin at the 2 m lattice
-(`cargo run --release -p worldgen-meadow --example grass_coverage`, its `bloom` and `full`
+(`cargo run --release -p worldgen-scene --example grass_coverage`, its `bloom` and `full`
 columns: the mean bloom and the share in full bloom, over 0.9): open meadows 0.25–0.28 and
 16–17 %; forest floors (open, light and dense crowns), the drylands, the tundra, steep ground,
 the wet margin and rock 0. The sward's coverage is unchanged (all dry ground 0.80, 64 % sward):

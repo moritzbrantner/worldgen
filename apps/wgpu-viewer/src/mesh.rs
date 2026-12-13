@@ -7,6 +7,7 @@
 use glam::{Vec2, Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh};
+use worldgen_forest::PlantFit;
 use worldgen_meadow::MeadowChunk;
 use worldgen_scene::{chunks::Chunk, layers::GroundLayers};
 
@@ -15,25 +16,45 @@ pub use worldgen_scene::layers::{POSITION_QUANTUM, WATER_FALLBACK_DEPTH};
 /// One generated chunk as the scene uploads it.
 pub type ChunkPayload = Chunk;
 
-/// Every resource of an ordinary world chunk.
-pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
-    let understory =
-        worldgen_forest::understory(&chunk.trees, &worldgen_forest::Ground::of(&chunk));
+/// Every resource of an ordinary world chunk, its forests planted by `fit`, the fit the forests'
+/// kits declare (#205); without one (`--no-forest`) it has no forests: no plants, litter or
+/// shade.
+pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload {
+    let ground = worldgen_forest::Ground::of(&chunk);
+    let understory = match fit {
+        Some(_) => worldgen_forest::understory(&chunk.trees, &ground),
+        None => Vec::new(),
+    };
     // The buildings keep their ground clear of grass (#146), and the grass gives way to the
     // forest floor's pieces.
-    let clearings: Vec<[f32; 5]> = chunk
-        .buildings
-        .iter()
-        .map(|b| b.clearing(0.0))
-        .chain(worldgen_forest::floor_clearings(&understory))
-        .collect();
+    let mut clearings: Vec<[f32; 5]> = chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
     // The grass thins under dense crowns (#168).
-    let shade = worldgen_forest::shade(
-        &chunk.positions,
-        chunk.config.size,
-        chunk.config.resolution,
-        &worldgen_forest::plants(&chunk.trees, &[]),
-    );
+    let mut shade = vec![0.0; chunk.positions.len() / 3];
+    let mut canopy = vec![0; chunk.positions.len() / 3];
+    let mut plants = Vec::new();
+    if let Some(fit) = fit {
+        clearings.extend(worldgen_forest::floor_clearings(&understory, fit));
+        shade = worldgen_forest::shade(
+            &chunk.positions,
+            chunk.config.size,
+            chunk.config.resolution,
+            &worldgen_forest::plants(&chunk.trees, &[]),
+            fit,
+        );
+        canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory, fit);
+        // The kits' plants (#155) on the drawn ground, and the ivy and moss on them, the rocks
+        // and the buildings (`docs/ivy-and-moss.md`), as the page's generation worker packs them
+        // (`worldgen_forest::pack`).
+        let (trees, shrubs) = worldgen_forest::rooted(&chunk.trees, &chunk.shrubs, &ground, fit);
+        let overgrowth = worldgen_forest::overgrowth(&chunk.trees, &ground, fit);
+        plants = trees
+            .into_iter()
+            .flatten()
+            .chain(shrubs)
+            .chain(understory)
+            .chain(overgrowth)
+            .collect();
+    }
     let source = worldgen_meadow::Source {
         coord: [chunk.coord.x, chunk.coord.z],
         size: chunk.config.size,
@@ -51,7 +72,6 @@ pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
         .carries_meadow()
         .then(|| MeadowChunk::new(worldgen_meadow::place(&source)));
     let grass_cover = worldgen_meadow::field::grass_cover(&source);
-    let canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory);
     let grass = worldgen_meadow::field::grows_field(&source, &grass_cover).then(|| {
         worldgen_scene::meadow::field_tile(&worldgen_meadow::field::GrassField::on_lattice(
             source.coord,
@@ -61,19 +81,6 @@ pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
             grass_cover.clone(),
         ))
     });
-    // The kits' plants (#155) on the drawn ground, and the ivy and moss on them, the rocks and
-    // the buildings (`docs/ivy-and-moss.md`), as the page's generation worker packs them
-    // (`worldgen_forest::pack`).
-    let ground = worldgen_forest::Ground::of(&chunk);
-    let (trees, shrubs) = worldgen_forest::rooted(&chunk.trees, &chunk.shrubs, &ground);
-    let overgrowth = worldgen_forest::overgrowth(&chunk.trees, &ground);
-    let plants = trees
-        .into_iter()
-        .flatten()
-        .chain(shrubs)
-        .chain(understory)
-        .chain(overgrowth)
-        .collect();
     // The textured ground's masks (#127): the litter under the crowns, the exposed rock and
     // the banks' gravel.
     let vertices = chunk.positions.len() / 3;
@@ -244,6 +251,32 @@ fn with_alpha(mut mesh: MeshData, alpha: &[f32]) -> MeshData {
     mesh
 }
 
+/// The fit the viewer's tests plant with, so they run without kits: explicit footprints (m),
+/// about the kits' sizes. The viewer plants with the kits' own (`worldgen_scene::forest::plant_fit`).
+#[cfg(test)]
+pub fn test_fit() -> PlantFit {
+    use worldgen_forest::{PieceFit, Role};
+    PlantFit::from_fn(|model| match model.role() {
+        Role::Tree => PieceFit {
+            footprint: [8.0, 8.0, 15.0],
+            fitted: 0.0,
+        },
+        Role::Bush => PieceFit {
+            footprint: [2.0, 2.0, 2.0],
+            fitted: 0.0,
+        },
+        Role::Cover | Role::Wood => PieceFit {
+            footprint: [1.5, 1.5, 0.5],
+            fitted: 0.0,
+        },
+        // The ivy's and moss's pieces fitted to a host are sized by their fit: give them one.
+        Role::Climber | Role::Mat => PieceFit {
+            footprint: [1.0, 1.0, 2.0],
+            fitted: 0.4,
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use worldgen_core::{
@@ -306,7 +339,7 @@ mod tests {
             chunk.shrubs.len(),
             chunk.rocks.len(),
         );
-        let payload = from_chunk(chunk);
+        let payload = from_chunk(chunk, Some(&test_fit()));
         assert_eq!(payload.terrain.as_ref().unwrap().positions.len(), 17 * 17);
         let water = payload.water.as_ref().expect("water");
         assert_eq!(water.indices.len() / 3, water_triangles);

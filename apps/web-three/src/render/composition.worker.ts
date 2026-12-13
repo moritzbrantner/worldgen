@@ -48,7 +48,14 @@ function run(call: CompositionCall, world: MirroredWorld): void {
       world.clearFarTerrain();
       break;
     case "kits":
-      void fetchKits(world, call.choice, () => false).then(({ forest, errors }) => {
+      void fetchKits(
+        world,
+        call.choice,
+        () => false,
+        (fit) => {
+          post({ op: "plantFit", fit });
+        },
+      ).then(({ forest, errors }) => {
         post({ op: "kits", forest, errors, rocks: world.rockCollisions() });
       });
       break;

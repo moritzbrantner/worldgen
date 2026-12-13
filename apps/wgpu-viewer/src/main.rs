@@ -142,7 +142,7 @@ impl App {
             None => {
                 let world = WorldConfig::from_seed_text(&seed);
                 let streamer = ChunkStreamer::new(
-                    ChunkSource::World(world),
+                    ChunkSource::World(world, kits::plant_fit(&kits, forest)),
                     StreamingProfile::WORLD,
                     streaming::default_worker_count(),
                     scheduler::PoolPolicy::CURRENT,

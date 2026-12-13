@@ -102,6 +102,14 @@ export class ChunkGenerator {
     });
   }
 
+  /**
+   * The plants' fit the forests' kits declare (#205, `plantFit.ts`): the worker generates no
+   * chunk before it has one, and plants by the latest.
+   */
+  setPlantFit(fit: Float32Array) {
+    this.worker.postMessage({ type: "plants", fit });
+  }
+
   reprioritize(updates: RuntimePriorityUpdate[], revision: number) {
     if (updates.length === 0) return;
     this.worker.postMessage({

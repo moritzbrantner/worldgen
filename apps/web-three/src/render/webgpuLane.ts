@@ -2,6 +2,7 @@ import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "
 import type { FarTerrainPart } from "../world/types";
 import { composedLane, type CompositionSink } from "./composition";
 import { fetchKits, payloadOf, type RenderModule } from "./compositionProtocol";
+import { publishPlantFit } from "../world/plantFit";
 import { publishRockCollisions } from "./rocks";
 import type { LaneReport, LaneState, MeadowChoice, RenderLane } from "./lane";
 
@@ -99,7 +100,12 @@ export async function startWebGpuLane(
     async readKits(choice) {
       // render-engine's kit reader reads every kit in the wasm (#193); KTX2 maps are transcoded
       // there on the main thread (render-engine#559 would take them decoded in a worker).
-      const read = await fetchKits(renderer, { ...choice, root: choice.root.href }, () => disposed);
+      const read = await fetchKits(
+        renderer,
+        { ...choice, root: choice.root.href },
+        () => disposed,
+        publishPlantFit,
+      );
       if (!disposed) publishRockCollisions(renderer.rockCollisions());
       return read;
     },

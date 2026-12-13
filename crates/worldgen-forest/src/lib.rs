@@ -288,34 +288,133 @@ pub const ENTRIES: [Entry; 60] = [
     overgrown(KitName::Moss, "moss.kit.scatter"),
 ];
 
-impl Entry {
-    /// How far (m, unscaled) its foot spreads from its origin over the ground: half the wider
-    /// side of a woodland bush's footprint as its kit's descriptor declares it
-    /// (`assets[].footprint`; `woodland_bush_reaches_follow_the_kit` holds them to a fetched
-    /// kit), 1 m for the nature kit's bushes, a trunk's flare for a tree, nothing for the
-    /// understory, which [`understory`] sets on the drawn ground itself. [`root`] lowers a plant
-    /// on sloping ground so this much of its foot meets the ground ([`Ground::foot`]). The
-    /// generation worker that roots the plants reads no kit, so the values live here, as the
-    /// crowns' reach does (`crown_reach`).
-    pub fn reach(&self) -> f32 {
-        match (self.role, self.kit) {
-            (Role::Tree, KitName::OldGrowth) => 1.0,
-            (Role::Tree, _) => 0.45,
-            (Role::Bush, KitName::WoodlandBushes) => {
-                let piece = self.key.rsplit_once(".kit.").map_or(self.key, |(_, p)| p);
-                match piece.rsplit_once('-').map_or(piece, |(kind, _)| kind) {
-                    "hazel" => 1.45,
-                    "holly" => 0.95,
-                    "bramble" => 1.1,
-                    "hawthorn" => 1.6,
-                    "juniper" => 0.7,
-                    "elder" => 1.3,
-                    _ => 1.0,
-                }
-            }
-            (Role::Bush, _) => 1.0,
+/// What a forest model's kit declares of its fit, as placement reads it (#205): its footprint
+/// (`assets[].footprint`) and, for the ivy and moss pieces fitted to a host, the length they are
+/// sized for (`assets[].fit`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PieceFit {
+    /// Width along its x, depth along its z and height (m, unscaled).
+    pub footprint: [f32; 3],
+    /// The length its `fit` declares it is sized for (m, unscaled), by how it attaches: a
+    /// column's `radius` (`column-wrap`), a corner's `front` (`corner-wrap`) and the `halfWidth`
+    /// of the stone or trunk a foot ring rings (`foot-ring`); 0 for every other piece.
+    pub fitted: f32,
+}
+
+/// What the forests' kits declare of each model's fit, as placement reads it (#205): its
+/// [`PieceFit`]. Generation reads no kit: the apps read the fits through render-engine's kit
+/// reader where they load the kits (`worldgen_scene::forest::plant_fit`) and hand them over as
+/// these plain numbers, natively to the generation pool and in the browser to the generation
+/// worker ([`Self::to_floats`]). Placement is deterministic for a given seed, configuration and
+/// table. There is no default table: without the forests' kits nothing is planted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantFit {
+    /// By [`Model::index`].
+    pieces: Vec<PieceFit>,
+}
+
+/// A trunk's flare (m, unscaled), which no kit declares: how far a tree's foot spreads over the
+/// ground ([`PlantFit::reach`]).
+const TRUNK_FLARE: f32 = 0.45;
+
+/// An ancient tree's flare (m, unscaled): its buttresses.
+const ANCIENT_FLARE: f32 = 1.0;
+
+/// The narrowest piece of the understory (the wider side of its footprint, m, unscaled) that
+/// clears any grass ([`PlantFit::floor_footprint`]): hart's-tongue and mushrooms are smaller.
+const FLOOR_PIECE: f32 = 1.0;
+
+impl PlantFit {
+    /// Floats per model in [`Self::to_floats`]: its footprint's width, depth and height, and its
+    /// fitted length ([`PieceFit`]).
+    pub const FLOATS: usize = 4;
+
+    /// The fit `piece` gives every model of [`Model::all`].
+    pub fn from_fn(piece: impl FnMut(Model) -> PieceFit) -> Self {
+        Self {
+            pieces: Model::all().map(piece).collect(),
+        }
+    }
+
+    /// The table as the browser hands it to its generation worker: [`Self::FLOATS`] per model,
+    /// in [`Model::all`]'s order.
+    pub fn to_floats(&self) -> Vec<f32> {
+        self.pieces
+            .iter()
+            .flat_map(|p| {
+                let [width, depth, height] = p.footprint;
+                [width, depth, height, p.fitted]
+            })
+            .collect()
+    }
+
+    /// The table [`Self::to_floats`] gave, or why `floats` is not one.
+    pub fn from_floats(floats: &[f32]) -> Result<Self, String> {
+        let models = Model::all().count();
+        if floats.len() != models * Self::FLOATS {
+            return Err(format!(
+                "a plant fit has {} floats, not {}",
+                models * Self::FLOATS,
+                floats.len()
+            ));
+        }
+        if let Some(bad) = floats.iter().find(|f| !f.is_finite() || **f < 0.0) {
+            return Err(format!("a plant fit's length of {bad} m"));
+        }
+        Ok(Self {
+            pieces: floats
+                .chunks_exact(Self::FLOATS)
+                .map(|f| PieceFit {
+                    footprint: [f[0], f[1], f[2]],
+                    fitted: f[3],
+                })
+                .collect(),
+        })
+    }
+
+    /// What `model`'s kit declares of its fit.
+    pub fn piece(&self, model: Model) -> PieceFit {
+        self.pieces[model.index()]
+    }
+
+    /// The footprint `model`'s kit declares: width along its x and depth along its z (m,
+    /// unscaled).
+    pub fn footprint(&self, model: Model) -> [f32; 2] {
+        let [width, depth, _] = self.piece(model).footprint;
+        [width, depth]
+    }
+
+    /// Half the wider side of `model`'s footprint (m, unscaled).
+    fn half_width(&self, model: Model) -> f32 {
+        let [width, depth] = self.footprint(model);
+        0.5 * width.max(depth)
+    }
+
+    /// How far (m, unscaled) `model`'s foot spreads from its origin over the ground: half the
+    /// wider side of a bush's footprint, a trunk's flare for a tree, nothing for the understory,
+    /// which [`understory`] sets on the drawn ground itself. [`root`] lowers a plant on sloping
+    /// ground so this much of its foot meets the ground ([`Ground::foot`]).
+    pub fn reach(&self, model: Model) -> f32 {
+        match (model.role(), model.entry().kit) {
+            (Role::Tree, KitName::OldGrowth) => ANCIENT_FLARE,
+            (Role::Tree, _) => TRUNK_FLARE,
+            (Role::Bush, _) => self.half_width(model),
             (Role::Cover | Role::Wood | Role::Climber | Role::Mat, _) => 0.0,
         }
+    }
+
+    /// How far (m, unscaled) a tree's crown spreads about its trunk: half the wider side of its
+    /// footprint. The litter lies under it ([`canopy`]) and it shades the grass ([`shade`]).
+    pub fn crown_reach(&self, model: Model) -> f32 {
+        self.half_width(model)
+    }
+
+    /// An understory piece's footprint, `None` for pieces too small to clear any grass
+    /// ([`FLOOR_PIECE`]) and for trees and bushes.
+    fn floor_footprint(&self, model: Model) -> Option<[f32; 2]> {
+        let [width, depth] = self.footprint(model);
+        (matches!(model.role(), Role::Cover | Role::Wood) && width.max(depth) >= FLOOR_PIECE)
+            .then_some([width, depth])
     }
 }
 
@@ -362,6 +461,15 @@ impl Model {
 
     pub fn entry(self) -> &'static Entry {
         &ENTRIES[usize::from(self.entry)]
+    }
+
+    /// Its place in [`Self::all`].
+    pub fn index(self) -> usize {
+        let before: usize = ENTRIES[..usize::from(self.entry)]
+            .iter()
+            .map(|e| usize::from(e.individuals))
+            .sum();
+        before + usize::from(self.individual) - 1
     }
 
     /// Its kit entry key: the entry's for the first individual, `<key>-<n>` for the others.
@@ -750,14 +858,14 @@ pub const FOOT_RING: f32 = 0.4;
 pub const FOOT_SINK: f32 = 0.3;
 
 /// `plant` set on the ground that is drawn: its base moved, height only, to
-/// [`Ground::foot`] of its model's [`Entry::reach`] at its scale. worldgen-core roots its trees
+/// [`Ground::foot`] of its model's [`PlantFit::reach`] at its scale. worldgen-core roots its trees
 /// and shrubs on the exact surface, which the chunk's lattice draws as flat triangles 2, 4 or
 /// 8 m across: between its vertices the two differ by up to a metre or more on folded ground,
 /// so a plant stood on the one floated over or sank into the other. The plant's model, turn,
 /// scale and tint are still hashed from worldgen-core's placement, so they are the same at every
 /// level of detail of its chunk. A plant off the lattice keeps its height.
-pub fn root(mut plant: Plant, ground: &Ground) -> Plant {
-    let reach = plant.model.entry().reach() * plant.scale;
+pub fn root(mut plant: Plant, ground: &Ground, fit: &PlantFit) -> Plant {
+    let reach = fit.reach(plant.model) * plant.scale;
     if let Some(height) = ground.foot(plant.origin.x, plant.origin.z, reach) {
         plant.origin.y = height;
         plant.world_from_local.w_axis.y = height;
@@ -766,21 +874,22 @@ pub fn root(mut plant: Plant, ground: &Ground) -> Plant {
 }
 
 /// A chunk's trees and shrubs planted ([`plant_tree`], [`plant_shrub`]) and set on `ground`
-/// ([`root`]): one entry per tree (`None` for a tree without a species, which no kit draws)
-/// and one per shrub, in their order.
+/// ([`root`]) by `fit`: one entry per tree (`None` for a tree without a species, which no kit
+/// draws) and one per shrub, in their order.
 pub fn rooted(
     trees: &[WorldInstance],
     shrubs: &[WorldInstance],
     ground: &Ground,
+    fit: &PlantFit,
 ) -> (Vec<Option<Plant>>, Vec<Plant>) {
     (
         trees
             .iter()
-            .map(|tree| plant_tree(tree).map(|plant| root(plant, ground)))
+            .map(|tree| plant_tree(tree).map(|plant| root(plant, ground, fit)))
             .collect(),
         shrubs
             .iter()
-            .map(|shrub| root(plant_shrub(shrub, trees), ground))
+            .map(|shrub| root(plant_shrub(shrub, trees), ground, fit))
             .collect(),
     )
 }
@@ -974,47 +1083,20 @@ pub fn understory(trees: &[WorldInstance], ground: &Ground) -> Vec<Plant> {
     plants
 }
 
-/// An understory piece's footprint (width along its x, depth along its z, m, unscaled) from its
-/// kit's docs, `None` for pieces too small to clear any grass.
-fn footprint(key: &str) -> Option<[f32; 2]> {
-    let piece = key.rsplit_once(".kit.")?.1;
-    Some(match piece {
-        "fern" => [2.3, 1.1],
-        "fern-large" => [2.9, 1.7],
-        "bracken" => [4.6, 2.2],
-        "bluebells" => [2.1, 1.0],
-        "wood-anemone" => [1.7, 1.1],
-        "leaf-litter" => [2.6, 1.7],
-        "roots-trunk-ring" => [5.0, 5.0],
-        "roots-sprawl" => [3.7, 4.4],
-        "branches-mossy" => [2.8, 2.4],
-        "fern-polypody" => [1.2, 1.0],
-        "log-oak" => [4.8, 0.9],
-        "log-pine" => [6.1, 0.8],
-        "log-hollow" => [3.6, 1.4],
-        "stump-oak" => [2.1, 2.0],
-        "stump-pine" => [1.4, 1.3],
-        "root-plate" => [1.7, 3.1],
-        "branch-pile" => [3.1, 2.6],
-        "branches-scatter" => [3.0, 2.1],
-        _ => return None,
-    })
-}
-
 /// The share of an understory piece's footprint the grass gives way in: its core, so the sward
 /// closes round its edges.
 pub const FLOOR_CLEARING: f32 = 0.6;
 
 /// The ground the understory among `plants` keeps clear of grass, as the buildings' clearings
 /// (`[x, z, half width, half depth, yaw]`, worldgen-core's `in_clearing`): the core of each
-/// piece's footprint ([`FLOOR_CLEARING`]), so ferns, flowers, litter, roots and dead wood show as
-/// patches of forest floor instead of drowning in the sward. Trees and bushes clear nothing.
-pub fn floor_clearings(plants: &[Plant]) -> Vec<[f32; 5]> {
+/// piece's footprint as `fit` has it ([`FLOOR_CLEARING`]), so ferns, flowers, litter, roots and
+/// dead wood show as patches of forest floor instead of drowning in the sward. Trees and bushes
+/// clear nothing, nor do pieces too small to.
+pub fn floor_clearings(plants: &[Plant], fit: &PlantFit) -> Vec<[f32; 5]> {
     plants
         .iter()
-        .filter(|p| matches!(p.model.role(), Role::Cover | Role::Wood))
         .filter_map(|p| {
-            let [width, depth] = footprint(p.model.entry().key)?;
+            let [width, depth] = fit.floor_footprint(p.model)?;
             let half = 0.5 * FLOOR_CLEARING * p.scale;
             let x_axis = p.world_from_local.x_axis;
             Some([
@@ -1036,9 +1118,14 @@ const FLOOR_LITTER_REACH: f32 = 1.7;
 /// forest floor's pieces among `understory`: full under each piece's grass clearing
 /// ([`floor_clearings`]), fading out over [`FLOOR_LITTER_REACH`] times its extents, so the
 /// ground where the grass gives way is leaf litter, not bare soil. 0..=255, as [`canopy`].
-pub fn floor_canopy(positions: &[f32], trees: &[WorldInstance], understory: &[Plant]) -> Vec<u8> {
-    let mut litter = canopy(positions, trees);
-    let clearings = floor_clearings(understory);
+pub fn floor_canopy(
+    positions: &[f32],
+    trees: &[WorldInstance],
+    understory: &[Plant],
+    fit: &PlantFit,
+) -> Vec<u8> {
+    let mut litter = canopy(positions, trees, fit);
+    let clearings = floor_clearings(understory, fit);
     if clearings.is_empty() {
         return litter;
     }
@@ -1083,9 +1170,15 @@ pub const PLANT_FLOATS: usize = 24;
 
 /// A chunk's plants packed for the browser ([`PLANT_FLOATS`] floats each), as the page's
 /// generation worker hands them to both lanes: its trees (those with a species), its shrubs, its
-/// [`understory`] and its ivy and moss ([`overgrowth`]), all set on `ground` ([`rooted`]).
-pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance], ground: &Ground) -> Vec<f32> {
-    let (tree_plants, shrub_plants) = rooted(trees, shrubs, ground);
+/// [`understory`] and its ivy and moss ([`overgrowth`]), all set on `ground` ([`rooted`] by
+/// `fit`).
+pub fn pack(
+    trees: &[WorldInstance],
+    shrubs: &[WorldInstance],
+    ground: &Ground,
+    fit: &PlantFit,
+) -> Vec<f32> {
+    let (tree_plants, shrub_plants) = rooted(trees, shrubs, ground, fit);
     let planted_trees = tree_plants
         .into_iter()
         .enumerate()
@@ -1098,7 +1191,7 @@ pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance], ground: &Ground) 
         .into_iter()
         .enumerate()
         .map(|(i, plant)| (2.0, i, plant));
-    let overgrown = overgrowth(trees, ground)
+    let overgrown = overgrowth(trees, ground, fit)
         .into_iter()
         .enumerate()
         .map(|(i, plant)| (3.0, i, plant));
@@ -1167,30 +1260,14 @@ pub mod litter {
     pub const FULL: f32 = 0.3;
 }
 
-/// The litter's reach (m) of an unscaled model of entry `entry`: about its crown's radius.
-fn crown_reach(entry: u8) -> f32 {
-    match ENTRIES.get(usize::from(entry)).map(|e| e.key) {
-        Some("greyhaven-trees.kit.oak") => 6.0,
-        Some("greyhaven-trees.kit.beech") => 5.5,
-        Some("greyhaven-trees.kit.oak-young" | "greyhaven-trees.kit.beech-young") => 3.0,
-        Some("greyhaven-pines.kit.scots-pine" | "greyhaven-pines.kit.scots-pine-windswept") => 4.0,
-        Some("greyhaven-pines.kit.spruce-young") => 2.0,
-        Some("greyhaven-old-growth.kit.ancient-oak" | "greyhaven-old-growth.kit.ancient-beech") => {
-            9.0
-        }
-        Some("greyhaven-old-growth.kit.ancient-yew") => 6.0,
-        _ => 3.5,
-    }
-}
-
 /// Per vertex of `positions` (x, y, z each), how much litter the crowns of `trees` lay there,
-/// 0..=255 ([`litter`]).
-pub fn canopy(positions: &[f32], trees: &[WorldInstance]) -> Vec<u8> {
+/// 0..=255 ([`litter`]), each out to its [`PlantFit::crown_reach`].
+pub fn canopy(positions: &[f32], trees: &[WorldInstance], fit: &PlantFit) -> Vec<u8> {
     let crowns: Vec<(f32, f32, f32)> = trees
         .iter()
         .filter_map(plant_tree)
         .map(|plant| {
-            let reach = (crown_reach(plant.model.entry) * plant.scale).min(litter::MAX_REACH);
+            let reach = (fit.crown_reach(plant.model) * plant.scale).min(litter::MAX_REACH);
             (plant.origin.x, plant.origin.z, reach)
         })
         .collect();
@@ -1250,8 +1327,14 @@ const SHADE_SAMPLE: f32 = 2.0;
 /// over its cell, so a coarse level's ground sees the crowns' mean shade, not whether a vertex
 /// happens to fall by a trunk. Crowns never reach a chunk's border ([`litter::MAX_REACH`]), so a
 /// vertex on it is open from both chunks.
-pub fn shade(positions: &[f32], size: f32, resolution: u32, plants: &[Plant]) -> Vec<f32> {
-    let crowns = shading_crowns(plants);
+pub fn shade(
+    positions: &[f32],
+    size: f32,
+    resolution: u32,
+    plants: &[Plant],
+    fit: &PlantFit,
+) -> Vec<f32> {
+    let crowns = shading_crowns(plants, fit);
     let lit = |x: f32, z: f32| light_under(&crowns, x, z);
     let side = resolution as usize + 1;
     let last = side.saturating_sub(1);
@@ -1285,12 +1368,12 @@ pub fn shade(positions: &[f32], size: f32, resolution: u32, plants: &[Plant]) ->
 type ShadingCrown = (f32, f32, f32, f32);
 
 /// The crowns of `plants` that shade the grass: the trees', at the litter's reach.
-fn shading_crowns(plants: &[Plant]) -> Vec<ShadingCrown> {
+fn shading_crowns(plants: &[Plant], fit: &PlantFit) -> Vec<ShadingCrown> {
     plants
         .iter()
         .filter(|plant| plant.model.is_tree())
         .map(|plant| {
-            let reach = (crown_reach(plant.model.entry) * plant.scale).min(litter::MAX_REACH);
+            let reach = (fit.crown_reach(plant.model) * plant.scale).min(litter::MAX_REACH);
             let density = crown_density(plant.model.entry);
             (plant.origin.x, plant.origin.z, reach, density)
         })
@@ -1392,6 +1475,119 @@ pub fn levels_at(switch: &[f32], levels: usize, distance: f32) -> LevelState {
 mod tests {
     use super::*;
     use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk};
+
+    /// The fit these tests plant with, as the apps would hand it over from the kits: explicit
+    /// footprints (m) and fitted lengths, about the kits' sizes, so the tests run without kits.
+    /// The apps' table is the kits' own (`worldgen_scene::forest::plant_fit`, checked against
+    /// fetched kits there).
+    pub(crate) fn fit() -> PlantFit {
+        PlantFit::from_fn(|model| {
+            let piece = model.entry().key.rsplit('.').next().unwrap_or_default();
+            let fitted = |footprint, fitted| PieceFit { footprint, fitted };
+            // The ivy and moss pieces: their heights and `fit` matter to placement.
+            match piece {
+                "wall-patch" => return fitted([2.316, 0.364, 2.007], 0.0),
+                "runner" => return fitted([0.654, 0.237, 1.066], 0.0),
+                "corner-wrap" => return fitted([1.633, 2.436, 2.938], 1.32),
+                "column-wrap" => return fitted([1.222, 0.904, 2.702], 0.42),
+                "ground-creeper" => return fitted([3.458, 2.366, 0.109], 0.0),
+                "top-cap" => return fitted([0.82, 1.632, 0.038], 0.0),
+                "foot-ring" => return fitted([1.36, 0.86, 0.04], 0.34),
+                "step-strip" => return fitted([1.15, 0.225, 0.038], 0.0),
+                "corner-strip" => return fitted([0.8, 0.15, 0.034], 0.0),
+                "ground-mat" => return fitted([2.3, 1.4, 0.036], 0.0),
+                "scatter" => return fitted([1.7, 1.25, 0.02], 0.0),
+                _ => {}
+            }
+            let kind = piece.rsplit_once('-').map_or(piece, |(kind, _)| kind);
+            let square = |side: f32| [side, side];
+            let [width, depth] = match (model.role(), piece) {
+                (Role::Tree, "oak") => square(12.0),
+                (Role::Tree, "beech") => square(11.0),
+                (Role::Tree, "oak-young" | "beech-young") => square(6.0),
+                (Role::Tree, "scots-pine" | "scots-pine-windswept") => square(8.0),
+                (Role::Tree, "spruce-young") => square(4.0),
+                (Role::Tree, "ancient-oak" | "ancient-beech") => square(18.0),
+                (Role::Tree, "ancient-yew") => square(12.0),
+                (Role::Tree, _) => square(7.0),
+                (Role::Bush, _) => match kind {
+                    "hazel" => [2.9, 2.7],
+                    "holly" => [1.9, 1.9],
+                    "bramble" => [2.2, 2.2],
+                    "hawthorn" => [3.2, 3.0],
+                    "juniper" => [1.4, 1.4],
+                    "elder" => [2.6, 2.6],
+                    _ => square(2.0),
+                },
+                (_, "fern") => [2.3, 1.1],
+                (_, "fern-large") => [2.9, 1.7],
+                (_, "bracken") => [4.6, 2.2],
+                (_, "bluebells") => [2.1, 1.0],
+                (_, "wood-anemone") => [1.7, 1.1],
+                (_, "leaf-litter") => [2.6, 1.7],
+                (_, "roots-trunk-ring") => [5.0, 5.0],
+                (_, "roots-sprawl") => [3.7, 4.4],
+                (_, "branches-mossy") => [2.8, 2.4],
+                (_, "fern-polypody") => [1.2, 1.0],
+                (_, "log-oak") => [4.8, 0.9],
+                (_, "log-pine") => [6.1, 0.8],
+                (_, "log-hollow") => [3.6, 1.4],
+                (_, "stump-oak") => [2.1, 2.0],
+                (_, "stump-pine") => [1.4, 1.3],
+                (_, "root-plate") => [1.7, 3.1],
+                (_, "branch-pile") => [3.1, 2.6],
+                (_, "branches-scatter") => [3.0, 2.1],
+                // Hart's-tongue and mushrooms: too small to clear grass.
+                _ => [0.8, 0.8],
+            };
+            fitted([width, depth, 1.0], 0.0)
+        })
+    }
+
+    #[test]
+    fn a_plant_fit_goes_over_as_floats_and_reads_its_footprints() {
+        let fit = fit();
+        let floats = fit.to_floats();
+        assert_eq!(floats.len(), Model::all().count() * PlantFit::FLOATS);
+        assert_eq!(PlantFit::from_floats(&floats), Ok(fit.clone()));
+        assert!(PlantFit::from_floats(&floats[1..]).is_err());
+        let mut negative = floats.clone();
+        negative[3] = -1.0;
+        assert!(PlantFit::from_floats(&negative).is_err());
+        for (index, model) in Model::all().enumerate() {
+            assert_eq!(model.index(), index);
+            let piece = fit.piece(model);
+            let [width, depth, height] = piece.footprint;
+            assert_eq!(fit.footprint(model), [width, depth]);
+            assert_eq!(
+                floats[4 * index..4 * index + 4],
+                [width, depth, height, piece.fitted]
+            );
+            let half = 0.5 * width.max(depth);
+            match model.role() {
+                // A bush's foot is half the wider side of its footprint, a tree's its trunk.
+                Role::Bush => assert_eq!(fit.reach(model), half),
+                Role::Tree => {
+                    assert!(fit.reach(model) <= 1.0);
+                    assert_eq!(fit.crown_reach(model), half);
+                }
+                Role::Climber | Role::Mat => assert_eq!(fit.reach(model), 0.0),
+                Role::Cover | Role::Wood => {
+                    assert_eq!(fit.reach(model), 0.0);
+                    assert_eq!(
+                        fit.floor_footprint(model).is_some(),
+                        width.max(depth) >= FLOOR_PIECE
+                    );
+                }
+            }
+            if matches!(
+                model.role(),
+                Role::Tree | Role::Bush | Role::Climber | Role::Mat
+            ) {
+                assert_eq!(fit.floor_footprint(model), None);
+            }
+        }
+    }
 
     fn instance(position: [f32; 3], scale: f32, species: Option<TreeSpecies>) -> WorldInstance {
         WorldInstance {
@@ -1554,7 +1750,7 @@ mod tests {
         )
         .unwrap();
         let ground = Ground::of(&chunk);
-        let packed = pack(&chunk.trees, &chunk.shrubs, &ground);
+        let packed = pack(&chunk.trees, &chunk.shrubs, &ground, &fit());
         let cover = understory(&chunk.trees, &ground);
         assert!(!cover.is_empty());
         assert_eq!(
@@ -1562,17 +1758,17 @@ mod tests {
             (chunk.trees.len()
                 + chunk.shrubs.len()
                 + cover.len()
-                + overgrowth(&chunk.trees, &ground).len())
+                + overgrowth(&chunk.trees, &ground, &fit()).len())
                 * PLANT_FLOATS
         );
         let unpacked: Vec<_> = unpack(&packed).into_iter().map(Option::unwrap).collect();
-        let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground);
+        let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground, &fit());
         let mut expected: Vec<Plant> = trees.into_iter().flatten().chain(shrubs).collect();
         let first_cover = expected.len();
         expected.extend(cover);
         assert_eq!(unpacked[first_cover].0, Source::Cover(0));
         let first_overgrowth = expected.len();
-        expected.extend(overgrowth(&chunk.trees, &ground));
+        expected.extend(overgrowth(&chunk.trees, &ground, &fit()));
         if first_overgrowth < unpacked.len() {
             assert_eq!(unpacked[first_overgrowth].0, Source::Overgrowth(0));
         }
@@ -1599,8 +1795,11 @@ mod tests {
         let mut covered = 0;
         for (x, z) in [(0, 0), (1, 0), (2, 1), (-3, 2)] {
             let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
-            let canopy = canopy(&chunk.positions, &chunk.trees);
-            assert_eq!(canopy, super::canopy(&chunk.positions, &chunk.trees));
+            let canopy = canopy(&chunk.positions, &chunk.trees, &fit());
+            assert_eq!(
+                canopy,
+                super::canopy(&chunk.positions, &chunk.trees, &fit())
+            );
             assert_eq!(canopy.len(), chunk.positions.len() / 3);
             let [ox, oz] = [x as f32 * 64.0 - 32.0, z as f32 * 64.0 - 32.0];
             for (p, &c) in chunk.positions.chunks_exact(3).zip(&canopy) {
@@ -1683,7 +1882,7 @@ mod tests {
         let shrubs = [instance([0.0, 0.0, 12.0], 0.6, None)];
         let planted = plants(&trees, &shrubs);
         let positions = lattice(32);
-        let shaded = shade(&positions, 64.0, 32, &planted);
+        let shaded = shade(&positions, 64.0, 32, &planted, &fit());
         let at =
             |x: f32, z: f32| shaded[((z + 32.0) / 2.0) as usize * 33 + ((x + 32.0) / 2.0) as usize];
         // Deep under the beech, light under the birch, open beside and under the bush.
@@ -1692,7 +1891,7 @@ mod tests {
         assert_eq!(at(0.0, 0.0), 0.0);
         assert_eq!(at(0.0, 12.0), 0.0);
         // A coarse lattice sees each cell's mean shade: less than at the trunk, more than none.
-        let coarse = shade(&lattice(8), 64.0, 8, &planted);
+        let coarse = shade(&lattice(8), 64.0, 8, &planted, &fit());
         let beech = coarse[4 * 9 + 2];
         assert!(beech > 0.1 && beech < at(-12.0, 0.0), "{beech}");
         // No crown reaches a chunk's border, so the border's vertices, open by rule, are open
@@ -1701,7 +1900,7 @@ mod tests {
         let config = ChunkConfig::new(64.0, 32).unwrap();
         for x in -2..=0 {
             let chunk = generate_chunk(world, ChunkCoord::new(x, -1), config).unwrap();
-            let crowns = shading_crowns(&plants(&chunk.trees, &[]));
+            let crowns = shading_crowns(&plants(&chunk.trees, &[]), &fit());
             assert!(!crowns.is_empty());
             for (vertex, p) in chunk.positions.chunks_exact(3).enumerate() {
                 let (row, column) = (vertex / 33, vertex % 33);
@@ -1722,12 +1921,15 @@ mod tests {
         )
         .unwrap();
         let cover = understory(&chunk.trees, &Ground::of(&chunk));
-        let clearings = floor_clearings(&cover);
+        let clearings = floor_clearings(&cover, &fit());
         assert!(!clearings.is_empty());
         // Litter lies where the grass gives way, over the crowns' own, never on the border.
-        let crowns = canopy(&chunk.positions, &chunk.trees);
-        let floor = floor_canopy(&chunk.positions, &chunk.trees, &cover);
-        assert_eq!(floor, floor_canopy(&chunk.positions, &chunk.trees, &cover));
+        let crowns = canopy(&chunk.positions, &chunk.trees, &fit());
+        let floor = floor_canopy(&chunk.positions, &chunk.trees, &cover, &fit());
+        assert_eq!(
+            floor,
+            floor_canopy(&chunk.positions, &chunk.trees, &cover, &fit())
+        );
         assert!(floor.iter().zip(&crowns).all(|(f, c)| f >= c));
         assert!(floor.iter().zip(&crowns).any(|(f, c)| f > c));
         for (vertex, p) in chunk.positions.chunks_exact(3).enumerate() {
@@ -1742,14 +1944,14 @@ mod tests {
             }
         }
         // Trees and bushes clear nothing.
-        assert!(floor_clearings(&plants(&chunk.trees, &chunk.shrubs)).is_empty());
+        assert!(floor_clearings(&plants(&chunk.trees, &chunk.shrubs), &fit()).is_empty());
         let sized: Vec<_> = cover
             .iter()
-            .filter(|p| footprint(p.model.entry().key).is_some())
+            .filter(|p| fit().floor_footprint(p.model).is_some())
             .collect();
         assert_eq!(sized.len(), clearings.len());
         for (plant, clearing) in sized.iter().zip(&clearings) {
-            let [width, _] = footprint(plant.model.entry().key).unwrap();
+            let [width, _] = fit().floor_footprint(plant.model).unwrap();
             assert!(worldgen_core::in_clearing(
                 clearing,
                 plant.origin.x,
@@ -1980,8 +2182,8 @@ mod tests {
             ] {
                 let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
                 let ground = Ground::of(&chunk);
-                let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground);
-                for (source, plant) in unpack(&pack(&chunk.trees, &chunk.shrubs, &ground))
+                let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground, &fit());
+                for (source, plant) in unpack(&pack(&chunk.trees, &chunk.shrubs, &ground, &fit()))
                     .into_iter()
                     .flatten()
                 {
@@ -1996,7 +2198,7 @@ mod tests {
                     let o = plant.origin;
                     assert_eq!(o, plant.world_from_local.w_axis.truncate());
                     let (height, normal) = ground.sample(o.x, o.z).unwrap();
-                    let reach = plant.model.entry().reach() * plant.scale;
+                    let reach = fit().reach(plant.model) * plant.scale;
                     assert!(o.y <= height + 1e-3, "{o} floats over {height}");
                     assert!(
                         o.y >= height - FOOT_SINK * reach - 1e-3,
@@ -2032,38 +2234,34 @@ mod tests {
         );
     }
 
-    /// The woodland bushes' reaches are half the wider side of the footprints the kit declares,
-    /// when the kit is fetched (`apps/web-three/scripts/fetch-forest-kits.sh`); skipped otherwise.
+    /// The same seed, configuration and table plant the same; another table roots the same
+    /// plants at other heights, never elsewhere.
     #[test]
-    fn woodland_bush_reaches_follow_the_kit() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../apps/web-three/public/kits/woodland-bushes/descriptor.json"
-        );
-        let Ok(text) = std::fs::read_to_string(path) else {
-            eprintln!("woodland-bushes not fetched: skipped");
-            return;
-        };
-        let descriptor: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let mut checked = 0;
-        for asset in descriptor["assets"].as_array().unwrap() {
-            let key = asset["key"].as_str().unwrap();
-            let Some(entry) = ENTRIES.iter().find(|e| e.key == key) else {
-                continue;
-            };
-            let footprint = &asset["footprint"];
-            let wider = footprint["width"]
-                .as_f64()
-                .unwrap()
-                .max(footprint["depth"].as_f64().unwrap()) as f32;
-            assert!(
-                (entry.reach() - wider * 0.5).abs() < 0.01,
-                "{key}: reach {} against the kit's {wider} m",
-                entry.reach()
+    fn planting_is_a_function_of_the_table() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let chunk = generate_chunk(
+            world,
+            ChunkCoord::new(-2, -3),
+            ChunkConfig::new(64.0, 16).unwrap(),
+        )
+        .unwrap();
+        let ground = Ground::of(&chunk);
+        let packed = pack(&chunk.trees, &chunk.shrubs, &ground, &fit());
+        assert_eq!(packed, pack(&chunk.trees, &chunk.shrubs, &ground, &fit()));
+        let wide = PlantFit::from_fn(|model| {
+            let mut piece = fit().piece(model);
+            piece.footprint = piece.footprint.map(|side| 2.0 * side);
+            piece
+        });
+        let other = pack(&chunk.trees, &chunk.shrubs, &ground, &wide);
+        assert_ne!(packed, other);
+        for (a, b) in unpack(&packed).iter().zip(&unpack(&other)) {
+            let ((_, a), (_, b)) = (a.unwrap(), b.unwrap());
+            assert_eq!(
+                (a.model, a.origin.x, a.origin.z),
+                (b.model, b.origin.x, b.origin.z)
             );
-            checked += 1;
         }
-        assert!(checked >= 6, "{checked} bushes checked");
     }
 
     #[test]
@@ -2072,8 +2270,9 @@ mod tests {
         let coord = ChunkCoord::new(1, 1);
         let fine = generate_chunk(world, coord, ChunkConfig::new(64.0, 32).unwrap()).unwrap();
         let coarse = generate_chunk(world, coord, ChunkConfig::new(64.0, 8).unwrap()).unwrap();
-        let (_, fine_bushes) = rooted(&fine.trees, &fine.shrubs, &Ground::of(&fine));
-        let (_, coarse_bushes) = rooted(&coarse.trees, &coarse.shrubs, &Ground::of(&coarse));
+        let (_, fine_bushes) = rooted(&fine.trees, &fine.shrubs, &Ground::of(&fine), &fit());
+        let (_, coarse_bushes) =
+            rooted(&coarse.trees, &coarse.shrubs, &Ground::of(&coarse), &fit());
         assert_eq!(fine_bushes.len(), coarse_bushes.len());
         for (a, b) in fine_bushes.iter().zip(&coarse_bushes) {
             assert_eq!((a.model, a.scale, a.tint), (b.model, b.scale, b.tint));

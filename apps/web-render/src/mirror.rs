@@ -162,6 +162,13 @@ impl MirroredWorld {
         self.composition.kit_errors()
     }
 
+    /// The plants' fit the forests' kits declare (#205), for the page's generation worker:
+    /// `undefined` until it is known ([`Composition::plant_fit`]).
+    #[wasm_bindgen(js_name = plantFit)]
+    pub fn plant_fit(&mut self) -> Option<Vec<f32>> {
+        self.composition.plant_fit()
+    }
+
     /// The rock kits' collision meshes as JSON ([`Composition::rock_collisions`]).
     #[wasm_bindgen(js_name = rockCollisions)]
     pub fn rock_collisions(&self) -> String {

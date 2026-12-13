@@ -3147,7 +3147,6 @@ dependencies = [
  "serde_json",
  "worldgen-core",
  "worldgen-rocks",
- "worldgen-runtime",
 ]
 
 [[package]]
@@ -3166,8 +3165,6 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
  "serde_json",
- "worldgen-core",
- "worldgen-forest",
 ]
 
 [[package]]
@@ -3231,6 +3228,7 @@ dependencies = [
  "worldgen-meadow",
  "worldgen-outpost",
  "worldgen-rocks",
+ "worldgen-runtime",
 ]
 
 [[package]]

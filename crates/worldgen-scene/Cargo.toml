@@ -22,3 +22,5 @@ serde_json.workspace = true
 [dev-dependencies]
 # The grass field fixture the page's ground tint is checked against (#156).
 serde_json.workspace = true
+# The streaming profile the `plant_grounding` example measures the route with.
+worldgen-runtime = { path = "../worldgen-runtime" }

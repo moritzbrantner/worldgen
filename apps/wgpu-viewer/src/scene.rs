@@ -439,7 +439,10 @@ mod tests {
     fn payload(coord: ChunkCoord, resolution: u32) -> ChunkPayload {
         let world = WorldConfig::from_seed_text("green hills");
         let config = ChunkConfig::new(64.0, resolution).unwrap();
-        crate::mesh::from_chunk(generate_chunk(world, coord, config).unwrap())
+        crate::mesh::from_chunk(
+            generate_chunk(world, coord, config).unwrap(),
+            Some(&crate::mesh::test_fit()),
+        )
     }
 
     /// A device for the tests that need one: any wgpu adapter, lavapipe in CI.
@@ -636,7 +639,10 @@ mod tests {
         let Some(headless) = headless() else { return };
         let mut scene = ChunkScene::new(headless.renderer());
         let mut streamer = ChunkStreamer::new(
-            ChunkSource::World(WorldConfig::from_seed_text("green hills")),
+            ChunkSource::World(
+                WorldConfig::from_seed_text("green hills"),
+                Some(Box::leak(Box::new(crate::mesh::test_fit()))),
+            ),
             StreamingProfile::WORLD,
             2,
             PoolPolicy::CURRENT,

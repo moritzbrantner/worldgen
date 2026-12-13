@@ -4,7 +4,7 @@
 //! - **Ivy on trunks.** About two in five of the grown oaks and alders, three in ten of the
 //!   grown beeches and one in eight of the grown Scots pines carry the kit's `column-wrap`
 //!   (`attach: column`), on the trunk's axis at its foot and scaled to the bark's radius at
-//!   0.8–1.6 m for the kit's `fit.radius` ([`TRUNKS`], [`WRAP_RADIUS`]); most of them also a
+//!   0.8–1.6 m for the kit's `fit.radius` ([`TRUNKS`], [`Sizes`]); most of them also a
 //!   `ground-creeper` running out from the foot, its vines starting at the bark.
 //! - **Ivy on houses.** Seven buildings in ten take a `corner-wrap` (`attach: corner`) on one or
 //!   two corners and a `wall-patch` or `runner` (`attach: wall`) on one to three stretches of
@@ -30,11 +30,12 @@
 //! strips) are laid on the chunks that carry an understory ([`crate::UNDERSTORY_STEP`]); the
 //! ivy on trunks and walls and the moss on rocks on every chunk.
 //!
-//! Nothing here reads a kit: the kits' fits are carried as plain numbers ([`WRAP_RADIUS`] and
-//! the rest, which the scene's kit tests hold to the fetched descriptors), and the geometry the
-//! pieces are fitted to, a trunk's radius and a rock's top, is measured through render-engine's
-//! kit reader into [`TRUNKS`] and [`ROCK_TOPS`] (`worldgen-scene`'s `overgrowth_sites` example)
-//! until the tree and rock kits declare it. Presentation only: walk-through, no collision.
+//! Nothing here reads a kit: what the ivy and moss kits declare of their pieces (their footprints
+//! and `fit`) comes with the forests' [`PlantFit`] (#205, [`Sizes`]), and the geometry the pieces
+//! are fitted to, a trunk's radius and a rock's top, is measured through render-engine's kit
+//! reader into [`TRUNKS`] and [`ROCK_TOPS`] (`worldgen-scene`'s `overgrowth_sites` example)
+//! until the tree and rock kits declare it (asset-tooling#1135), as are the few bounds no kit
+//! declares ([`CORNER_SIDE`] and the rest; the scene's kit tests hold them to the meshes). Presentation only: walk-through, no collision.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -42,8 +43,8 @@ use glam::{Mat4, Quat, Vec3};
 use worldgen_core::{Biome, BuildingPlacement, BuildingPlan, RockKind, TreeSpecies, WorldInstance};
 
 use crate::{
-    Ground, KitName, Model, Plant, UNDERSTORY_STEP, entry_of, hash, plant_tree, root, tint,
-    tree_size,
+    Ground, KitName, Model, Plant, PlantFit, UNDERSTORY_STEP, entry_of, hash, plant_tree, root,
+    tint, tree_size,
 };
 
 /// The bark of a grown tree model, measured on its finest level: its radius about the trunk's
@@ -357,25 +358,69 @@ pub const ROCK_TOPS: &[RockTop] = &[
     ),
 ];
 
-/// The ivy kit's `column-wrap` `fit.radius`: the column it is sized for.
-pub const WRAP_RADIUS: f32 = 0.42;
-/// The ivy kit's `corner-wrap` `fit.front`: how far it runs across its +z face; and how far it
-/// runs back along its +x face and how tall it is (its bounds).
-pub const CORNER_FRONT: f32 = 1.32;
+/// How far the ivy kit's `corner-wrap` runs back along its +x face (its bounds' -z; no kit
+/// declares it: its footprint's depth also holds what it runs past the corner).
 pub const CORNER_SIDE: f32 = 1.955;
-pub const CORNER_HEIGHT: f32 = 2.938;
-/// The ivy kit's wall pieces: their extent along the wall (local x, their bounds) and their
-/// height.
-pub const WALL_PATCH: ([f32; 2], f32) = ([-1.044, 1.272], 2.007);
-pub const RUNNER: ([f32; 2], f32) = ([-0.158, 0.496], 1.066);
+/// Where the ivy kit's wall pieces start along the wall (local x, their bounds' -x; no kit
+/// declares it): they run from there as far as their footprints are wide ([`Sizes`]).
+pub const WALL_PATCH_LEFT: f32 = -1.044;
+pub const RUNNER_LEFT: f32 = -0.158;
 /// How far the ivy's `ground-creeper` reaches back from its centre to the -z edge its vines
-/// start at (its bounds).
+/// start at (its bounds; no kit declares it).
 pub const CREEPER_BACK: f32 = 1.168;
-/// The moss kit's `foot-ring` `fit.halfWidth`: half the width of the stone it rings.
-pub const RING_HALF_WIDTH: f32 = 0.34;
-/// Half the width along the wall of the moss kit's `step-strip` and `corner-strip` (bounds).
-pub const STEP_STRIP_HALF: f32 = 0.575;
-pub const CORNER_STRIP_HALF: f32 = 0.4;
+
+/// What the ivy and moss kits declare of the pieces placement fits to their hosts, from the
+/// forests' [`PlantFit`] (#205): the generation reads no kit, and keeps no copy of them. What no
+/// kit declares is measured on the meshes through render-engine's kit reader: the pieces' bounds
+/// about their origins ([`CORNER_SIDE`], [`WALL_PATCH_LEFT`], [`RUNNER_LEFT`],
+/// [`CREEPER_BACK`]), the trunks ([`TRUNKS`]) and the rocks' tops ([`ROCK_TOPS`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// The `column-wrap`'s `fit.radius`: the column it is sized for.
+    pub wrap_radius: f32,
+    /// The `corner-wrap`'s `fit.front`: how far it runs across its +z face.
+    pub corner_front: f32,
+    /// The `corner-wrap`'s height (its footprint's).
+    pub corner_height: f32,
+    /// The `wall-patch`'s and `runner`'s extent along the wall (local x: from their left edge as
+    /// far as their footprints are wide) and their heights (their footprints').
+    pub wall_patch: ([f32; 2], f32),
+    pub runner: ([f32; 2], f32),
+    /// The `foot-ring`'s `fit.halfWidth`: half the width of the stone it rings.
+    pub ring_half_width: f32,
+    /// Half the width along the wall of the `step-strip` and `corner-strip` (their
+    /// footprints').
+    pub step_strip_half: f32,
+    pub corner_strip_half: f32,
+}
+
+impl Sizes {
+    /// The sizes `fit` declares.
+    pub fn of(fit: &PlantFit) -> Self {
+        let piece = |key: &str| {
+            fit.piece(Model {
+                entry: entry_of(key) as u8,
+                individual: 1,
+            })
+        };
+        let wall = |key: &str, left: f32| {
+            let [width, _, height] = piece(key).footprint;
+            ([left, left + width], height)
+        };
+        let half_width = |key: &str| 0.5 * piece(key).footprint[0];
+        let corner = piece("ivy.kit.corner-wrap");
+        Self {
+            wrap_radius: piece("ivy.kit.column-wrap").fitted,
+            corner_front: corner.fitted,
+            corner_height: corner.footprint[2],
+            wall_patch: wall("ivy.kit.wall-patch", WALL_PATCH_LEFT),
+            runner: wall("ivy.kit.runner", RUNNER_LEFT),
+            ring_half_width: piece("moss.kit.foot-ring").fitted,
+            step_strip_half: half_width("moss.kit.step-strip"),
+            corner_strip_half: half_width("moss.kit.corner-strip"),
+        }
+    }
+}
 
 /// How many of the grown trees of a species carry ivy.
 fn ivy_share(species: TreeSpecies) -> f32 {
@@ -633,20 +678,21 @@ fn on_ground(
 
 /// The ivy and moss of a chunk's `trees` and its `ground`'s rocks and buildings ([module
 /// docs](self)). Deterministic: a pure function of its inputs.
-pub fn overgrowth(trees: &[WorldInstance], ground: &Ground) -> Vec<Plant> {
+pub fn overgrowth(trees: &[WorldInstance], ground: &Ground, fit: &PlantFit) -> Vec<Plant> {
     let Some((_, _, step)) = ground.frame() else {
         return Vec::new();
     };
     let near = step <= UNDERSTORY_STEP + 1e-3;
+    let sizes = Sizes::of(fit);
     let mut plants = Vec::new();
     for tree in trees {
-        on_tree(tree, ground, near, &mut plants);
+        on_tree(tree, ground, fit, &sizes, near, &mut plants);
     }
     for rock in ground.rocks {
-        on_rock(rock, trees, ground, near, &mut plants);
+        on_rock(rock, trees, ground, &sizes, near, &mut plants);
     }
     for building in ground.buildings {
-        on_building(building, ground, near, &mut plants);
+        on_building(building, ground, &sizes, near, &mut plants);
     }
     plants
 }
@@ -658,7 +704,14 @@ fn rooted(tree: &WorldInstance, ancient: bool) -> bool {
     !conifer && !ancient && tree_size(tree) > 0.45 && hash(tree.position, 40) < 0.4
 }
 
-fn on_tree(tree: &WorldInstance, ground: &Ground, near: bool, plants: &mut Vec<Plant>) {
+fn on_tree(
+    tree: &WorldInstance,
+    ground: &Ground,
+    fit: &PlantFit,
+    sizes: &Sizes,
+    near: bool,
+    plants: &mut Vec<Plant>,
+) {
     let (Some(planted), Some(species)) = (plant_tree(tree), tree.species) else {
         return;
     };
@@ -667,7 +720,7 @@ fn on_tree(tree: &WorldInstance, ground: &Ground, near: bool, plants: &mut Vec<P
     let ancient = planted.model.entry().kit == KitName::OldGrowth;
     let floor = p[1] - DROP;
     // The tree as it stands on the drawn ground.
-    let standing = root(planted, ground);
+    let standing = root(planted, ground, fit);
     if let Some(trunk) = trunk_of(planted.model).filter(|_| size >= OLD_SIZE) {
         let axis = standing.world_from_local.transform_point3(Vec3::new(
             trunk.centre[0],
@@ -676,7 +729,7 @@ fn on_tree(tree: &WorldInstance, ground: &Ground, near: bool, plants: &mut Vec<P
         ));
         let bark = trunk.middle * planted.scale;
         if hash(p, 60) < ivy_share(species) {
-            let k = (bark / WRAP_RADIUS).clamp(0.4, 2.2);
+            let k = (bark / sizes.wrap_radius).clamp(0.4, 2.2);
             let climb = 1.0 + 0.2 * hash(p, 61);
             let yaw = TAU * hash(p, 62);
             plants.push(piece(
@@ -709,7 +762,7 @@ fn on_tree(tree: &WorldInstance, ground: &Ground, near: bool, plants: &mut Vec<P
             && may_lie(ground, axis.x, axis.z, floor)
         {
             if let Some((height, normal)) = ground.sample(axis.x, axis.z) {
-                let k = (trunk.foot * planted.scale / RING_HALF_WIDTH).clamp(0.5, 2.5);
+                let k = (trunk.foot * planted.scale / sizes.ring_half_width).clamp(0.5, 2.5);
                 // Its wide ends (local ±x) north and south.
                 let yaw = FRAC_PI_2 + 0.4 * (hash(p, 67) - 0.5);
                 plants.push(piece(
@@ -789,6 +842,7 @@ fn on_rock(
     instance: &WorldInstance,
     trees: &[WorldInstance],
     ground: &Ground,
+    sizes: &Sizes,
     near: bool,
     plants: &mut Vec<Plant>,
 ) {
@@ -872,7 +926,7 @@ fn on_rock(
     );
     if near && ringed && shaded && hash(p, 95) < 0.5 {
         let shape = form.kind.shape(form.variant);
-        let k = (shape.half[0] * rock.scale / RING_HALF_WIDTH).clamp(0.4, 3.0);
+        let k = (shape.half[0] * rock.scale / sizes.ring_half_width).clamp(0.4, 3.0);
         if let Some(plant) = on_ground(
             ground,
             "moss.kit.foot-ring",
@@ -932,7 +986,13 @@ fn on_bank(rock: &worldgen_rocks::Rock, ground: &Ground, plants: &mut Vec<Plant>
 
 /// The ivy on a building's plain walls and corners, and the moss along the foot of its north
 /// walls.
-fn on_building(building: &BuildingPlacement, ground: &Ground, near: bool, plants: &mut Vec<Plant>) {
+fn on_building(
+    building: &BuildingPlacement,
+    ground: &Ground,
+    sizes: &Sizes,
+    near: bool,
+    plants: &mut Vec<Plant>,
+) {
     let p = building.position;
     let plan = building.plan;
     let base = p[1];
@@ -973,7 +1033,7 @@ fn on_building(building: &BuildingPlacement, ground: &Ground, near: bool, plants
             let mut k = 0.85 + 0.3 * hash(p, 103 + c as u32);
             let (front, front_end) = corner.front;
             let (side, side_end) = corner.side;
-            let span_front = corner_run(plan, front, front_end, CORNER_FRONT * k);
+            let span_front = corner_run(plan, front, front_end, sizes.corner_front * k);
             let span_side = corner_run(plan, side, side_end, CORNER_SIDE * k);
             if !free(&taken, front, span_front.0, span_front.1)
                 || !free(&taken, side, span_side.0, span_side.1)
@@ -987,7 +1047,7 @@ fn on_building(building: &BuildingPlacement, ground: &Ground, near: bool, plants
             ];
             let (x, z) = world(at);
             let y = ground_at(x, z) - 0.05;
-            k = k.min(climb_at(x, z) / CORNER_HEIGHT);
+            k = k.min(climb_at(x, z) / sizes.corner_height);
             plants.push(piece(
                 "ivy.kit.corner-wrap",
                 Vec3::new(x, y, z),
@@ -1022,9 +1082,9 @@ fn on_building(building: &BuildingPlacement, ground: &Ground, near: bool, plants
             // 2.6 m.
             let patch = 0.85 + 0.35 * hash(p, 220 + w);
             let runner = 1.6 + 0.8 * hash(p, 240 + w);
-            let Some((key, (from, to, k))) = fits(WALL_PATCH, patch)
+            let Some((key, (from, to, k))) = fits(sizes.wall_patch, patch)
                 .map(|span| ("ivy.kit.wall-patch", span))
-                .or_else(|| fits(RUNNER, runner).map(|span| ("ivy.kit.runner", span)))
+                .or_else(|| fits(sizes.runner, runner).map(|span| ("ivy.kit.runner", span)))
             else {
                 continue;
             };
@@ -1040,7 +1100,7 @@ fn on_building(building: &BuildingPlacement, ground: &Ground, near: bool, plants
         }
     }
     if near && hash(p, 130) < HOUSE_MOSS_SHARE {
-        on_foundation(building, ground, plants);
+        on_foundation(building, ground, sizes, plants);
     }
 }
 
@@ -1048,7 +1108,12 @@ fn on_building(building: &BuildingPlacement, ground: &Ground, near: bool, plants
 /// or a `corner-strip` where the plain wall is short, on each stretch of plain wall (none at
 /// the door, its steps or the chimney), lying on the drawn ground at the plinth's or socle's
 /// foot.
-fn on_foundation(building: &BuildingPlacement, ground: &Ground, plants: &mut Vec<Plant>) {
+fn on_foundation(
+    building: &BuildingPlacement,
+    ground: &Ground,
+    sizes: &Sizes,
+    plants: &mut Vec<Plant>,
+) {
     let p = building.position;
     let plan = building.plan;
     let base = p[1];
@@ -1073,9 +1138,9 @@ fn on_foundation(building: &BuildingPlacement, ground: &Ground, plants: &mut Vec
             let fits = |half: f32| plain(plan, side, s - half * scale, s + half * scale);
             // The narrower strip at the wall's ends now and then.
             let end = (k == 0 || k + 1 == slots) && hash(p, 200 + 4 * w + k) < 0.5;
-            let key = if !end && fits(STEP_STRIP_HALF) {
+            let key = if !end && fits(sizes.step_strip_half) {
                 "moss.kit.step-strip"
-            } else if fits(CORNER_STRIP_HALF) {
+            } else if fits(sizes.corner_strip_half) {
                 "moss.kit.corner-strip"
             } else {
                 continue;

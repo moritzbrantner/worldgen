@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::{ENTRIES, pack, unpack};
+use crate::{ENTRIES, pack, tests::fit, unpack};
 use worldgen_core::{ChunkConfig, ChunkCoord, ChunkSnapshot, WorldConfig, generate_chunk};
 
 fn chunk_at(x: i32, z: i32, resolution: u32) -> ChunkSnapshot {
@@ -23,6 +23,10 @@ fn coords() -> impl Iterator<Item = (i32, i32)> {
 
 fn chunks() -> Vec<ChunkSnapshot> {
     coords().map(|(x, z)| chunk(x, z)).collect()
+}
+
+fn sizes() -> Sizes {
+    Sizes::of(&fit())
 }
 
 fn key(plant: &Plant) -> &'static str {
@@ -73,10 +77,10 @@ fn every_piece_is_an_overgrowth_entry_and_every_trunk_a_model() {
 #[test]
 fn overgrowth_is_deterministic_and_packed_with_the_plants() {
     let (a, b) = (chunk(1, -1), chunk(1, -1));
-    let first = overgrowth(&a.trees, &Ground::of(&a));
+    let first = overgrowth(&a.trees, &Ground::of(&a), &fit());
     assert!(!first.is_empty());
-    assert_eq!(first, overgrowth(&b.trees, &Ground::of(&b)));
-    let packed: Vec<Plant> = unpack(&pack(&a.trees, &a.shrubs, &Ground::of(&a)))
+    assert_eq!(first, overgrowth(&b.trees, &Ground::of(&b), &fit()));
+    let packed: Vec<Plant> = unpack(&pack(&a.trees, &a.shrubs, &Ground::of(&a), &fit()))
         .into_iter()
         .flatten()
         .filter(|(source, _)| matches!(source, crate::Source::Overgrowth(_)))
@@ -89,7 +93,7 @@ fn overgrowth_is_deterministic_and_packed_with_the_plants() {
 fn the_world_grows_ivy_and_moss_of_every_kind() {
     let mut counts = BTreeMap::<&str, usize>::new();
     for chunk in chunks() {
-        for plant in overgrowth(&chunk.trees, &Ground::of(&chunk)) {
+        for plant in overgrowth(&chunk.trees, &Ground::of(&chunk), &fit()) {
             *counts.entry(key(&plant)).or_default() += 1;
         }
     }
@@ -171,7 +175,7 @@ fn overgrowth_is_the_same_at_every_level_of_detail() {
             .into_iter()
             .map(|resolution| {
                 let chunk = chunk_at(x, z, resolution);
-                let mut set: Vec<_> = overgrowth(&chunk.trees, &Ground::of(&chunk))
+                let mut set: Vec<_> = overgrowth(&chunk.trees, &Ground::of(&chunk), &fit())
                     .iter()
                     .map(footprint)
                     .collect();
@@ -217,7 +221,7 @@ fn ivy_climbs_its_trunk_and_moss_rings_its_foot() {
         for (x, z) in coords() {
             let chunk = chunk_at(x, z, resolution);
             let ground = Ground::of(&chunk);
-            let plants = overgrowth(&chunk.trees, &ground);
+            let plants = overgrowth(&chunk.trees, &ground, &fit());
             for plant in plants
                 .iter()
                 .filter(|p| key(p) == "ivy.kit.column-wrap" || key(p) == "moss.kit.foot-ring")
@@ -226,7 +230,7 @@ fn ivy_climbs_its_trunk_and_moss_rings_its_foot() {
                 let found = chunk.trees.iter().find_map(|t| {
                     let planted = plant_tree(t)?;
                     let trunk = trunk_of(planted.model)?;
-                    let standing = root(planted, &ground);
+                    let standing = root(planted, &ground, &fit());
                     let axis = standing.world_from_local.transform_point3(Vec3::new(
                         trunk.centre[0],
                         0.0,
@@ -246,13 +250,15 @@ fn ivy_climbs_its_trunk_and_moss_rings_its_foot() {
                 };
                 checked += 1;
                 if key(plant) == "ivy.kit.column-wrap" {
-                    let expected = (trunk.middle * planted.scale / WRAP_RADIUS).clamp(0.4, 2.2);
+                    let expected =
+                        (trunk.middle * planted.scale / sizes().wrap_radius).clamp(0.4, 2.2);
                     assert!((plant.scale - expected).abs() < 1e-4, "{plant:?}");
                     // Standing at the trunk's foot on the drawn ground, as the tree does.
                     assert!((plant.origin.y - axis.y).abs() < 1e-4);
                     assert!((standing.origin.y - axis.y).abs() < 0.5);
                 } else {
-                    let expected = (trunk.foot * planted.scale / RING_HALF_WIDTH).clamp(0.5, 2.5);
+                    let expected =
+                        (trunk.foot * planted.scale / sizes().ring_half_width).clamp(0.5, 2.5);
                     assert!((plant.scale - expected).abs() < 1e-4, "{plant:?}");
                     let (height, _) = ground.sample(plant.origin.x, plant.origin.z).unwrap();
                     assert!((plant.origin.y - (height - 0.01)).abs() < 1e-4);
@@ -270,7 +276,10 @@ fn pieces_on_the_ground_lie_on_the_drawn_ground() {
         for (x, z) in coords() {
             let chunk = chunk_at(x, z, resolution);
             let ground = Ground::of(&chunk);
-            for plant in overgrowth(&chunk.trees, &ground).iter().filter(|p| lies(p)) {
+            for plant in overgrowth(&chunk.trees, &ground, &fit())
+                .iter()
+                .filter(|p| lies(p))
+            {
                 let (height, normal) = ground.sample(plant.origin.x, plant.origin.z).unwrap();
                 let sunk = height - plant.origin.y;
                 let strip = key(plant).contains("strip");
@@ -300,7 +309,7 @@ fn moss_caps_lie_on_rock_tops_above_the_ground() {
     let mut caps = 0;
     for chunk in chunks() {
         let ground = Ground::of(&chunk);
-        for plant in overgrowth(&chunk.trees, &ground)
+        for plant in overgrowth(&chunk.trees, &ground, &fit())
             .iter()
             .filter(|p| key(p) == "moss.kit.top-cap")
         {
@@ -375,7 +384,7 @@ fn house_ivy_and_moss_keep_to_plain_walls() {
                     biomes: &biomes,
                 };
                 let mut plants = Vec::new();
-                on_building(&building, &ground, true, &mut plants);
+                on_building(&building, &ground, &sizes(), true, &mut plants);
                 for plant in &plants {
                     *pieces.entry(key(plant)).or_default() += 1;
                     let (sin, cos) = building.yaw().sin_cos();
@@ -389,7 +398,8 @@ fn house_ivy_and_moss_keep_to_plain_walls() {
                     if key(plant) == "ivy.kit.corner-wrap" {
                         assert!(on_face(x, width * 0.5) && on_face(z, depth * 0.5));
                         assert!(
-                            plant.origin.y + plant.scale * CORNER_HEIGHT <= 10.0 + EAVES + 1e-3
+                            plant.origin.y + plant.scale * sizes().corner_height
+                                <= 10.0 + EAVES + 1e-3
                         );
                         continue;
                     }
@@ -407,10 +417,16 @@ fn house_ivy_and_moss_keep_to_plain_walls() {
                     let out = Quat::from_rotation_y(building.yaw() + side.yaw()) * Vec3::Z;
                     assert!((facing - out).length() < 1e-3, "{plant:?}");
                     let ([lo, hi], height) = match key(plant) {
-                        "ivy.kit.wall-patch" => WALL_PATCH,
-                        "ivy.kit.runner" => RUNNER,
-                        "moss.kit.step-strip" => ([-STEP_STRIP_HALF, STEP_STRIP_HALF], 0.0),
-                        "moss.kit.corner-strip" => ([-CORNER_STRIP_HALF, CORNER_STRIP_HALF], 0.0),
+                        "ivy.kit.wall-patch" => sizes().wall_patch,
+                        "ivy.kit.runner" => sizes().runner,
+                        "moss.kit.step-strip" => {
+                            let half = sizes().step_strip_half;
+                            ([-half, half], 0.0)
+                        }
+                        "moss.kit.corner-strip" => {
+                            let half = sizes().corner_strip_half;
+                            ([-half, half], 0.0)
+                        }
                         other => panic!("{other} on a building"),
                     };
                     assert!(plant.origin.y + plant.scale * height <= 10.0 + EAVES + 1e-3);

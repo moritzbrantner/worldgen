@@ -22,6 +22,7 @@ use worldgen_core::{
     ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk, generate_valley_detail_unless,
     valley_scene_coords,
 };
+use worldgen_forest::PlantFit;
 use worldgen_runtime::{
     ChunkKey, LodBand, PlannedChunk, RuntimeDiagnostics, StreamingProfile, WorldRuntime,
 };
@@ -37,8 +38,9 @@ const VALLEY_SKIRT_DEPTH: f32 = 6.0;
 /// What a chunk job generates.
 #[derive(Debug, Clone, Copy)]
 pub enum ChunkSource {
-    /// The default world's chunk snapshots.
-    World(WorldConfig),
+    /// The default world's chunk snapshots, their forests planted by the fit the forests' kits
+    /// declare (#205), read once; without one (`--no-forest`), none.
+    World(WorldConfig, Option<&'static PlantFit>),
     /// The geological valley's visual detail meshes, limited to the bounded
     /// benchmark scene (other chunks are empty). `skirts` hangs LOD skirts.
     Valley { world: WorldConfig, skirts: bool },
@@ -55,8 +57,8 @@ enum Generated {
 impl ChunkSource {
     fn generate(self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
-            Self::World(world) => match generate_chunk(world, planned.coord, planned.config) {
-                Ok(chunk) => Generated::Payload(Box::new(crate::mesh::from_chunk(chunk))),
+            Self::World(world, fit) => match generate_chunk(world, planned.coord, planned.config) {
+                Ok(chunk) => Generated::Payload(Box::new(crate::mesh::from_chunk(chunk, fit))),
                 Err(_) => Generated::Failed,
             },
             Self::Valley { world, skirts } => {
@@ -452,7 +454,10 @@ mod tests {
     #[test]
     fn long_traversal_keeps_resident_chunks_bounded() {
         let mut streamer = ChunkStreamer::new(
-            ChunkSource::World(WorldConfig::from_seed_text("green hills")),
+            ChunkSource::World(
+                WorldConfig::from_seed_text("green hills"),
+                Some(Box::leak(Box::new(crate::mesh::test_fit()))),
+            ),
             StreamingProfile::WORLD,
             default_worker_count(),
             PoolPolicy::CURRENT,

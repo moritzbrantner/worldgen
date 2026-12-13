@@ -631,7 +631,7 @@ pub fn run(options: &RouteOptions) -> Value {
 
     let mut streamer = match (options.scene, options.mode) {
         (RouteScene::River, Mode::Lod) => ChunkStreamer::new(
-            ChunkSource::World(world),
+            ChunkSource::World(world, crate::kits::plant_fit(&kits, options.forest)),
             StreamingProfile::WORLD,
             options.workers,
             options.policy,

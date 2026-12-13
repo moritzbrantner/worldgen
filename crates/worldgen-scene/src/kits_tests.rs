@@ -6,13 +6,13 @@ use std::collections::HashMap;
 
 use render_engine::{headless::Headless, material::NormalMapSpace, world::World};
 use render_engine_kits::{Files, Kit, Loader};
-use worldgen_forest::{KitName as ForestKitName, Model};
+use worldgen_forest::{KitName as ForestKitName, Model, PlantFit};
 use worldgen_meadow::Species;
 use worldgen_rocks::{KitName as RockKitName, PIECES};
 
 use super::*;
 use crate::{
-    forest::ForestKit,
+    forest::{ForestKit, fit_of, kit_footprints, plant_fit},
     layers::{Dressing, GroundLayers},
     meadow::Kit as MeadowKit,
     outpost::BuildingLayer,
@@ -58,6 +58,50 @@ fn as_fetched(release: &str) -> HashMap<String, Vec<u8>> {
         files.insert(path, bytes.into_owned());
     }
     files
+}
+
+/// The plants' fit generation is given (#205) is what the fetched forest kits declare: natively
+/// from their directories ([`plant_fit`]) and as the page reads it from their manifests and
+/// descriptors alone, before any model ([`kit_footprints`]), through the floats the page hands
+/// its generation worker; each model's footprint the descriptor's own, a bush's foot half its
+/// wider side. Skipped where a forest kit was not fetched.
+#[test]
+fn generation_is_given_the_fit_the_kits_declare() {
+    let Some(kits) = kits(KitLayer::Forest) else {
+        return;
+    };
+    let fit = plant_fit(&kits).expect("every forest kit declares its fit");
+    let mut staged = BTreeMap::new();
+    for name in ForestKitName::ALL {
+        let dir = Dir(fetched().join(name.release()));
+        let manifest = dir.read("manifest.json").unwrap().into_owned();
+        let mut files = HashMap::new();
+        for path in Kit::<HashMap<String, Vec<u8>>>::descriptor_paths(&manifest).unwrap() {
+            files.insert(path.clone(), dir.read(&path).unwrap().into_owned());
+        }
+        files.insert("manifest.json".to_owned(), manifest);
+        staged.extend(kit_footprints(name, &Kit::open(&files).unwrap()).unwrap());
+    }
+    assert_eq!(fit_of(&staged).as_ref(), Some(&fit));
+    assert_eq!(PlantFit::from_floats(&fit.to_floats()), Ok(fit.clone()));
+    let mut bushes = 0;
+    for model in Model::all() {
+        let release = model.entry().kit.release();
+        let piece = kits.get(release).unwrap().piece(&model.key()).unwrap();
+        let declared = &piece.json["footprint"];
+        let side = |name: &str| declared[name].as_f64().unwrap() as f32;
+        let [width, depth, height] = fit.piece(model).footprint;
+        assert_eq!(
+            [width, depth, height],
+            [side("width"), side("depth"), side("height")],
+            "{model:?}"
+        );
+        if model.is_bush() {
+            assert_eq!(fit.reach(model), 0.5 * width.max(depth), "{model:?}");
+            bushes += 1;
+        }
+    }
+    assert!(bushes >= 12, "{bushes} bushes");
 }
 
 /// The page's fetch set reads every layer as the directories do.
@@ -327,9 +371,10 @@ fn close(value: &serde_json::Value, expected: f32, what: &str) {
     );
 }
 
-/// The ivy and moss kits' fits and sizes `worldgen_forest::overgrowth` places by, against the
-/// fetched descriptors: each piece where its `attach` says its origin goes. Skipped where they
-/// were not fetched.
+/// The ivy and moss kits' fits and sizes `worldgen_forest::overgrowth` places by: what the
+/// fetched descriptors declare, through the plants' fit generation is given ([`plant_fit`],
+/// `Sizes`), agrees with the meshes, and the few bounds no kit declares are the meshes'. Each
+/// piece goes where its `attach` says its origin goes. Skipped where they were not fetched.
 #[test]
 fn the_overgrowth_fits_are_the_fetched_kits() {
     use worldgen_forest::overgrowth::*;
@@ -353,26 +398,28 @@ fn the_overgrowth_fits_are_the_fetched_kits() {
     for (kit, key, expected) in attach {
         assert_eq!(entry(kit, key)["attach"], expected, "{key}");
     }
+    let sizes = Sizes::of(&plant_fit(&kits).expect("every forest kit declares its fit"));
     let bounds = |kit, key| kit_bounds(kit, key);
     close(
         &entry(ivy, "ivy.kit.column-wrap")["fit"]["radius"],
-        WRAP_RADIUS,
+        sizes.wrap_radius,
         "wrap radius",
     );
     close(
         &entry(ivy, "ivy.kit.corner-wrap")["fit"]["front"],
-        CORNER_FRONT,
+        sizes.corner_front,
         "corner front",
     );
     let (min, max) = bounds(ivy, "ivy.kit.corner-wrap");
-    assert!((-min.z - CORNER_SIDE).abs() < 2e-3 && (max.y - CORNER_HEIGHT).abs() < 2e-3);
-    for (key, ([lo, hi], height)) in [
-        ("ivy.kit.wall-patch", WALL_PATCH),
-        ("ivy.kit.runner", RUNNER),
+    assert!((-min.z - CORNER_SIDE).abs() < 2e-3, "{min}");
+    assert!((max.y - sizes.corner_height).abs() < 2e-3, "{max}");
+    for (key, left, ([lo, hi], height)) in [
+        ("ivy.kit.wall-patch", WALL_PATCH_LEFT, sizes.wall_patch),
+        ("ivy.kit.runner", RUNNER_LEFT, sizes.runner),
     ] {
         let (min, max) = bounds(ivy, key);
-        let found = [min.x, max.x, max.y];
-        let expected = [lo, hi, height];
+        let found = [min.x, min.x, max.x, max.y];
+        let expected = [left, lo, hi, height];
         assert!(
             found
                 .iter()
@@ -385,12 +432,12 @@ fn the_overgrowth_fits_are_the_fetched_kits() {
     assert!((-min.z - CREEPER_BACK).abs() < 2e-3, "{min}");
     close(
         &entry(moss, "moss.kit.foot-ring")["fit"]["halfWidth"],
-        RING_HALF_WIDTH,
+        sizes.ring_half_width,
         "ring",
     );
     for (key, half) in [
-        ("moss.kit.step-strip", STEP_STRIP_HALF),
-        ("moss.kit.corner-strip", CORNER_STRIP_HALF),
+        ("moss.kit.step-strip", sizes.step_strip_half),
+        ("moss.kit.corner-strip", sizes.corner_strip_half),
     ] {
         let (min, max) = bounds(moss, key);
         assert!(

@@ -174,6 +174,11 @@ impl TerrainSurface {
         }
     }
 
+    /// Whether it is the geological valley's surface ([`Self::geological_valley`]).
+    pub(crate) fn is_geological_valley(&self) -> bool {
+        self.relief == Relief::GeologicalValley
+    }
+
     /// The same world's opt-in geological valley surface source
     /// (`docs/geological-valley.md`): a carved valley with tilted strata,
     /// terraced cliffs, erosion gullies, scree and a river on its floor,

@@ -61,18 +61,17 @@ pub fn from_chunk(chunk: ChunkSnapshot) -> ChunkPayload {
             grass_cover.clone(),
         ))
     });
-    // The kits' plants (#155), as the page's generation worker packs them
+    // The kits' plants (#155) on the drawn ground, as the page's generation worker packs them
     // (`worldgen_forest::pack`).
-    let plants = chunk
-        .trees
-        .iter()
-        .filter_map(worldgen_forest::plant_tree)
-        .chain(
-            chunk
-                .shrubs
-                .iter()
-                .map(|shrub| worldgen_forest::plant_shrub(shrub, &chunk.trees)),
-        )
+    let (trees, shrubs) = worldgen_forest::rooted(
+        &chunk.trees,
+        &chunk.shrubs,
+        &worldgen_forest::Ground::of(&chunk),
+    );
+    let plants = trees
+        .into_iter()
+        .flatten()
+        .chain(shrubs)
         .chain(understory)
         .collect();
     // The textured ground's masks (#127): the litter under the crowns, the exposed rock and

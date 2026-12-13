@@ -59,9 +59,10 @@ A chunk takes 1.4 ms (64 m, about 5 500 patches, release build).
 - **Species and tint.** Cells with a corner under water are banks: tall grass,
   with some clumps. Cells mostly under water get nothing. Elsewhere the biome
   weighs short, tall, clump and dry grass (dry in the drylands and tundra,
-  clumps in forests and on alpine ground). Flowers bloom in their own slow
-  noise, so they gather in drifts in the plains (and sparsely in forests and on
-  alpine ground). Each biome has a tint (plains as authored, a darker forest
+  clumps in forests and on alpine ground). Flowers gather where the meadow
+  blooms ([below](#flowers-in-the-fields-meadows)): in drifts of the open
+  plains, more at forest edges and round houses, a few on alpine ground, none in
+  forests. Each biome has a tint (plains as authored, a darker forest
   floor, bleached drylands, cool alpine and tundra).
 - **Terrain-following.** A patch's root is the drawn mesh's height: the chunk's
   own lattice split along the same `b`–`c` diagonal as its triangles. Its model
@@ -403,6 +404,40 @@ river route flies it last as the still `view`, otherwise the camera starts
 there), `?view=` in the page (the route's last still, or where the player
 starts), and `river-route.py --view=`. The owner's forest floor is
 `-100,-80,180,-14` (`worldgen_core::review_view` stands the eye 1.7 m above it).
+
+### Flowers in the field's meadows
+
+With the grass field the kit drew its flower clusters all along, but none showed in the owner's
+stills: the clusters are 0.4–0.6 m tall, the plains sward as tall, and they bloomed in a 7 m
+noise at up to 40 % of the patches, so they drowned in it. Now one bloom field
+(`worldgen_meadow::bloom`, a pure function of the snapshot) decides where the meadow flowers, for
+both:
+
+- **Where.** Open plains bloom in slow patches (a 13 m noise, about a sixth of the meadow in
+  full bloom); forest edges (crown shade 0.04 to 0.2 from `worldgen_forest::shade`) and the
+  ground up to 6 m beyond a house's clearing, fading out by 14 m, bloom more often, each in its
+  own patches. Nothing blooms in the forest biome or under its crowns (shade from 0.4), in or at
+  the edge of water (wetness from 0.2), on ground steeper than about 30°, or on rock (from 7 m,
+  where worldgen-core colours the ground as rock). Alpine meadows bloom at a third; the drylands
+  and the tundra not at all.
+- **The field gives way.** Where the meadow blooms, 85 % of the plains grass turns to the
+  field's short grass (`grass_cover`), so the meadow reads as a short, flowering sward.
+- **The kit's clusters.** Up to 70 % of the kit's patches there are flower clusters
+  (`FLOWERS_IN_BLOOM`); elsewhere none. The bloom's noise is read at each patch itself, so a
+  patch's species is the same at every level of detail.
+
+The kit's flowers end at its 60 m (`KIT_MAX_DISTANCE`), the field reaches 120 m. The world has
+no paths yet, so none bloom along them.
+
+Over seed `green hills`' 13 × 13 chunks about the origin at the 2 m lattice
+(`cargo run --release -p worldgen-meadow --example grass_coverage`, its `bloom` and `full`
+columns: the mean bloom and the share in full bloom, over 0.9): open meadows 0.25–0.28 and
+16–17 %; forest floors (open, light and dense crowns), the drylands, the tundra, steep ground,
+the wet margin and rock 0. The sward's coverage is unchanged (all dry ground 0.80, 64 % sward):
+only its species shift. `meadows_bloom_in_patches_more_by_forests_and_houses` and
+`blooming_meadows_grow_flowers_over_a_short_sward` check the rules; the close review view
+`--view 224,-60,25,-15` looks over a meadow in bloom
+([`acceptance/bushes-and-flowers/`](acceptance/bushes-and-flowers/README.md)).
 
 ## Quality ladder
 

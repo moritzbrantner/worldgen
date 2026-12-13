@@ -6,12 +6,13 @@
 //!
 //! Defaults: `green hills`, chunks −6..=6 on both axes (832 m square), resolution 32 (2 m, the
 //! nearest ring's). Per kind: its lattice vertices, their mean coverage (the four species' sum,
-//! at most 1), and the shares at a sward (≥ 0.85) and bare (≤ 0.15). Evidence, not a gate.
+//! at most 1), the shares at a sward (≥ 0.85) and bare (≤ 0.15), its mean bloom
+//! (`worldgen_meadow::bloom`) and the share in full bloom (> 0.9). Evidence, not a gate.
 
 use std::collections::BTreeMap;
 
 use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk};
-use worldgen_meadow::{Source, field::grass_cover};
+use worldgen_meadow::{Source, bloom, field::grass_cover};
 
 #[derive(Default)]
 struct Kind {
@@ -19,6 +20,8 @@ struct Kind {
     sum: f64,
     sward: usize,
     bare: usize,
+    bloom: f64,
+    blooming: usize,
 }
 
 fn main() {
@@ -63,12 +66,15 @@ fn main() {
                 let (biome, moisture) = (chunk.biomes[vertex], chunk.moistures[vertex]);
                 let (wet, shade) = (chunk.wetness[vertex], shade[vertex]);
                 let flat = upright >= 0.95;
+                let blooms = bloom(&source, vertex);
                 let mut add = |name| {
                     let kind = kinds.entry(name).or_default();
                     kind.vertices += 1;
                     kind.sum += f64::from(total);
                     kind.sward += usize::from(total >= 0.85);
                     kind.bare += usize::from(total <= 0.15);
+                    kind.bloom += f64::from(blooms);
+                    kind.blooming += usize::from(blooms > 0.9);
                 };
                 add("all dry ground");
                 match biome {
@@ -96,17 +102,19 @@ fn main() {
     }
     println!("{seed}: chunks -{radius}..={radius}, resolution {resolution}");
     println!(
-        "{:<28} {:>8} {:>6} {:>6} {:>6}",
-        "ground", "vertices", "mean", "sward", "bare"
+        "{:<28} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "ground", "vertices", "mean", "sward", "bare", "bloom", "full"
     );
     for (name, kind) in &kinds {
         let n = kind.vertices as f64;
         println!(
-            "{name:<28} {:>8} {:>6.2} {:>5.0}% {:>5.0}%",
+            "{name:<28} {:>8} {:>6.2} {:>5.0}% {:>5.0}% {:>6.2} {:>5.0}%",
             kind.vertices,
             kind.sum / n,
             100.0 * kind.sward as f64 / n,
             100.0 * kind.bare as f64 / n,
+            kind.bloom / n,
+            100.0 * kind.blooming as f64 / n,
         );
     }
 }

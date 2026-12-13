@@ -88,10 +88,14 @@ const WET_MARGIN: [f32; 2] = [0.35, 0.85];
 /// the ground above 8 m as rock) and the grass to [`ON_ROCK`] of its sward,
 /// tufts on thin soil; and over which those give out to the bare, pale rock
 /// above 12 m.
-const ROCK_HEIGHT: [f32; 2] = [7.0, 10.0];
+pub(crate) const ROCK_HEIGHT: [f32; 2] = [7.0, 10.0];
 const BARE_ROCK_HEIGHT: [f32; 2] = [11.0, 12.5];
 /// The share of the sward the rock's thin soil keeps.
 const ON_ROCK: f32 = 0.35;
+
+/// The share of the plains grass that turns to short grass where the meadow
+/// is in full bloom ([`crate::bloom`]), so its flowers stand above the sward.
+const BLOOM_SHORTENS: f32 = 0.85;
 
 /// How deep the stands' noise thins marginal ground: a sward of `s` keeps
 /// between `s · (1 − STANDS · (1 − s))` and `s`, so the full sward stays
@@ -266,6 +270,12 @@ pub fn grass_cover(source: &Source) -> Vec<[u8; 4]> {
             for (share, weight) in shares.iter_mut().zip(BIOME_SPECIES[biome]) {
                 *share = grass * weight * (1.0 - banked);
             }
+            // Where the meadow blooms, its tall plains grass gives way to a
+            // short sward the kit's flower clusters stand above.
+            let bloom = crate::bloom(source, vertex) * (1.0 - banked);
+            let plains = shares[FieldSpecies::Plains as usize];
+            shares[FieldSpecies::Plains as usize] = plains * (1.0 - BLOOM_SHORTENS * bloom);
+            shares[FieldSpecies::Short as usize] += plains * BLOOM_SHORTENS * bloom;
             // Banks grow lush, whatever the biome's moisture, in their own
             // stands, from beyond the wet margin.
             shares[FieldSpecies::Bank as usize] = banked

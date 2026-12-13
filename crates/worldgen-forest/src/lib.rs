@@ -237,6 +237,37 @@ pub const ENTRIES: [Entry; 49] = [
     wood("greyhaven-deadwood.kit.branches-scatter"),
 ];
 
+impl Entry {
+    /// How far (m, unscaled) its foot spreads from its origin over the ground: half the wider
+    /// side of a woodland bush's footprint as its kit's descriptor declares it
+    /// (`assets[].footprint`; `woodland_bush_reaches_follow_the_kit` holds them to a fetched
+    /// kit), 1 m for the nature kit's bushes, a trunk's flare for a tree, nothing for the
+    /// understory, which [`understory`] sets on the drawn ground itself. [`root`] lowers a plant
+    /// on sloping ground so this much of its foot meets the ground ([`Ground::foot`]). The
+    /// generation worker that roots the plants reads no kit, so the values live here, as the
+    /// crowns' reach does (`crown_reach`).
+    pub fn reach(&self) -> f32 {
+        match (self.role, self.kit) {
+            (Role::Tree, KitName::OldGrowth) => 1.0,
+            (Role::Tree, _) => 0.45,
+            (Role::Bush, KitName::WoodlandBushes) => {
+                let piece = self.key.rsplit_once(".kit.").map_or(self.key, |(_, p)| p);
+                match piece.rsplit_once('-').map_or(piece, |(kind, _)| kind) {
+                    "hazel" => 1.45,
+                    "holly" => 0.95,
+                    "bramble" => 1.1,
+                    "hawthorn" => 1.6,
+                    "juniper" => 0.7,
+                    "elder" => 1.3,
+                    _ => 1.0,
+                }
+            }
+            (Role::Bush, _) => 1.0,
+            (Role::Cover | Role::Wood, _) => 0.0,
+        }
+    }
+}
+
 /// The index in [`ENTRIES`] of the entry keyed `key` (`<kit>.kit.<piece>`).
 ///
 /// # Panics
@@ -555,10 +586,76 @@ impl<'a> Ground<'a> {
         Some((height, Vec3::new(-dx / step, 1.0, -dz / step).normalize()))
     }
 
+    /// Where a plant whose foot spreads `reach` metres from `(x, z)` stands on the drawn
+    /// ground: the drawn height at `(x, z)`, lowered to the lowest drawn ground under the lower
+    /// rim of its foot (eight points round it at [`FOOT_RING`] of its reach), at most
+    /// [`FOOT_SINK`] of its reach, so on a slope its downhill side meets the ground instead of
+    /// hanging over it, and a fold of the lattice under it does not lift it. `None` off the
+    /// lattice.
+    pub fn foot(&self, x: f32, z: f32, reach: f32) -> Option<f32> {
+        let (centre, _) = self.sample(x, z)?;
+        if reach <= 0.0 {
+            return Some(centre);
+        }
+        let lowest = (0..8)
+            .filter_map(|i| {
+                let ring = FOOT_RING * reach;
+                let angle = i as f32 * std::f32::consts::FRAC_PI_4;
+                self.sample(x + ring * angle.cos(), z + ring * angle.sin())
+            })
+            .map(|(height, _)| height)
+            .fold(centre, f32::min);
+        Some(centre - (centre - lowest).min(FOOT_SINK * reach))
+    }
+
     /// Whether a building's clearing, `margin` wider, covers `(x, z)`.
     fn built(&self, x: f32, z: f32, margin: f32) -> bool {
         self.buildings.iter().any(|b| b.clears(x, z, margin))
     }
+}
+
+/// Where [`Ground::foot`] looks for the lowest ground under a plant's foot, as a share of its
+/// reach: its lower leaves on the downhill side.
+pub const FOOT_RING: f32 = 0.4;
+
+/// The most [`Ground::foot`] lowers a plant, as a share of its reach: 0.5 m for a grown hazel.
+/// Deeper, a bush on a bank's lip vanishes into the bank and the grass in front of it.
+pub const FOOT_SINK: f32 = 0.3;
+
+/// `plant` set on the ground that is drawn: its base moved, height only, to
+/// [`Ground::foot`] of its model's [`Entry::reach`] at its scale. worldgen-core roots its trees
+/// and shrubs on the exact surface, which the chunk's lattice draws as flat triangles 2, 4 or
+/// 8 m across: between its vertices the two differ by up to a metre or more on folded ground,
+/// so a plant stood on the one floated over or sank into the other. The plant's model, turn,
+/// scale and tint are still hashed from worldgen-core's placement, so they are the same at every
+/// level of detail of its chunk. A plant off the lattice keeps its height.
+pub fn root(mut plant: Plant, ground: &Ground) -> Plant {
+    let reach = plant.model.entry().reach() * plant.scale;
+    if let Some(height) = ground.foot(plant.origin.x, plant.origin.z, reach) {
+        plant.origin.y = height;
+        plant.world_from_local.w_axis.y = height;
+    }
+    plant
+}
+
+/// A chunk's trees and shrubs planted ([`plant_tree`], [`plant_shrub`]) and set on `ground`
+/// ([`root`]): one entry per tree (`None` for a tree without a species, which no kit draws)
+/// and one per shrub, in their order.
+pub fn rooted(
+    trees: &[WorldInstance],
+    shrubs: &[WorldInstance],
+    ground: &Ground,
+) -> (Vec<Option<Plant>>, Vec<Plant>) {
+    (
+        trees
+            .iter()
+            .map(|tree| plant_tree(tree).map(|plant| root(plant, ground)))
+            .collect(),
+        shrubs
+            .iter()
+            .map(|shrub| root(plant_shrub(shrub, trees), ground))
+            .collect(),
+    )
 }
 
 /// The coarsest lattice step (m) that carries an understory: the two nearer rings' chunks
@@ -858,16 +955,17 @@ pub const PLANT_FLOATS: usize = 24;
 
 /// A chunk's plants packed for the browser ([`PLANT_FLOATS`] floats each), as the page's
 /// generation worker hands them to both lanes: its trees (those with a species), its shrubs and
-/// its [`understory`] on `ground`.
+/// its [`understory`], all set on `ground` ([`rooted`]).
 pub fn pack(trees: &[WorldInstance], shrubs: &[WorldInstance], ground: &Ground) -> Vec<f32> {
-    let planted_trees = trees
-        .iter()
+    let (tree_plants, shrub_plants) = rooted(trees, shrubs, ground);
+    let planted_trees = tree_plants
+        .into_iter()
         .enumerate()
-        .filter_map(|(i, tree)| Some((0.0, i, plant_tree(tree)?)));
-    let shrubs = shrubs
-        .iter()
+        .filter_map(|(i, plant)| Some((0.0, i, plant?)));
+    let shrubs = shrub_plants
+        .into_iter()
         .enumerate()
-        .map(|(i, shrub)| (1.0, i, plant_shrub(shrub, trees)));
+        .map(|(i, plant)| (1.0, i, plant));
     let cover = understory(trees, ground)
         .into_iter()
         .enumerate()
@@ -1328,7 +1426,8 @@ mod tests {
             (chunk.trees.len() + chunk.shrubs.len() + cover.len()) * PLANT_FLOATS
         );
         let unpacked: Vec<_> = unpack(&packed).into_iter().map(Option::unwrap).collect();
-        let mut expected = plants(&chunk.trees, &chunk.shrubs);
+        let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground);
+        let mut expected: Vec<Plant> = trees.into_iter().flatten().chain(shrubs).collect();
         let first_cover = expected.len();
         expected.extend(cover);
         assert_eq!(unpacked[first_cover].0, Source::Cover(0));
@@ -1704,5 +1803,128 @@ mod tests {
         )
         .unwrap();
         assert!(understory(&coarse.trees, &Ground::of(&coarse)).is_empty());
+    }
+
+    /// Every packed plant's base against the drawn triangulation under it, at every ring's
+    /// lattice step, on the river route's folded ground (`examples/plant_grounding.rs` measures
+    /// the whole route): none floats; a tree or bush sinks no deeper than its foot's slope asks
+    /// ([`FOOT_SINK`] of its reach); and a bush's downhill rim (0.6 of its half-width) hangs at
+    /// most half a metre over the drawn ground. worldgen-core's exact surface left bushes up to
+    /// 0.8 m above the 2 m lattice, 2 m above the 4 m one and their rims up to 3 m.
+    #[test]
+    fn plants_stand_on_the_drawn_ground() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let (mut bushes, mut sunk, mut steep) = (0, 0, 0);
+        for resolution in [32, 16, 8] {
+            let config = ChunkConfig::new(64.0, resolution).unwrap();
+            // Along the river (route chunks), the bank-edge holly at (102.8, 77.4) among them.
+            for (x, z) in [
+                (1, 1),
+                (2, 1),
+                (-2, -3),
+                (-2, -6),
+                (-4, -6),
+                (0, 10),
+                (-3, 11),
+            ] {
+                let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
+                let ground = Ground::of(&chunk);
+                let (trees, shrubs) = rooted(&chunk.trees, &chunk.shrubs, &ground);
+                for (source, plant) in unpack(&pack(&chunk.trees, &chunk.shrubs, &ground))
+                    .into_iter()
+                    .flatten()
+                {
+                    // `pack` packs the rooted plants.
+                    match source {
+                        Source::Tree(i) => assert_eq!(Some(plant), trees[i]),
+                        Source::Shrub(i) => assert_eq!(plant, shrubs[i]),
+                        Source::Cover(_) => {}
+                    }
+                    let o = plant.origin;
+                    assert_eq!(o, plant.world_from_local.w_axis.truncate());
+                    let (height, normal) = ground.sample(o.x, o.z).unwrap();
+                    let reach = plant.model.entry().reach() * plant.scale;
+                    assert!(o.y <= height + 1e-3, "{o} floats over {height}");
+                    assert!(
+                        o.y >= height - FOOT_SINK * reach - 1e-3,
+                        "{o} under {height}"
+                    );
+                    sunk += usize::from(o.y < height - 0.05);
+                    if plant.model.is_bush() {
+                        bushes += 1;
+                        // On drawn ground steeper than about 45 degrees, or on a bank's lip where
+                        // the foot sank its most, the rim may still hang: counted, not bounded.
+                        let capped = o.y <= height - FOOT_SINK * reach + 1e-3;
+                        if normal.y < 0.7 || capped {
+                            steep += 1;
+                            continue;
+                        }
+                        let rim = 0.6 * reach;
+                        for i in 0..8 {
+                            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                            if let Some((h, _)) =
+                                ground.sample(o.x + rim * a.cos(), o.z + rim * a.sin())
+                            {
+                                assert!(o.y - h < 0.55, "{o}: rim {} over the ground", o.y - h);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bushes > 100 && sunk > 0, "{bushes} bushes, {sunk} sunk");
+        assert!(
+            steep * 10 < bushes,
+            "{steep} of {bushes} bushes on steep ground or a lip"
+        );
+    }
+
+    /// The woodland bushes' reaches are half the wider side of the footprints the kit declares,
+    /// when the kit is fetched (`apps/web-three/scripts/fetch-forest-kits.sh`); skipped otherwise.
+    #[test]
+    fn woodland_bush_reaches_follow_the_kit() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/web-three/public/kits/woodland-bushes/descriptor.json"
+        );
+        let Ok(text) = std::fs::read_to_string(path) else {
+            eprintln!("woodland-bushes not fetched: skipped");
+            return;
+        };
+        let descriptor: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut checked = 0;
+        for asset in descriptor["assets"].as_array().unwrap() {
+            let key = asset["key"].as_str().unwrap();
+            let Some(entry) = ENTRIES.iter().find(|e| e.key == key) else {
+                continue;
+            };
+            let footprint = &asset["footprint"];
+            let wider = footprint["width"]
+                .as_f64()
+                .unwrap()
+                .max(footprint["depth"].as_f64().unwrap()) as f32;
+            assert!(
+                (entry.reach() - wider * 0.5).abs() < 0.01,
+                "{key}: reach {} against the kit's {wider} m",
+                entry.reach()
+            );
+            checked += 1;
+        }
+        assert!(checked >= 6, "{checked} bushes checked");
+    }
+
+    #[test]
+    fn rooting_keeps_a_plants_choices() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let coord = ChunkCoord::new(1, 1);
+        let fine = generate_chunk(world, coord, ChunkConfig::new(64.0, 32).unwrap()).unwrap();
+        let coarse = generate_chunk(world, coord, ChunkConfig::new(64.0, 8).unwrap()).unwrap();
+        let (_, fine_bushes) = rooted(&fine.trees, &fine.shrubs, &Ground::of(&fine));
+        let (_, coarse_bushes) = rooted(&coarse.trees, &coarse.shrubs, &Ground::of(&coarse));
+        assert_eq!(fine_bushes.len(), coarse_bushes.len());
+        for (a, b) in fine_bushes.iter().zip(&coarse_bushes) {
+            assert_eq!((a.model, a.scale, a.tint), (b.model, b.scale, b.tint));
+            assert_eq!((a.origin.x, a.origin.z), (b.origin.x, b.origin.z));
+        }
     }
 }

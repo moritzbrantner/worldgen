@@ -1,0 +1,605 @@
+{
+  "label": "bushes-and-flowers-after",
+  "date": "2026-12-13",
+  "concept": "every image is a capture of actual output; no concept art or generated images",
+  "seed": "green hills",
+  "resolution": [
+    1920,
+    1080
+  ],
+  "preset": {
+    "quality": "high",
+    "light": "daylight",
+    "atmosphere": true,
+    "ev100": 14.939241409301758,
+    "hour": 10.5,
+    "grass": "high",
+    "degradations": "[]"
+  },
+  "cameras": {
+    "flight": "worldgen_core::river_route, 1800 frames at 60 fps; stills at low 180, downstream 720, rise 1440, overview 1740",
+    "views": [
+      {
+        "name": "water",
+        "pose": {
+          "pitch": -0.19074203073978424,
+          "position": [
+            -126.38888549804688,
+            3.1092610359191895,
+            -206.0
+          ],
+          "yaw": 0.8699418902397156
+        },
+        "subject": [
+          -112.88888549804688,
+          -0.9329543709754944,
+          -190.0
+        ],
+        "nearby": {
+          "rocks": 18,
+          "shrubs": 5,
+          "trees": 6
+        }
+      },
+      {
+        "name": "grass",
+        "pose": {
+          "pitch": -0.36041244864463806,
+          "position": [
+            -120.66666412353516,
+            -1.1209008693695068,
+            -160.0
+          ],
+          "yaw": 0.0
+        },
+        "subject": [
+          -117.66666412353516,
+          -2.2515223026275635,
+          -160.0
+        ],
+        "nearby": {
+          "rocks": 20,
+          "shrubs": 1,
+          "trees": 22
+        }
+      },
+      {
+        "name": "rock",
+        "pose": {
+          "pitch": -0.0795847624540329,
+          "position": [
+            164.1687469482422,
+            6.234474182128906,
+            98.72198486328125
+          ],
+          "yaw": 0.3509822189807892
+        },
+        "subject": [
+          168.26551818847656,
+          5.886531352996826,
+          100.22198486328125
+        ],
+        "nearby": {
+          "rocks": 17,
+          "shrubs": 13,
+          "trees": 21
+        }
+      },
+      {
+        "name": "house",
+        "pose": {
+          "pitch": 0.015650635585188866,
+          "position": [
+            63.060279846191406,
+            0.4814596176147461,
+            -78.46308135986328
+          ],
+          "yaw": 1.9720252752304077
+        },
+        "subject": [
+          56.03038024902344,
+          0.7631940841674805,
+          -61.892608642578125
+        ],
+        "nearby": {
+          "rocks": 5,
+          "shrubs": 1,
+          "trees": 20
+        }
+      },
+      {
+        "name": "landscape",
+        "pose": {
+          "pitch": -0.0028404623735696077,
+          "position": [
+            222.55555725097656,
+            7.995306968688965,
+            -8.0
+          ],
+          "yaw": 2.319742202758789
+        },
+        "subject": [
+          111.0,
+          7.529914855957031,
+          112.0
+        ],
+        "nearby": {
+          "rocks": 5,
+          "shrubs": 39,
+          "trees": 37
+        }
+      },
+      {
+        "name": "view",
+        "pose": {
+          "pitch": 0.05235987901687622,
+          "position": [
+            115.0,
+            6.623469352722168,
+            77.4000015258789
+          ],
+          "yaw": 3.1415927410125732
+        },
+        "subject": [
+          95.02741241455078,
+          7.6701884269714355,
+          77.4000015258789
+        ],
+        "nearby": {
+          "rocks": 0,
+          "shrubs": 0,
+          "trees": 0
+        }
+      }
+    ]
+  },
+  "pins": {
+    "worldgen": {
+      "commit": "684e66fb06e6da2f435624467af14471d7e59c48",
+      "dirty": false,
+      "note": "the branch's work-in-progress commit the binaries were built from; the pull request's head adds docs, a test and Entry::reach keyed by kit with the same values"
+    },
+    "renderEngine": "git+https://github.com/moritzbrantner/render-engine?branch=main#da47d0209b620be8892ba850b8c3b3b538f2a1e6",
+    "browserPackages": {
+      "@moritzbrantner/settings-browser": "github:moritzbrantner/settings#3ccd2a7",
+      "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#74424d0"
+    },
+    "meadowKit": {
+      "release": "asset-tooling greyhaven-meadow (rolling)",
+      "bundleSha256": "f62872a5c60d863045d7663863f295fdda2b36f2883bd06d4279eed0438129e5"
+    },
+    "forestKits": {
+      "greyhaven-trees": "6c489ff2cc94836c39a6bcf1701f56442dbdbc7dedb11e1e76109d6c09abc306",
+      "greyhaven-pines": "a7af822775d812becc174909ce7d5815902248b456ecbec00938c183e749ba90",
+      "greyhaven-nature": "d39e975fa97b9472a035efd98987417e4cf77fa9844d34b1b2f33f57733312f6"
+    }
+  },
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 3060 Ti",
+    "driver": "595.112.07",
+    "nativeBackend": "Vulkan",
+    "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+    "kernel": "7.0.0-48-generic",
+    "browser": "160.0.8195.19",
+    "browserDevices": {
+      "webgpu": {
+        "adapter": "",
+        "backend": "BrowserWebGpu",
+        "capabilities": "Capabilities { max_texture_size: 8192, max_texture_array_layers: 256, msaa_samples: 4, clustered_lighting: true, gpu_culling: true, gpu_cut: false, sky: true, unclipped_depth: true, timestamps: true, max_shadowed_point_lights: 42, max_shadowed_spot_lights: 252, max_anisotropy: 16, light_shafts: true }",
+        "colorFormat": "Rgba8UnormSrgb",
+        "deviceType": "Other",
+        "driver": "",
+        "driverInfo": "",
+        "features": {
+          "depthClipControl": true,
+          "dualSourceBlending": true,
+          "float32Filterable": true,
+          "indirectFirstInstance": true,
+          "timestampQuery": true
+        },
+        "generation": 1,
+        "startupMs": {
+          "adapter": 0.6000000014901161,
+          "device": 91.60000000149012,
+          "renderer": 16.100000001490116
+        },
+        "vendor": 0
+      },
+      "webgl2": {
+        "vendor": "Google Inc. (NVIDIA)",
+        "renderer": "ANGLE (NVIDIA, Vulkan 1.4.329 (NVIDIA NVIDIA GeForce RTX 3060 Ti (0x00002489)), NVIDIA)",
+        "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+        "capabilities": {
+          "maxTextureSize": 32768,
+          "maxTextureArrayLayers": 2048,
+          "msaaSamples": 4,
+          "clusteredLighting": false,
+          "gpuCulling": false,
+          "sky": true,
+          "unclippedDepth": false,
+          "timestamps": true,
+          "maxShadowedPointLights": 4,
+          "maxShadowedSpotLights": 4,
+          "maxAnisotropy": 16,
+          "lightShafts": false
+        }
+      }
+    }
+  },
+  "sameSeed": {
+    "chunks": 426,
+    "collision": {
+      "chunks": 85,
+      "digest": "e4e6cc76bacd6833",
+      "heightfieldCells": 87040,
+      "overhangTriangles": 484
+    },
+    "overhangTriangles": 2504,
+    "rocks": 2737,
+    "shrubs": 3496,
+    "snapshotDigest": "2362f6fc1693b35d",
+    "terrainTriangles": 271488,
+    "trees": 8338,
+    "waterTriangles": 20106
+  },
+  "native": {
+    "startupMs": 99.074,
+    "cpuMs": {
+      "median": 2.479,
+      "p95": 4.082,
+      "max": 240.406
+    },
+    "gpuMs": {
+      "median": 5.901,
+      "p95": 7.16,
+      "max": 48.639
+    },
+    "draws": {
+      "median": 272,
+      "p95": 346,
+      "max": 398
+    },
+    "visibleInstances": {
+      "median": 1041,
+      "p95": 1379,
+      "max": 1504
+    },
+    "triangles": {
+      "median": 632541,
+      "p95": 856338,
+      "max": 1019947
+    },
+    "uploadChunkMs": {
+      "median": 0.044,
+      "p95": 0.152,
+      "max": 0.262
+    },
+    "framesWithMissingChunks": 51,
+    "processVramPeakMiB": 980,
+    "rssHighWaterKiB": 832460,
+    "views": {
+      "water": {
+        "gpuMs": {
+          "median": 6.19,
+          "p95": 19.428
+        },
+        "cpuMs": {
+          "median": 2.009,
+          "p95": 47.577
+        },
+        "draws": 239,
+        "visibleInstances": 1166,
+        "triangles": 764707,
+        "shadowTriangles": 741468,
+        "meadowPatches": 777
+      },
+      "grass": {
+        "gpuMs": {
+          "median": 6.217,
+          "p95": 6.34
+        },
+        "cpuMs": {
+          "median": 2.097,
+          "p95": 47.357
+        },
+        "draws": 267,
+        "visibleInstances": 937,
+        "triangles": 583663,
+        "shadowTriangles": 755536,
+        "meadowPatches": 314
+      },
+      "rock": {
+        "gpuMs": {
+          "median": 5.642,
+          "p95": 5.653
+        },
+        "cpuMs": {
+          "median": 1.886,
+          "p95": 43.178
+        },
+        "draws": 271,
+        "visibleInstances": 1087,
+        "triangles": 430186,
+        "shadowTriangles": 636840,
+        "meadowPatches": 82
+      },
+      "house": {
+        "gpuMs": {
+          "median": 7.588,
+          "p95": 7.684
+        },
+        "cpuMs": {
+          "median": 2.291,
+          "p95": 58.922
+        },
+        "draws": 382,
+        "visibleInstances": 1619,
+        "triangles": 1060094,
+        "shadowTriangles": 1067326,
+        "meadowPatches": 0
+      },
+      "landscape": {
+        "gpuMs": {
+          "median": 8.062,
+          "p95": 8.117
+        },
+        "cpuMs": {
+          "median": 2.327,
+          "p95": 63.571
+        },
+        "draws": 358,
+        "visibleInstances": 1246,
+        "triangles": 802321,
+        "shadowTriangles": 1119053,
+        "meadowPatches": 691
+      },
+      "view": {
+        "gpuMs": {
+          "median": 7.609,
+          "p95": 7.725
+        },
+        "cpuMs": {
+          "median": 2.286,
+          "p95": 59.805
+        },
+        "draws": 306,
+        "visibleInstances": 1224,
+        "triangles": 976356,
+        "shadowTriangles": 1021724,
+        "meadowPatches": 6
+      }
+    }
+  },
+  "browser": {
+    "webgpu": {
+      "startupMs": 8659.473167994292,
+      "intervalMs": {
+        "p50": 4.100000001490116,
+        "p95": 17.19999999552965,
+        "max": 59.69999999552965,
+        "mean": 5.967774020290432
+      },
+      "cpuMs": {
+        "p50": 4.899999998509884,
+        "p95": 20.100000001490116,
+        "max": 39.80000000447035,
+        "mean": 7.1002222221593065
+      },
+      "draws": {
+        "p50": 1181,
+        "p95": 1518,
+        "max": 1888,
+        "mean": 1160.3566666666666
+      },
+      "framesMissingChunks": 90,
+      "longFrames": 4,
+      "uploads": {
+        "chunks": 677,
+        "ms": {
+          "p50": 0.3999999985098839,
+          "p95": 6.899999998509884,
+          "max": 26,
+          "mean": 1.2129985229545541
+        },
+        "meanBytes": 40409.57163958641
+      },
+      "gpuMemoryMiB": {
+        "before": 2016,
+        "peak": 2936,
+        "delta": 920
+      },
+      "stills": {
+        "low": {
+          "draws": 1052,
+          "encodeMs": 0.29999999701976776,
+          "frames": 120,
+          "gpuMs": 5.464191999999999,
+          "prepareMs": 0.7999999970197678,
+          "submitMs": 0,
+          "wallMs": 5.707499999987582
+        },
+        "downstream": {
+          "draws": 1251,
+          "encodeMs": 0.3999999985098839,
+          "frames": 120,
+          "gpuMs": 7.442592,
+          "prepareMs": 1,
+          "submitMs": 0,
+          "wallMs": 7.886666666654249
+        },
+        "rise": {
+          "draws": 1068,
+          "encodeMs": 0.3999999985098839,
+          "frames": 120,
+          "gpuMs": 5.1479040000000005,
+          "prepareMs": 1,
+          "submitMs": 0,
+          "wallMs": 5.383333333333334
+        },
+        "overview": {
+          "draws": 704,
+          "encodeMs": 0.29999999701976776,
+          "frames": 120,
+          "gpuMs": 4.032704,
+          "prepareMs": 0.7999999970197678,
+          "submitMs": 0,
+          "wallMs": 4.253333333320915
+        },
+        "water": {
+          "draws": 1114,
+          "encodeMs": 0.3999999985098839,
+          "frames": 120,
+          "gpuMs": 7.070304000000002,
+          "prepareMs": 0.8999999985098839,
+          "submitMs": 0,
+          "wallMs": 7.332499999987582
+        },
+        "grass": {
+          "draws": 1116,
+          "encodeMs": 0.30000000447034836,
+          "frames": 120,
+          "gpuMs": 7.120832,
+          "prepareMs": 1,
+          "submitMs": 0,
+          "wallMs": 7.382500000049671
+        },
+        "rock": {
+          "draws": 1113,
+          "encodeMs": 0.30000000447034836,
+          "frames": 120,
+          "gpuMs": 6.520736000000001,
+          "prepareMs": 0.7999999970197678,
+          "submitMs": 0,
+          "wallMs": 6.763333333345751
+        },
+        "house": {
+          "draws": 1487,
+          "encodeMs": 0.3999999985098839,
+          "frames": 120,
+          "gpuMs": 8.800416000000002,
+          "prepareMs": 1,
+          "submitMs": 0,
+          "wallMs": 9.22583333334575
+        },
+        "landscape": {
+          "draws": 1511,
+          "encodeMs": 0.3999999985098839,
+          "frames": 120,
+          "gpuMs": 9.273279999999998,
+          "prepareMs": 1,
+          "submitMs": 0,
+          "wallMs": 9.546666666679084
+        },
+        "view": {
+          "draws": 1271,
+          "encodeMs": 0.3999999985098839,
+          "frames": 120,
+          "gpuMs": 8.969407999999998,
+          "prepareMs": 1,
+          "submitMs": 0,
+          "wallMs": 9.214166666691503
+        }
+      }
+    },
+    "webgl2": {
+      "startupMs": 6175.078719999874,
+      "intervalMs": {
+        "p50": 7,
+        "p95": 18.100000001490116,
+        "max": 160.30000000447035,
+        "mean": 9.076550680786687
+      },
+      "cpuMs": {
+        "p50": 9.5,
+        "p95": 19.799999997019768,
+        "max": 146.40000000596046,
+        "mean": 10.738888888909585
+      },
+      "draws": {
+        "p50": 1003,
+        "p95": 1203,
+        "max": 1331,
+        "mean": 990.0538888888889
+      },
+      "framesMissingChunks": 94,
+      "longFrames": 14,
+      "uploads": {
+        "chunks": 677,
+        "ms": {
+          "p50": 0.10000000149011612,
+          "p95": 0.5,
+          "max": 2.399999998509884,
+          "mean": 0.19793205328582836
+        },
+        "meanBytes": 104071.65140324963
+      },
+      "gpuMemoryMiB": {
+        "before": 2005,
+        "peak": 3028,
+        "delta": 1023
+      },
+      "stills": {
+        "low": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 3.399999998509884,
+          "wallMs": 9.600000001490116
+        },
+        "downstream": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 4.5999999940395355,
+          "wallMs": 16.5
+        },
+        "rise": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 3.2999999970197678,
+          "wallMs": 10.899999998509884
+        },
+        "overview": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 2.7000000029802322,
+          "wallMs": 8.200000002980232
+        },
+        "water": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 4.300000004470348,
+          "wallMs": 14.400000005960464
+        },
+        "grass": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 4,
+          "wallMs": 13.800000004470348
+        },
+        "rock": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 3.899999998509884,
+          "wallMs": 12.699999995529652
+        },
+        "house": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 4.899999998509884,
+          "wallMs": 15.900000005960464
+        },
+        "landscape": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 5.200000002980232,
+          "wallMs": 19.600000001490116
+        },
+        "view": {
+          "frames": 120,
+          "gpuMs": null,
+          "cpuMs": 4.799999997019768,
+          "wallMs": 15.799999997019768
+        }
+      }
+    }
+  }
+}

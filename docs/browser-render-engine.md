@@ -135,9 +135,12 @@ mirror's batching all run in the worker; the main thread applies the changes.
   ([acceptance](acceptance/mirror-hold-hex-ground/README.md)). Since
   render-engine#564, `prepare` also compiles and first uses every program and
   uploads the shown batches' instance edits within the budget, so
-  `Lighting.render` neither compiles nor uploads the world. The flight has
-  fewer frames over 50 ms than with the earlier bridge, but its median frame spends
-  4.6 ms in `prepare`, most of it three-lighting's upload stand-ins. The
+  `Lighting.render` neither compiles nor uploads the world. Since
+  render-engine#570 the uploads ride on kept, hidden stand-ins with no sphere to
+  compute. The flight's median frame spends 1.8–2.3 ms in `prepare`, down from
+  5.0–5.5 ms, mostly on the uploads themselves
+  ([acceptance](acceptance/render-engine-570/README.md)). The grass field still
+  creates its pages' buffers in `Lighting.render`, outside the budget. The
   route's `frames.csv` splits each frame into `applyMs`, `prepareMs` and
   `renderMs`.
 - **Levels of detail.** The forests, rocks and buildings keep the medium

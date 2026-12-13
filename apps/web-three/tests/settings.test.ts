@@ -27,7 +27,7 @@ class FullStorage extends MemoryStorage {
   }
 }
 
-const DEFAULT_GRASS = { enabled: true, quality: "high" };
+const DEFAULT_GRASS = { enabled: true, quality: "medium" };
 const GRASS_OFF = { ...DEFAULT_GRASS, enabled: false };
 
 async function open(search = "", storage: StorageLike | null = new MemoryStorage()) {

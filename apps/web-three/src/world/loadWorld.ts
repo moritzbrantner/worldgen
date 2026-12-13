@@ -12,6 +12,7 @@ import type {
 import { ChunkGenerator } from "./chunkGenerator";
 import { onPlantFit } from "./plantFit";
 import { reviewViewParam, type ReviewView } from "./reviewView";
+import { centreAboveFeet } from "../player/body";
 
 type WasmModule = typeof import("../generated/worldgen_wasm/worldgen_wasm.js");
 type WasmStreamingRuntime = InstanceType<WasmModule["WorldStreamingRuntime"]>;
@@ -76,14 +77,23 @@ export async function reviewView(
   return module.review_view(seed, x, z, yaw * radians, pitch * radians, height);
 }
 
-export async function loadWorld(seed: string): Promise<WorldSnapshot> {
-  // A text seed's review view (#168) is where the player starts.
+/**
+ * The world keyed `seed` (`seed:<text>` or `spec:<id>`) of `source`, with the body's centre at its
+ * spawn: standing on the ground at the origin (`worldgen_core::spawn_point`, #200), or at a text
+ * seed's review view (#168).
+ */
+export async function loadWorld(seed: string, source: WorldSource): Promise<WorldSnapshot> {
+  const module = await loadWasm();
   const view = reviewViewParam(window.location.search);
-  if (view && seed.startsWith("seed:")) {
-    const [x = 0, y = 24, z = 0] = await reviewView(seed.slice("seed:".length), view);
+  if (view && source.kind === "text") {
+    const [x = 0, y = 0, z = 0] = await reviewView(source.seed, view);
     return { seed, spawn: [x, y, z] };
   }
-  return { seed, spawn: [0, 24, 0] };
+  const feet =
+    source.kind === "text"
+      ? module.spawn_point(source.seed)
+      : module.spawn_point_from_spec(source.spec);
+  return { seed, spawn: centreAboveFeet(feet) };
 }
 
 export async function loadChunk(

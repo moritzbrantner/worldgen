@@ -16,6 +16,7 @@ mod rocks;
 mod route;
 mod scatter;
 mod seeds;
+mod spawn;
 mod surface;
 #[cfg(feature = "synthetic")]
 pub mod synthetic;
@@ -81,6 +82,7 @@ pub use seeds::{
     ResolvedSeed, SEED_BLEND_BAND, SEED_SPEC_VERSION, Scale, SeedNode, SeedOrigin, SeedSpec,
     SeedSpecError, SeedTree, SeedValue, SeededWorld, changed_regions, derive_seed,
 };
+pub use spawn::{SPAWN_CLEARANCE, SPAWN_FOOTPRINT, spawn_point};
 pub use surface::{
     FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, ShoreSample, SurfaceGradient, SurfaceSample,
     SurfaceSource, TerrainSurface, WaterSample, dequantize_height, interpolate_cell,

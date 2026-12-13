@@ -8,6 +8,12 @@ Rapier is the authoritative collision of the web demo. Each near-field chunk (th
 
 Before #29 the ground was the auto trimesh `@react-three/rapier` built from a clone of the drawn geometry, skirts included.
 
+## Spawn (#200)
+
+The player's capsule starts with its feet 0.5 m above the highest ground within 1 m of the origin (`worldgen_core::spawn_point`, through `worldgen-wasm`'s `spawn_point` and `spawn_point_from_spec`), or at a text seed's review view. `Player.tsx` holds it there, gravity off, until a Rapier ray finds collision within 5 m below it, and again after a fall respawn; then gravity takes it onto the ground. Nothing snaps the body to the terrain height: the ray only says the spawn's collision exists.
+
+Before #200 every world spawned at `y = 24` and the body was simulated from the first frame. On `green hills` (ground near `y = 0.5` at the origin) it fell through the loading frames' hitches before its chunk's heightfields arrived and hit them at ~30 m/s. The capsule ended 0.6 m inside the heightfield, its only contacts the heightfield's triangle edges with horizontal normals on opposite sides (±x, +z and the cell diagonal, 0.3–0.4 m deep), so every step cancelled the walk velocity: WASD reached the page, the body stayed put, headless and headed, on both lanes. `scripts/walk-smoke.py` walks from the spawn on `green hills`, `canyon`, `worldgen` and `river valley` on both lanes and fails when the player does not move.
+
 ## Checks
 
 `tests/terrainHeightfield.test.ts` loads the same Rapier build the app uses and casts 402 vertical rays per chunk, inside cells (both triangles), on lattice lines and at corners, against a trimesh of the chunk's own triangles and against the heightfield: they agree within 1 mm on three chunks, negative coordinates included. Neighbouring heightfields share their border heights and meet at the shared border.

@@ -144,6 +144,26 @@ pub fn acceptance_views(seed: &str) -> Vec<f32> {
     .collect()
 }
 
+/// The player's feet at the origin of a text seed's world (#200,
+/// `worldgen_core::spawn_point`), as `[x, y, z]`.
+#[wasm_bindgen]
+pub fn spawn_point(seed: &str) -> Vec<f32> {
+    console_error_panic_hook::set_once();
+    let surface =
+        worldgen_core::TerrainSurface::new(worldgen_core::WorldConfig::from_seed_text(seed));
+    worldgen_core::spawn_point(&surface, 0.0, 0.0).to_vec()
+}
+
+/// The player's feet at the origin of a hierarchical-seed world, like
+/// [`spawn_point`].
+#[wasm_bindgen]
+pub fn spawn_point_from_spec(spec_json: &str) -> Result<Vec<f32>, JsValue> {
+    console_error_panic_hook::set_once();
+    let spec: worldgen_core::SeedSpec = parse(spec_json, "seed spec")?;
+    let world = worldgen_core::SeededWorld::new(&spec).map_err(js_error)?;
+    Ok(worldgen_core::spawn_point(&world.surface(), 0.0, 0.0).to_vec())
+}
+
 /// A review view of any spot for a text seed (#168,
 /// `worldgen_core::review_view`), as `[x, y, z, yaw, pitch]`: the eye at
 /// standing height above `(x, z)`, or `height` metres up

@@ -11,8 +11,8 @@ Per lane (`webgpu`, `webgl2`), in a fresh Chromium context on seed `green hills`
 - exploration: the camera flies the river route (`?route=river&routeHold=1`, #123) and its stills
   up to the scene acceptance view `--still` (default `house`); the maps follow the camera, so the
   explored chunks grow along the river and at the views, and their Rust tiles arrive
-  (`window.__worldgenMap`). The route, not the walking player: on `green hills` the player cannot
-  leave its spawn in headless Chromium (on `main` too);
+  (`window.__worldgenMap`). The route, for a repeatable exploration; the walk from the spawn is
+  `walk-smoke.py`'s check (#200);
 - screenshots at that still: the minimap in the corner (`<lane>-minimap.jpg`), then `M` opens the
   large map (`<lane>-map.jpg`); `Esc` closes it;
 - `M` does nothing while the seed input has the focus;

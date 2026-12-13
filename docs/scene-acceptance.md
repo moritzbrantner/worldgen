@@ -36,7 +36,8 @@ the view looked at the arches, then the only built-looking structures.
 stops the native viewer and shows the page's "Kits are missing" alert, each
 naming its script, and nothing stands in for it, so frames taken without kits
 are no longer a different world. A comparison without a layer uses the
-draw-nothing switches (`--no-forest`, `?forest=off`, `?rocks=off`).
+draw-nothing switches (`--no-forest`, `?forest=off`, `?rocks=off`). Evidence:
+[`acceptance/no-placeholders/`](acceptance/no-placeholders/README.md).
 
 ## Running it
 

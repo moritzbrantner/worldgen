@@ -5,13 +5,7 @@ import {
   WorldMirror,
   type MirrorChanges,
 } from "@moritzbrantner/three-lighting/world";
-import {
-  Vector3,
-  WebGLRenderer,
-  type Group,
-  type PerspectiveCamera,
-  type Scene,
-} from "three";
+import { Vector3, WebGLRenderer, type Group, type PerspectiveCamera, type Scene } from "three";
 import { composedLane, arraysBytes, type CompositionSink } from "./composition";
 import type {
   CompositionCall,
@@ -230,6 +224,8 @@ export async function startMirrorLane(
     heldUploadBytes: 0,
     programs: 0,
   };
+  /** The last frame's parts (`frameWork`). */
+  const lastFrame = { prepareMs: 0, renderMs: 0, compiles: 0, heldUploadBytes: 0, programs: 0 };
   let slowest = {
     ms: 0,
     frame: 0,
@@ -322,6 +318,11 @@ export async function startMirrorLane(
       const ended = performance.now();
       stats.frames += 1;
       stats.frameMs = ended - begun;
+      lastFrame.prepareMs = renderBegun - prepareBegun;
+      lastFrame.renderMs = ended - renderBegun;
+      lastFrame.compiles = held.programs;
+      lastFrame.heldUploadBytes = held.uploadBytes;
+      lastFrame.programs = renderer.info.programs?.length ?? 0;
       // The slowest frame so far, in its parts: what a hitch was made of.
       if (stats.frameMs > slowest.ms) {
         slowest = {
@@ -345,6 +346,7 @@ export async function startMirrorLane(
         draws: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
         shadowTriangles: null,
+        ...lastFrame,
       };
     },
     pipelinesPending() {

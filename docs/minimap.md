@@ -82,6 +82,5 @@ seed `green hills`):
 exploring reveals tiles, that `M` and `Esc` open and close the map, that `M` is ignored in the
 seed input, that a reload keeps the exploration and that a new seed starts dark. It saves the
 screenshots in [acceptance/minimap](acceptance/minimap). The exploration is the river route's
-flight up to the `house` acceptance view (`?route=river&routeHold=1`). It does not walk the
-player because on `green hills` the player cannot leave its spawn in headless Chromium (on
-`main` as well; on `canyon` it walks).
+flight up to the `house` acceptance view (`?route=river&routeHold=1`), which reaches the views
+in a repeatable time; walking from the spawn is `scripts/walk-smoke.py`'s check (#200).

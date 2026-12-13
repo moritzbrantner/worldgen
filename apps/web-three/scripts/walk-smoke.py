@@ -106,6 +106,10 @@ def run_case(browser, args, lane, seed):
             state = first
         # A moment on the ground before walking.
         page.wait_for_timeout(1000)
+        case["backend"] = page.evaluate(
+            "() => window.__worldgenLane?.lane.report().backend ?? null"
+        )
+        assert case["backend"] == lane, f"drew on {case['backend']}, asked {lane}"
         case["spawn"] = state["spawn"]
         case["settled"] = player(page)["position"]
         walks = []
@@ -141,12 +145,18 @@ def main():
     parser.add_argument("--metres", type=float, default=3.0, help="the least distance walked")
     parser.add_argument("--timeout", type=float, default=90.0)
     parser.add_argument("--headed", action="store_true", help="a headed Chromium")
+    parser.add_argument(
+        "--executable",
+        help="a Chromium build to run (a headed one, `~/.cache/ms-playwright/chromium-*/…/chrome`)",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     cases = []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=not args.headed, args=WEBGPU_ARGS)
+        browser = playwright.chromium.launch(
+            headless=not args.headed, args=WEBGPU_ARGS, executable_path=args.executable
+        )
         try:
             for lane in args.lanes:
                 for seed in args.seeds:

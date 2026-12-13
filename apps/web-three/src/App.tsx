@@ -253,7 +253,7 @@ export function App() {
     setLoading(true);
     setError(undefined);
 
-    void loadWorld(sourceKey)
+    void loadWorld(sourceKey, latestSource.current)
       .then((nextWorld) => {
         if (cancelled) {
           return;

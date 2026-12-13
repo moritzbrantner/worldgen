@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import { PointerLockControls } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { CapsuleCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
+import { CapsuleCollider, RigidBody, useRapier, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
+import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from "./body";
 import { reviewViewParam, reviewViewRotation } from "../world/reviewView";
 
 type PlayerProps = {
@@ -45,6 +46,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) {
   const rigidBody = useRef<RapierRigidBody>(null);
+  const { world: physics, rapier } = useRapier();
+  /**
+   * Held at the spawn, without gravity, until Rapier has collision under it (#200). Let go before
+   * its chunk's colliders arrived, the body fell through the loading frames' hitches and hit the
+   * ground at ~30 m/s, wedged in the heightfield's triangles.
+   */
+  const holding = useRef(true);
 
   useEffect(() => {
     const body = rigidBody.current;
@@ -52,8 +60,20 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     const [x, y, z] = relocate.position;
     body.setTranslation({ x, y, z }, true);
     body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    // The relocation stands on ground that has its collision.
+    holding.current = false;
+    body.setGravityScale(1, true);
     body.wakeUp();
   }, [relocate]);
+
+  useEffect(() => {
+    playerStatus.holding = true;
+    playerStatus.spawn = [...spawn];
+    playerStatus.position = [...spawn];
+    playerStatus.spawns += 1;
+    window.__worldgenPlayer = playerStatus;
+    // The canvas, and so this player, is remounted for each new world.
+  }, []);
   const grounded = useRef(false);
   const jumpQueued = useRef(false);
   const keys = useRef<KeyState>({ ...INITIAL_KEYS });
@@ -143,12 +163,30 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
 
     const position = body.translation();
     onPosition([position.x, position.y, position.z]);
+    playerStatus.position = [position.x, position.y, position.z];
+    playerStatus.holding = holding.current;
     const velocity = body.linvel();
+
+    if (holding.current) {
+      const [x, y, z] = spawn;
+      body.setGravityScale(0, false);
+      body.setTranslation({ x, y, z }, true);
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      camera.position.set(x, y + 0.55, z);
+      // Anything solid below the spawn, the player's own capsule aside.
+      const ray = new rapier.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
+      if (physics.castRay(ray, GROUND_PROBE, true, undefined, undefined, undefined, body)) {
+        holding.current = false;
+        body.setGravityScale(1, true);
+      }
+      return;
+    }
 
     if (position.y < -35) {
       body.setTranslation({ x: spawn[0], y: spawn[1], z: spawn[2] }, true);
       body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       grounded.current = false;
+      holding.current = true;
       return;
     }
 
@@ -211,7 +249,11 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
           grounded.current = false;
         }}
       >
-        <CapsuleCollider args={[0.55, 0.35]} friction={0} restitution={0} />
+        <CapsuleCollider
+          args={[CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS]}
+          friction={0}
+          restitution={0}
+        />
       </RigidBody>
       <PointerLockControls makeDefault selector="[data-world-canvas] canvas" />
     </>

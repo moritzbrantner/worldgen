@@ -1,0 +1,3 @@
+# Native river route on this branch (worldgen-wgpu-viewer --route --river --size 1920x1080 --grass medium --view -90,-150,-125,-43,40), shader cache off.
+# A sanity run, not timed against main: a web build ran beside it.
+{"adapter": "NVIDIA GeForce RTX 3060 Ti", "warmUpPipelines": 58, "sameSeed": {"snapshot": "2362f6fc1693b35d", "collision": "e4e6cc76bacd6833"}, "views": {"water": 5.71, "grass": 5.78, "rock": 4.67, "house": 6.75, "landscape": 6.25, "view": 4.16}, "flightGpu": [5.495, 6.543], "maxMissingChunks": 7}

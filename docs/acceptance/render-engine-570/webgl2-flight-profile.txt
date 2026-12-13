@@ -1,0 +1,84 @@
+# One WebGL 2 flight per side, CPU-profiled with ../mirror-hold-hex-ground/profile_route.py (200 us sampling) on
+# unminified builds (vite build --minify false), so the names are three.js's and three-lighting's own:
+#   profile_route.py 'URL?route=river&routeHold=1&renderer=webgl2&grass=medium&view=-90,-150,-125,-43,40' OUT.json
+#   profile_route.py --breakdown OUT.json prepare render apply
+# 'render' is Lighting.render (WebGLRenderer.render is its own name here). The numbers after a name are its bundle line.
+
+######## this branch (three-lighting fd02975)
+30019 ms profiled
+
+== prepare: 4306 ms
+   direct children: #settle:96692 3288; update:76405 975; #uploadBuffers:96871 9; #uploads:96842 2; WebGLRenderer.initTexture:65337 1; applyScene:97670 1; (anon):76414 1; #drawPlants:76955 1
+   self: bufferSubData@:-1 505; #append:76733 497; releaseStatesOfObject:55756 306; update:57038 299; bindBuffer@:-1 278; #flushEdits:96798 256; update:76405 232; update:54713 162; updateBuffer:54675 156; projectObject:64521 144; addUpdateRange:24703 107; bufferData@:-1 99
+   inclusive: #settle:96692 3288; #flushEdits:96798 2946; #uploadBuffers:96871 2257; WebGLRenderer.render:64439 2181; projectObject:64521 1684; update:57038 1524; update:54713 1216; update:76405 975; updateBuffer:54675 904; #append:76733 579; bufferSubData@:-1 505; renderScene:64567 477; renderObjects:64642 477; renderObject:64652 452; update:56801 443; dispatchEvent:13694 395; #swapBuffers:97534 384; dispose:30578 359; dispose:22117 356; WebGLRenderer.renderBufferDirect:64229 355
+
+== render: 21098 ms
+   direct children: #frame:79059 21033; drawElements@:-1 54; update:56913 1; WebGLRenderer.getDrawingBufferSize:63919 1; setClear:55459 1; set:22698 0; WebXRManager.getEnvironmentBlendMode:62204 0; Vector3:15848 0
+   self: bindVertexArray@:-1 1437; WebGLRenderer.renderBufferDirect:64229 1136; upload:57882 1059; update:57038 965; setProgram:64781 873; needsUpdate:55573 848; view:66226 784; getBindingState:55527 752; drawElementsInstanced@:-1 745; multiplyMatrices:20073 589; projectObject:64521 583; meets:65957 576
+   inclusive: #frame:79059 21033; #renderPasses:79088 20461; WebGLRenderer.render:64439 15701; #renderScene:78920 15574; renderScene:64567 12110; renderObjects:64642 12093; renderObject:64652 11814; WebGLRenderer.renderBufferDirect:64229 11201; #renderShadows:78618 9563; #renderMain:79196 9440; drawScene:79214 9146; (anon):78674 8159; setProgram:64781 5037; setup:55502 3712; upload:57882 3405; projectObject:64521 2963; update:57038 1856; view:66226 1482; bindVertexArrayObject:55521 1465; bindVertexArray@:-1 1437
+
+== apply: 1514 ms
+   direct children: apply:96958 1505; #rows:97581 1; #mesh:97172 1; #count:97630 0; now@:-1 0; #dropBatch:97644 0
+   self: releaseStatesOfObject:55756 523; apply:96958 235; #write:97621 163; #rows:97581 104; #arrays:97552 45; deleteVertexArray@:-1 34; #reserve:97511 26; #batch:97409 25; deleteBuffer@:-1 24; Object3D:21066 22; #edit:97567 21; onInstancedMeshDispose:57066 20
+   inclusive: apply:96958 1505; #dropBatch:97644 668; dispatchEvent:13694 650; dispose:30578 600; dispose:22117 600; onInstancedMeshDispose:57066 591; releaseStatesOfObject:55756 553; #rows:97581 369; #write:97621 219; #batch:97409 101; #arrays:97552 58; dispose:26448 50; onGeometryDispose:56775 48; InstancedMesh:30367 41; destroyGeometry:56778 39; #grassTile:97086 37; deleteVertexArrayObject:55524 35; Mesh:29460 35; addTile:76368 34; remove:54705 34
+
+-- self time by kind (GL calls are the WebGL2RenderingContext natives):
+   apply    gl native                0.07 s
+   apply    js                       1.45 s
+   other    (garbage collector)      0.24 s
+   other    (idle)                   0.07 s
+   other    (program)                0.80 s
+   other    js/other                 1.94 s
+   prepare  gl native                1.05 s
+   prepare  js                       3.25 s
+   render   gl native                4.40 s
+   render   js                      16.63 s
+   top GL natives: render:bindVertexArray 1437; render:drawElementsInstanced 745; render:uniform4fv 567; prepare:bufferSubData 505; render:bufferData 434; prepare:bindBuffer 278; render:uniform4f 242; render:bindTexture 166; render:activeTexture 131; render:uniformMatrix4fv 103; prepare:bufferData 99; render:bufferSubData 86; render:useProgram 76; render:createVertexArray 55; prepare:drawElements 54; render:bindBuffer 53; render:bindFramebuffer 53; render:vertexAttribPointer 35; apply:deleteVertexArray 34; render:enableVertexAttribArray 33; prepare:createBuffer 33; prepare:deleteVertexArray 26; render:uniform3f 25; render:enable 25; apply:deleteBuffer 24; render:drawArrays 23; render:vertexAttribDivisor 21; prepare:deleteBuffer 19; render:vertexAttrib4fv 11; render:disable 11; render:colorMask 9; prepare:postMessage 9; render:createBuffer 9; apply:postMessage 8; render:uniform1f 8; render:uniform4uiv 8; prepare:bindFramebuffer 7; prepare:compressedTexSubImage2D 7; render:frontFace 6; render:blitFramebuffer 6
+
+######## main (three-lighting 1a484bf)
+32342 ms profiled
+
+== prepare: 10281 ms
+   direct children: #settle:96666 9296; update:76405 966; applyScene:97605 1; multiplyScalar:16086 1; getInstanceProps:80235 1; now@:-1 1; grassDistanceDensity:74608 1; #uploads:96816 1
+   self: setFromBufferAttribute:23946 2093; releaseStatesOfObject:55756 594; #append:76733 508; bufferSubData@:-1 472; update:57038 464; Object3D:21066 384; distanceToSquared:16536 356; computeBoundingSphere:26095 352; createVertexArray@:-1 275; deleteVertexArray@:-1 274; getX:24865 274; bindBuffer@:-1 255
+   inclusive: #settle:96666 9296; #flushEdits:96772 8640; #uploadBuffers:96843 7931; WebGLRenderer.render:64439 6336; projectObject:64521 5282; computeBoundingSphere:30447 3311; computeBoundingSphere:26095 3294; setFromBufferAttribute:23946 2093; update:57038 1811; dispatchEvent:13694 1255; update:54713 1168; update:76405 966; renderScene:64567 931; renderObjects:64642 929; renderObject:64652 892; updateBuffer:54675 871; WebGLRenderer.renderBufferDirect:64229 827; disposeWrapper:96503 699; #swapBuffers:97469 682; dispose:30578 660
+
+== render: 16867 ms
+   direct children: #frame:79059 16865; setClear:55459 1; #renderPasses:79088 0; set:22698 0
+   self: bindVertexArray@:-1 1138; WebGLRenderer.renderBufferDirect:64229 938; upload:57882 821; getBindingState:55527 807; setProgram:64781 749; needsUpdate:55573 738; view:66226 671; multiplyMatrices:20073 562; projectObject:64521 562; update:57038 507; update:56801 506; meets:65957 475
+   inclusive: #frame:79059 16865; #renderPasses:79088 16291; WebGLRenderer.render:64439 12177; #renderScene:78920 12051; renderScene:64567 9096; renderObjects:64642 9083; renderObject:64652 8870; WebGLRenderer.renderBufferDirect:64229 8392; #renderShadows:78618 8161; (anon):78674 6891; #renderMain:79196 6848; drawScene:79214 6628; setProgram:64781 3405; setup:55502 3242; projectObject:64521 2591; upload:57882 2059; update:57038 1580; view:66226 1246; bindVertexArrayObject:55521 1155; bindVertexArray@:-1 1138
+
+== apply: 2015 ms
+   direct children: apply:96897 2007; #rows:97516 1; #count:97565 1; #batch:97344 1; #reserve:97446 0; #grassTile:97021 0; now@:-1 0
+   self: releaseStatesOfObject:55756 983; apply:96897 224; #write:97556 171; #rows:97516 130; #arrays:97487 47; deleteVertexArray@:-1 41; onInstancedMeshDispose:57066 35; deleteBuffer@:-1 28; #batch:97344 26; #dropBatch:97579 25; #reserve:97446 23; #count:97565 22
+   inclusive: apply:96897 2007; #dropBatch:97579 1144; dispatchEvent:13694 1121; dispose:30578 1083; dispose:22117 1083; onInstancedMeshDispose:57066 1075; releaseStatesOfObject:55756 1019; #rows:97516 406; #write:97556 232; #batch:97344 102; #arrays:97487 62; deleteVertexArrayObject:55524 41; deleteVertexArray@:-1 41; remove:54705 37; dispose:26448 37; InstancedMesh:30367 37; Mesh:29460 33; onGeometryDispose:56775 33; destroyGeometry:56778 32; #grassTile:97021 32
+
+-- self time by kind (GL calls are the WebGL2RenderingContext natives):
+   apply    gl native                0.08 s
+   apply    js                       1.93 s
+   other    (garbage collector)      0.69 s
+   other    (idle)                   0.07 s
+   other    (program)                0.73 s
+   other    js/other                 1.56 s
+   prepare  gl native                1.48 s
+   prepare  js                       8.80 s
+   render   gl native                2.44 s
+   render   js                      14.42 s
+   top GL natives: render:bindVertexArray 1138; prepare:bufferSubData 472; render:drawElementsInstanced 383; prepare:createVertexArray 275; prepare:deleteVertexArray 274; render:bufferData 259; prepare:bindBuffer 255; render:uniformMatrix4fv 108; prepare:bufferData 100; render:bindTexture 78; render:bufferSubData 65; render:useProgram 53; render:bindBuffer 50; render:uniform4f 48; render:uniform4fv 44; apply:deleteVertexArray 41; render:createVertexArray 39; render:activeTexture 28; apply:deleteBuffer 28; prepare:createBuffer 26; render:bindFramebuffer 26; prepare:bindVertexArray 24; render:drawArrays 21; render:vertexAttribPointer 16; prepare:deleteBuffer 14; prepare:postMessage 12; render:disable 11; prepare:bindFramebuffer 11; apply:postMessage 10; render:enableVertexAttribArray 10; render:uniform3f 9; render:createBuffer 8; render:enable 6; prepare:shaderSource 6; render:vertexAttribDivisor 5; render:vertexAttrib4fv 5; render:depthMask 4; render:blitFramebuffer 4; render:uniform1f 3; prepare:now 3
+
+######## Who creates GL buffers (three's createBuffer -> bufferData), counted on instrumented copies of the same builds
+# key: route phase | the object's parent chain ('' / 'Scene' = WorldMirror's upload stage; no object = an index or instance buffer).
+-- pr
+    10852 buffers   760.6 MiB   454 ms in bufferData  flying | grass < worldgen world < Scene
+    16038 buffers    33.2 MiB    97 ms in bufferData  flying | 
+    34472 buffers    13.9 MiB   203 ms in bufferData  flying | (no object: index/instances)
+      200 buffers    12.4 MiB     5 ms in bufferData  settling | grass < worldgen world < Scene
+     1812 buffers    10.8 MiB     7 ms in bufferData  settling | 
+     1372 buffers     2.0 MiB    43 ms in bufferData  settling | (no object: index/instances)
+-- main
+    11432 buffers   780.4 MiB   316 ms in bufferData  flying | grass < worldgen world < Scene
+    16019 buffers    33.2 MiB    81 ms in bufferData  flying | Scene
+    34582 buffers    13.9 MiB    96 ms in bufferData  flying | (no object: index/instances)
+      200 buffers    12.4 MiB     4 ms in bufferData  settling | grass < worldgen world < Scene
+     1812 buffers    10.8 MiB     4 ms in bufferData  settling | Scene
+     1372 buffers     2.0 MiB    17 ms in bufferData  settling | (no object: index/instances)

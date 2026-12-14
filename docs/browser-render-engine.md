@@ -131,8 +131,10 @@ mirror's batching all run in the worker; the main thread applies the changes.
   (`new WorldMirror({ renderer, uploadBudget })`, render-engine#558).
   `pipelinesPending` counts `mirror.pending` and the worker's calls not yet
   applied, and the river route's stills wait for 0. `?mirrorUpload=` takes the
-  budget in MiB (`inf` for none); the default is `MIRROR_UPLOAD_MIB`
-  ([acceptance](acceptance/mirror-hold-hex-ground/README.md)). Since
+  budget in MiB (`inf` for none); the default is `MIRROR_UPLOAD_MIB`, 2 MiB
+  since the grass pages count against it
+  ([acceptance](acceptance/mirror-upload-budget/README.md),
+  [before](acceptance/mirror-hold-hex-ground/README.md)). Since
   render-engine#564, `prepare` also compiles and first uses every program and
   uploads the shown batches' instance edits within the budget, so
   `Lighting.render` neither compiles nor uploads the world. Since

@@ -59,12 +59,14 @@ export function mirrorUploadBudget(search: string): number {
 }
 
 /**
- * The mirror's default upload budget (MiB a frame), three-lighting's own. On the river route 4,
- * 16 and 64 MiB drew the flight alike (12–15 frames over 50 ms, p95 19–22 ms) and 16 started
- * fastest (6.1 s, its longest frame 414 ms); without a budget the startup's longest frame took
- * 650 ms and the flight's p50 rose to 15 ms (docs/acceptance/mirror-hold-hex-ground).
+ * The mirror's default upload budget (MiB a frame). Since render-engine#571 the grass pages go up
+ * within it too. On the river route (four runs a budget) 2 MiB had 10 flight frames of 50–110 ms
+ * in all against 27, 28 and 33 at 4, 8 and 16 MiB (three-lighting's default), and 23 frames over
+ * 50 ms against 48–57; p95 16.2 against 17.0 ms, startup 7.5 against 8.1 s. The grass fills in
+ * about 16 % slower (squares in view still being placed); chunks do not
+ * (docs/acceptance/mirror-upload-budget).
  */
-const MIRROR_UPLOAD_MIB = 16;
+const MIRROR_UPLOAD_MIB = 2;
 
 /** Frames between two reports from the composition worker (the diagnostics read them). */
 const REPORT_FRAMES = 15;

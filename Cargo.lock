@@ -501,7 +501,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1927,7 +1927,7 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#26184568f973905a793ed133030895261d2e8a6c"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7af9a8f7d50793f17160ccc6ebf6562241bd97fb"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -1946,7 +1946,7 @@ dependencies = [
 [[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#26184568f973905a793ed133030895261d2e8a6c"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7af9a8f7d50793f17160ccc6ebf6562241bd97fb"
 dependencies = [
  "basisu",
  "gltf",
@@ -1958,7 +1958,7 @@ dependencies = [
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#26184568f973905a793ed133030895261d2e8a6c"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#7af9a8f7d50793f17160ccc6ebf6562241bd97fb"
 dependencies = [
  "js-sys",
  "render-engine",
@@ -2028,7 +2028,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2853,7 +2853,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2979,15 +2979,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.61.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
-dependencies = [
- "windows-link 0.2.1",
 ]
 
 [[package]]

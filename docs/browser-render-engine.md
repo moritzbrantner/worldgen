@@ -139,10 +139,15 @@ mirror's batching all run in the worker; the main thread applies the changes.
   render-engine#570 the uploads ride on kept, hidden stand-ins with no sphere to
   compute. The flight's median frame spends 1.8–2.3 ms in `prepare`, down from
   5.0–5.5 ms, mostly on the uploads themselves
-  ([acceptance](acceptance/render-engine-570/README.md)). The grass field still
-  creates its pages' buffers in `Lighting.render`, outside the budget. The
-  route's `frames.csv` splits each frame into `applyMs`, `prepareMs` and
-  `renderMs`.
+  ([acceptance](acceptance/render-engine-570/README.md)). Since
+  render-engine#571 the grass field reuses its pages' buffers and uploads them
+  in `prepare` within the budget, and dropped batches' objects are pooled.
+  `Lighting.render` creates about 80 GL buffers over the flight, down from
+  about 16 800. The median frame falls by 1.7 ms. The 50–110 ms stalls moved
+  from `render` into `prepare`, which now sends up to 15 MiB in one frame, and
+  are as many as before
+  ([acceptance](acceptance/render-engine-571/README.md)). The route's
+  `frames.csv` splits each frame into `applyMs`, `prepareMs` and `renderMs`.
 - **Levels of detail.** The forests, rocks and buildings keep the medium
   profile's switch distances on WebGL 2 (`LOD_PROFILE`), as the lane did before.
 

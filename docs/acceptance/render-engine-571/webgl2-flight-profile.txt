@@ -1,0 +1,99 @@
+# One WebGL 2 flight per side, CPU-profiled with ../mirror-hold-hex-ground/profile_route.py (200 us sampling) on
+# unminified builds (vite build --minify false), so the names are three.js's and three-lighting's own:
+#   profile_route.py 'URL?route=river&routeHold=1&renderer=webgl2&grass=medium&view=-90,-150,-125,-43,40' OUT.json
+#   profile_route.py --breakdown OUT.json prepare render apply
+# 'render' is Lighting.render (WebGLRenderer.render is its own name here). One profiled run a side: the timed runs in browser-runs.txt carry the numbers.
+
+######## this branch (three-lighting 28e2e14)
+30084 ms profiled
+
+== prepare: 4404 ms
+   direct children: #settle:96857 2838; update:76420 801; #uploadGrass:96843 740; (anon):76433 1; applyScene:97900 1; applyView:97929 1; #drawPlants:77066 1; now@:-1 1
+   self: bufferSubData@:-1 640; bufferData@:-1 623; update:57038 345; #append:76767 318; update:76420 260; bindBuffer@:-1 241; #flushEdits:96963 238; addUpdateRange:24703 158; updateBuffer:54675 157; projectObject:64521 142; update:54713 130; runs:96607 88
+   inclusive: #uploadBuffers:97042 2886; #settle:96857 2838; WebGLRenderer.render:64439 2797; #flushEdits:96963 2677; projectObject:64521 2357; update:57038 2197; update:54713 1848; update:56801 1098; updateBuffer:54675 1066; update:76420 801; #uploadGrass:96843 740; createBuffer:54646 650; bufferSubData@:-1 640; bufferData@:-1 623; renderScene:64567 422; renderObjects:64642 421; renderObject:64652 403; #append:76767 375; WebGLRenderer.renderBufferDirect:64229 320; bindBuffer@:-1 241
+
+== render: 21571 ms
+   direct children: #frame:79193 21508; drawElements@:-1 56; set:22698 1; #renderPasses:79222 0; setClear:55459 0; Vector3:15848 0; update:56913 0
+   self: bindVertexArray@:-1 1440; WebGLRenderer.renderBufferDirect:64229 1283; upload:57882 1175; update:57038 1077; setProgram:64781 945; needsUpdate:55573 935; getBindingState:55527 869; view:66226 705; meets:65957 665; multiplyMatrices:20073 631; projectObject:64521 627; drawElementsInstanced@:-1 608
+   inclusive: #frame:79193 21508; #renderPasses:79222 20905; WebGLRenderer.render:64439 15906; #renderScene:79054 15571; renderScene:64567 12494; renderObjects:64642 12476; renderObject:64652 12180; WebGLRenderer.renderBufferDirect:64229 11510; #renderShadows:78752 10099; #renderMain:79330 9054; drawScene:79348 8707; (anon):78808 8640; setProgram:64781 5117; setup:55502 3838; upload:57882 3369; projectObject:64521 2697; view:66226 1497; update:57038 1484; bindVertexArrayObject:55521 1471; bindVertexArray@:-1 1440
+
+== apply: 1003 ms
+   direct children: apply:97137 993; now@:-1 1; #batch:97592 1; #rows:97776 0
+   self: apply:97137 248; #write:97816 181; #rows:97776 102; releaseStatesOfObject:55756 53; #arrays:97747 46; deleteVertexArray@:-1 24; releaseStatesOfGeometry:55725 24; #batch:97592 22; #dropBatch:97874 21; #fit:97667 19; #edit:97762 18; #count:97825 18
+   inclusive: apply:97137 993; #rows:97776 378; #write:97816 240; #dropBatch:97874 162; dispatchEvent:13694 140; #batch:97592 83; dispose:26448 73; #spare:97845 71; dispose:30578 68; onGeometryDispose:56775 68; dispose:22117 68; destroyGeometry:56778 66; onInstancedMeshDispose:57066 66; releaseStatesOfObject:55756 62; disposeWrapper:96659 61; #arrays:97747 60; #fit:97667 41; #grassTile:97269 40; releaseStatesOfGeometry:55725 38; addTile:76383 37
+
+-- self time by kind (GL calls are the WebGL2RenderingContext natives):
+   apply    gl native                  0.05 s
+   apply    js                         0.95 s
+   other    (garbage collector)        0.19 s
+   other    (idle)                     0.08 s
+   other    (program)                  0.82 s
+   other    gl native                  0.90 s
+   other    js                         1.06 s
+   prepare  gl native                  1.62 s
+   prepare  js                         2.79 s
+   render   gl native                  3.38 s
+   render   js                        18.13 s
+   top GL natives: render:bindVertexArray 1440; other:getProgramInfoLog 761; prepare:bufferSubData 640; prepare:bufferData 623; render:drawElementsInstanced 608; render:uniform4fv 500; prepare:bindBuffer 241; render:uniform4f 148; render:bindTexture 147; render:useProgram 89; render:uniformMatrix4fv 84; other:postMessage 59
+
+######## main (three-lighting fd02975)
+30097 ms profiled
+
+== prepare: 4389 ms
+   direct children: #settle:96692 3371; update:76405 967; #uploadBuffers:96871 18; WebGLRenderer.initTexture:65337 2; applyScene:97670 2; #uploads:96842 2; add:21594 1; now@:-1 1
+   self: bufferSubData@:-1 612; #append:76733 492; releaseStatesOfObject:55756 306; bindBuffer@:-1 305; update:57038 284; update:76405 241; #flushEdits:96798 229; projectObject:64521 154; update:54713 147; updateBuffer:54675 147; addUpdateRange:24703 108; runs:96473 91
+   inclusive: #settle:96692 3371; #flushEdits:96798 3038; #uploadBuffers:96871 2367; WebGLRenderer.render:64439 2280; projectObject:64521 1785; update:57038 1614; update:54713 1323; updateBuffer:54675 1014; update:76405 967; bufferSubData@:-1 612; #append:76733 567; update:56801 506; renderScene:64567 473; renderObjects:64642 472; renderObject:64652 452; dispatchEvent:13694 398; #swapBuffers:97534 393; WebGLRenderer.renderBufferDirect:64229 377; dispose:30578 363; dispose:22117 361
+
+== render: 21176 ms
+   direct children: #frame:79059 21111; drawElements@:-1 58; update:56913 1; updateMatrixWorld:44991 0; WebGLRenderer.getDrawingBufferSize:63919 0; Vector3:15848 0
+   self: bindVertexArray@:-1 1326; WebGLRenderer.renderBufferDirect:64229 1099; upload:57882 1023; drawElementsInstanced@:-1 1009; update:57038 917; needsUpdate:55573 824; setProgram:64781 807; view:66226 752; getBindingState:55527 738; meets:65957 587; projectObject:64521 581; multiplyMatrices:20073 572
+   inclusive: #frame:79059 21111; #renderPasses:79088 20562; WebGLRenderer.render:64439 15886; #renderScene:78920 15701; renderScene:64567 12315; renderObjects:64642 12284; renderObject:64652 12042; WebGLRenderer.renderBufferDirect:64229 11443; #renderMain:79196 9727; #renderShadows:78618 9390; drawScene:79214 9375; (anon):78674 8037; setProgram:64781 5168; setup:55502 3602; upload:57882 3549; projectObject:64521 2940; update:57038 1846; view:66226 1447; bindVertexArrayObject:55521 1352; bindVertexArray@:-1 1326
+
+== apply: 1478 ms
+   direct children: apply:96958 1472; #batch:97409 0; #rows:97581 0; #dropBatch:97644 0; now@:-1 0
+   self: releaseStatesOfObject:55756 504; apply:96958 230; #write:97621 166; #rows:97581 106; #arrays:97552 43; deleteVertexArray@:-1 30; Object3D:21066 29; #edit:97567 28; deleteBuffer@:-1 23; #batch:97409 23; #count:97630 22; #reserve:97511 20
+   inclusive: apply:96958 1472; #dropBatch:97644 635; dispatchEvent:13694 620; dispose:30578 579; dispose:22117 578; onInstancedMeshDispose:57066 566; releaseStatesOfObject:55756 528; #rows:97581 368; #write:97621 217; #batch:97409 111; #arrays:97552 52; InstancedMesh:30367 50; Mesh:29460 43; dispose:26448 42; onGeometryDispose:56775 40; #grassTile:97086 35; Object3D:21066 35; addTile:76368 34; destroyGeometry:56778 33; #count:97630 31
+
+-- self time by kind (GL calls are the WebGL2RenderingContext natives):
+   apply    gl native                  0.06 s
+   apply    js                         1.41 s
+   other    (garbage collector)        0.25 s
+   other    (idle)                     0.06 s
+   other    (program)                  0.78 s
+   other    gl native                  0.93 s
+   other    js                         0.98 s
+   prepare  gl native                  1.19 s
+   prepare  js                         3.19 s
+   render   gl native                  4.93 s
+   render   js                        16.18 s
+   top GL natives: render:bindVertexArray 1326; render:drawElementsInstanced 1009; other:getProgramInfoLog 805; prepare:bufferSubData 612; render:uniform4fv 566; render:bufferData 497; render:uniform4f 456; prepare:bindBuffer 305; render:bindTexture 173; render:uniformMatrix4fv 132; render:useProgram 108; render:activeTexture 104
+
+######## GL buffers over the route, counted on the same unminified builds by wrapping WebGL2RenderingContext's
+# createBuffer, deleteBuffer, bufferData and bufferSubData in an init script (one untimed run a side).
+# key: route phase | the step the lane's frame was in (prepare = WorldMirror.prepare, render = Lighting.render, apply = WorldMirror.apply).
+-- after
+flying|prepare               created  21435 deleted   5761 bufferData  21435    611.6 MiB     235 ms  subData    454.1 MiB
+still|prepare                created  16762 deleted   6888 bufferData  16762    148.3 MiB      87 ms  subData     97.8 MiB
+settling|prepare             created   3420 deleted      6 bufferData   3420     27.3 MiB      86 ms  subData      4.2 MiB
+flying|render                created     81 deleted     42 bufferData     81      0.2 MiB       0 ms  subData      5.8 MiB
+still|render                 created     40 deleted     13 bufferData     40      0.1 MiB       0 ms  subData      1.9 MiB
+loading|render               created      3 deleted      0 bufferData      3      0.0 MiB       0 ms  subData      0.0 MiB
+settling|render              created      1 deleted      0 bufferData      1      0.0 MiB       0 ms  subData      1.7 MiB
+settling|apply               created      0 deleted    100 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+flying|apply                 created      0 deleted  14165 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+still|apply                  created      0 deleted   9553 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+still|other                  created      0 deleted      0 bufferData      0      0.0 MiB       0 ms  subData      1.4 MiB
+done|render                  created      0 deleted      0 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+-- before
+flying|prepare               created  47378 deleted  21261 bufferData  47378     46.5 MiB     173 ms  subData     50.9 MiB
+still|prepare                created  17463 deleted   5656 bufferData  17463     17.9 MiB      44 ms  subData      3.6 MiB
+flying|render                created  16812 deleted     45 bufferData  16812    861.1 MiB     323 ms  subData    306.6 MiB
+settling|prepare             created   4245 deleted     82 bufferData   4245     15.7 MiB      18 ms  subData      0.1 MiB
+still|render                 created   2289 deleted      9 bufferData   2289    182.9 MiB      60 ms  subData     90.7 MiB
+settling|render              created    741 deleted      0 bufferData    741     35.1 MiB      14 ms  subData     16.9 MiB
+loading|render               created      3 deleted      0 bufferData      3      0.0 MiB       0 ms  subData      0.0 MiB
+settling|apply               created      0 deleted   1453 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+flying|apply                 created      0 deleted  35135 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+still|apply                  created      0 deleted  12159 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB
+still|other                  created      0 deleted      0 bufferData      0      0.0 MiB       0 ms  subData      1.4 MiB
+done|render                  created      0 deleted      0 bufferData      0      0.0 MiB       0 ms  subData      0.0 MiB

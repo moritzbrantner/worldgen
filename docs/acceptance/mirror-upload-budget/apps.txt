@@ -1,0 +1,34 @@
+# GPU compute apps (nvidia-smi --query-compute-apps=pid,process_name) before and after each timed run, inside the lock, besides the desktop's ptyxis and resources; with the load average.
+# Brave's GPU process (12407) was on the GPU throughout: every run is contaminated.
+before b2/run1 2026-12-14T11:41:40+01:00: 12407, /opt/brave.com/brave/brave; load 2.36 1.59 2.08
+after b2/run1 2026-12-14T11:43:00+01:00: 12407, /opt/brave.com/brave/brave; load 2.42 1.92 2.17 rc=0
+before b4/run1 2026-12-14T11:43:00+01:00: 12407, /opt/brave.com/brave/brave; load 2.31 1.91 2.16
+after b4/run1 2026-12-14T11:44:20+01:00: 12407, /opt/brave.com/brave/brave; load 2.40 2.15 2.23 rc=0
+before b8/run1 2026-12-14T11:44:20+01:00: 12407, /opt/brave.com/brave/brave; load 2.40 2.15 2.23
+after b8/run1 2026-12-14T11:45:40+01:00: 12407, /opt/brave.com/brave/brave; load 2.72 2.40 2.32 rc=0
+before b16/run1 2026-12-14T11:45:40+01:00: 12407, /opt/brave.com/brave/brave; load 2.72 2.40 2.32
+after b16/run1 2026-12-14T11:47:00+01:00: 12407, /opt/brave.com/brave/brave; load 3.04 2.68 2.44 rc=0
+before b16/run2 2026-12-14T11:47:00+01:00: 12407, /opt/brave.com/brave/brave; load 3.04 2.68 2.44
+after b16/run2 2026-12-14T11:48:20+01:00: 12407, /opt/brave.com/brave/brave; load 2.92 2.89 2.54 rc=0
+before b8/run2 2026-12-14T11:48:20+01:00: 12407, /opt/brave.com/brave/brave; load 2.92 2.89 2.54
+after b8/run2 2026-12-14T11:49:39+01:00: 12407, /opt/brave.com/brave/brave; load 3.27 3.12 2.66 rc=0
+before b4/run2 2026-12-14T11:49:40+01:00: 12407, /opt/brave.com/brave/brave; load 3.27 3.12 2.66
+after b4/run2 2026-12-14T11:51:00+01:00: 12407, /opt/brave.com/brave/brave; load 3.69 3.32 2.77 rc=0
+before b2/run2 2026-12-14T11:51:00+01:00: 12407, /opt/brave.com/brave/brave; load 3.69 3.32 2.77
+after b2/run2 2026-12-14T11:52:19+01:00: 12407, /opt/brave.com/brave/brave; load 4.75 3.79 2.98 rc=0
+before b4/run3 2026-12-14T11:52:19+01:00: 12407, /opt/brave.com/brave/brave; load 4.75 3.79 2.98
+after b4/run3 2026-12-14T11:53:39+01:00: 12407, /opt/brave.com/brave/brave; load 4.73 3.94 3.10 rc=0
+before b16/run3 2026-12-14T11:53:39+01:00: 12407, /opt/brave.com/brave/brave; load 4.73 3.94 3.10
+after b16/run3 2026-12-14T11:54:59+01:00: 12407, /opt/brave.com/brave/brave; load 4.77 4.12 3.23 rc=0
+before b2/run3 2026-12-14T11:54:59+01:00: 12407, /opt/brave.com/brave/brave; load 4.77 4.12 3.23
+after b2/run3 2026-12-14T11:56:18+01:00: 12407, /opt/brave.com/brave/brave; load 5.11 4.47 3.43 rc=0
+before b8/run3 2026-12-14T11:56:18+01:00: 12407, /opt/brave.com/brave/brave; load 5.11 4.47 3.43
+after b8/run3 2026-12-14T11:57:38+01:00: 12407, /opt/brave.com/brave/brave; load 4.11 4.37 3.49 rc=0
+before b8/run4 2026-12-14T11:57:38+01:00: 12407, /opt/brave.com/brave/brave; load 4.11 4.37 3.49
+after b8/run4 2026-12-14T11:58:57+01:00: 12407, /opt/brave.com/brave/brave; load 3.86 4.41 3.59 rc=0
+before b2/run4 2026-12-14T11:58:57+01:00: 12407, /opt/brave.com/brave/brave; load 3.86 4.41 3.59
+after b2/run4 2026-12-14T12:00:16+01:00: 12407, /opt/brave.com/brave/brave; load 3.78 4.36 3.65 rc=0
+before b16/run4 2026-12-14T12:00:17+01:00: 12407, /opt/brave.com/brave/brave; load 3.78 4.36 3.65
+after b16/run4 2026-12-14T12:01:36+01:00: 12407, /opt/brave.com/brave/brave; load 3.32 4.17 3.65 rc=0
+before b4/run4 2026-12-14T12:01:37+01:00: 12407, /opt/brave.com/brave/brave; load 3.32 4.17 3.65
+after b4/run4 2026-12-14T12:02:56+01:00: 12407, /opt/brave.com/brave/brave; load 2.23 3.72 3.53 rc=0

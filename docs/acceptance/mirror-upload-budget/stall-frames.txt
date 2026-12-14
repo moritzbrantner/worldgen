@@ -1,0 +1,221 @@
+# The flight's long frames, from the timed runs' frames.csv and from untimed instrumented runs.
+
+## Stall frames (route frames from 100 with a 50-110 ms interval), every timed run of each budget
+# int: frame interval; prep / rend: WorldMirror.prepare / Lighting.render (ms); compiles: programs prepare started; up: bytes prepare uploaded
+b2/run1 f102 int 78 prep 5.3 rend 9.3 compiles 1 up 0.04 MiB
+b2/run1 f554 int 52 prep 37.3 rend 13.9 compiles 0 up 4.50 MiB
+b2/run1 f958 int 62 prep 52.0 rend 9.2 compiles 0 up 4.50 MiB
+b2/run2 f103 int 93 prep 5.5 rend 7.8 compiles 1 up 0.32 MiB
+b2/run2 f104 int 54 prep 7.9 rend 7.0 compiles 2 up 0.44 MiB
+b2/run2 f126 int 62 prep 3.9 rend 7.4 compiles 1 up 0.16 MiB
+b2/run3 f102 int 104 prep 3.7 rend 6.0 compiles 1 up 0.04 MiB
+b2/run3 f1386 int 59 prep 1.0 rend 55.6 compiles 0 up 0.08 MiB
+b2/run4 f537 int 56 prep 45.7 rend 9.0 compiles 0 up 4.50 MiB
+b2/run4 f1088 int 58 prep 44.5 rend 11.3 compiles 0 up 1.98 MiB
+b4/run1 f103 int 98 prep 4.8 rend 7.8 compiles 1 up 2.99 MiB
+b4/run1 f126 int 51 prep 3.6 rend 6.7 compiles 1 up 0.05 MiB
+b4/run1 f440 int 90 prep 78.8 rend 9.2 compiles 0 up 3.56 MiB
+b4/run1 f492 int 75 prep 63.9 rend 10.2 compiles 0 up 2.56 MiB
+b4/run1 f532 int 69 prep 56.3 rend 11.2 compiles 0 up 2.30 MiB
+b4/run1 f956 int 71 prep 60.0 rend 9.7 compiles 0 up 4.50 MiB
+b4/run1 f1299 int 51 prep 0.7 rend 49.7 compiles 0 up 0.03 MiB
+b4/run1 f1594 int 61 prep 0.5 rend 58.7 compiles 0 up 0.03 MiB
+b4/run2 f103 int 85 prep 5.2 rend 7.0 compiles 1 up 2.81 MiB
+b4/run2 f442 int 78 prep 67.6 rend 8.8 compiles 0 up 3.66 MiB
+b4/run2 f529 int 53 prep 43.0 rend 9.3 compiles 0 up 2.44 MiB
+b4/run2 f542 int 60 prep 50.3 rend 9.4 compiles 0 up 4.50 MiB
+b4/run2 f924 int 67 prep 54.3 rend 10.9 compiles 0 up 1.46 MiB
+b4/run2 f1080 int 63 prep 52.4 rend 9.5 compiles 0 up 3.98 MiB
+b4/run2 f1386 int 52 prep 1.6 rend 48.4 compiles 0 up 0.13 MiB
+b4/run3 f126 int 56 prep 3.7 rend 5.1 compiles 1 up 0.40 MiB
+b4/run3 f429 int 84 prep 73.3 rend 8.7 compiles 0 up 3.17 MiB
+b4/run3 f494 int 54 prep 43.8 rend 8.9 compiles 0 up 3.68 MiB
+b4/run3 f550 int 78 prep 67.8 rend 8.6 compiles 0 up 4.00 MiB
+b4/run3 f1039 int 75 prep 62.9 rend 11.0 compiles 0 up 3.93 MiB
+b4/run3 f1076 int 76 prep 65.4 rend 9.6 compiles 0 up 4.50 MiB
+b4/run3 f1092 int 60 prep 49.4 rend 10.0 compiles 0 up 3.65 MiB
+b4/run4 f126 int 61 prep 3.6 rend 5.6 compiles 1 up 0.41 MiB
+b4/run4 f431 int 70 prep 60.4 rend 8.4 compiles 0 up 4.50 MiB
+b4/run4 f554 int 62 prep 51.3 rend 9.3 compiles 0 up 3.99 MiB
+b4/run4 f969 int 64 prep 52.3 rend 10.1 compiles 0 up 3.92 MiB
+b4/run4 f1387 int 52 prep 41.6 rend 8.7 compiles 0 up 0.13 MiB
+b8/run1 f103 int 102 prep 4.7 rend 6.9 compiles 1 up 2.78 MiB
+b8/run1 f458 int 51 prep 40.2 rend 9.0 compiles 0 up 7.00 MiB
+b8/run1 f521 int 104 prep 91.3 rend 11.1 compiles 0 up 7.98 MiB
+b8/run1 f959 int 100 prep 88.5 rend 10.0 compiles 0 up 7.65 MiB
+b8/run1 f1386 int 52 prep 0.9 rend 49.3 compiles 0 up 0.07 MiB
+b8/run2 f101 int 105 prep 6.3 rend 8.3 compiles 1 up 2.78 MiB
+b8/run2 f436 int 77 prep 67.1 rend 8.8 compiles 0 up 5.87 MiB
+b8/run2 f450 int 54 prep 43.5 rend 9.5 compiles 0 up 7.92 MiB
+b8/run2 f533 int 109 prep 97.6 rend 10.1 compiles 0 up 7.98 MiB
+b8/run2 f553 int 74 prep 62.0 rend 11.1 compiles 0 up 6.86 MiB
+b8/run2 f861 int 53 prep 41.7 rend 10.1 compiles 0 up 3.65 MiB
+b8/run2 f917 int 54 prep 41.2 rend 11.2 compiles 0 up 6.59 MiB
+b8/run3 f126 int 65 prep 3.0 rend 5.1 compiles 1 up 0.09 MiB
+b8/run3 f163 int 77 prep 2.7 rend 5.8 compiles 1 up 0.01 MiB
+b8/run3 f451 int 82 prep 71.3 rend 9.1 compiles 0 up 5.85 MiB
+b8/run3 f521 int 88 prep 75.1 rend 11.3 compiles 0 up 7.41 MiB
+b8/run3 f540 int 100 prep 88.7 rend 9.6 compiles 0 up 7.99 MiB
+b8/run3 f1048 int 53 prep 39.7 rend 12.6 compiles 0 up 4.92 MiB
+b8/run3 f1069 int 72 prep 59.3 rend 11.6 compiles 0 up 6.03 MiB
+b8/run4 f101 int 104 prep 6.4 rend 7.9 compiles 1 up 2.81 MiB
+b8/run4 f446 int 65 prep 54.0 rend 9.2 compiles 0 up 5.24 MiB
+b8/run4 f524 int 89 prep 79.2 rend 8.4 compiles 0 up 7.38 MiB
+b8/run4 f542 int 86 prep 75.0 rend 10.1 compiles 0 up 5.62 MiB
+b8/run4 f936 int 61 prep 42.8 rend 11.8 compiles 0 up 2.57 MiB
+b8/run4 f963 int 92 prep 80.9 rend 10.3 compiles 0 up 7.11 MiB
+b8/run4 f1386 int 68 prep 1.7 rend 64.1 compiles 0 up 0.13 MiB
+b8/run4 f1534 int 52 prep 0.1 rend 51.5 compiles 0 up 0.00 MiB
+b8/run4 f1594 int 58 prep 0.4 rend 55.5 compiles 0 up 0.03 MiB
+b16/run1 f100 int 84 prep 5.7 rend 9.5 compiles 1 up 2.71 MiB
+b16/run1 f126 int 52 prep 3.7 rend 8.1 compiles 1 up 0.15 MiB
+b16/run1 f449 int 52 prep 41.5 rend 9.0 compiles 0 up 3.61 MiB
+b16/run1 f450 int 61 prep 47.7 rend 11.2 compiles 0 up 5.15 MiB
+b16/run1 f490 int 62 prep 51.6 rend 9.1 compiles 0 up 2.62 MiB
+b16/run1 f502 int 51 prep 32.6 rend 12.7 compiles 0 up 9.36 MiB
+b16/run1 f503 int 65 prep 50.2 rend 9.8 compiles 0 up 2.49 MiB
+b16/run1 f917 int 88 prep 76.1 rend 10.6 compiles 0 up 4.50 MiB
+b16/run1 f1055 int 61 prep 47.2 rend 10.5 compiles 0 up 9.86 MiB
+b16/run1 f1056 int 59 prep 43.4 rend 11.6 compiles 0 up 4.74 MiB
+b16/run1 f1532 int 60 prep 3.8 rend 55.2 compiles 0 up 0.01 MiB
+b16/run1 f1582 int 50 prep 0.0 rend 49.6 compiles 0 up 0.00 MiB
+b16/run2 f102 int 94 prep 6.1 rend 7.4 compiles 1 up 3.04 MiB
+b16/run2 f126 int 55 prep 4.8 rend 9.6 compiles 1 up 0.12 MiB
+b16/run2 f501 int 62 prep 42.7 rend 11.5 compiles 0 up 5.12 MiB
+b16/run2 f502 int 70 prep 55.4 rend 8.4 compiles 0 up 2.92 MiB
+b16/run2 f546 int 83 prep 71.9 rend 9.0 compiles 0 up 6.40 MiB
+b16/run2 f1386 int 52 prep 35.7 rend 14.3 compiles 0 up 0.16 MiB
+b16/run3 f103 int 106 prep 4.5 rend 8.1 compiles 1 up 2.77 MiB
+b16/run3 f126 int 59 prep 3.4 rend 5.3 compiles 1 up 0.16 MiB
+b16/run3 f542 int 72 prep 60.7 rend 10.4 compiles 0 up 5.29 MiB
+b16/run3 f1082 int 100 prep 89.0 rend 9.8 compiles 0 up 14.43 MiB
+b16/run4 f126 int 51 prep 3.1 rend 5.9 compiles 1 up 0.04 MiB
+b16/run4 f456 int 58 prep 48.0 rend 9.0 compiles 0 up 9.36 MiB
+b16/run4 f457 int 54 prep 39.4 rend 12.4 compiles 0 up 3.58 MiB
+b16/run4 f472 int 99 prep 80.7 rend 8.6 compiles 0 up 9.44 MiB
+b16/run4 f473 int 52 prep 35.3 rend 13.1 compiles 0 up 7.81 MiB
+b16/run4 f498 int 52 prep 41.0 rend 9.2 compiles 0 up 4.71 MiB
+b16/run4 f1070 int 81 prep 68.8 rend 10.6 compiles 0 up 7.03 MiB
+b16/run4 f1085 int 52 prep 41.3 rend 9.3 compiles 0 up 9.81 MiB
+b16/run4 f1086 int 84 prep 72.2 rend 10.4 compiles 0 up 7.86 MiB
+b16/run4 f1387 int 60 prep 2.9 rend 55.1 compiles 0 up 0.18 MiB
+b16/run4 f1594 int 50 prep 1.2 rend 46.7 compiles 0 up 0.04 MiB
+
+## Every flight frame over 110 ms, every timed run
+b2/run1 f67 int 286 prep 4.2 rend 7.4 compiles 1 up 0.01 MiB
+b2/run1 f80 int 193 prep 172.9 rend 10.1 compiles 0 up 0.05 MiB
+b2/run2 f66 int 291 prep 3.2 rend 4.6 compiles 1 up 0.06 MiB
+b2/run2 f79 int 179 prep 161.4 rend 9.1 compiles 0 up 0.08 MiB
+b2/run3 f67 int 303 prep 2.9 rend 6.5 compiles 1 up 0.01 MiB
+b2/run3 f80 int 200 prep 181.9 rend 9.4 compiles 0 up 0.03 MiB
+b2/run4 f66 int 307 prep 2.9 rend 4.4 compiles 1 up 0.01 MiB
+b2/run4 f79 int 197 prep 178.9 rend 8.1 compiles 0 up 0.08 MiB
+b2/run4 f103 int 121 prep 9.7 rend 7.5 compiles 3 up 0.09 MiB
+b4/run1 f66 int 314 prep 2.9 rend 4.5 compiles 1 up 0.01 MiB
+b4/run1 f79 int 172 prep 158.4 rend 6.5 compiles 0 up 0.27 MiB
+b4/run1 f104 int 292 prep 7.5 rend 6.6 compiles 2 up 0.10 MiB
+b4/run2 f66 int 290 prep 2.8 rend 4.4 compiles 1 up 0.01 MiB
+b4/run2 f79 int 195 prep 179.1 rend 6.5 compiles 0 up 0.14 MiB
+b4/run2 f104 int 289 prep 6.2 rend 6.5 compiles 2 up 0.17 MiB
+b4/run3 f66 int 294 prep 2.6 rend 4.1 compiles 1 up 0.01 MiB
+b4/run3 f79 int 201 prep 2.4 rend 188.2 compiles 0 up 0.25 MiB
+b4/run3 f101 int 113 prep 4.1 rend 5.6 compiles 1 up 2.72 MiB
+b4/run3 f102 int 294 prep 5.4 rend 6.5 compiles 2 up 0.11 MiB
+b4/run4 f66 int 308 prep 2.7 rend 4.4 compiles 1 up 0.01 MiB
+b4/run4 f79 int 183 prep 168.0 rend 7.6 compiles 0 up 0.10 MiB
+b4/run4 f102 int 140 prep 9.4 rend 7.1 compiles 3 up 2.82 MiB
+b4/run4 f103 int 267 prep 4.0 rend 7.2 compiles 0 up 0.24 MiB
+b8/run1 f66 int 296 prep 3.0 rend 4.6 compiles 1 up 0.01 MiB
+b8/run1 f79 int 190 prep 176.4 rend 7.0 compiles 0 up 0.06 MiB
+b8/run1 f104 int 297 prep 8.0 rend 7.1 compiles 2 up 0.09 MiB
+b8/run1 f434 int 121 prep 108.7 rend 9.0 compiles 0 up 7.09 MiB
+b8/run2 f67 int 292 prep 2.7 rend 4.4 compiles 1 up 0.01 MiB
+b8/run2 f80 int 192 prep 1.3 rend 183.9 compiles 0 up 0.14 MiB
+b8/run2 f102 int 293 prep 5.4 rend 7.8 compiles 2 up 0.05 MiB
+b8/run3 f67 int 308 prep 2.7 rend 4.8 compiles 1 up 0.01 MiB
+b8/run3 f80 int 185 prep 169.0 rend 9.6 compiles 0 up 0.03 MiB
+b8/run3 f102 int 121 prep 10.2 rend 7.4 compiles 3 up 2.88 MiB
+b8/run3 f103 int 262 prep 2.6 rend 6.5 compiles 0 up 0.04 MiB
+b8/run4 f66 int 312 prep 2.8 rend 4.4 compiles 1 up 0.02 MiB
+b8/run4 f79 int 197 prep 182.3 rend 6.3 compiles 0 up 0.13 MiB
+b8/run4 f102 int 286 prep 6.4 rend 6.0 compiles 2 up 0.10 MiB
+b8/run4 f1079 int 112 prep 100.3 rend 10.7 compiles 0 up 7.25 MiB
+b16/run1 f66 int 305 prep 4.5 rend 4.4 compiles 1 up 0.02 MiB
+b16/run1 f79 int 191 prep 177.4 rend 6.7 compiles 0 up 0.19 MiB
+b16/run1 f101 int 294 prep 7.7 rend 6.0 compiles 2 up 0.45 MiB
+b16/run2 f66 int 301 prep 3.0 rend 4.4 compiles 1 up 0.04 MiB
+b16/run2 f79 int 202 prep 185.7 rend 9.3 compiles 0 up 0.18 MiB
+b16/run2 f103 int 290 prep 5.6 rend 6.1 compiles 2 up 0.18 MiB
+b16/run2 f460 int 135 prep 124.4 rend 9.5 compiles 0 up 15.65 MiB
+b16/run2 f1053 int 146 prep 123.4 rend 14.6 compiles 0 up 12.21 MiB
+b16/run3 f66 int 300 prep 2.9 rend 4.9 compiles 1 up 0.01 MiB
+b16/run3 f79 int 166 prep 149.3 rend 10.1 compiles 0 up 0.09 MiB
+b16/run3 f104 int 294 prep 5.8 rend 7.1 compiles 2 up 0.12 MiB
+b16/run3 f475 int 117 prep 103.2 rend 10.4 compiles 0 up 10.25 MiB
+b16/run4 f67 int 306 prep 2.9 rend 4.4 compiles 1 up 0.01 MiB
+b16/run4 f80 int 204 prep 186.8 rend 9.4 compiles 0 up 0.27 MiB
+b16/run4 f102 int 117 prep 7.7 rend 6.7 compiles 3 up 2.76 MiB
+b16/run4 f103 int 271 prep 2.8 rend 10.5 compiles 0 up 0.15 MiB
+
+## GL calls in the long frames: gl_frames.py on an unminified build (vite build --minify false), ?mirrorUpload=2, untimed
+# Per animation frame: GL time by call class, bytes, programs linked; then each GL call over 2 ms with the programs it touched (three's SHADER_TYPE and the material's defines) and its callers.
+KHR_parallel_shader_compile: False
+links by phase: Counter({'settling': 50, 'loading': 13, 'flying': 7})
+
+programs linked while flying:
+  route    59 step other      ShaderMaterial LIT_WIND LIT_WIND_ATTRIBUTE LIT_INSTANCE_FADE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND LIT_WIND_ATTRIBUTE LIT_INSTANCE_FADE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK MAX_CASCADES
+  route    67 step other      ShaderMaterial LIT_WIND LIT_WIND_ATTRIBUTE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND LIT_WIND_ATTRIBUTE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK MAX_CASCADES
+  route   100 step other      ShaderMaterial LIT_WIND USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND MAX_CASCADES
+  route   101 step other      ShaderMaterial LIT_WIND LIT_INSTANCE_FADE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND LIT_INSTANCE_FADE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK MAX_CASCADES
+  route   101 step other      ShaderMaterial LIT_WIND LIT_INSTANCE_FADE USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND LIT_INSTANCE_FADE MAX_CASCADES
+  route   126 step other      ShaderMaterial LIT_INSTANCE_FADE USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_INSTANCE_FADE MAX_CASCADES
+  route   163 step other      ShaderMaterial LIT_WIND LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK MAX_CASCADES
+
+flight animation frames over 50 ms:
+ route    67    268 ms  GL     1 ms ()   0.00 MiB  links 0
+      255.1 ms getProgramInfoLog      other       0.00 MiB ShaderMaterial LIT_WIND LIT_WIND_ATTRIBUTE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK USE_IN  [onFirstUse<getUniforms<linkPrograms]
+ route    78    138 ms  GL     3 ms (bind 1)   0.11 MiB  links 0
+ route   100     57 ms  GL    31 ms (programStatus 28, bind 2)   0.44 MiB  links 2
+       43.2 ms getProgramInfoLog      other       0.00 MiB ShaderMaterial LIT_WIND USE_INSTANCING USE_INSTANCING_COLOR | ShaderMaterial LIT_WIND MAX_  [onFirstUse<getUniforms<linkPrograms]
+ route   101     61 ms  GL     3 ms (bind 1)   0.63 MiB  links 0
+       23.7 ms getProgramInfoLog      other       0.00 MiB ShaderMaterial LIT_WIND LIT_INSTANCE_FADE LIT_DETAIL_NORMAL LIT_MOSS LIT_MOSS_MASK USE_INS  [onFirstUse<getUniforms<linkPrograms]
+        2.9 ms getProgramInfoLog      other       0.00 MiB ShaderMaterial LIT_WIND LIT_INSTANCE_FADE USE_INSTANCING USE_INSTANCING_COLOR | ShaderMate  [onFirstUse<getUniforms<linkPrograms]
+
+## The same on the minified build, ?mirrorUpload=16, untimed (callers' names minified)
+flight animation frames over 50 ms:
+ route    66    178 ms  GL   266 ms (bufferSubData 167, programStatus 97)   0.01 MiB  links 1
+      167.4 ms bufferSubData          other       0.00 MiB   [r<dt<dt]
+ route    67    112 ms  GL     1 ms ()   0.39 MiB  links 0
+       95.8 ms getProgramInfoLog      other       0.00 MiB   [S<getUniforms<W3]
+ route    78    167 ms  GL   142 ms (bufferSubData 140)   0.16 MiB  links 0
+      139.9 ms bufferSubData          other       0.00 MiB   [r<dt]
+ route   101    108 ms  GL     4 ms (bind 2, draw 1)   0.08 MiB  links 0
+       78.6 ms getProgramInfoLog      other       0.00 MiB   [S<getUniforms<W3]
+        3.0 ms getProgramInfoLog      other       0.00 MiB   [S<getUniforms<W3]
+        2.8 ms getProgramInfoLog      other       0.00 MiB   [S<getUniforms<W3]
+ route   112    146 ms  GL   137 ms (draw 133, uniform 2, bind 1)   0.03 MiB  links 0
+      132.4 ms drawElementsInstanced  other       0.00 MiB   [renderInstances<renderBufferDirect<ht<mt<ft]
+ route   126     82 ms  GL     3 ms ()   0.15 MiB  links 0
+       56.0 ms getProgramInfoLog      other       0.00 MiB   [S<getUniforms<W3]
+ route   447    135 ms  GL   107 ms (bufferData 104, bind 2)  13.12 MiB  links 0
+        3.3 ms drawElementsInstanced  other       0.00 MiB   [renderInstances<renderBufferDirect<ht<mt<ft]
+       27.7 ms bufferData             other       0.50 MiB WorldMirror upload  [n<dt]
+        2.3 ms bufferData             other       0.12 MiB WorldMirror upload  [n<dt]
+       43.8 ms bufferData             other       4.00 MiB WorldMirror upload  [n<dt]
+       28.6 ms bufferData             other       4.00 MiB WorldMirror upload  [n<dt]
+ route  1049     82 ms  GL    57 ms (bufferData 54, bind 2)  14.10 MiB  links 0
+       23.1 ms bufferData             other       4.00 MiB WorldMirror upload  [n<dt]
+       15.7 ms bufferData             other       4.00 MiB WorldMirror upload  [n<dt]
+       14.1 ms bufferData             other       1.00 MiB WorldMirror upload  [n<dt]
+
+## prepare stretches over 40 ms in a CPU profile of one flight (unminified, ?mirrorUpload=2; profile_route.py from ../mirror-hold-hex-ground with prepare in place of render)
+2 prepare stretches over 40.0 ms
+
+-- 60 ms; self: bufferData@:-1 60; #takePage@index-ClMcoRKh.js:76869 0
+   incl: frame@index-ClMcoRKh.js:98359 60; update@index-ClMcoRKh.js:87417 60; loop@index-ClMcoRKh.js:87438 60; (root)@:-1 60; (anon)@index-ClMcoRKh.js:98771 60; prepare@index-ClMcoRKh.js:96789 60; createBuffer@index-ClMcoRKh.js:54646 60; bufferData@:-1 60; #uploadBuffers@index-ClMcoRKh.js:97042 60; update@index-ClMcoRKh.js:56801 60; update@index-ClMcoRKh.js:57038 60; update@index-ClMcoRKh.js:54713 60; projectObject@index-ClMcoRKh.js:64521 60; #uploadGrass@index-ClMcoRKh.js:96843 60
+
+-- 50 ms; self: bindBuffer@:-1 50; drawnCount@index-ClMcoRKh.js:77359 0; addUpdateRange@index-ClMcoRKh.js:24703 0; (anon)@index-ClMcoRKh.js:96598 0
+   incl: prepare@index-ClMcoRKh.js:96789 50; frame@index-ClMcoRKh.js:98359 50; (root)@:-1 50; update@index-ClMcoRKh.js:87417 50; (anon)@index-ClMcoRKh.js:98771 50; loop@index-ClMcoRKh.js:87438 50; #flushEdits@index-ClMcoRKh.js:96963 50; #settle@index-ClMcoRKh.js:96857 50; updateBuffer@index-ClMcoRKh.js:54675 50; #uploadBuffers@index-ClMcoRKh.js:97042 50; update@index-ClMcoRKh.js:57038 50; projectObject@index-ClMcoRKh.js:64521 50; WebGLRenderer.render@index-ClMcoRKh.js:64439 50; bindBuffer@:-1 50
+
+== all stretches, self: bufferData@:-1 60; bindBuffer@:-1 50; #takePage@index-ClMcoRKh.js:76869 0; drawnCount@index-ClMcoRKh.js:77359 0; addUpdateRange@index-ClMcoRKh.js:24703 0; (anon)@index-ClMcoRKh.js:96598 0
+== all stretches, inclusive: frame@index-ClMcoRKh.js:98359 110; update@index-ClMcoRKh.js:87417 110; loop@index-ClMcoRKh.js:87438 110; (root)@:-1 110; (anon)@index-ClMcoRKh.js:98771 110; prepare@index-ClMcoRKh.js:96789 110; #uploadBuffers@index-ClMcoRKh.js:97042 110; update@index-ClMcoRKh.js:57038 110; projectObject@index-ClMcoRKh.js:64521 110; WebGLRenderer.render@index-ClMcoRKh.js:64439 110; update@index-ClMcoRKh.js:56801 109; update@index-ClMcoRKh.js:54713 109; createBuffer@index-ClMcoRKh.js:54646 60; bufferData@:-1 60; #uploadGrass@index-ClMcoRKh.js:96843 60; #flushEdits@index-ClMcoRKh.js:96963 50; #settle@index-ClMcoRKh.js:96857 50; updateBuffer@index-ClMcoRKh.js:54675 50; bindBuffer@:-1 50; update@index-ClMcoRKh.js:76420 1; #reserve@index-ClMcoRKh.js:76827 0; #takePage@index-ClMcoRKh.js:76869 0; #append@index-ClMcoRKh.js:76767 0; drawnCount@index-ClMcoRKh.js:77359 0; addUpdateRange@index-ClMcoRKh.js:24703 0; (anon)@index-ClMcoRKh.js:96598 0

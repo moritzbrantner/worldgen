@@ -92,7 +92,8 @@ at most 0.3 MiB uploaded and no compile. One trace puts 140 ms in a single `buff
 another trace finds no GL call over 2 ms in that frame. This was not identified.
 
 Both the program links and the whole-page uploads belong to three-lighting:
-[render-engine#ISSUE](https://github.com/moritzbrantner/render-engine/issues/ISSUE).
+[render-engine#575](https://github.com/moritzbrantner/render-engine/issues/575)
+(warm-up precaching of the variants; new pages filled in slices within the budget).
 
 ## Not verified
 

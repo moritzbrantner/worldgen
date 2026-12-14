@@ -148,7 +148,16 @@ mirror's batching all run in the worker; the main thread applies the changes.
   about 16 800. The median frame falls by 1.7 ms. The 50–110 ms stalls moved
   from `render` into `prepare`, which now sends up to 15 MiB in one frame, and
   are as many as before
-  ([acceptance](acceptance/render-engine-571/README.md)). The route's
+  ([acceptance](acceptance/render-engine-571/README.md)). Since
+  render-engine#575 the mirror links every material's programs, with both
+  cross-fades, in `prepare` before its batches arrive (`WorldMirror.warm`
+  links them at once), so no program links mid-flight where the context lacks
+  `KHR_parallel_shader_compile` (headless Chromium on ANGLE/Vulkan), and a new
+  grass page holds no more than the budget uploads in a frame. On the river
+  route frames over 50 ms fell from 7–10 to 0–1 a flight, the worst frame from
+  about 300 ms to 45–66 ms and the largest `prepare` upload from 9 to 2 MiB,
+  for 0.1–0.4 s more startup (render-engine PR #576, two contaminated rounds a
+  side). The route's
   `frames.csv` splits each frame into `applyMs`, `prepareMs` and `renderMs`.
 - **Levels of detail.** The forests, rocks and buildings keep the medium
   profile's switch distances on WebGL 2 (`LOD_PROFILE`), as the lane did before.

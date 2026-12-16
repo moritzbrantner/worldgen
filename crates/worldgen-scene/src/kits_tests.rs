@@ -190,20 +190,35 @@ fn the_fetched_forest_kits_load() {
             assert!(source.levels.last().is_some_and(|l| l.parts.is_empty()));
         }
     }
-    // The tree kits' baked levels: object-space normal maps, occlusion on `TEXCOORD_1`.
-    let baked = forest
-        .models
-        .values()
-        .flat_map(|m| &m.levels)
-        .flat_map(|l| &l.parts)
-        .any(|p| {
-            p.standard.normal_map_space == NormalMapSpace::Object
-                && p.standard.occlusion_texture.is_some()
-        });
-    assert!(
-        baked,
-        "the reader draws the trees' baked levels as the kits state them"
-    );
+    // Check the material path each producer actually declares on each model.
+    for (model, source) in &forest.models {
+        let kit = kits.get(model.entry().kit.release()).unwrap();
+        let Some(piece) = kit.piece(&model.key()) else {
+            continue;
+        };
+        let parts = &source.levels[0].parts;
+        if piece.json["growth"]["generator"] == "MTree" {
+            assert_eq!(parts.len(), 2, "{} bark and leaf atlases", model.key());
+            assert!(
+                parts
+                    .iter()
+                    .all(|p| p.standard.normal_map_space == NormalMapSpace::Tangent
+                        && p.standard.normal_map_texture.is_some()),
+                "{}",
+                model.key()
+            );
+        }
+        if piece.json.get("highToLow").is_some() && model.entry().kit == ForestKitName::Trees {
+            assert!(
+                parts
+                    .iter()
+                    .any(|p| p.standard.normal_map_space == NormalMapSpace::Object
+                        && p.standard.occlusion_texture.is_some()),
+                "{} baked wood",
+                model.key()
+            );
+        }
+    }
 }
 
 /// The rock kits load whole: every piece the rocks draw at its levels, coarser each, with
@@ -508,13 +523,11 @@ fn the_overgrowth_sites_are_the_fetched_meshes() {
     let (Some(forest), Some(rocks)) = (kits(KitLayer::Forest), kits(KitLayer::Rocks)) else {
         return;
     };
-    for trunk in TRUNKS {
-        let release = Model::all()
-            .find(|m| m.key() == trunk.key)
-            .unwrap()
-            .entry()
-            .kit
-            .release();
+    let fit = plant_fit(&forest).unwrap();
+    for host in TRUNKS {
+        let model = Model::all().find(|m| m.key() == host.key).unwrap();
+        let trunk = worldgen_forest::overgrowth::trunk_of(model, &fit).unwrap();
+        let release = model.entry().kit.release();
         let (foot, middle, axis) = sites::trunk(forest.get(release).unwrap(), trunk.key)
             .unwrap()
             .unwrap_or_else(|| panic!("{}: no trunk", trunk.key));
@@ -561,10 +574,13 @@ fn the_fetched_trees_supply_trunk_meshes() {
     };
     let meshes = tree_collisions(&kits);
     for model in Model::all().filter(|m| m.is_tree()) {
-        let (_, v, t) = meshes
+        let (_, v, t, convex) = meshes
             .iter()
             .find(|(m, ..)| *m == model)
             .unwrap_or_else(|| panic!("no trunk proxy for {}", model.key()));
         assert!(v.len() >= 12 && t.len() >= 12);
+        if *convex {
+            assert_eq!((v.len(), t.len()), (36, 60));
+        }
     }
 }

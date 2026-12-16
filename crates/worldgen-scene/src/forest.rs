@@ -170,7 +170,26 @@ fn piece_fit<F: Files>(kit: &Kit<F>, key: &str) -> Result<PieceFit, &'static str
         Some(name) => length(&json["fit"][name]).ok_or("no fit")?,
         None => 0.0,
     };
+    let trunk = match json.get("trunk") {
+        None => None,
+        Some(data) => {
+            let axis = |i: usize| {
+                data["centre"][i]
+                    .as_f64()
+                    .map(|n| n as f32)
+                    .filter(|n| n.is_finite())
+                    .ok_or("invalid trunk centre")
+            };
+            Some([
+                length(&data["foot"]).ok_or("invalid trunk foot")?,
+                length(&data["middle"]).ok_or("invalid trunk middle")?,
+                axis(0)?,
+                axis(1)?,
+            ])
+        }
+    };
     Ok(PieceFit {
+        trunk,
         footprint: [width, depth, height],
         fitted,
     })

@@ -299,6 +299,8 @@ pub struct PieceFit {
     /// column's `radius` (`column-wrap`), a corner's `front` (`corner-wrap`) and the `halfWidth`
     /// of the stone or trunk a foot ring rings (`foot-ring`); 0 for every other piece.
     pub fitted: f32,
+    /// Bark radii at foot and middle, then the signed local X/Z offset.
+    pub trunk: Option<[f32; 4]>,
 }
 
 /// What the forests' kits declare of each model's fit, as placement reads it (#205): its
@@ -326,8 +328,8 @@ const FLOOR_PIECE: f32 = 1.0;
 
 impl PlantFit {
     /// Floats per model in [`Self::to_floats`]: its footprint's width, depth and height, and its
-    /// fitted length ([`PieceFit`]).
-    pub const FLOATS: usize = 4;
+    /// fitted length and four trunk measurements (zero when absent).
+    pub const FLOATS: usize = 8;
 
     /// The fit `piece` gives every model of [`Model::all`].
     pub fn from_fn(piece: impl FnMut(Model) -> PieceFit) -> Self {
@@ -343,7 +345,10 @@ impl PlantFit {
             .iter()
             .flat_map(|p| {
                 let [width, depth, height] = p.footprint;
-                [width, depth, height, p.fitted]
+                {
+                    let [foot, middle, x, z] = p.trunk.unwrap_or_default();
+                    [width, depth, height, p.fitted, foot, middle, x, z]
+                }
             })
             .collect()
     }
@@ -358,8 +363,13 @@ impl PlantFit {
                 floats.len()
             ));
         }
-        if let Some(bad) = floats.iter().find(|f| !f.is_finite() || **f < 0.0) {
-            return Err(format!("a plant fit's length of {bad} m"));
+        for row in floats.chunks_exact(Self::FLOATS) {
+            if row.iter().any(|v| !v.is_finite())
+                || row[..6].iter().any(|v| *v < 0.0)
+                || (row[4..] != [0.0; 4] && (row[4] == 0.0 || row[5] == 0.0))
+            {
+                return Err(format!("invalid plant fit {row:?}"));
+            }
         }
         Ok(Self {
             pieces: floats
@@ -367,6 +377,7 @@ impl PlantFit {
                 .map(|f| PieceFit {
                     footprint: [f[0], f[1], f[2]],
                     fitted: f[3],
+                    trunk: (f[4] > 0.0).then_some([f[4], f[5], f[6], f[7]]),
                 })
                 .collect(),
         })
@@ -1483,7 +1494,11 @@ mod tests {
     pub(crate) fn fit() -> PlantFit {
         PlantFit::from_fn(|model| {
             let piece = model.entry().key.rsplit('.').next().unwrap_or_default();
-            let fitted = |footprint, fitted| PieceFit { footprint, fitted };
+            let fitted = |footprint, fitted| PieceFit {
+                footprint,
+                fitted,
+                trunk: None,
+            };
             // The ivy and moss pieces: their heights and `fit` matter to placement.
             match piece {
                 "wall-patch" => return fitted([2.316, 0.364, 2.007], 0.0),
@@ -1551,6 +1566,11 @@ mod tests {
         assert_eq!(floats.len(), Model::all().count() * PlantFit::FLOATS);
         assert_eq!(PlantFit::from_floats(&floats), Ok(fit.clone()));
         assert!(PlantFit::from_floats(&floats[1..]).is_err());
+        let mut offset = floats.clone();
+        offset[4..8].copy_from_slice(&[0.4, 0.3, -0.07, 0.02]);
+        assert_eq!(PlantFit::from_floats(&offset).unwrap().to_floats(), offset);
+        offset[5] = 0.0;
+        assert!(PlantFit::from_floats(&offset).is_err());
         let mut negative = floats.clone();
         negative[3] = -1.0;
         assert!(PlantFit::from_floats(&negative).is_err());
@@ -1560,7 +1580,7 @@ mod tests {
             let [width, depth, height] = piece.footprint;
             assert_eq!(fit.footprint(model), [width, depth]);
             assert_eq!(
-                floats[4 * index..4 * index + 4],
+                floats[PlantFit::FLOATS * index..PlantFit::FLOATS * index + 4],
                 [width, depth, height, piece.fitted]
             );
             let half = 0.5 * width.max(depth);

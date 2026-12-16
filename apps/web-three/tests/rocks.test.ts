@@ -94,5 +94,9 @@ test("trunks use the selected individual and the complete rendering transform", 
   expect(treeColliders(plants, new Map([["tree:4:1", mesh]]))).toHaveLength(0);
   const placed = treeColliders(plants, new Map([["tree:4:2", mesh]]));
   expect([...placed[0]!.vertices]).toEqual([9, 11, 7, 3, 7, 9, 3, 9, 9]);
+  expect(placed[0]!.shape).toBe("mesh");
+  const hull = treeColliders(plants, new Map([["tree:4:2", { ...mesh, convex: true }]]));
+  expect(hull[0]!.shape).toBe("hull");
+  expect(hull[0]!.vertices).toEqual(placed[0]!.vertices);
   expect(vertices[0]).toBe(1);
 });

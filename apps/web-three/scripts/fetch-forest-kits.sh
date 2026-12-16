@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetches asset-tooling's Greyhaven tree, pine and nature kits (their rolling releases, followed by
-# branch) for the forests (#155): broadleaves grown by space colonisation with twig-cluster crowns
+# branch) for the forests (#155): broadleaves grown by MTree with twig-cluster crowns
 # (asset-tooling#1015, #1020), whorled conifers with sprig sprays (#1016), three individuals per
 # species with `_WIND` weights, the nature kit's bushes, the woodland bushes, the old-growth,
 # forest-floor and deadwood kits of the understory, and the ivy and moss kits that climb the

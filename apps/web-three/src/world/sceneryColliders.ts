@@ -16,13 +16,20 @@ function place(
   key: string,
   instance: number,
   matrix: Float32Array,
-  shape: PlacedCollider["shape"],
+  shape?: PlacedCollider["shape"],
 ): PlacedCollider[] {
   const mesh = meshes.get(key);
   if (!mesh) return [];
   const vertices = mesh.vertices.slice();
   new BufferAttribute(vertices, 3).applyMatrix4(new Matrix4().fromArray(matrix));
-  return [{ shape, vertices, indices: mesh.triangles, instance }];
+  return [
+    {
+      shape: shape ?? (mesh.convex ? "hull" : "mesh"),
+      vertices,
+      indices: mesh.triangles,
+      instance,
+    },
+  ];
 }
 
 export function rockColliders(
@@ -50,7 +57,7 @@ export function treeColliders(plants: Float32Array, meshes: SceneryMeshes): Plac
   for (let at = 0; at + 24 <= plants.length; at += 24) {
     if (plants[at] !== 0) continue;
     const key = `tree:${plants[at + 2]}:${plants[at + 3]}`;
-    result.push(...place(meshes, key, plants[at + 1]!, plants.subarray(at + 8, at + 24), "mesh"));
+    result.push(...place(meshes, key, plants[at + 1]!, plants.subarray(at + 8, at + 24)));
   }
   return result;
 }

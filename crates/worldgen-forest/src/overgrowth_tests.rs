@@ -229,7 +229,7 @@ fn ivy_climbs_its_trunk_and_moss_rings_its_foot() {
                 // On the axis of a grown tree's trunk as it stands, scaled to its bark.
                 let found = chunk.trees.iter().find_map(|t| {
                     let planted = plant_tree(t)?;
-                    let trunk = trunk_of(planted.model)?;
+                    let trunk = trunk_of(planted.model, &fit())?;
                     let standing = root(planted, &ground, &fit());
                     let axis = standing.world_from_local.transform_point3(Vec3::new(
                         trunk.centre[0],

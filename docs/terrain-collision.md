@@ -11,10 +11,13 @@ Rapier is the authoritative collision of the web demo. Each near-field chunk (th
   through `SceneryColliders`. Both rendering lanes forward the same meshes.
   Each trunk uses the individual and matrix in `worldgen_forest::pack`.
   Each [rock](rocks.md) uses its packed matrix. Rapier takes a convex hull
-  for compact stones and a triangle mesh for trunks and concave rocks.
+  for compact stones and for trunk meshes whose producer declares `convex: true`.
+  Other trunks and concave rocks keep their indexed triangle mesh.
   Walk-through plants and debris have no shapes. The page waits for the
   meshes before mounting these colliders, so scenery has no collision until
   its kit data arrives.
+  Run `bun scripts/check-tree-hulls.ts` from `apps/web-three` with the fetched
+  Greyhaven tree kit to check Rapier approach hits and overhead clearance for every individual.
 
 Before #29 the ground was the auto trimesh `@react-three/rapier` built from a clone of the drawn geometry, skirts included.
 

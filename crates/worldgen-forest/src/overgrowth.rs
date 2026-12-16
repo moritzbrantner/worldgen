@@ -123,9 +123,14 @@ pub const TRUNKS: &[Trunk] = &[
 ];
 
 /// The trunk of `model`, `None` for a model no ivy climbs (young, ancient and birch trees).
-pub fn trunk_of(model: Model) -> Option<&'static Trunk> {
+pub fn trunk_of(model: Model, fit: &PlantFit) -> Option<Trunk> {
     let key = model.key();
-    TRUNKS.iter().find(|t| t.key == key)
+    // The host list also supplies measurements for kits predating trunk metadata.
+    let old = TRUNKS.iter().find(|t| t.key == key)?;
+    Some(match fit.piece(model).trunk {
+        Some([foot, middle, x, z]) => trunk(old.key, foot, middle, [x, z]),
+        None => *old,
+    })
 }
 
 /// A site on a rock piece where a moss `top-cap` lies: its centre and normal in the piece's frame
@@ -700,7 +705,7 @@ fn on_tree(
     let floor = p[1] - DROP;
     // The tree as it stands on the drawn ground.
     let standing = root(planted, ground, fit);
-    if let Some(trunk) = trunk_of(planted.model).filter(|_| size >= OLD_SIZE) {
+    if let Some(trunk) = trunk_of(planted.model, fit).filter(|_| size >= OLD_SIZE) {
         let axis = standing.world_from_local.transform_point3(Vec3::new(
             trunk.centre[0],
             0.0,

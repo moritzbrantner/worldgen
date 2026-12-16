@@ -370,6 +370,55 @@ fn the_fetched_ground_detail_and_buildings_load() {
     }
 }
 
+#[test]
+fn outpost_cross_fades_only_the_levels_allowed_on_each_tier() {
+    use crate::outpost::{LodView, ShownBuildings};
+    use worldgen_outpost::{BuildingPlacement, BuildingPlan, RoofVariant, Tier};
+
+    let Some(kits) = kits(KitLayer::Buildings) else {
+        return;
+    };
+    let mut world = World::mirrored();
+    let layer = BuildingLayer::load(
+        &mut world,
+        &mut Loader::default(),
+        kits.get(OUTPOST).unwrap(),
+    )
+    .unwrap();
+    let house = BuildingPlacement {
+        position: [0.; 3],
+        quarter: 0,
+        plan: BuildingPlan::Farmhouse,
+        roof: RoofVariant::Slate,
+        ground_rise: 1.7,
+        foundation: 1.3,
+        door_drop: 0.6,
+    };
+    for (tier, first) in [(Tier::High, 0), (Tier::Low, 1)] {
+        let view = |x| LodView {
+            eye: glam::Vec3::new(x, 3., 0.),
+            tan_half_fov: 30f32.to_radians().tan(),
+            tier,
+        };
+        let mut shown = ShownBuildings::default();
+        let houses = std::slice::from_ref(&house);
+        let edge = (5..300)
+            .find(|&x| layer.level(&house, &view(x as f32)) != first)
+            .unwrap();
+        let mid = view(edge as f32 * 0.96);
+        shown.update(&mut world, &layer, houses, &mid);
+        let next = layer.level(&house, &view(edge as f32));
+        assert_eq!(
+            shown.instances(),
+            layer.instances(&house, first).len() + layer.instances(&house, next).len()
+        );
+        assert_eq!(shown.update(&mut world, &layer, houses, &mid), 0);
+        shown.update(&mut world, &layer, houses, &view(5.));
+        assert_eq!(shown.instances(), layer.instances(&house, first).len());
+        shown.clear(&mut world);
+    }
+}
+
 /// One piece's descriptor entry (`assets[]`), read beside the reader, which does not state
 /// `attach` and `fit` (render-engine#566's bridge, as for the footprints).
 fn entry<'a, F: Files>(kit: &'a Kit<F>, key: &str) -> &'a serde_json::Value {

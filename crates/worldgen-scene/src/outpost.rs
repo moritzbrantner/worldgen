@@ -12,6 +12,7 @@ use render_engine::world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasti
 use render_engine_kits::{Files, Kit, Loader, Model};
 use worldgen_core::BuildingPlacement;
 pub(crate) use worldgen_core::interior_assets;
+use worldgen_forest::{LevelState, levels_at};
 
 use worldgen_outpost::{Compositions, ModuleKey, Tier};
 
@@ -143,13 +144,15 @@ impl BuildingLayer {
     }
 }
 
+type BuildingFade = ([usize; 2], LevelState);
+
 /// A shown chunk's buildings as retained instances at their level of detail
 /// (#146): each frame [`ShownBuildings::update`] swaps the instances of a
 /// building whose level changed; an unchanged view edits nothing.
 #[derive(Debug, Default)]
 pub struct ShownBuildings {
     /// Per building, its level and instances.
-    shown: Vec<(usize, Vec<InstanceId>)>,
+    shown: Vec<(BuildingFade, Vec<InstanceId>)>,
 }
 
 impl ShownBuildings {
@@ -167,26 +170,26 @@ impl ShownBuildings {
             edits += self.clear(world);
         }
         for (i, building) in buildings.iter().enumerate() {
-            let level = layer.level(building, view);
-            if self.shown.get(i).is_some_and(|(shown, _)| *shown == level) {
+            let (current, next) =
+                layer
+                    .compositions
+                    .level_window(building, view.eye, view.tan_half_fov, view.tier);
+            let (levels, state) = match next {
+                Some((next, progress)) => ([current, next], levels_at(&[1.0], 2, progress)),
+                None => ([current; 2], LevelState::default()),
+            };
+            let key = (levels, state);
+            if self.shown.get(i).is_some_and(|(shown, _)| *shown == key) {
                 continue;
             }
-            let handles: Vec<InstanceId> = layer
-                .instances(building, level)
-                .into_iter()
-                .map(|instance| world.add_instance(instance))
-                .collect();
-            edits += handles.len() as u32;
-            if let Some((old_level, old)) = self.shown.get_mut(i) {
-                for handle in old.drain(..) {
-                    world.remove_instance(handle);
-                    edits += 1;
-                }
-                *old_level = level;
-                *old = handles;
-            } else {
-                self.shown.push((level, handles));
+            if self.shown.len() == i {
+                self.shown.push((key, Vec::new()));
             }
+            let (shown, handles) = &mut self.shown[i];
+            edits += crate::transition::show(world, handles, Some(state), |slot| {
+                layer.instances(building, levels[slot])
+            });
+            *shown = key;
         }
         edits
     }
@@ -210,6 +213,8 @@ impl ShownBuildings {
 
     /// The levels shown, per building.
     pub fn levels(&self) -> impl Iterator<Item = usize> + '_ {
-        self.shown.iter().map(|(level, _)| *level)
+        self.shown
+            .iter()
+            .map(|((levels, state), _)| levels[usize::from(state.level)])
     }
 }

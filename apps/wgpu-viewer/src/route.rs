@@ -111,6 +111,7 @@ pub enum RouteScene {
 }
 
 pub struct RouteOptions {
+    pub studio: Option<(PathBuf, String)>,
     pub scene: RouteScene,
     pub mode: Mode,
     pub seed: String,
@@ -505,6 +506,28 @@ struct FrameRecord {
     running: usize,
 }
 
+/// Pull back and return at constant relative speed. Climb above the focus
+/// rather than flying outside the streamed ring and unloading its ground.
+fn studio_flight(route: &mut [Pose], center: Vec3, first: f32, last: f32) {
+    let near = first * 0.21;
+    let far = last * 1.1;
+    let end = (route.len() - 1) as f32;
+    for (i, pose) in route.iter_mut().enumerate() {
+        let progress = i as f32 / end;
+        let t = 1.0 - (2.0 * progress - 1.0).abs();
+        let distance = near * (far / near).powf(t);
+        let azimuth = (progress - 0.5) * 1.5;
+        let horizontal = 1.5 * worldgen_runtime::CHUNK_SIZE;
+        let slope = (0.65_f32.powi(2) + (distance / horizontal).powi(2)).sqrt();
+        let direction = -Vec3::new(azimuth.sin(), slope, azimuth.cos()).normalize();
+        *pose = Pose {
+            position: center - direction * distance,
+            yaw: direction.z.atan2(direction.x),
+            pitch: direction.y.asin(),
+        };
+    }
+}
+
 pub fn run(options: &RouteOptions) -> Value {
     if matches!(options.mode, Mode::Cut { .. } | Mode::CutSource) {
         return crate::cut::run(options);
@@ -512,7 +535,7 @@ pub fn run(options: &RouteOptions) -> Value {
     fs::create_dir_all(&options.out).expect("create route output directory");
     let world = WorldConfig::from_seed_text(&options.seed);
     let river = options.scene == RouteScene::River;
-    let (route, far, stills) = if river {
+    let (mut route, far, stills) = if river {
         (
             crate::river::river_route(world),
             if options.far {
@@ -520,7 +543,16 @@ pub fn run(options: &RouteOptions) -> Value {
             } else {
                 WORLD_FAR
             },
-            crate::river::STILLS,
+            if options.studio.is_some() {
+                [
+                    ("near", 0),
+                    ("pullback", 450),
+                    ("far", 900),
+                    ("return", 1350),
+                ]
+            } else {
+                crate::river::STILLS
+            },
         )
     } else {
         (valley_route(world), VALLEY_FAR, STILLS)
@@ -577,6 +609,20 @@ pub fn run(options: &RouteOptions) -> Value {
     if let Some(kit) = &meadow_kit {
         chunks.set_meadow(options.grass.map(|quality| (kit, quality)));
     }
+    let mut preview = options.studio.as_ref().map(|(dir, key)| {
+        let preview = crate::studio_preview(
+            dir,
+            &TerrainSurface::new(world),
+            &mut chunks,
+            options.quality,
+        );
+        let Some((center, switches @ [first, ..])) = preview.focus(key) else {
+            crate::usage("--focus needs a model with at least two eligible levels");
+        };
+        studio_flight(&mut route, center, *first, switches[switches.len() - 1]);
+        preview
+    });
+    let mut fading = Vec::new();
     let mut viewport = Viewport::new(renderer, options.width, options.height);
     let quality = options.quality.resolve(&renderer.capabilities());
     // The scene's view settings, as both browser lanes take them (#193): the grass field and
@@ -757,6 +803,14 @@ pub fn run(options: &RouteOptions) -> Value {
         let meadow = chunks.update_meadow(pose.position);
         let building_edits = chunks.update_buildings(pose.position);
         let forest = chunks.update_forest(pose.position);
+        let studio_edits = preview.as_mut().map_or(0, |preview| {
+            let edits = preview.update(chunks.world_mut(), pose.position);
+            let (_, key) = options.studio.as_ref().expect("preview has a focus");
+            if preview.fading(key) {
+                fading.push(index);
+            }
+            edits
+        });
         let rocks = chunks.update_rocks(pose.position);
         let meadow_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
         let scene = frame_scene(pose, frame as f32 / FPS as f32);
@@ -818,7 +872,11 @@ pub fn run(options: &RouteOptions) -> Value {
             shown_chunks: selection.keys.len() as u32,
             visible_instances: work.visible,
             draws: work.draws,
-            instance_edits: shown.instance_edits + building_edits + forest.edits + rocks.edits,
+            instance_edits: studio_edits
+                + shown.instance_edits
+                + building_edits
+                + forest.edits
+                + rocks.edits,
             meadow_patches: meadow.patches,
             meadow_edits: meadow.edits,
             meadow_ms,
@@ -862,7 +920,7 @@ pub fn run(options: &RouteOptions) -> Value {
     // The scene acceptance views (#129): after the flight, settle at each
     // close view, time VIEW_FRAMES frames of it and, in a capture run, keep
     // its last frame as a still.
-    let views = if river {
+    let views = if river && preview.is_none() {
         let mut views = worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE);
         if options.building_shots {
             // Building close-ups and distance shots after them (#146).
@@ -1025,7 +1083,14 @@ pub fn run(options: &RouteOptions) -> Value {
     let same_seed = river.then(|| crate::river::same_seed_digest(world, &route));
     let world_work = chunks.world().work();
     let report = json!({
-        "source": if river { "riverWorld" } else { "geologicalValley" },
+        "studio": options.studio.as_ref().map(|(dir, key)| json!({
+            "directory": dir, "focus": key, "fadeFrames": fading.len(),
+            "fadeFramesOverBudget": fading.iter().filter(|&&i| records[i].cpu_ms > 1000.0 / f64::from(FPS)
+                || records[i].gpu_ms.is_some_and(|ms| ms > 1000.0 / f64::from(FPS))).count(),
+            "fadeGpuMs": summary(&fading.iter().filter_map(|&i| records[i].gpu_ms).collect::<Vec<_>>()),
+            "fadeCpuMs": summary(&fading.iter().map(|&i| records[i].cpu_ms).collect::<Vec<_>>()),
+        })),
+        "source": if preview.is_some() { "studioFlight" } else if river { "riverWorld" } else { "geologicalValley" },
         "tier": (!river).then(|| options.tier().name()),
         "mode": options.mode.name(),
         "run": if options.capture { "capture" } else { "timed" },
@@ -1543,6 +1608,92 @@ pub(crate) fn read_png(path: &Path) -> (Vec<u8>, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_sweep_crosses_every_band_in_both_directions() {
+        let center = Vec3::new(32., 12., -51.);
+        let mut route = vec![
+            Pose {
+                position: center,
+                yaw: 0.,
+                pitch: 0.
+            };
+            1800
+        ];
+        studio_flight(&mut route, center, 160., 960.);
+        for leg in route.chunks(900) {
+            for threshold in [160., 320., 960.] {
+                let samples = leg
+                    .iter()
+                    .filter(|pose| {
+                        let distance = pose.position.distance(center);
+                        (threshold * 0.92..threshold).contains(&distance)
+                    })
+                    .count();
+                assert!(samples >= 16);
+                assert!(leg.iter().all(|p| {
+                    let offset = p.position - center;
+                    offset.x.hypot(offset.z) < 1.5 * worldgen_runtime::CHUNK_SIZE
+                }));
+            }
+            assert!(
+                leg.iter()
+                    .all(|p| p.forward().dot((center - p.position).normalize()) > 0.99999)
+            );
+        }
+    }
+
+    /// Freeze lighting and the actual camera. Move just the selection eye so the
+    /// measured image change excludes camera motion, streaming and animation.
+    #[test]
+    #[ignore = "requires WORLDGEN_STUDIO_LODS and WORLDGEN_FOCUS plus a GPU"]
+    fn rendered_lod_steps_are_smaller_than_a_hard_cut() {
+        let dir = PathBuf::from(std::env::var_os("WORLDGEN_STUDIO_LODS").unwrap());
+        let key = std::env::var("WORLDGEN_FOCUS").unwrap();
+        let gpu = Headless::new().unwrap();
+        let mut chunks = ChunkScene::new(gpu.renderer());
+        let ground = TerrainSurface::new(WorldConfig::from_seed_text(crate::river::DEFAULT_SEED));
+        let mut preview = crate::studio_preview(&dir, &ground, &mut chunks, QualityProfile::High);
+        let (center, switches) = preview.focus(&key).unwrap();
+        assert!(!switches.is_empty());
+        let mut viewport = Viewport::new(gpu.renderer(), 960, 540);
+        let diff = |a: &[u8], b: &[u8]| -> u64 {
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| u64::from(x.abs_diff(*y)))
+                .sum()
+        };
+        let direction = Vec3::new(0.15, 0.75, 1.).normalize();
+        let thresholds = switches.to_vec();
+        for distance in thresholds {
+            let scene = plain_scene(center + direction * distance, -direction);
+            let mut first = None;
+            let mut previous = None;
+            let mut largest = 0;
+            let steps = worldgen_forest::FADE_STEPS;
+            for step in 0..=steps {
+                let fraction = f32::from(step) / f32::from(steps);
+                let eye = center
+                    + direction * distance * (1. - (1. - fraction) * worldgen_forest::FADE_BAND);
+                preview.update(chunks.world_mut(), eye);
+                assert_eq!(preview.fading(&key), step > 0 && step < steps);
+                let pixels = gpu
+                    .render(&mut viewport, chunks.world(), &scene, &[])
+                    .unwrap()
+                    .rgba;
+                first.get_or_insert_with(|| pixels.clone());
+                if let Some(last) = previous.replace(pixels) {
+                    largest = largest.max(diff(&last, previous.as_ref().unwrap()));
+                }
+            }
+            let cut = diff(&first.unwrap(), &previous.unwrap());
+            eprintln!("{key} at {distance:.1}m: largest step {largest}, direct cut {cut}");
+            assert!(
+                cut > 0 && largest * 4 < cut,
+                "abrupt transition at {distance}m"
+            );
+        }
+    }
 
     #[test]
     fn route_is_deterministic_and_stays_above_the_ground() {

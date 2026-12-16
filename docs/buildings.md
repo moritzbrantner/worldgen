@@ -98,7 +98,9 @@ it too.
   maps): natively from the fetched directory, in the browser in the wasm over
   the files the page fetched as it asked (`kitNeeds`). A chunk's buildings
   cross packed with it (`worldgen_outpost::pack`). A shown chunk retains its
-  buildings' instances at their level of detail, like the meadow's. On WebGL 2
+  buildings' instances. In the last 8% before each switch, modules and room contents
+  dissolve into the next level allowed by the active tier, using render-engine's
+  complementary instance fades. On WebGL 2
   the same composition runs on a mirrored `World` in the page's composition
   worker and three-lighting draws it ([browser](browser-render-engine.md)).
 - **Order; no fallback.** The kit loads after the first chunks; until then no

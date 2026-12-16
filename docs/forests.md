@@ -254,6 +254,23 @@ nature kit's bushes switch at its chain's 60, 180 and 240 m over four levels; th
 ships no `descriptor.json` (`fetch-forest-kits.sh` writes its manifest's descriptor there). Since
 #193 part 3 the WebGL 2 lane draws the same composition, so its trees take the same maps.
 
+## Measuring level selection
+
+Run `cargo run --release -p worldgen-scene --example forest_lod` with the forest
+kits installed. It measures the CPU work of updating retained instances in a
+mirrored world. It uses the river camera path and a stationary view over the
+same 49 generated chunks of green hills. It deliberately keeps those chunks
+resident to isolate level selection from streaming, GPU work and input.
+Compare runs with identical kits. The edit count and the checksum of each
+plant’s level and fade step should match before comparing timings.
+
+The forest and rock layers share `LodView`. A stationary camera can turn
+without changing distances. A quality change at the same position must still
+recompute levels. Only use this shortcut for immutable placements whose level
+depends solely on distance and quality. Clear the retained state on replacement,
+including a same-length change of placements or a kit reload. Wind, lighting
+and visibility still update in the renderer.
+
 ## Evidence
 
 The [scene acceptance route](scene-acceptance.md) on seed `green hills` at 1920 × 1080, quality

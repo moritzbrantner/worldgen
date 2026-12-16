@@ -2,6 +2,22 @@
 use render_engine::world::{CoarserLevel, Instance, InstanceId, MeshId, ShadowCasting, World};
 use worldgen_forest::LevelState;
 
+/// Retained placements are immutable until the chunk or layer is cleared.
+/// Only eye position and quality affect distance selection, even when the
+/// camera turns or wind and lighting continue to animate.
+#[derive(Debug, Default)]
+pub(crate) struct LodView(Option<(glam::Vec3, f32)>);
+
+impl LodView {
+    pub fn changed(&mut self, eye: glam::Vec3, scale: f32) -> bool {
+        self.0.replace((eye, scale)) != Some((eye, scale))
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// The first far sun cascade, counting outwards from zero.
 pub const FAR_SHADOW_CASCADE: usize = 2;
 

@@ -509,6 +509,7 @@ impl std::ops::AddAssign for RockWork {
 /// only the rocks whose level changed; an unchanged view edits nothing.
 #[derive(Debug, Default)]
 pub struct ShownRocks {
+    view: crate::transition::LodView,
     shown: Vec<(Option<LevelState>, Vec<InstanceId>)>,
 }
 
@@ -526,6 +527,9 @@ impl ShownRocks {
         if self.shown.len() != rocks.len() {
             work.edits += self.clear(world);
             self.shown = vec![(None, Vec::new()); rocks.len()];
+        }
+        if !self.view.changed(eye, layer.lod_scale) {
+            return work;
         }
         for (rock, (shown, handles)) in rocks.iter().zip(&mut self.shown) {
             let state = layer.state(rock, eye);
@@ -548,6 +552,7 @@ impl ShownRocks {
 
     /// Removes every instance; returns the edits.
     pub fn clear(&mut self, world: &mut World) -> u32 {
+        self.view.clear();
         let mut edits = 0;
         for (_, handles) in self.shown.drain(..) {
             for handle in handles {
@@ -706,6 +711,12 @@ mod tests {
             shown.update(&mut world, &layer, &rocks, mid),
             RockWork::default()
         );
+        layer.set_lod_scale(2.);
+        assert_eq!(shown.update(&mut world, &layer, &rocks, mid).changed, 1);
+        assert_eq!(shown.instances(), 2);
+        layer.set_lod_scale(1.);
+        assert_eq!(shown.update(&mut world, &layer, &rocks, mid).changed, 1);
+        assert_eq!(shown.instances(), 3);
         // At 70 m the near rock takes its coarser level; the far one, twice as large, is 20 m
         // from the eye and keeps its finest.
         let eye = Vec3::new(70.0, 0.0, 0.0);

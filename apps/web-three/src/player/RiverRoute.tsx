@@ -95,6 +95,10 @@ type FrameSample = {
   intervalMs: number;
   /** Desired chunks with nothing resident to show. */
   missing: number;
+  /** Browser snapshot counts, independent of the planner's residency counters. */
+  activeSnapshots: number;
+  cachedSnapshots: number;
+  fallbackChunks: number;
   /** The grass field's squares in view, and those still waiting for their blades (#156, WebGL 2). */
   grassSquares: number;
   grassPending: number;
@@ -181,7 +185,7 @@ export function RiverRoute({
 }: {
   source: WorldSource;
   onPosition: (position: [number, number, number]) => void;
-  streaming: () => RuntimeDiagnostics;
+  streaming: () => RuntimeDiagnostics & { activeSnapshots: number; cachedSnapshots: number };
 }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const size = useThree((state) => state.size);
@@ -329,10 +333,14 @@ export function RiverRoute({
         if (performance.now() < due) return;
         if (current.frame > 0) {
           // The work of the last frame drawn at the previous pose.
+          const residency = streaming();
           samples.current.push({
             frame: current.frame - 1,
             intervalMs: delta * 1000,
-            missing: streaming().missingChunks,
+            missing: residency.missingChunks,
+            activeSnapshots: residency.activeSnapshots,
+            cachedSnapshots: residency.cachedSnapshots,
+            fallbackChunks: residency.fallbackChunks,
             grassSquares: grassFieldLog.squares,
             grassPending: grassFieldLog.pending,
             ...lane.frameWork(),

@@ -309,7 +309,7 @@ pub struct WorldStreamingRuntime {
 impl Default for WorldStreamingRuntime {
     fn default() -> Self {
         Self {
-            inner: worldgen_runtime::WorldRuntime::new(),
+            inner: worldgen_runtime::WorldRuntime::new().with_boundary_prefetch(),
         }
     }
 }

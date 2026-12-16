@@ -32,6 +32,28 @@ lane's frame callback takes R3F's render over and calls three-lighting's
 (`TerrainCollider`, `CaveCollider`). `worldgen-runtime` still decides which
 chunks are desired, and `worldgen-core` still owns every snapshot.
 
+## Boundary prefetch
+
+Both browser lanes use `WorldRuntime::with_boundary_prefetch()` (#232).
+The generation worker fills the active 7 × 7 square first, then the 32 cells
+around it at the active edge’s resolution. These snapshots count toward the
+96-entry cache. The browser continues to show 49 chunks with 9 collision
+chunks. One step, including a diagonal, can use the completed ring immediately.
+Teleports and motion that outruns generation can still expose cold cells.
+
+To use this with another streaming profile, opt in when creating the runtime.
+The edge must be visual only and the cache must fit the expanded square.
+Apply accepted completions and evictions to the snapshot cache first. Skip
+scene and physics integration when `cacheOnly` is true. The runtime decides
+this at completion because the camera can move while a worker runs.
+Reconcile from the cache using the next plan’s `desired` list as usual.
+
+Run `apps/web-three/scripts/river-route.py` against a production build.
+In each lane’s `frames.csv`, compare `missing` and `fallbackChunks` from the
+runtime with `activeSnapshots` and `cachedSnapshots` from the browser maps.
+An active fallback covers the coordinate during promotion. These counts
+measure snapshot availability, not GPU upload completion.
+
 ## One composition, two lanes
 
 The composition is Rust, written once (#193, [ownership](ownership.md)):

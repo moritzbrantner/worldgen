@@ -174,6 +174,8 @@ pub struct WorldReset {
 #[serde(rename_all = "camelCase")]
 pub struct ChunkCompletion {
     pub accepted: bool,
+    /// Accepted outside the active ring. Store the snapshot without drawing or integrating it.
+    pub cache_only: bool,
     pub evict: Vec<ChunkKey>,
     pub diagnostics: RuntimeDiagnostics,
 }
@@ -201,6 +203,9 @@ pub struct WorldRuntime {
     desired: BTreeMap<ChunkKey, PlannedChunk>,
     /// Coarse previews (#38) of desired chunks that have nothing to show.
     previews: BTreeMap<ChunkKey, PlannedChunk>,
+    prefetch: bool,
+    /// Next boundary's snapshots. Membership changes even while a request is running.
+    warming: BTreeSet<ChunkKey>,
     in_flight: BTreeMap<ChunkKey, f32>,
     cached: BTreeSet<ChunkKey>,
     cache_order: VecDeque<ChunkKey>,
@@ -222,6 +227,17 @@ impl WorldRuntime {
         }
     }
 
+    /// Warm one outer ring at the active edge's LOD. Opt in only when the consumer
+    /// honors cache-only completions. A smaller cache keeps the normal active plan.
+    pub fn with_boundary_prefetch(mut self) -> Self {
+        let side = (self.profile.active_radius as usize)
+            .saturating_mul(2)
+            .saturating_add(3);
+        let (_, edge) = self.profile.band(self.profile.active_radius as u32);
+        self.prefetch = !edge.collision && side.saturating_mul(side) <= self.profile.cache_limit;
+        self
+    }
+
     /// Orders requests by distance and heading alone, without putting chunks
     /// that have nothing to show first: the ordering before #37, kept for
     /// comparisons.
@@ -241,6 +257,7 @@ impl WorldRuntime {
         self.center = None;
         self.desired.clear();
         self.previews.clear();
+        self.warming.clear();
         self.in_flight.clear();
         self.cached.clear();
         self.cache_order.clear();
@@ -273,6 +290,7 @@ impl WorldRuntime {
         self.cache_order.retain(|key| self.cached.contains(key));
         self.in_flight.clear();
         self.previews.clear();
+        self.warming.clear();
         self.center = None;
         WorldReset {
             revision: self.revision,
@@ -309,7 +327,16 @@ impl WorldRuntime {
             });
         }
 
-        let mut next_desired = desired_chunks(center, direction, &self.profile);
+        let radius = self.profile.active_radius;
+        let mut next_desired = planned_chunks(
+            center,
+            direction,
+            &self.profile,
+            radius + i32::from(self.prefetch),
+        );
+        let next_warming: BTreeMap<_, _> = next_desired
+            .extract_if(.., |_, chunk| chunk.distance > radius as u32)
+            .collect();
         // Urgent first (#37): a chunk with no cached LOD to show, or one whose
         // LOD carries collision, outranks every visual promotion that already
         // has a fallback on screen; distance and heading order each group.
@@ -328,7 +355,11 @@ impl WorldRuntime {
 
         let in_flight_keys: Vec<_> = self.in_flight.keys().copied().collect();
         for key in in_flight_keys {
-            match next_desired.get(&key).or_else(|| next_previews.get(&key)) {
+            match next_desired
+                .get(&key)
+                .or_else(|| next_previews.get(&key))
+                .or_else(|| next_warming.get(&key))
+            {
                 Some(next) => {
                     let previous_priority = self.in_flight[&key];
                     if previous_priority.to_bits() != next.priority.to_bits() {
@@ -353,7 +384,11 @@ impl WorldRuntime {
         }
 
         let mut requests = Vec::new();
-        for desired in next_desired.values().chain(next_previews.values()) {
+        for desired in next_desired
+            .values()
+            .chain(next_previews.values())
+            .chain(next_warming.values())
+        {
             if !self.cached.contains(&desired.key) && !self.in_flight.contains_key(&desired.key) {
                 self.in_flight.insert(desired.key, desired.priority);
                 requests.push(desired.clone());
@@ -370,6 +405,7 @@ impl WorldRuntime {
         self.center = Some(center);
         self.desired = next_desired;
         self.previews = next_previews;
+        self.warming = next_warming.into_keys().collect();
 
         Ok(StreamingPlan {
             changed: true,
@@ -387,15 +423,18 @@ impl WorldRuntime {
         if revision != self.revision {
             return ChunkCompletion {
                 accepted: false,
+                cache_only: false,
                 evict: Vec::new(),
                 diagnostics: self.diagnostics(),
             };
         }
 
         self.in_flight.remove(&key);
-        if !self.desired.contains_key(&key) && !self.previews.contains_key(&key) {
+        let cache_only = self.warming.contains(&key);
+        if !cache_only && !self.desired.contains_key(&key) && !self.previews.contains_key(&key) {
             return ChunkCompletion {
                 accepted: false,
+                cache_only: false,
                 evict: Vec::new(),
                 diagnostics: self.diagnostics(),
             };
@@ -410,6 +449,7 @@ impl WorldRuntime {
 
         ChunkCompletion {
             accepted: true,
+            cache_only,
             evict,
             diagnostics: self.diagnostics(),
         }
@@ -534,7 +574,10 @@ impl WorldRuntime {
                 let Some(candidate) = self.cache_order.pop_front() else {
                     break;
                 };
-                if self.desired.contains_key(&candidate) || self.is_needed_fallback(candidate) {
+                if self.desired.contains_key(&candidate)
+                    || self.warming.contains(&candidate)
+                    || self.is_needed_fallback(candidate)
+                {
                     self.cache_order.push_back(candidate);
                     continue;
                 }
@@ -568,21 +611,29 @@ fn chunk_coord_for_position(x: f32, z: f32, chunk_size: f32) -> ChunkCoord {
     )
 }
 
-fn desired_chunks(
+fn planned_chunks(
     center: ChunkCoord,
     direction: [f32; 2],
     profile: &StreamingProfile,
+    radius: i32,
 ) -> BTreeMap<ChunkKey, PlannedChunk> {
     let mut desired = BTreeMap::new();
-    let min_x = center.x.saturating_sub(profile.active_radius);
-    let max_x = center.x.saturating_add(profile.active_radius);
-    let min_z = center.z.saturating_sub(profile.active_radius);
-    let max_z = center.z.saturating_add(profile.active_radius);
+    let min_x = center.x.saturating_sub(radius);
+    let max_x = center.x.saturating_add(radius);
+    let min_z = center.z.saturating_sub(radius);
+    let max_z = center.z.saturating_add(radius);
 
     for z in min_z..=max_z {
         for x in min_x..=max_x {
             let distance = x.abs_diff(center.x).max(z.abs_diff(center.z));
-            let (lod, band) = profile.band(distance);
+            let edge = profile.active_radius as u32;
+            let (lod, band) = profile.band(distance.min(edge));
+            // Even the front of the warm ring waits behind every active request.
+            let delay = if distance > edge {
+                2.0 * distance as f32
+            } else {
+                0.0
+            };
             let key = ChunkKey::new(x, z, band.resolution);
             let projection =
                 (x - center.x) as f32 * direction[0] + (z - center.z) as f32 * direction[1];
@@ -598,7 +649,7 @@ fn desired_chunks(
                     lod,
                     collision: band.collision,
                     distance,
-                    priority: distance as f32 - projection * 0.25,
+                    priority: distance as f32 - projection * 0.25 + delay,
                     fallback: None,
                 },
             );
@@ -611,6 +662,89 @@ fn desired_chunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefetch_changes_role_in_flight_and_never_activates_outside_the_ring() {
+        let mut runtime = WorldRuntime::new().with_boundary_prefetch();
+        let start = runtime.plan_view(0.0, 0.0).unwrap();
+        assert_eq!(start.requests.len(), 81);
+        assert!(start.requests[..49].iter().all(|c| c.distance <= 3));
+        assert!(
+            start.requests[49..]
+                .iter()
+                .all(|c| c.distance == 4 && !c.collision && c.key.resolution == 8)
+        );
+        let incoming = ChunkKey::new(4, 0, 8);
+        let outgoing = ChunkKey::new(-3, 0, 8);
+        let obsolete = ChunkKey::new(-4, 0, 8);
+        let step = runtime.plan_view(CHUNK_SIZE, 0.0).unwrap();
+        for key in [incoming, outgoing] {
+            assert!(step.reprioritize.iter().any(|change| change.key == key));
+            assert!(!step.requests.iter().any(|request| request.key == key));
+        }
+        assert!(step.cancel.contains(&obsolete));
+        assert!(!runtime.complete_chunk(obsolete, start.revision).accepted);
+        let active = runtime.complete_chunk(incoming, start.revision);
+        assert!(active.accepted && !active.cache_only);
+        let warm = runtime.complete_chunk(outgoing, start.revision);
+        assert!(warm.accepted && warm.cache_only);
+        assert_eq!(warm.diagnostics.missing_chunks, 48);
+        let reset = runtime.invalidate(&[Bounds::new([-200, -1], [-190, 1])]);
+        assert_eq!(reset.evict, vec![outgoing]);
+        assert!(!runtime.complete_chunk(outgoing, start.revision).accepted);
+        let far = runtime.plan_view(40.0 * CHUNK_SIZE, 0.0).unwrap();
+        assert_eq!(far.diagnostics.missing_chunks, 49);
+        assert!(!runtime.complete_chunk(outgoing, reset.revision).accepted);
+    }
+
+    #[test]
+    fn prefetch_uses_the_profiles_edge_band_and_requires_space_for_the_ring() {
+        let profile = StreamingProfile {
+            active_radius: 2,
+            chunk_size: 120.0,
+            cache_limit: 49,
+            ..StreamingProfile::WORLD
+        };
+        let mut runtime = WorldRuntime::with_profile(profile).with_boundary_prefetch();
+        let start = runtime.plan_view(0.0, 0.0).unwrap();
+        assert_eq!(start.desired.len(), 25);
+        assert_eq!(start.requests.len(), 49);
+        assert!(
+            start.requests[25..]
+                .iter()
+                .all(|c| c.key.resolution == 16 && c.lod == 1)
+        );
+        complete_all(&mut runtime, &start);
+        let step = runtime.plan_view(-120.0, 120.0).unwrap();
+        assert_eq!(step.diagnostics.missing_chunks, 0);
+        for request in &step.requests {
+            let completion = runtime.complete_chunk(request.key, step.revision);
+            assert!(completion.diagnostics.cached_chunks <= 49);
+            assert_eq!(completion.diagnostics.missing_chunks, 0);
+        }
+        let mut small = WorldRuntime::with_profile(StreamingProfile {
+            cache_limit: 48,
+            ..profile
+        })
+        .with_boundary_prefetch();
+        assert_eq!(small.plan_view(0.0, 0.0).unwrap().requests.len(), 25);
+    }
+
+    #[test]
+    fn warm_ring_covers_steps_diagonals_and_reversals_within_the_cache() {
+        let mut runtime = WorldRuntime::new().with_boundary_prefetch();
+        let initial = runtime.plan_view(0.0, 0.0).unwrap();
+        complete_all(&mut runtime, &initial);
+        for (x, z) in (1..=16).map(|x| (x, x / 2)).chain([(15, 7), (15, 6)]) {
+            let plan = runtime
+                .plan_view(x as f32 * CHUNK_SIZE, z as f32 * CHUNK_SIZE)
+                .unwrap();
+            assert_eq!(plan.diagnostics.missing_chunks, 0, "at {x},{z}");
+            assert_eq!(plan.desired.len(), 49);
+            assert_eq!(plan.desired.iter().filter(|c| c.collision).count(), 9);
+            assert!(complete_all(&mut runtime, &plan).diagnostics.cached_chunks <= CACHE_LIMIT);
+        }
+    }
 
     fn origin_key() -> ChunkKey {
         ChunkKey::new(0, 0, 32)

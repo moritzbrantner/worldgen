@@ -91,8 +91,9 @@ stands in for its pieces.
   kit's even texel density (`metres_per_uv`), and moss on the tops of the limestone and crag rock
   ([ground dressing](ground-dressing.md)). The river stones and the old-growth stones keep the
   colour they were baked with (their moss is painted). One material per kit material.
-- **Shadows.** Solid rocks cast into the far cascades through their last level; debris only into
-  the two nearest.
+- **Shadows.** The [shared cascade policy](forests.md) keeps the camera mesh up close and
+  uses the matching LOD1 part for full-detail rocks in the second cascade. Solid rocks cast
+  through their last level farther out. Debris stops after the second cascade.
 - **Readers.** Natively and on both browser lanes through render-engine-kits (`worldgen-scene`'s
   `RockKit::load`, #193): over the fetched directories, and in the wasm over the files the page
   fetches as it asks; the materials as the kits state them, occlusion maps included, textures

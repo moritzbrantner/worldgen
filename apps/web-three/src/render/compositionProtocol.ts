@@ -1,3 +1,4 @@
+import pLimit from "p-limit";
 import type { Capabilities } from "@moritzbrantner/three-lighting/quality";
 import type { FarTerrainPart } from "../world/types";
 
@@ -78,6 +79,25 @@ export type KitRequest = { root: string; forest: boolean; rocks: boolean; ground
  */
 export type KitsRead = { forest: boolean; errors: string[] };
 
+/** Retry interrupted transfers and transient HTTP errors, including a failed body read. */
+async function downloadKitFile(url: URL, stopped: () => boolean): Promise<Uint8Array | string> {
+  let failure = "Network error";
+  for (const delay of [0, 150, 500]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (stopped()) break;
+    try {
+      const response = await fetch(url, { cache: delay ? "reload" : "default" });
+      if (response.ok) return new Uint8Array(await response.arrayBuffer());
+      failure = "HTTP " + response.status;
+      await response.body?.cancel();
+      if (response.status < 500 && ![408, 429].includes(response.status)) break;
+    } catch (error) {
+      failure = error instanceof Error ? error.message : "Network error";
+    }
+  }
+  return failure;
+}
+
 /**
  * Fetches the kits `choice` asks for into `reader` (#193): per release, the files the composition
  * asks for (its manifest, its descriptor, then those its layers draw) from the release's directory
@@ -94,6 +114,9 @@ export async function fetchKits(
   stopped: () => boolean,
   onPlantFit: (fit: Float32Array) => void,
 ): Promise<KitsRead> {
+  // Share the limit across releases. One stage can name hundreds of files.
+  const download = pLimit(16);
+  const failures = new Map<string, string>();
   let fitSent = false;
   const sendFit = (whatever: boolean) => {
     if (fitSent || stopped()) return;
@@ -108,12 +131,14 @@ export async function fetchKits(
     while (need.length > 0 && !stopped()) {
       await Promise.all(
         need.map(async (path) => {
-          const response = await fetch(new URL(path, base)).catch(() => null);
+          const url = new URL(path, base);
+          const result = await download(downloadKitFile, url, stopped);
           if (stopped()) return;
-          if (response?.ok) {
-            reader.addKitFile(release, path, new Uint8Array(await response.arrayBuffer()));
-          } else {
+          if (typeof result === "string") {
+            failures.set(result + " · " + release, result + " · " + url.pathname);
             reader.kitFileMissing(release, path);
+          } else {
+            reader.addKitFile(release, path, result);
           }
         }),
       );
@@ -127,7 +152,9 @@ export async function fetchKits(
   await Promise.all(releases.map(read));
   sendFit(true);
   if (stopped()) return { forest: false, errors: [] };
-  return { forest: reader.hasForest(), errors: reader.kitErrors() };
+  const errors = reader.kitErrors();
+  if (errors.length) errors.push(...failures.values());
+  return { forest: reader.hasForest(), errors };
 }
 
 /**

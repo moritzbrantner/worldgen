@@ -470,12 +470,19 @@ export function App() {
             data-kit-failure
             className="max-w-2xl rounded-2xl border border-red-400/30 bg-red-950/30 p-5"
           >
-            <h1 className="font-semibold text-red-100">Kits are missing</h1>
+            <h1 className="font-semibold text-red-100">Some assets could not load</h1>
             <p className="mt-2 text-sm text-red-200/80">
-              The world draws its trees, rocks, buildings and ground from asset-tooling&apos;s kits
-              and has no stand-ins for them. Fetch these and reload:
+              Reload to retry the downloads. If you run Worldgen locally, use the commands below to
+              restore missing kits.
             </p>
-            <ul className="mt-3 space-y-1 font-mono text-xs break-words text-red-100/90">
+            <button
+              type="button"
+              className="mt-3 rounded bg-red-100 px-3 py-1 text-slate-950"
+              onClick={() => window.location.reload()}
+            >
+              Reload world
+            </button>
+            <ul className="mt-3 max-h-60 space-y-1 overflow-y-auto font-mono text-xs break-words text-red-100/90">
               {kitErrors.map((kitError) => (
                 <li key={kitError}>{kitError}</li>
               ))}

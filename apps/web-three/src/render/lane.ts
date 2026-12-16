@@ -104,6 +104,8 @@ export type FrameWork = {
   draws: number;
   triangles: number;
   shadowTriangles: number | null;
+  /** Sun passes actually rendered on WebGL 2. Bit zero is the nearest cascade. */
+  sunCascadeMask?: number;
   applyMs?: number;
   prepareMs?: number;
   renderMs?: number;

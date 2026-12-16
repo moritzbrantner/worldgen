@@ -54,6 +54,24 @@ runtime with `activeSnapshots` and `cachedSnapshots` from the browser maps.
 An active fallback covers the coordinate during promotion. These counts
 measure snapshot availability, not GPU upload completion.
 
+## Sun shadow updates
+
+`worldgen_light::render::scene` sets the outdoor shadow schedule for WebGPU,
+WebGL 2 and the native viewer (#234). On High, the two nearest maps update
+every frame and the two distant maps take turns. The engine holds each depth
+map with its original projection. A camera cut, a large sun turn or a changed
+fit can force an early refresh. Distant moving shadows can lag by one frame.
+The extra margin on those maps slightly reduces their texel density.
+Medium and Low keep their existing budgets. New scenery uses this policy
+through the shared light without changing its meshes or materials.
+
+For a daylight check, run the river route on WebGL 2. In `frames.csv`,
+`sunCascadeMask` records submitted passes, with bit zero for the nearest map.
+High normally gives 7 or 11 (both near maps plus one distant map), and 15 on
+a full refresh. Successive sampled positions can have the same mask because
+the renderer draws additional frames between poses. Overcast has no direct
+sun and gives 0. Check `draws`, `triangles` and `missing` alongside the mask.
+
 ## One composition, two lanes
 
 The composition is Rust, written once (#193, [ownership](ownership.md)):

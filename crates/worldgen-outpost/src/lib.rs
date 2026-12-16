@@ -299,6 +299,18 @@ impl Compositions {
         tan_half_fov: f32,
         tier: Tier,
     ) -> usize {
+        self.level_window(building, eye, tan_half_fov, tier).0
+    }
+
+    /// The active level and, if available, the next tier-eligible level with
+    /// the fraction of the current level's switch distance already travelled.
+    pub fn level_window(
+        &self,
+        building: &BuildingPlacement,
+        eye: Vec3,
+        tan_half_fov: f32,
+        tier: Tier,
+    ) -> (usize, Option<(usize, f32)>) {
         let composition = &self.plans[building.plan.composition()];
         let (centre, radius) = composition.sphere;
         let centre = building_transform(building).transform_point3(centre);
@@ -309,11 +321,20 @@ impl Compositions {
             .levels
             .iter()
             .filter(|level| level.tiers.iter().any(|t| t == tier.name()));
-        allowed
-            .clone()
-            .find(|level| level.min_screen_size * scale <= size)
-            .or_else(|| allowed.next_back())
-            .map_or(0, |level| level.level)
+        let mut last = 0;
+        while let Some(level) = allowed.next() {
+            last = level.level;
+            let threshold = level.min_screen_size * scale;
+            if threshold <= size {
+                return (
+                    last,
+                    allowed
+                        .next()
+                        .map(|next| (next.level, threshold / size.max(f32::MIN_POSITIVE))),
+                );
+            }
+        }
+        (last, None)
     }
 
     /// Every module of a building at `level` (an index into [`LEVELS`]) as

@@ -82,8 +82,9 @@ stands in for its pieces.
 `?rocks=off` draws no rocks in the browser, for the comparisons without the layer.
 
 - **Levels of detail.** Each piece's levels from its descriptor's LOD chain, switching at its
-  `referenceMaxDistance`s times the instance's scale (and the forests' quality scale); the pebbles
-  are not drawn beyond their scatter distance of 60 m. The crag kit's outcrops draw their baked
+  `referenceMaxDistance`s times the instance's scale (and the forests' quality scale). The last 8% before a switch uses the
+  [forest cross-fade](forests.md) in 16 steps. Pebbles dissolve over the last 8% of their
+  60 m scatter distance. That final band takes priority over a mesh switch. The crag kit's outcrops draw their baked
   levels (`default.baked` … `lod3.baked`: object-space normal maps, no tangents needed).
 - **Materials.** The kit's own colour, normal and roughness maps carry the sculpt. The layer adds
   the `surface-detail` set's `stone-rough` normals up close, at a constant size in metres over the

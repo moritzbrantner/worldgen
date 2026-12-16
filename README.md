@@ -205,4 +205,6 @@ The viewer frames the baked meshes side by side at metre scale on the generated 
 
 For distance-dependent detail, run `bun scripts/studio-lods.ts RUN_DIR NEW_KIT_DIR` in the sibling asset-tooling checkout with absolute paths and its Blender toolchain. Pass the resulting directory to the same `--studio` option. The viewer loads eligible levels once. Low quality skips full detail on multi-level pieces. Moving the camera blends adjacent levels at the kit's projected-size thresholds. Verify the three hamlet pieces and their live mesh handles with `WORLDGEN_STUDIO_LODS=NEW_KIT_DIR cargo test -p worldgen-scene optimized_hamlet -- --ignored`.
 
+[Measure and record LOD transitions](docs/native-render-engine.md#studio-lod-flights) with the native viewer.
+
 Measure kit loading with `cargo build --release -p worldgen-scene --example studio_load` followed by `target/release/examples/studio_load RUN_DIR KIT_DIR [MORE_DIRS...]`. Each directory is loaded into a fresh CPU mirror at high and low quality, alternating order for seven runs after a warm-up. Compare bytes read and median microseconds. The measurement includes opening the kit, decoding and composing instances. It excludes cold disk startup, terrain generation, shader compilation, GPU upload and frame time.

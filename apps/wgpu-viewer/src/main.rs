@@ -54,7 +54,7 @@ const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--studio RUN_DIR] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -400,26 +400,7 @@ impl ApplicationHandler for App {
             display.chunks.set_far_terrain(far.clone());
         }
         if let Some((directory, surface)) = &self.studio {
-            let kit = render_engine_kits::Kit::open(render_engine_kits::Dir(directory.clone()))
-                .unwrap_or_else(|e| {
-                    usage(&format!(
-                        "--studio needs a baked Geometry run directory: {e}"
-                    ))
-                });
-            use render_engine_kits::lod::Tier;
-            let tier = match self.quality {
-                QualityProfile::Low => Tier::Low,
-                QualityProfile::Medium => Tier::Mid,
-                QualityProfile::High => Tier::High,
-            };
-            let frame = worldgen_scene::studio::preview(
-                display.chunks.world_mut(),
-                surface,
-                &kit,
-                tier,
-                scene::FOV_Y_DEGREES.to_radians(),
-            )
-            .unwrap_or_else(|e| usage(&format!("cannot display Studio run: {e}")));
+            let frame = studio_preview(directory, surface, &mut display.chunks, self.quality);
             let direction = (frame.target - frame.eye).normalize();
             self.camera = Camera {
                 position: frame.eye,
@@ -515,6 +496,34 @@ fn usage(error: &str) -> ! {
     std::process::exit(2);
 }
 
+fn studio_preview(
+    directory: &std::path::Path,
+    surface: &TerrainSurface,
+    chunks: &mut scene::ChunkScene,
+    quality: QualityProfile,
+) -> worldgen_scene::studio::Preview {
+    use render_engine_kits::lod::Tier;
+    let kit = render_engine_kits::Kit::open(render_engine_kits::Dir(directory.to_owned()))
+        .unwrap_or_else(|e| {
+            usage(&format!(
+                "--studio needs a baked Geometry run directory: {e}"
+            ))
+        });
+    let tier = match quality {
+        QualityProfile::Low => Tier::Low,
+        QualityProfile::Medium => Tier::Mid,
+        QualityProfile::High => Tier::High,
+    };
+    worldgen_scene::studio::preview(
+        chunks.world_mut(),
+        surface,
+        &kit,
+        tier,
+        scene::FOV_Y_DEGREES.to_radians(),
+    )
+    .unwrap_or_else(|e| usage(&format!("cannot display Studio run: {e}")))
+}
+
 fn main() {
     let mut seed = None;
     let mut tier = None;
@@ -548,6 +557,7 @@ fn main() {
     // A review view of one spot (#168): x, z, yaw and pitch (degrees).
     let mut view = None;
     let mut studio = None;
+    let mut focus = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -617,6 +627,7 @@ fn main() {
             }
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
+            "--focus" => focus = Some(value("--focus")),
             "--studio" => studio = Some(PathBuf::from(value("--studio"))),
             "--no-forest" => forest = false,
             "--no-pipeline-cache" => pipeline_cache = false,
@@ -674,9 +685,10 @@ fn main() {
         }
     }
 
-    if studio.is_some()
-        && (tier.is_some() || route_out.is_some() || view.is_some() || pool_model_out.is_some())
-    {
+    if focus.is_some() != (studio.is_some() && route_out.is_some()) || (focus.is_some() && !river) {
+        usage("a Studio flight requires --route OUT --river --studio RUN_DIR --focus KEY");
+    }
+    if studio.is_some() && (tier.is_some() || view.is_some() || pool_model_out.is_some()) {
         usage("--studio frames the local kit in the interactive world and requires its own view");
     }
     // The grass follows the profile, at most medium: high's longer, denser field cost 1–2 ms a
@@ -727,6 +739,7 @@ fn main() {
             view,
             anti_aliasing,
             pipeline_cache: route_pipeline_cache,
+            studio: studio.zip(focus),
         });
         println!(
             "{}",

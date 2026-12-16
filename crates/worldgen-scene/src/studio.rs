@@ -17,6 +17,7 @@ pub struct Preview {
 }
 
 struct Piece {
+    key: String,
     levels: Vec<Model>,
     switches: Vec<f32>,
     center: Vec3,
@@ -26,8 +27,25 @@ struct Piece {
 }
 
 impl Preview {
+    /// Focus a repeatable camera sweep on the same centre and tier-filtered
+    /// thresholds that drive the live preview.
+    pub fn focus(&self, key: &str) -> Option<(Vec3, &[f32])> {
+        self.pieces
+            .iter()
+            .find(|p| p.key == key)
+            .map(|p| (p.center, p.switches.as_slice()))
+    }
+
+    /// Whether this piece is drawing two levels on the current frame.
+    pub fn fading(&self, key: &str) -> bool {
+        self.pieces
+            .iter()
+            .any(|p| p.key == key && p.shown.is_some_and(|s| s.step > 0))
+    }
+
     /// All eligible models are resident. A stationary camera does no instance edits.
-    pub fn update(&mut self, world: &mut World, eye: Vec3) {
+    pub fn update(&mut self, world: &mut World, eye: Vec3) -> u32 {
+        let mut edits = 0;
         for piece in &mut self.pieces {
             let state = levels_at(
                 &piece.switches,
@@ -37,23 +55,12 @@ impl Preview {
             if piece.shown == Some(state) {
                 continue;
             }
-            let mut count = 0;
-            for (index, fade) in state.draws() {
-                for mut instance in piece.levels[index].instances(piece.transform) {
-                    instance.appearance.fade = fade;
-                    if let Some(&id) = piece.handles.get(count) {
-                        world.set_instance(id, instance);
-                    } else {
-                        piece.handles.push(world.add_instance(instance));
-                    }
-                    count += 1;
-                }
-            }
-            for id in piece.handles.drain(count..) {
-                world.remove_instance(id);
-            }
+            edits += crate::transition::show(world, &mut piece.handles, Some(state), |index| {
+                piece.levels[index].instances(piece.transform)
+            });
             piece.shown = Some(state);
         }
+        edits
     }
 }
 
@@ -120,6 +127,7 @@ pub fn preview<F: Files>(
         }
         width += levels[0].max.x - levels[0].min.x + 1.0;
         pieces.push(Piece {
+            key: key.to_owned(),
             levels,
             switches,
             center: Vec3::ZERO,

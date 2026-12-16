@@ -113,6 +113,48 @@ GPU and CPU times, draws, instances and triangles, and the grass field's
 blades at each view's last frame with the share each list kept
 (`grassBlades`, render-engine's `GrassCounts`, #172).
 
+### Studio LOD flights
+
+Pass a [Studio kit](../README.md#inspect-a-procgen-studio-bake) with its optimized
+levels and a model key. The 30-second flight uses the live preview, ordinary
+world, streaming, lighting and selected quality. It pulls back from the
+model, crosses its eligible switches, then returns. The camera climbs so
+the ground at the focus stays inside the streamed ring. A single-level key
+cannot exercise a transition and is rejected.
+
+```sh
+cargo build --release -p worldgen-wgpu-viewer
+viewer=target/release/worldgen-wgpu-viewer
+heavy --gpu bash ../render-engine/scripts/gpu-timing.sh run -- "$viewer" \
+  --route artifacts/flight --river --studio "$run/lods" --focus rock-field \
+  --quality high --size 1920x1080
+heavy --gpu "$viewer" --route artifacts/film --river --studio "$run/lods" \
+  --focus rock-field --quality high --size 1920x1080 --no-forest --capture
+```
+
+Check `report.json` for `source: studioFlight`. The `studio` section counts
+frames drawing two levels of the focus, reports CPU and GPU times on those
+frames, and counts frames where either exceeded 1/60 s. Check GPU sample
+counts before drawing conclusions. CPU and GPU work can overlap. These are
+headless measurements, excluding presentation. The usual river acceptance
+views are omitted. Use the ordinary river flight for like-for-like comparisons.
+Capture writes `route.mp4` at 30 fps and waits for streaming, so time a
+separate run. Hiding forests makes the inspection meshes easier to see.
+The source kit sits alongside its assembled field over existing ground.
+
+To isolate changes in rendered pixels, use the same kit in the following
+test. It holds camera and light still and advances the LOD selection eye
+through all 16 steps of each switch. The largest step must change less
+than a quarter of the summed absolute channel difference of a direct cut.
+This catches a sudden swap. It cannot certify perceptual quality for every
+camera speed, material or display.
+
+```sh
+cargo test -p worldgen-wgpu-viewer --no-run
+WORLDGEN_STUDIO_LODS="$run/lods" WORLDGEN_FOCUS=rock-field \
+  heavy --gpu cargo test -p worldgen-wgpu-viewer rendered_lod_steps -- --ignored --nocapture
+```
+
 **Same-seed check.** The report's `sameSeed` regenerates every chunk the
 world's runtime plans along the route: 426 chunks, of which 85 are
 near-field collision chunks. It hashes every snapshot channel, and

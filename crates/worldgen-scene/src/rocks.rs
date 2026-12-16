@@ -26,6 +26,7 @@ use render_engine_kits::{
     scene::{KitMaterial, TextureRef},
     texture::{self, Encoding},
 };
+use worldgen_forest::{LevelState, levels_at};
 
 use worldgen_rocks::{KitName, PIECES, Rock};
 
@@ -297,16 +298,6 @@ struct LayerPiece {
     max_distance: Option<f32>,
 }
 
-/// The level of a piece drawn `distance` from the eye for an unscaled instance: the first whose
-/// switch lies beyond it, else the last.
-pub fn level_at(switch: &[f32], levels: usize, distance: f32) -> usize {
-    switch
-        .iter()
-        .position(|&end| distance < end)
-        .unwrap_or(switch.len())
-        .min(levels.saturating_sub(1))
-}
-
 /// The kits in a [`World`]: every piece's levels as meshes, one material per kit material,
 /// uploaded once.
 pub struct RockLayer {
@@ -437,17 +428,43 @@ impl RockLayer {
 
     /// The level `rock` is drawn at from `eye`, `None` where it is not drawn (beyond a scatter
     /// piece's maximum distance) or not read.
-    pub fn level(&self, rock: &Rock, eye: Vec3) -> Option<usize> {
+    fn state(&self, rock: &Rock, eye: Vec3) -> Option<(LevelState, usize)> {
         let piece = self.pieces.get(&rock.piece)?;
         let distance = (rock.origin - eye).length();
-        if piece.max_distance.is_some_and(|max| distance > max) {
-            return None;
+        let scale = (rock.scale * self.lod_scale).max(1e-3);
+        if let Some(end) = piece.max_distance {
+            if distance >= end {
+                return None;
+            }
+            // Debris dissolves to an empty level at its world-space visibility limit.
+            // Reserve the entire final band for disappearance, even when scaling
+            // would put a mesh switch inside it. The next index is intentionally empty.
+            let start = end * (1.0 - worldgen_forest::FADE_BAND);
+            let last = piece
+                .switch
+                .partition_point(|&s| s * scale <= start)
+                .min(piece.levels.len() - 1);
+            let cutoff = levels_at(&[end], 2, distance);
+            if cutoff.level != 0 {
+                return None;
+            }
+            if cutoff.step > 0 {
+                return Some((
+                    LevelState {
+                        level: last as u8,
+                        step: cutoff.step,
+                    },
+                    last,
+                ));
+            }
+            return Some((
+                levels_at(&piece.switch[..last], last + 1, distance / scale),
+                last,
+            ));
         }
-        let scale = rock.scale * self.lod_scale;
-        Some(level_at(
-            &piece.switch,
-            piece.levels.len(),
-            distance / scale.max(1e-3),
+        Some((
+            levels_at(&piece.switch, piece.levels.len(), distance / scale),
+            piece.levels.len() - 1,
         ))
     }
 
@@ -488,7 +505,7 @@ impl RockLayer {
 /// What [`ShownRocks::update`] changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RockWork {
-    /// Retained instances added and removed.
+    /// Retained instances added, updated or removed.
     pub edits: u32,
     /// Rocks whose level changed.
     pub changed: u32,
@@ -505,7 +522,7 @@ impl std::ops::AddAssign for RockWork {
 /// only the rocks whose level changed; an unchanged view edits nothing.
 #[derive(Debug, Default)]
 pub struct ShownRocks {
-    shown: Vec<(Option<usize>, Vec<InstanceId>)>,
+    shown: Vec<(Option<LevelState>, Vec<InstanceId>)>,
 }
 
 impl ShownRocks {
@@ -524,21 +541,19 @@ impl ShownRocks {
             self.shown = vec![(None, Vec::new()); rocks.len()];
         }
         for (rock, (shown, handles)) in rocks.iter().zip(&mut self.shown) {
-            let level = layer.level(rock, eye);
+            let state = layer.state(rock, eye);
+            let level = state.map(|(level, _)| level);
             if level == *shown && (level.is_none() || !handles.is_empty()) {
                 continue;
             }
             work.changed += 1;
-            for handle in handles.drain(..) {
-                world.remove_instance(handle);
-                work.edits += 1;
-            }
-            if let Some(level) = level {
-                for instance in layer.instances(rock, level) {
-                    handles.push(world.add_instance(instance));
-                    work.edits += 1;
+            work.edits += crate::transition::show(world, handles, level, |index| {
+                if state.is_some_and(|(_, last)| index > last) {
+                    Vec::new()
+                } else {
+                    layer.instances(rock, index)
                 }
-            }
+            });
             *shown = level;
         }
         work
@@ -563,7 +578,9 @@ impl ShownRocks {
 
     /// The level each rock is shown at (`None`: not drawn).
     pub fn levels(&self) -> impl Iterator<Item = Option<usize>> + '_ {
-        self.shown.iter().map(|(level, _)| *level)
+        self.shown
+            .iter()
+            .map(|(state, _)| state.map(|s| usize::from(s.level)))
     }
 }
 
@@ -626,10 +643,10 @@ mod tests {
 
     #[test]
     fn levels_follow_the_scaled_distance() {
-        assert_eq!(level_at(&[60.0, 180.0], 3, 10.0), 0);
-        assert_eq!(level_at(&[60.0, 180.0], 3, 61.0), 1);
-        assert_eq!(level_at(&[60.0, 180.0], 3, 500.0), 2);
-        assert_eq!(level_at(&[60.0, 180.0], 2, 500.0), 1);
+        assert_eq!(levels_at(&[60.0, 180.0], 3, 10.0).level, 0);
+        assert_eq!(levels_at(&[60.0, 180.0], 3, 61.0).level, 1);
+        assert_eq!(levels_at(&[60.0, 180.0], 3, 500.0).level, 2);
+        assert_eq!(levels_at(&[60.0, 180.0], 2, 500.0).level, 1);
         // A quad 2 m wide on a quarter of the UV square: 4 m per UV unit.
         let quad = MeshData {
             positions: vec![
@@ -658,7 +675,7 @@ mod tests {
             return;
         };
         let mut world = World::new(headless.renderer());
-        let layer = RockLayer::new(&mut world, &kit(), None, 1.0);
+        let mut layer = RockLayer::new(&mut world, &kit(), None, 1.0);
         let rock = |at: Vec3, scale: f32| Rock {
             piece: 3,
             world_from_local: Mat4::from_scale_rotation_translation(
@@ -682,6 +699,22 @@ mod tests {
             shown.update(&mut world, &layer, &rocks, Vec3::ZERO),
             RockWork::default()
         );
+        // Halfway through the 8% handover, the two meshes must partition screen coverage.
+        let mid = Vec3::X * 57.6;
+        shown.update(&mut world, &layer, &rocks, mid);
+        assert_eq!(shown.instances(), 3);
+        let fades = || {
+            shown.shown[0]
+                .1
+                .iter()
+                .map(|&id| world.instance(id).appearance.fade)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(fades(), [0.5, -0.5]);
+        assert_eq!(
+            shown.update(&mut world, &layer, &rocks, mid),
+            RockWork::default()
+        );
         // At 70 m the near rock takes its coarser level; the far one, twice as large, is 20 m
         // from the eye and keeps its finest.
         let eye = Vec3::new(70.0, 0.0, 0.0);
@@ -689,6 +722,17 @@ mod tests {
         assert_eq!(work.changed, 1);
         assert_eq!(shown.levels().collect::<Vec<_>>(), vec![Some(1), Some(0)]);
         assert_eq!(shown.clear(&mut world), 2);
+        // The visibility limit wins over a simultaneous switch. Debris dissolves
+        // to empty rather than popping to another mesh just as it leaves.
+        layer.pieces.get_mut(&3).unwrap().max_distance = Some(60.);
+        shown.update(&mut world, &layer, &rocks[..1], mid);
+        assert_eq!(shown.instances(), 1);
+        assert_eq!(world.instance(shown.shown[0].1[0]).appearance.fade, 0.5);
+        shown.update(&mut world, &layer, &rocks[..1], Vec3::X * 60.);
+        assert_eq!(shown.instances(), 0);
+        shown.update(&mut world, &layer, &rocks[..1], Vec3::ZERO);
+        assert_eq!(world.instance(shown.shown[0].1[0]).appearance.fade, 1.);
+        shown.clear(&mut world);
         layer.remove(&mut world);
     }
 }

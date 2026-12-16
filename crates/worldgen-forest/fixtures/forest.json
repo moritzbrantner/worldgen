@@ -170,18 +170,6 @@
     },
     {
       "individuals": 1,
-      "key": "greyhaven-old-growth.kit.roots-trunk-ring",
-      "kit": "greyhaven-old-growth",
-      "role": "cover"
-    },
-    {
-      "individuals": 1,
-      "key": "greyhaven-old-growth.kit.roots-sprawl",
-      "kit": "greyhaven-old-growth",
-      "role": "cover"
-    },
-    {
-      "individuals": 1,
       "key": "greyhaven-old-growth.kit.branches-mossy",
       "kit": "greyhaven-old-growth",
       "role": "cover"

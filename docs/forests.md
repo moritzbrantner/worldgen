@@ -78,7 +78,7 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 (asset-tooling#974).
 
 - **Kits.** `woodland-bushes` (hazel, holly, bramble, hawthorn, juniper and elder, two
-  variants each), `greyhaven-old-growth` (ancient oak, beech and yew; surface roots, mossy
+  variants each), `greyhaven-old-growth` (ancient oak, beech and yew; mossy
   branches, hart's-tongue and polypody ferns), `greyhaven-forest-floor` (ferns, bracken,
   bluebells, wood anemones, mushrooms, leaf litter) and `greyhaven-deadwood` (logs, stumps, a
   root plate, branch piles). `fetch-forest-kits.sh` fetches them with the others. The old-growth
@@ -95,10 +95,9 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **Understory** (`worldgen_forest::understory`). Per tree, a hash of its position lays two or
   three cover patches 1.2 to 4.5 m from the trunk by species (spring flowers, litter and ferns
   under oaks and beeches; big ferns and hart's-tongue by alders; bracken by birches; big ferns,
-  bracken and polypody under conifers), surface roots round the foot of two grown broadleaves
-  in five, and for one tree in eight a log, stump, root plate or branches, oak or pine by the
-  tree. Pieces are set on the chunk's drawn ground (its lattice, split along the `b`–`c`
-  diagonal like the indices and the heightfield): litter, roots, branches and logs tilt with
+  bracken and polypody under conifers), and for one tree in eight a log, stump, root plate or branches, oak or pine by the
+  tree. Root flares belong to the trunk mesh, so each follows the same transform and LOD. Pieces are set on the chunk's drawn ground (its lattice, split along the `b`–`c`
+  diagonal like the indices and the heightfield): litter, branches and logs tilt with
   it, the rest stand upright. None lie on steep ground, more than 1.2 m below their tree's
   foot, or in a building's clearing. Only the two nearer rings' chunks (lattice step up to 4 m)
   carry an understory; ground cover ends at the kits' 60 m anyway.

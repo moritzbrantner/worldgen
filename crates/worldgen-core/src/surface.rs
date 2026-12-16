@@ -18,7 +18,8 @@
 //! - **Water** ([`WaterSample`]): the nearest water body's surface level and the
 //!   channel depth of a lake or river corridor (zero on dry ground).
 //! - **Final height** ([`TerrainSurface::height`]): the natural height, carved below
-//!   the water surface wherever the channel depth is positive.
+//!   the water surface wherever the channel depth is positive and graded
+//!   across the margins of standing lakes.
 //! - **Derived channels** ([`TerrainSurface::gradient`], [`SurfaceSample::water_depth`]):
 //!   normal, slope and water depth, all of the final height.
 //!
@@ -111,7 +112,7 @@ pub struct SurfaceSample {
     /// Pre-carve terrain height.
     pub natural_height: f32,
     pub water: WaterSample,
-    /// Final surface height: the natural height, carved under water.
+    /// Final surface height after channel carving and lake bank grading.
     pub height: f32,
 }
 
@@ -260,11 +261,12 @@ impl TerrainSurface {
         }
         let natural = self.natural_height(x, z);
         let channel = WaterChannel::at(x, z, &self.field);
-        if channel.depth > 0.0 {
+        let bed = if channel.depth > 0.0 {
             carve(natural, channel.surface(&self.field), channel.depth)
         } else {
             natural
-        }
+        };
+        self.lake_bank(x, z, bed, &mut WaterMemo::default())
     }
 
     /// Every channel at one point: the reference sampler.
@@ -285,7 +287,12 @@ impl TerrainSurface {
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };
         let water = self.water(x, z);
-        let height = carve_wet(natural_height, water);
+        let height = self.lake_bank(
+            x,
+            z,
+            carve_wet(natural_height, water),
+            &mut WaterMemo::default(),
+        );
         SurfaceSample {
             x,
             z,
@@ -331,7 +338,7 @@ impl TerrainSurface {
             self.upland(x, z, terrain_height(x, z, &self.field)),
         );
         let (channel, slot) = memo.channel(x, z, &self.field);
-        if channel.depth > 0.0 {
+        let bed = if channel.depth > 0.0 {
             carve(
                 natural,
                 memo.surface(&channel, slot, &self.field),
@@ -339,7 +346,8 @@ impl TerrainSurface {
             )
         } else {
             natural
-        }
+        };
+        self.lake_bank(x, z, bed, memo)
     }
 
     /// [`Self::sample`], reusing `memo`'s river rows and lakes.
@@ -360,7 +368,7 @@ impl TerrainSurface {
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };
         let water = self.water_with(x, z, memo);
-        let height = carve_wet(natural_height, water);
+        let height = self.lake_bank(x, z, carve_wet(natural_height, water), memo);
         SurfaceSample {
             x,
             z,
@@ -375,6 +383,40 @@ impl TerrainSurface {
     /// [`Self::gradient`], reusing `memo`'s river rows and lakes.
     pub(crate) fn gradient_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> SurfaceGradient {
         gradient_of(|x, z| self.height_with(x, z, memo), x, z)
+    }
+
+    /// Grade both sides of the contour together. Without a raised rim on
+    /// low land the last water quad can descend metres to reach dry ground.
+    fn lake_bank(&self, x: f32, z: f32, bed: f32, memo: &mut WaterMemo) -> f32 {
+        if self.is_geological_valley() || x.abs() <= RIVER_LIMIT {
+            return bed;
+        }
+        let index = memo.lake(x, z, &self.field);
+        let entry = memo.lakes.value_mut(index);
+        let distance = entry.lake.outside(x, z);
+        if !(-12.0..28.0).contains(&distance) {
+            return bed;
+        }
+        let [cx, cz] = entry.lake.centre;
+        let level = *entry
+            .surface
+            .get_or_insert_with(|| terrain_height(cx, cz, &self.field) - LAKE_BELOW_CENTRE);
+        // Keep a shallow beach across the near lattice. Ease back to the
+        // carved lake bed on one side and the original hillside on the other.
+        // An 8 m cell can touch the lake across its diagonal, plus up
+        // to 2 m of cove inset. Hold low ground above water across that
+        // span without flattening higher hillsides beyond the beach.
+        let target = level + distance * 0.14;
+        let (start, end) = if distance < 0. {
+            (4., 12.)
+        } else if bed < target {
+            (14., 28.)
+        } else {
+            (4., 20.)
+        };
+        let blend = (1. - crate::smoothstep(start, end, distance.abs()))
+            * crate::smoothstep(RIVER_LIMIT, LAKE_LIMIT - 1., x.abs());
+        bed + (target - bed) * blend
     }
 
     /// The water body owning `(x, z)` for drawing its surface (#124):
@@ -408,8 +450,7 @@ impl TerrainSurface {
         }
         let (channel, _) = memo.channel(x, z, &self.field);
         let (lake, river) = memo.bodies(x, z, &self.field);
-        let [lake_x, lake_z] = lake.centre;
-        let lake_outside = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt() - lake.radius;
+        let lake_outside = lake.outside(x, z);
         let across = x - river.centre_x;
         let river_outside = river_section(across, z, river.width).0;
         // Wet points keep the body their water is (the deeper one); dry ones
@@ -621,7 +662,24 @@ fn lake_region(x: f32, z: f32) -> [i32; 2] {
     ]
 }
 
+// Keep the river and the nearest standing lake separated even at a bend.
+const RIVER_LIMIT: f32 = 127.;
+const LAKE_LIMIT: f32 = 130.;
+
 impl Lake {
+    /// Signed distance used by the wet mask, terrain and ground materials.
+    /// Cut small coves into the rim, staying inside the reserved radius.
+    fn outside(self, x: f32, z: f32) -> f32 {
+        let [cx, cz] = self.centre;
+        let (u, v) = (x - cx, z - cz);
+        let d = (u * u + v * v).sqrt() - self.radius;
+        if d.abs() >= 12. {
+            return d;
+        }
+        let cove = 1. + (0.23 * u + 0.13 * v).sin() * (0.17 * v - 0.09 * u).cos();
+        d + cove * (1. - crate::smoothstep(3., 12., d.abs()))
+    }
+
     fn of_region([region_x, region_z]: [i32; 2], field: &SeedField) -> Self {
         // A lake belongs to the area owning its cell's centre; the river
         // network is shared world context, so no area border can break it.
@@ -636,7 +694,10 @@ impl Lake {
         let radius = 24.0 + size * 32.0;
         Self {
             // Keep standing water and its banks clear of the winding channel.
-            centre: [lake_x.signum() * lake_x.abs().max(130.0 + radius), lake_z],
+            centre: [
+                lake_x.signum() * lake_x.abs().max(LAKE_LIMIT + radius),
+                lake_z,
+            ],
             radius,
         }
     }
@@ -748,13 +809,11 @@ impl WaterChannel {
 
     /// The deeper of the region's lake and the river at `(x, z)`.
     fn nearer(x: f32, z: f32, lake: Lake, river: RiverRow) -> Self {
-        let [lake_x, lake_z] = lake.centre;
-        let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
-        let lake_depth = ((lake.radius - lake_distance) / lake.radius).clamp(0.0, 1.0) * 3.2;
+        let lake_depth = (-lake.outside(x, z) / lake.radius).clamp(0.0, 1.0) * 3.2;
         let river_depth = river_section(x - river.centre_x, z, river.width).1 * 2.3;
         if lake_depth > river_depth {
             Self {
-                centre: [lake_x, lake_z],
+                centre: lake.centre,
                 below_centre: LAKE_BELOW_CENTRE,
                 depth: lake_depth,
                 lake: true,
@@ -827,7 +886,7 @@ impl RiverRow {
             centre_x,
             bend: centre_x
                 - (river_centre_x(z - 24., field) + river_centre_x(z + 24., field)) * 0.5,
-            width: width.min(127. - centre_x.abs()),
+            width: width.min(RIVER_LIMIT - centre_x.abs()),
             surface: None,
         }
     }
@@ -847,6 +906,14 @@ enum WaterSlot {
 }
 
 impl WaterMemo {
+    fn lake(&mut self, x: f32, z: f32, field: &SeedField) -> usize {
+        let region = lake_region(x, z);
+        self.lakes.find_or_insert(region, || LakeEntry {
+            lake: Lake::of_region(region, field),
+            surface: None,
+        })
+    }
+
     fn row(&mut self, z: f32, field: &SeedField) -> RiverRow {
         let index = self
             .rivers
@@ -855,11 +922,7 @@ impl WaterMemo {
     }
 
     fn channel(&mut self, x: f32, z: f32, field: &SeedField) -> (WaterChannel, WaterSlot) {
-        let region = lake_region(x, z);
-        let lake = self.lakes.find_or_insert(region, || LakeEntry {
-            lake: Lake::of_region(region, field),
-            surface: None,
-        });
+        let lake = self.lake(x, z, field);
         let river = self
             .rivers
             .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
@@ -885,11 +948,7 @@ impl WaterMemo {
     /// The region's lake and the river's centre line at `(x, z)`, after
     /// [`Self::channel`] looked them up.
     fn bodies(&mut self, x: f32, z: f32, field: &SeedField) -> (Lake, RiverRow) {
-        let region = lake_region(x, z);
-        let lake = self.lakes.find_or_insert(region, || LakeEntry {
-            lake: Lake::of_region(region, field),
-            surface: None,
-        });
+        let lake = self.lake(x, z, field);
         let river = self
             .rivers
             .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
@@ -905,11 +964,7 @@ impl WaterMemo {
         z: f32,
         field: &SeedField,
     ) -> (WaterChannel, WaterSlot) {
-        let region = lake_region(x, z);
-        let lake = self.lakes.find_or_insert(region, || LakeEntry {
-            lake: Lake::of_region(region, field),
-            surface: None,
-        });
+        let lake = self.lake(x, z, field);
         let river = self
             .rivers
             .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
@@ -984,6 +1039,72 @@ impl<K: PartialEq + Copy, V> Ring<K, V> {
 mod tests {
     use super::*;
     use crate::{ChunkCoord, ChunkSnapshot, generate_chunk};
+
+    #[test]
+    fn lake_edges_cross_the_level_in_shallows_even_on_lower_ground() {
+        for seed in ["green hills", "moor", "same seed"] {
+            let surface = TerrainSurface::new(WorldConfig::from_seed_text(seed));
+            for cell in [[0, 0], [-1, 0], [0, -1], [1, 2]] {
+                let lake = Lake::of_region(cell, &surface.field);
+                let [cx, cz] = lake.centre;
+                let level = surface.water(cx, cz).surface;
+                for i in 0..64 {
+                    let (dx, dz) = (std::f32::consts::TAU * i as f32 / 64.).sin_cos();
+                    let probe = |r: f32| surface.sample(cx + dx * r, cz + dz * r);
+                    // Locate the actual wet/dry transition without assuming a circular shore.
+                    let (mut lo, mut hi) = (0., lake.radius + 1.);
+                    for _ in 0..15 {
+                        let mid = (lo + hi) * 0.5;
+                        if probe(mid).water.is_wet() {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    let wet = probe(lo - 1.);
+                    let dry = probe(hi + 1.);
+                    assert!(wet.water.is_wet() && !dry.water.is_wet());
+                    assert_eq!(wet.water.surface, level);
+                    assert!(
+                        (0.01..0.35).contains(&(level - wet.height)),
+                        "{seed} {cell:?} {wet:?}"
+                    );
+                    assert!(
+                        (0.01..0.35).contains(&(dry.height - level)),
+                        "{seed} {cell:?} {dry:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shore_triangles_stay_at_lake_level_until_the_ground_hides_them() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let surface = TerrainSurface::new(world);
+        let [cx, cz] = Lake::of_region([0, 0], &surface.field).centre;
+        let level = surface.water(cx, cz).surface;
+        // The east bank near (202, 120) used to pull the mesh 2 m below the lake.
+        for resolution in [8, 16, 32, 64] {
+            let config = ChunkConfig::new(64., resolution).unwrap();
+            let chunk = generate_chunk(world, ChunkCoord::new(3, 2), config).unwrap();
+            let mut margin = 0;
+            for &i in &chunk.water_indices {
+                let i = i as usize;
+                let [x, ground, z] = vertex(&chunk, i);
+                let water = chunk.water_positions[3 * i + 1];
+                assert_eq!(surface.mesh_height(config, x, z), ground);
+                if chunk.water_depths[i] > 0. {
+                    assert_eq!(water, level);
+                } else {
+                    margin += 1;
+                    assert!(ground >= level && water < ground, "open bank at {x},{z}");
+                    assert!(water >= level - crate::SHORE_DIP, "water drops at {x},{z}");
+                }
+            }
+            assert!(margin > 0);
+        }
+    }
 
     #[test]
     fn headwaters_drain_into_a_contained_still_lake() {
@@ -1320,14 +1441,25 @@ mod tests {
                 assert_eq!(surface.height(x, z).to_bits(), sample.height.to_bits());
                 assert_eq!(surface.natural_height(x, z), sample.natural_height);
                 assert_eq!(surface.water(x, z), sample.water);
-                assert!(sample.height <= sample.natural_height);
+                let lake = Lake::of_region(lake_region(x, z), &surface.field);
+                let d = lake.outside(x, z);
+                let carved_height = carve_wet(sample.natural_height, sample.water);
+                if (-12.0..28.0).contains(&d) && x.abs() > RIVER_LIMIT {
+                    let [cx, cz] = lake.centre;
+                    let bank = surface.water(cx, cz).surface + 0.14 * d;
+                    let low = bank.min(carved_height);
+                    let high = bank.max(carved_height);
+                    assert!((low - 1e-5..=high + 1e-5).contains(&sample.height));
+                } else {
+                    assert_eq!(sample.height, carved_height);
+                }
                 if sample.water.is_wet() {
                     wet += 1;
                     carved += usize::from(sample.height < sample.natural_height);
+                    assert!(sample.height <= sample.water.surface);
                     assert!(sample.water_depth() >= 0.0);
                 } else {
                     dry += 1;
-                    assert_eq!(sample.height, sample.natural_height);
                     assert_eq!(sample.water_depth(), 0.0);
                 }
             }

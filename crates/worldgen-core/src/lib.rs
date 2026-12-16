@@ -1606,12 +1606,12 @@ mod tests {
     #[test]
     fn ground_channels_match_both_profiles() {
         for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-            (0xeaf8_38e0_a906_ea8a, 0x8395_5cde_9364_84a0),
+            (0xc888_8f4c_eb8b_d336, 0x8395_5cde_9364_84a0),
             (0x0570_5f59_8cd4_d68b, 0xe9ab_fd0e_8232_c5cc),
             (0xbe2b_1fbb_a9e2_736c, 0x4259_cdff_ded4_4310),
             (0x023e_19d8_4c3b_73ea, 0x6164_4b0e_e296_3196),
             (0xb951_f3af_dff1_995c, 0xfcd9_7dc8_c949_d2a7),
-            (0x261a_0451_2c2e_0e8c, 0x461d_43ef_4f9d_005d),
+            (0xe78c_3099_2812_75b1, 0x461d_43ef_4f9d_005d),
         ]) {
             let world = WorldConfig::from_seed_text(seed);
             let coord = ChunkCoord::new(coord.0, coord.1);
@@ -1653,8 +1653,8 @@ mod tests {
                 (3, -2),
                 64.0,
                 16,
-                0x2d26_9156_ecfc_d65c,
-                Some(0x9200_d2bd_0685_dec0),
+                0x4dfe_99cc_5808_f07c,
+                Some(0x2ca4_0ab9_ce35_0a82),
             ),
             (
                 "same seed",
@@ -1681,7 +1681,7 @@ mod tests {
                 Some(0x66c3_2904_5e93_3bfc),
             ),
             ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
-            ("same seed", (-6, -3), 64.0, 16, 0x13a5_40ab_a923_8d1c, None),
+            ("same seed", (-6, -3), 64.0, 16, 0x3c28_74f3_cfa3_ab9d, None),
         ] {
             let chunk = generate_chunk(
                 WorldConfig::from_seed_text(seed),
@@ -1729,12 +1729,12 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x9200_d2bd_0685_dec0,
+                0x2ca4_0ab9_ce35_0a82,
                 0x34c9_6631_442f_48c3,
                 0x997b_a83a_bcb8_cdc7,
                 0x66c3_2904_5e93_3bfc,
                 0xc313_1324_4883_caac,
-                0xb54c_6984_5908_4fde,
+                0x0462_27d5_79f7_9b43,
             ],
             "default chunk output drifted from its fixture"
         );

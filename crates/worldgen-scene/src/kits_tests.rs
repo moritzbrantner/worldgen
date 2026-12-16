@@ -181,7 +181,17 @@ fn the_fetched_forest_kits_load() {
             ForestKitName::Trees | ForestKitName::Pines
         ) {
             assert!(source.levels.iter().all(|l| l.wind_weights()), "{model:?}");
-            assert_eq!(source.switch[..2], [90.0, 300.0], "{model:?}");
+            let kit = kits.get(model.entry().kit.release()).unwrap();
+            let declared = kit.lod_chain(&model.key()).expect("tree LOD policy");
+            let distances = declared.levels[..2]
+                .iter()
+                .map(|level| level.reference_max_distance.unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(source.switch, distances, "{model:?}");
+            assert!(distances[0] >= 60.0 && distances[1] >= 180.0, "{model:?}");
+            if model.entry().kit == ForestKitName::Pines {
+                assert_eq!(distances, [90.0, 300.0], "{model:?}");
+            }
             let crown = source.crown.expect("declared crown");
             assert!(crown.center.y - crown.radii.y > 0.0, "{model:?} {crown:?}");
         }

@@ -626,6 +626,7 @@ pub fn run(options: &RouteOptions) -> Value {
         crate::kits::load(&mut chunks, &kits, &[KitLayer::Rocks], options.quality);
     }
     let rocks_load_ms = rocks_started.elapsed().as_secs_f64() * 1000.0;
+    let meadow_started = Instant::now();
     let meadow_kit = river
         .then(|| crate::kits::meadow(&kits, options.grass))
         .flatten();
@@ -635,6 +636,7 @@ pub fn run(options: &RouteOptions) -> Value {
     if let Some(kit) = &meadow_kit {
         chunks.set_meadow(options.grass.map(|quality| (kit, quality)));
     }
+    let meadow_load_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
     let mut preview = options.studio.as_ref().map(|(dir, key)| {
         let preview = crate::studio_preview(
             dir,
@@ -1247,7 +1249,7 @@ pub fn run(options: &RouteOptions) -> Value {
             "rssHighWaterKiB": hwm,
             "processVramPeakMiB": peak_vram_mib,
         },
-        "meadow": meadow_report(options, meadow_kit.as_ref(), &records, &stills),
+        "meadow": meadow_report(options, meadow_kit.as_ref(), meadow_load_ms, &records, &stills),
         // The trees and shrubs (#155): from the kits, or none with `--no-forest` (#194).
         "forest": json!({
             "source": if chunks.has_forest() { "kits" } else { "none" },
@@ -1371,6 +1373,7 @@ fn views_report(
 fn meadow_report(
     options: &RouteOptions,
     kit: Option<&worldgen_scene::meadow::Kit>,
+    load_ms: f64,
     records: &[FrameRecord],
     stills: &[(&str, u32)],
 ) -> Value {
@@ -1397,6 +1400,7 @@ fn meadow_report(
         })
         .collect();
     json!({
+        "loadMs": round(load_ms),
         "grass": options.grass.map(MeadowQuality::name),
         "source": options.grass_source.name(),
         "ladder": format!("{:?}", options.grass.map(MeadowQuality::ladder)),

@@ -25,8 +25,8 @@ are gone and the kits are required.
   entry for the smallest trees; shrubs are woodland bushes (below). A hash of the placement picks
   one of the entry's three individuals and a lighter or darker, warmer or cooler tint; the kit's
   model is scaled 0.8 to 1.15 by worldgen-core's tree scale.
-- **Levels of detail.** Each level switches at its descriptor's `referenceMaxDistance` (90 and
-  300 m for an unscaled tree at 60°; the bushes 40 and 120 m), scaled by the instance and the
+- **Levels of detail.** Each level switches at its descriptor's `referenceMaxDistance` (68 and
+  200 m for the optimized broadleaf kit, 90 and 300 m for pines, 40 and 120 m for bushes at 60°), scaled by the instance and the
   quality profile (`low` 0.5, `medium` 0.7, `high` 1). Over the last 8 % before each switch the
   outgoing level dissolves into the incoming one: render-engine's dithered `Appearance::fade`
   (three-lighting's `instanceFade`), in 16 steps, so a camera standing still edits nothing.

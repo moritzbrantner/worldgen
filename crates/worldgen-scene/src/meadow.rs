@@ -435,11 +435,15 @@ pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
 /// (#172; #168 had raised them by half, when blades over the cap dropped in no
 /// set order).
 pub fn field_view(quality: Quality) -> GrassView {
-    match quality {
+    let mut view = match quality {
         Quality::Low => GrassView::LOW,
         Quality::Medium => GrassView::MEDIUM,
         Quality::High => GrassView::HIGH,
-    }
+    };
+    // Morph from seven to three segments as density starts falling. The
+    // renderer morphs over the last quarter, so keep full curvature up to near.
+    view.lod_distance = view.near * (4.0 / 3.0);
+    view
 }
 
 #[cfg(test)]
@@ -448,6 +452,26 @@ mod tests {
 
     use super::*;
     use worldgen_meadow::{Patch, TILE};
+
+    #[test]
+    fn blade_morph_keeps_the_dense_foreground_and_placement_budget() {
+        for (quality, original) in [
+            (Quality::Low, GrassView::LOW),
+            (Quality::Medium, GrassView::MEDIUM),
+            (Quality::High, GrassView::HIGH),
+        ] {
+            let view = field_view(quality);
+            assert_eq!(view.lod_distance * 0.75, original.near);
+            assert!(view.lod_distance < original.lod_distance);
+            assert_eq!(
+                GrassView {
+                    lod_distance: original.lod_distance,
+                    ..view
+                },
+                original
+            );
+        }
+    }
 
     fn quad() -> MeshData {
         MeshData {

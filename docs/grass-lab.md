@@ -563,3 +563,39 @@ does not use them yet:
   not measured. A worker, or a budget that follows the frame's headroom, would
   fill it faster.
 - A real-browser hand check of motion; the evidence is headless.
+
+## Vegetation acceptance on the river route
+
+The field keeps seven segments through the dense foreground. Render-engine
+morphs blades down to three segments over 6–8, 9–12 or 12–16 m on the low,
+medium or high grass settings. Density, blade limits and visibility range
+stay fixed. The kit path uses the exported patch geometry and its LOD chain.
+
+Build the viewer first. To compare unpublished builds, set WORLDGEN_KIT_ROOT
+to a complete directory of kits and point its greyhaven-trees and
+greyhaven-meadow entries at the respective producer bundle directories.
+Use symlinks for unchanged kits. Unset the variable for the fetched releases.
+
+```sh
+cargo build --release -p worldgen-wgpu-viewer
+for source in field kit; do
+  heavy --gpu bash ../render-engine/scripts/gpu-timing.sh run -- \
+    target/release/worldgen-wgpu-viewer --river --quality high --size 1920x1080 \
+    --grass-source "$source" --route "/tmp/vegetation-$source"
+done
+python3 scripts/vegetation-acceptance.py /tmp/vegetation-{field,kit}/report.json
+```
+
+The preset in [vegetation-acceptance.json](../scripts/vegetation-acceptance.json)
+is a local RTX 3060 Ti regression budget for green hills, High with medium
+grass. Pass a separate file with `--budget` for another machine or preset.
+Both timed reports must cover all 1,800 frames. CPU and GPU p95 must each fit
+one 60 Hz frame. The load limits cover layer setup after opening the kit set,
+excluding network and first-frame latency. Draw counts, mesh triangles and shadow triangles are
+route p95. Indirect blades are counted separately at the grass camera as
+15 or 7 vertices per blade, before batch padding. Coverage floors guard
+against savings from disappearing grass or forest instances. Inspect the same cameras with
+`--capture` separately for changes to motion, silhouettes and cutouts.
+Compare alternating runs and retain their raw reports. Also check Asset
+Tooling's release budgets for total download, texture memory, per-piece
+triangles and draws. These checks do not measure browser frame pacing.

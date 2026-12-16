@@ -148,6 +148,7 @@ export type RuntimeReset = {
 
 export type RuntimeCompletion = {
   accepted: boolean;
+  cacheOnly: boolean;
   evict: RuntimeChunkKey[];
   diagnostics: RuntimeDiagnostics;
 };

@@ -256,6 +256,21 @@ export function World({
             }
             workerGenerationMs.current = Math.max(workerGenerationMs.current, result.generationMs);
 
+            // A request can cross the active boundary in either direction while running.
+            if (completion.cacheOnly) {
+              const current = latestDiagnostics.current;
+              if (current) {
+                const next = {
+                  ...current,
+                  cachedChunks: completion.diagnostics.cachedChunks,
+                  queueDepth: completion.diagnostics.inFlightChunks,
+                  workerGenerationMs: workerGenerationMs.current,
+                };
+                latestDiagnostics.current = next;
+                onDiagnostics?.(next);
+              }
+              return;
+            }
             const chunkIntegrationStartedAt = performance.now();
             const next = integrateCompletedChunk(activeChunks.current, request, result.chunk);
             publishActive(next, chunkIntegrationStartedAt);
@@ -280,7 +295,7 @@ export function World({
           });
       }
     },
-    [publishActive],
+    [onDiagnostics, publishActive],
   );
 
   const handlePlayerPosition = useCallback(
@@ -394,7 +409,11 @@ export function World({
         <RiverRoute
           source={source}
           onPosition={handlePlayerPosition}
-          streaming={() => runtimeDiagnostics.current}
+          streaming={() => ({
+            ...runtimeDiagnostics.current,
+            activeSnapshots: activeChunks.current.size,
+            cachedSnapshots: cache.current.size,
+          })}
         />
       ) : (
         <Player

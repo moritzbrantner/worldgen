@@ -1,0 +1,422 @@
+{
+  "inputs": {
+    "plan": {
+      "version": 1,
+      "rounds": 2,
+      "view": "-100,-80,180,-14",
+      "workers": 4,
+      "cases": {
+        "webgpu-reverse": {
+          "lane": "webgpu",
+          "route": "reverse",
+          "seconds": 12
+        },
+        "webgpu-orbit": {
+          "lane": "webgpu",
+          "route": "orbit",
+          "seconds": 16
+        },
+        "webgl2-orbit": {
+          "lane": "webgl2",
+          "route": "orbit",
+          "seconds": 16
+        },
+        "webgl2-reverse": {
+          "lane": "webgl2",
+          "route": "reverse",
+          "seconds": 12
+        }
+      },
+      "limits": {
+        "cpuP95Ms": [
+          0.15,
+          1.0
+        ],
+        "gpuP95Ms": [
+          0.1,
+          0.5
+        ],
+        "intervalP95Ms": [
+          0.15,
+          1.5
+        ],
+        "uploadP95Ms": [
+          0.2,
+          0.5
+        ],
+        "drawsP95": [
+          0.08,
+          12
+        ],
+        "trianglesP95": [
+          0.08,
+          15000
+        ],
+        "missingFrames": [
+          0.2,
+          30
+        ],
+        "viewGpuMs": [
+          0.15,
+          0.75
+        ],
+        "viewWallMs": [
+          0.2,
+          1.5
+        ]
+      }
+    },
+    "budget": {
+      "resolution": [
+        1920,
+        1080
+      ],
+      "quality": "high",
+      "grass": "medium",
+      "seed": "green hills",
+      "frames": 1800,
+      "fps": 60,
+      "max": {
+        "drawsP95": 390,
+        "forestLoadMs": 550,
+        "meadowLoadMs": 50,
+        "forestUploadBytes": 60000000,
+        "meadowAtlasBytes": 1400000
+      },
+      "sources": {
+        "field": {
+          "max": {
+            "trianglesP95": 835000,
+            "shadowTrianglesP95": 1020000,
+            "bladeVertices": 1020000
+          },
+          "min": {
+            "forestInstances": 1550,
+            "blades": 86000
+          }
+        },
+        "kit": {
+          "max": {
+            "trianglesP95": 865000,
+            "shadowTrianglesP95": 1040000
+          },
+          "min": {
+            "forestInstances": 1550,
+            "patches": 1500
+          }
+        }
+      }
+    },
+    "cases": [
+      "webgpu-reverse",
+      "webgpu-orbit",
+      "webgl2-orbit",
+      "webgl2-reverse"
+    ],
+    "sources": {
+      "worldgen": {
+        "commit": "a646eedb6f3a00e6674a378318728e41e23d28b7",
+        "dirty": false
+      },
+      "renderEngine": "git+https://github.com/moritzbrantner/render-engine?branch=main#7af9a8f7d50793f17160ccc6ebf6562241bd97fb",
+      "browserPackages": {
+        "@moritzbrantner/settings-browser": "github:moritzbrantner/settings#75529ba",
+        "@moritzbrantner/three-lighting": "github:moritzbrantner/render-engine#8294f84"
+      },
+      "meadowKit": {
+        "release": "asset-tooling greyhaven-meadow (rolling)",
+        "bundleSha256": "3ff9fc9c5988e495f9ff1d6c382f5f1c51e5623bdb7cb087d704b5e4f9ef236a"
+      },
+      "forestKits": {
+        "greyhaven-trees": "29e89fe8610ae93837a51ccd9e33b65c79e6551105a1ea26f2387cc2575cfa9f",
+        "greyhaven-pines": "a7af822775d812becc174909ce7d5815902248b456ecbec00938c183e749ba90",
+        "greyhaven-nature": "d39e975fa97b9472a035efd98987417e4cf77fa9844d34b1b2f33f57733312f6"
+      }
+    },
+    "kits": {
+      "crag-kit": "e9ac5695ee02867cc3de186e08ed284b1e9022d04da17ed714c5347a203d0f5f",
+      "greyhaven-deadwood": "4ba97738a2a456c6d0670ab813a80db8bc748d48a2aaac57c0ea4f550c82adc3",
+      "greyhaven-forest-floor": "18f8b8c940ffd5a57b94cab4adc5ed128babad7432de7ff2fc483779f0144048",
+      "greyhaven-meadow": "3ff9fc9c5988e495f9ff1d6c382f5f1c51e5623bdb7cb087d704b5e4f9ef236a",
+      "greyhaven-nature": "d39e975fa97b9472a035efd98987417e4cf77fa9844d34b1b2f33f57733312f6",
+      "greyhaven-old-growth": "03c5899479f8b41e62b994bd55c5523d547fad62fa3f27ff93275fdf860ae7e1",
+      "greyhaven-pines": "a7af822775d812becc174909ce7d5815902248b456ecbec00938c183e749ba90",
+      "greyhaven-terrain": "9897f29d9b80361499331f096076afa5b1cad613e9f7d39eabdace8bec0bfa03",
+      "greyhaven-trees": "29e89fe8610ae93837a51ccd9e33b65c79e6551105a1ea26f2387cc2575cfa9f",
+      "ivy": "4f352c4f8f8481ad96e7d1796513a37eddca5303537ad12db96f1876a65f3745",
+      "limestone-rocks": "0f2f5bc5bac78d0761b224f5aac7bc905dc5994838a695a5a46ea48c2c4cf15f",
+      "moss": "04298ffac5145d345a4bb839b549e04432dbac8f085e97435785c19475ae3ca6",
+      "outpost": "a08a9b68b2ec50e8c6503a9ac0cdeb31aaa893ca0134bb7618f62700b0b2b885",
+      "river-stones": "724bd86a5bee8409dcd6b57af05cc5c35685e526deba0019c6fc94ff8367551e",
+      "surface-detail": "36e90d310923c9dfd6f4601314367f6a5f5f7d3b54e1285d6b17917ba187a50a",
+      "woodland-bushes": "d7f4cbc560cc5bab64740a575c01f3d43cd21b160c986e62e727389a9647c613"
+    },
+    "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+    "desktopFilter": "ptyxis|brave|chrome --type=gpu-process.*--enable-crash-reporter|resources|loupe|Xwayland|gnome-shell|firefox-bin|/opt/Signal/signal-desktop --type=gpu-process",
+    "gpu": "NVIDIA GeForce RTX 3060 Ti, 595.112.07"
+  },
+  "results": {
+    "webgpu-reverse": {
+      "device": {
+        "browser": "160.0.8195.19",
+        "backend": "BrowserWebGpu",
+        "renderer": null,
+        "capabilities": "Capabilities { max_texture_size: 8192, max_texture_array_layers: 256, msaa_samples: 4, clustered_lighting: true, gpu_culling: true, gpu_cut: false, sky: true, unclipped_depth: true, timestamps: true, max_shadowed_point_lights: 42, max_shadowed_spot_lights: 252, max_anisotropy: 16, light_shafts: true }"
+      },
+      "samples": {
+        "intervalP95Ms": [
+          11.2,
+          12.9
+        ],
+        "cpuP95Ms": [
+          8.0,
+          8.4
+        ],
+        "drawsP95": [
+          348.0,
+          362.0
+        ],
+        "trianglesP95": [
+          21558.0,
+          21553.0
+        ],
+        "longFrames": [
+          9,
+          8
+        ],
+        "pathMetres": [
+          138.52,
+          125.184
+        ],
+        "maxVisible": [
+          49,
+          49
+        ],
+        "maxDesired": [
+          49,
+          49
+        ],
+        "maxCache": [
+          96,
+          96
+        ],
+        "maxQueue": [
+          0,
+          9
+        ],
+        "maxColliders": [
+          9,
+          9
+        ],
+        "callbacks": [
+          2917,
+          2692
+        ]
+      },
+      "warnings": []
+    },
+    "webgpu-orbit": {
+      "device": {
+        "browser": "160.0.8195.19",
+        "backend": "BrowserWebGpu",
+        "renderer": null,
+        "capabilities": "Capabilities { max_texture_size: 8192, max_texture_array_layers: 256, msaa_samples: 4, clustered_lighting: true, gpu_culling: true, gpu_cut: false, sky: true, unclipped_depth: true, timestamps: true, max_shadowed_point_lights: 42, max_shadowed_spot_lights: 252, max_anisotropy: 16, light_shafts: true }"
+      },
+      "samples": {
+        "intervalP95Ms": [
+          5.6,
+          5.2
+        ],
+        "cpuP95Ms": [
+          3.5,
+          3.3
+        ],
+        "drawsP95": [
+          356.0,
+          356.0
+        ],
+        "trianglesP95": [
+          21424.0,
+          21424.0
+        ],
+        "longFrames": [
+          11,
+          12
+        ],
+        "pathMetres": [
+          0.0,
+          0.0
+        ],
+        "maxVisible": [
+          49,
+          49
+        ],
+        "maxDesired": [
+          49,
+          49
+        ],
+        "maxCache": [
+          81,
+          81
+        ],
+        "maxQueue": [
+          0,
+          0
+        ],
+        "maxColliders": [
+          9,
+          9
+        ],
+        "callbacks": [
+          3956,
+          4128
+        ]
+      },
+      "warnings": []
+    },
+    "webgl2-orbit": {
+      "device": {
+        "browser": "160.0.8195.19",
+        "backend": null,
+        "renderer": "ANGLE (NVIDIA, Vulkan 1.4.329 (NVIDIA NVIDIA GeForce RTX 3060 Ti (0x00002489)), NVIDIA)",
+        "capabilities": {
+          "maxTextureSize": 32768,
+          "maxTextureArrayLayers": 2048,
+          "msaaSamples": 4,
+          "clusteredLighting": false,
+          "gpuCulling": false,
+          "sky": true,
+          "unclippedDepth": false,
+          "timestamps": true,
+          "maxShadowedPointLights": 4,
+          "maxShadowedSpotLights": 4,
+          "maxAnisotropy": 16,
+          "lightShafts": false
+        }
+      },
+      "samples": {
+        "intervalP95Ms": [
+          7.6,
+          7.7
+        ],
+        "cpuP95Ms": [
+          7.3,
+          7.4
+        ],
+        "drawsP95": [
+          719.0,
+          719.0
+        ],
+        "trianglesP95": [
+          5709594.0,
+          5709594.0
+        ],
+        "longFrames": [
+          0,
+          0
+        ],
+        "pathMetres": [
+          0.0,
+          0.0
+        ],
+        "maxVisible": [
+          49,
+          49
+        ],
+        "maxDesired": [
+          49,
+          49
+        ],
+        "maxCache": [
+          81,
+          81
+        ],
+        "maxQueue": [
+          0,
+          0
+        ],
+        "maxColliders": [
+          9,
+          9
+        ],
+        "callbacks": [
+          3595,
+          3654
+        ]
+      },
+      "warnings": []
+    },
+    "webgl2-reverse": {
+      "device": {
+        "browser": "160.0.8195.19",
+        "backend": null,
+        "renderer": "ANGLE (NVIDIA, Vulkan 1.4.329 (NVIDIA NVIDIA GeForce RTX 3060 Ti (0x00002489)), NVIDIA)",
+        "capabilities": {
+          "maxTextureSize": 32768,
+          "maxTextureArrayLayers": 2048,
+          "msaaSamples": 4,
+          "clusteredLighting": false,
+          "gpuCulling": false,
+          "sky": true,
+          "unclippedDepth": false,
+          "timestamps": true,
+          "maxShadowedPointLights": 4,
+          "maxShadowedSpotLights": 4,
+          "maxAnisotropy": 16,
+          "lightShafts": false
+        }
+      },
+      "samples": {
+        "intervalP95Ms": [
+          6.5,
+          5.9
+        ],
+        "cpuP95Ms": [
+          5.7,
+          5.5
+        ],
+        "drawsP95": [
+          730.0,
+          715.0
+        ],
+        "trianglesP95": [
+          5665699.0,
+          5525524.0
+        ],
+        "longFrames": [
+          0,
+          1
+        ],
+        "pathMetres": [
+          124.715,
+          138.586
+        ],
+        "maxVisible": [
+          49,
+          49
+        ],
+        "maxDesired": [
+          49,
+          49
+        ],
+        "maxCache": [
+          96,
+          96
+        ],
+        "maxQueue": [
+          4,
+          0
+        ],
+        "maxColliders": [
+          9,
+          9
+        ],
+        "callbacks": [
+          2894,
+          2905
+        ]
+      },
+      "warnings": []
+    }
+  }
+}

@@ -3,13 +3,21 @@
 The ordinary world's rivers and lakes on render-engine's water (#124): a
 continuous waterline, flow and foam derived from the canonical hydrology, wet
 banks and exposed gravel, and the engine's water effects and reflections.
-Collision and generation are unchanged.
+The river and geological valley share a downhill profile along increasing z.
+Long pools alternate with steeper reaches. The profile compresses distance
+far from the origin to bound elevation. It approximates river flow with a
+graded surface and animated current. It does not simulate discharge or floods.
+
+In the ordinary world the banks rise from the waterline in two rock ledges
+on alternating sides. The opposite bank offers a gentler approach. The
+heightfield, collision and water all sample this profile in world space.
+The interior of a lake stays level and its basin stays clear of the river.
 
 ## What generation provides
 
 Everything comes from the final surface's existing water bodies:
 
-- the river corridor along `river_centre_x(z)`, 15 m wide and 2.3 m deep at
+- the river corridor along `river_centre_x(z)`, 15 m wide with a 1.61 m bed cut at
   its centre;
 - the lake of each region;
 - their levels (`WaterSample`).
@@ -31,7 +39,7 @@ channels:
   - flow-plane u and v in metres. u is world z (downstream) and v is the
     distance across from the river's centre line, continuous everywhere,
     lakes included.
-  - the local current, as a share of the river's. It is 1 mid-river and 0.15
+  - the local current, as a share of the river's. It ranges from 0.55 to 1 mid-river with slope, reaches 0.15
     at the banks, following the corridor's profile, and 0 on lakes and dry
     ground.
   - the foam the shore allows: 1 on the river, 0.35 on lakes.
@@ -44,23 +52,20 @@ Every value is a pure function of the world position, as the samplers are.
 Neighbouring chunks of any resolution agree on their shared vertices, and the
 seams stay closed.
 
-**What stays the same.** `positions`, `normals`, `indices`, climate,
-`water_depths`, overhangs and every tree, shrub and rock are unchanged.
-`ground_channels_match_main_before_the_shores` pins them, default and valley,
-to their hashes on `main` before this change. So the collision inputs are
-unchanged: the river route's collision digest is still `496b3bed3e071f87`.
-The meadow's placement reads `water_depths`, so it is unchanged too. The full
-snapshot golden hashes were recaptured for the colours and water channels.
+The regression tests sample the channel every metre across three seeds,
+check the bed is submerged and verify the valley grade and both bluff faces.
+Use `--view 100,22,44,-13,5.3` on `green hills` to inspect the first drop.
 
 ## What the renderers draw
 
 The native viewer (`apps/wgpu-viewer/src/scene.rs`) and both browser lanes
 (`apps/web-render/src/scene.rs`; on WebGL 2 through a mirrored `World`, #193)
-build the same water mesh.
+use `worldgen_scene::layers::water_surface` to build one mesh format.
+River normals follow the same grade as the current. Still water faces up.
 
 The mesh carries:
 
-- u and v as UVs (`FlowSpace::Uv`, flow 0.6 m/s along u);
+- u and v as UVs (`FlowSpace::Uv`, maximum flow 1.45 m/s along u);
 - the current and the foam allowance as the vertex colour's red and green
   (`vertex_inputs`);
 - the depth as its alpha, for the fallback depth.

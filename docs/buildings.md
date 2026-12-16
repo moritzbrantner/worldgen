@@ -34,32 +34,48 @@ The renderers own the kit and fit its compositions to the placement.
   `ridgeTop`. A second hash picks the roof: shingle (60 %) or slate.
   `BuildingPlan` holds these numbers. A test checks them against the fetched
   kit's descriptor.
-- **On the ground.** The base sits `PLINTH_BURY` (0.4 m) under the highest
-  ground under the footprint, so the uphill side hides at most that much of
-  the kit's 0.5 m plinth. Where the ground falls further, the kit's socles
-  reach down to the lowest ground (the placement's `foundation` depth). Nothing floats, and nothing
-  is buried past its plinth. In front of the door, `door_drop` records how far
-  the ground lies under the base (#146): the door steps go down that far, in
-  the kit's 0.25 m treads, at most four.
+- **On the ground.** The site search checks the approach and rejects wet or
+  steep entrances. A 9 × 9 grid under the chosen plan sets the finished floor
+  45 mm above the highest sample. Sites requiring a foundation over 1 m or
+  a door drop over 60 cm are omitted.
 - **Clearings** (#146). No tree, shrub, rock or meadow patch stands in a
   building: scenery keeps clear of its footprint, chimney and steps
   (`BuildingPlacement::clearing`) by 3 m for trees, 1.5 m for shrubs and
   1.2 m for rocks, and the meadow's patches and grass field by the clearing
   itself. A building's clearing lies within its own chunk.
-- **Collision.** The `cave_*` trimesh channels, near-field collision as the
-  arch was, now hold the building's massing: a closed box over the footprint,
-  from the bottom of the foundation to the wall top, under the roof's prism
-  up to the ridge (16 triangles). Since #146 it also holds the chimney with
-  its socle (a box out of its wall, from under the socle to the chimney top,
-  12 triangles) and, where there are steps, a ramp from the threshold down to
-  the ground in front (8 triangles). Rapier and the physics probe take it
-  unchanged. It is collision only: no lane draws it (#194).
+- **Collision.** Rapier receives closed solids in the existing `cave_*`
+  trimesh for the floor, walls, lintel, gable, chimney, open door leaf,
+  farmhouse partition and furniture. The 1.2 × 2.2 m entrance has a smooth
+  ramp across the visible steps. Furniture uses conservative boxes, so the
+  player cannot walk under a table. Hinged doors stay open.
 - **Snapshot.** `ChunkSnapshot.buildings` lists the chunk's placement (zero
   or one). It crosses to the browser with the trees in the chunk's header.
 
-On `green hills`, 60 buildings stand within ±8 chunks of the origin. Their
-ground rises 0.23–3.6 m under the footprint, with a median of 0.5 m. Over 90 %
-need a foundation under 1 m.
+## Rooms and verification
+
+`BuildingPlan::fixtures` in `worldgen-core/src/interiors.rs` lays out each
+room in metres in the plan frame. Add a fixture with a base centre, size and
+quarter turn. Asset Tooling compiles `collisionProxies` from Outpost and
+measures the selected interior models. `Fixture::transform` applies the same
+pivot, pose, fit and placement to both the baked proxy and drawn model. Keep the
+entrance, central aisle and farmhouse passage free. The first two building
+levels draw the floor and furnishings. The renderer loads one model per
+asset and shares the meshes across all buildings.
+
+Run `bash apps/web-three/scripts/fetch-outpost-kit.sh` again after updating
+an older checkout. For a local kit that is already fetched, run
+`bun apps/web-three/scripts/interior-kit.ts install apps/web-three/public/kits/outpost`.
+This verifies the checked-in producer output and adds it to the same kit
+manifest consumed by the native and browser lanes.
+
+From `apps/web-three`, run `bun run build:wasm && bun scripts/walk-interiors.ts`.
+It drives the actual player capsule with Rapier across the generated terrain
+and building meshes on seed `green hills`. It enters and exits every building
+in an 11 × 11 chunk sample and checks solid walls and tables. With the built app running, use
+`heavy --gpu uv run --with playwright scripts/walk-smoke.py --house` for
+a keyboard walk through the east entrance on WebGPU and WebGL 2. For a visual check,
+build the native viewer and use `--view 90,0.1,161,-7,2.8` outside and
+`--view 80.91,3.54,164,-14,2.1` inside the same house.
 
 ## Drawing
 

@@ -74,28 +74,10 @@ fn origin(chunks: &[ChunkSnapshot]) -> (f32, f32) {
         })
 }
 
-/// The overhang's centre and roof underside, from its mesh: `worldgen-core` emits it as closed
-/// boxes of 8 vertices (two supports, then the roof), so the underside is the highest box base.
+/// Aim the independent probes from the placed plan. The order and topology
+/// of the collision vertices are properties of the current producer bake.
 fn overhang_centre(chunk: &ChunkSnapshot) -> [f32; 3] {
-    // The building's walls and roof: the massing's first ten vertices (the walls' box and
-    // the ridge). Its chimney and steps (#146) follow them and would shift the centre and the
-    // base this aims the rays and routes by.
-    let (points, _) = chunk.cave_positions.as_chunks::<3>();
-    let points = &points[..points.len().min(10)];
-    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-    for p in points {
-        for axis in 0..3 {
-            lo[axis] = lo[axis].min(p[axis]);
-            hi[axis] = hi[axis].max(p[axis]);
-        }
-    }
-    let roof = points
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|corners| corners.iter().map(|p| p[1]).fold(f32::MAX, f32::min))
-        .fold(f32::MIN, f32::max);
-    [(lo[0] + hi[0]) * 0.5, roof, (lo[2] + hi[2]) * 0.5]
+    chunk.buildings[0].to_world([0.0, worldgen_core::WALL_TOP, 0.0])
 }
 
 #[test]
@@ -158,7 +140,7 @@ fn rays_under_and_into_the_overhang_match_rapier() {
     let rapier = RapierScene::new(&chunks);
     let [cx, roof, cz] = overhang_centre(&centre);
     let (mut worst, mut overhang_hits) = (0.0f32, 0);
-    // Horizontal rays at several heights toward the supports and through the underpass, and
+    // Horizontal rays at several heights through the walls and openings, and
     // upward rays from under the roof.
     for (origin, direction) in (0..40)
         .map(|i| {

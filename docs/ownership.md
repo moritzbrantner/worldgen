@@ -35,8 +35,9 @@ does not follow them yet.
   not one per viewer and lane.
 - Kits are required (#194). worldgen draws no stand-in for a kit asset: a missing kit is an error
   naming its fetch script (the native viewer stops, the page shows it), and a generated thing
-  with no kit asset gets an asset-tooling issue, not a placeholder shape. Collision massing and
-  proxies (the buildings' massing, the rocks' `worldgen_rocks::primitive`) are collision only.
+  with no kit asset gets an asset-tooling issue, not a placeholder shape. Asset Tooling supplies collision
+  geometry. Worldgen selects and places the matching shapes. Rapier owns
+  runtime contacts, the player capsule and the procedural terrain heightfield.
 
 ## Where the code does not follow this yet (2026-12-13)
 

@@ -169,10 +169,10 @@ impl MirroredWorld {
         self.composition.plant_fit()
     }
 
-    /// The rock kits' collision meshes as JSON ([`Composition::rock_collisions`]).
-    #[wasm_bindgen(js_name = rockCollisions)]
-    pub fn rock_collisions(&self) -> String {
-        self.composition.rock_collisions()
+    /// The scenery kits' collision meshes as JSON ([`Composition::scenery_collisions`]).
+    #[wasm_bindgen(js_name = sceneryCollisions)]
+    pub fn scenery_collisions(&self) -> String {
+        self.composition.scenery_collisions()
     }
 
     /// Draws the meadow kit at `quality` and the grass field at `field` (#156), each `low`,

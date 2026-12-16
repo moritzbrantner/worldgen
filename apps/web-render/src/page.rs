@@ -372,11 +372,11 @@ impl WorldRenderer {
             .with(|page, _| page.composition.kit_file_missing(release, path));
     }
 
-    /// The rock kits' collision meshes as JSON ([`Composition::rock_collisions`]).
-    #[wasm_bindgen(js_name = rockCollisions)]
-    pub fn rock_collisions(&self) -> String {
+    /// The scenery kits' collision meshes as JSON ([`Composition::scenery_collisions`]).
+    #[wasm_bindgen(js_name = sceneryCollisions)]
+    pub fn scenery_collisions(&self) -> String {
         self.running
-            .with(|page, _| page.composition.rock_collisions())
+            .with(|page, _| page.composition.scenery_collisions())
     }
 
     /// Draws the meadow kit at `quality` and its grass as render-engine's grass field at

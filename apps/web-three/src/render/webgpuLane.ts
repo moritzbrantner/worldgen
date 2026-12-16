@@ -3,7 +3,7 @@ import type { FarTerrainPart } from "../world/types";
 import { composedLane, type CompositionSink } from "./composition";
 import { fetchKits, payloadOf, type RenderModule } from "./compositionProtocol";
 import { publishPlantFit } from "../world/plantFit";
-import { publishRockCollisions } from "./rocks";
+import { publishSceneryMeshes } from "./scenery";
 import type { LaneReport, LaneState, MeadowChoice, RenderLane } from "./lane";
 
 type WorldRenderer =
@@ -106,7 +106,7 @@ export async function startWebGpuLane(
         () => disposed,
         publishPlantFit,
       );
-      if (!disposed) publishRockCollisions(renderer.rockCollisions());
+      if (!disposed) publishSceneryMeshes(renderer.sceneryCollisions());
       return read;
     },
     setMeadow(quality, field) {

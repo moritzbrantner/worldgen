@@ -95,6 +95,49 @@ pub fn srgb(hex: u32) -> Vec4 {
     Vec4::new(channel(16), channel(8), channel(0), 1.0)
 }
 
+/// The water surface (#124): the flow plane's downstream and across metres
+/// as UVs, the local current and the foam allowed as the colour's red and
+/// green (`WaterMaterial::vertex_inputs`), the depth as its alpha for the
+/// material's fallback where nothing is drawn behind it. Only referenced
+/// vertices are kept; a chunk without attributes gets still water.
+pub fn water_surface(
+    positions: &[f32],
+    depths: &[f32],
+    attributes: &[f32],
+    indices: &[u32],
+) -> Option<MeshData> {
+    if indices.is_empty() {
+        return None;
+    }
+    let source = positions.as_chunks::<3>().0;
+    let mut remap = vec![u32::MAX; source.len()];
+    let mut mesh = MeshData::default();
+    for &index in indices {
+        let slot = &mut remap[index as usize];
+        if *slot == u32::MAX {
+            *slot = mesh.positions.len() as u32;
+            mesh.positions
+                .push(Vec3::from_array(source[index as usize]));
+            let depth = depths.get(index as usize).copied().unwrap_or(0.0);
+            let alpha = (depth / WATER_FALLBACK_DEPTH).clamp(0.0, 1.0);
+            let at = index as usize * worldgen_core::WATER_ATTRIBUTES;
+            let [u, v, current, foam] = attributes
+                .get(at..at + worldgen_core::WATER_ATTRIBUTES)
+                .map_or([0.0; 4], |a| [a[0], a[1], a[2], a[3]]);
+            let fall = if current > 0.0 {
+                worldgen_core::river_fall(u)
+            } else {
+                0.0
+            };
+            mesh.normals.push(Vec3::new(0.0, 1.0, fall).normalize());
+            mesh.uvs.push(Vec2::new(u, v));
+            mesh.colors.push(Vec4::new(current, foam, 0.0, alpha));
+        }
+        mesh.indices.push(*slot);
+    }
+    Some(mesh)
+}
+
 /// The river and lakes' water (#124). The mesh carries
 /// the flow plane as UVs in metres, u downstream, and the local current and the foam its shore
 /// allows as vertex colour: a clear stream, fastest mid-river, slack at the banks and still on
@@ -102,7 +145,9 @@ pub fn srgb(hex: u32) -> Vec4 {
 /// bed.
 pub fn water_material() -> WaterMaterial {
     WaterMaterial {
-        flow: Vec2::new(0.6, 0.0),
+        absorption: Vec3::new(1.45, 0.58, 0.44),
+        scattering: Vec3::new(0.018, 0.105, 0.125),
+        flow: Vec2::new(1.45, 0.0),
         flow_space: FlowSpace::Uv,
         vertex_inputs: true,
         ripple_scale: 0.9,
@@ -127,10 +172,13 @@ pub fn apply_water_reflections(
     viewport: &mut Viewport,
     quality: &ResolvedQuality,
 ) {
-    // render-engine's defaults, the hidden-water skip among them: natively a plane whose water
+    // Keep adjoining reaches on one reflection across a riffle. A plane whose water
     // is hidden or a sliver draws no pass (#301, #357). It has no effect in browsers, where
     // render-engine leaves the queries off (render-engine #317, #318).
-    let reflections = (quality.profile != QualityProfile::Low).then(WaterReflections::default);
+    let reflections = (quality.profile != QualityProfile::Low).then_some(WaterReflections {
+        plane_tolerance: 2.25,
+        ..Default::default()
+    });
     viewport.set_water_reflections(renderer, reflections);
 }
 

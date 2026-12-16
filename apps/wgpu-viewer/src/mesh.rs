@@ -4,14 +4,14 @@
 //! plants, rocks and buildings, as `worldgen-scene`'s [`Chunk`]. The
 //! buildings' collision massing is collision's alone; it is not drawn (#194).
 
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use worldgen_core::{ChunkSnapshot, ValleyDetailMesh};
 use worldgen_forest::PlantFit;
 use worldgen_meadow::MeadowChunk;
 use worldgen_scene::{chunks::Chunk, layers::GroundLayers};
 
-pub use worldgen_scene::layers::{POSITION_QUANTUM, WATER_FALLBACK_DEPTH};
+pub use worldgen_scene::layers::{POSITION_QUANTUM, water_surface};
 
 /// One generated chunk as the scene uploads it.
 pub type ChunkPayload = Chunk;
@@ -158,41 +158,6 @@ fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec<u32
         indices,
         ..MeshData::default()
     }
-}
-
-/// The water surface's used vertices, facing up (#124): the flow plane's
-/// downstream and across metres as UVs, the local current and the foam
-/// allowed as the colour's red and green (`WaterMaterial::vertex_inputs`) and
-/// the depth as its alpha ([`WATER_FALLBACK_DEPTH`]); `None` without water.
-fn water_surface(
-    positions: &[f32],
-    depths: &[f32],
-    attributes: &[f32],
-    indices: &[u32],
-) -> Option<MeshData> {
-    if indices.is_empty() {
-        return None;
-    }
-    let source = vectors(positions);
-    let mut remap = vec![u32::MAX; source.len()];
-    let mut mesh = MeshData::default();
-    for &index in indices {
-        let slot = &mut remap[index as usize];
-        if *slot == u32::MAX {
-            *slot = mesh.positions.len() as u32;
-            mesh.positions.push(source[index as usize]);
-            mesh.normals.push(Vec3::Y);
-            let alpha = (depths[index as usize] / WATER_FALLBACK_DEPTH).clamp(0.0, 1.0);
-            let at = index as usize * worldgen_core::WATER_ATTRIBUTES;
-            let &[u, v, current, foam] = &attributes[at..at + 4] else {
-                unreachable!("four attributes a vertex")
-            };
-            mesh.uvs.push(Vec2::new(u, v));
-            mesh.colors.push(Vec4::new(current, foam, 0.0, alpha));
-        }
-        mesh.indices.push(*slot);
-    }
-    Some(mesh)
 }
 
 /// Hangs a vertical skirt of `depth` metres under the four borders of a
@@ -344,7 +309,14 @@ mod tests {
         let water = payload.water.as_ref().expect("water");
         assert_eq!(water.indices.len() / 3, water_triangles);
         assert!(water.positions.len() < 17 * 17, "only used vertices");
-        assert!(water.normals.iter().all(|normal| *normal == Vec3::Y));
+        for (normal, color) in water.normals.iter().zip(&water.colors) {
+            assert!(normal.is_normalized() && normal.y > 0.95);
+            if color.x > 0.0 {
+                assert!(normal.z > 0.0, "river must face downstream");
+            } else {
+                assert_eq!(*normal, Vec3::Y);
+            }
+        }
         assert!(
             water
                 .colors

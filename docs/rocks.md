@@ -55,8 +55,7 @@ their output was checked against `main` before the golden hashes were recaptured
 
 `crates/worldgen-rocks` maps each kind and variant to a kit piece (`PIECES`) and holds what every
 lane shares: the transform (`place`: `translate · arc(+y → up) · rotate_y · scale`), the packing
-the generation worker hands both browser lanes (`pack`, `ROCK_FLOATS`), each solid piece's collision
-proxy (`primitive`: an icosahedron fitted to its footprint and height, collision only) and, with
+the generation worker hands both browser lanes (`pack`, `ROCK_FLOATS`), each piece's collision type and, with
 `worldgen-scene`, the
 render-engine layer (`RockLayer`, `ShownRocks`).
 
@@ -100,7 +99,7 @@ stands in for its pieces.
   render-engine#553). On WebGL 2 the same layer draws through a mirrored `World`.
 - **Collision.** The page's Rapier colliders take each solid piece's declared `collisionMesh`
   from the same read kits (`worldgen_scene::kits::rock_collisions`, the lane's
-  `rockCollisions`), its collision proxy's hull until they are read.
+  `sceneryCollisions`). A disabled kit contributes no bodies.
 
 **Not used: `sandstone-kit`.** asset-tooling's `sandstone-kit` release is the red sandstone
 *building* kit (walls, windows, doors, gables, roofs and a chimney, `sandstone.kit.*`), not rock:
@@ -111,8 +110,7 @@ geology.
 
 Rapier collides with the solid rocks of the near-field chunks ([terrain
 collision](terrain-collision.md)): each piece's declared collision mesh at the rock's transform, a
-convex hull for compact stones and the closed mesh for outcrops and blocks, or its collision proxy's hull
-before the kits arrive. Debris is walk-on. The native viewer has no physics, and its same-seed
+convex hull for compact stones and the closed mesh for outcrops and blocks. Debris is walk-on. The native viewer has no physics, and its same-seed
 collision digest (heightfields and overhangs) is unchanged.
 
 ## Evidence

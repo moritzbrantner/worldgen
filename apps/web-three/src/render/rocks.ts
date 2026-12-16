@@ -4,7 +4,7 @@ import { loadWasm } from "../world/loadWorld";
  * The rocks (`docs/rocks.md`): worldgen-core's rocks drawn from asset-tooling's rock kits, as
  * `crates/worldgen-rocks` draws them natively and on WebGPU. The page's generation worker places
  * each chunk's rocks (`worldgen-wasm` packs `ChunkSnapshot.rockPlacements`); the pieces' table
- * (kit, key, footprint, collision, collision proxy) is `worldgen_rocks::pieces_json`, read from the
+ * (kit, key, footprint, collision type) is `worldgen_rocks::pieces_json`, read from the
  * adapter, so neither lane nor the Rapier colliders repeat it.
  */
 
@@ -24,8 +24,6 @@ export type RockPiece = {
   mossy: boolean;
   /** The collision Rapier builds from it (`worldgen_rocks::Collider`). */
   collider: "hull" | "mesh" | "none";
-  /** Its collision proxy until its kit's collision mesh is read, in its frame (never drawn). */
-  primitive: { positions: number[]; indices: number[] };
 };
 
 export type RockTable = { rockFloats: number; switch: number[]; pieces: RockPiece[] };
@@ -64,40 +62,6 @@ export function rockOrigin(packed: Float32Array, rock: PackedRock): [number, num
 export function rockMatrix(packed: Float32Array, rock: PackedRock): Float32Array {
   return packed.subarray(rock.at + 6, rock.at + 22);
 }
-
-/** A rock kit piece's declared closed collision mesh (`collisionMesh`), in its frame. */
-export type RockCollision = { vertices: Float32Array; triangles: Uint32Array };
-
-/** The rock kits' collision meshes by piece index, as the composition read them. */
-export type RockCollisions = ReadonlyMap<number, RockCollision>;
-
-let collisions: RockCollisions | null = null;
-const listeners = new Set<(collisions: RockCollisions) => void>();
-
-/**
- * The rock kits' collision meshes from the lane's composition (`rockCollisions`: the descriptors
- * render-engine's kit reader read, `worldgen_scene::kits::rock_collisions`), for the Rapier
- * colliders: JSON by piece index, flat `vertices` and `triangles`. Empty where the kits were not
- * read (`?rocks=off`, not fetched): every solid rock then collides as its collision proxy.
- */
-export function publishRockCollisions(json: string): void {
-  const parsed = JSON.parse(json) as Record<string, { vertices: number[]; triangles: number[] }>;
-  collisions = new Map(
-    Object.entries(parsed).map(([piece, mesh]) => [
-      Number(piece),
-      { vertices: new Float32Array(mesh.vertices), triangles: new Uint32Array(mesh.triangles) },
-    ]),
-  );
-  for (const listener of listeners) listener(collisions);
-}
-
-/** Calls `listener` with the rock kits' collision meshes once they are read; returns its removal. */
-export function onRockCollisions(listener: (collisions: RockCollisions) => void): () => void {
-  listeners.add(listener);
-  if (collisions) listener(collisions);
-  return () => listeners.delete(listener);
-}
-
 /** Whether the page draws the rocks from their kits; `?rocks=off` draws none (#194). */
 export function rocksEnabled(search: string): boolean {
   return new URLSearchParams(search).get("rocks") !== "off";

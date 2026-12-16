@@ -24,14 +24,10 @@ let detail = generate_valley_detail(world, coord, detail_config)?; // visual onl
 
 A seeded world uses `SeededWorld::surface().geological_valley()`.
 `generate_chunk` and `SeededWorld::generate_chunk` stay on the default source,
-whose output is byte-identical to `main` before the valley existed: every
-channel of six reference chunks and the demo world is pinned by
-`default_output_matches_the_main_golden_hash` (captured on 790b1cb). The
-valley's own output is pinned separately by `valley_output_matches_its_golden_hash`.
-
-The valley is shaped from the shared natural field: its floor and rims follow
-the default natural height (`terrain_height`), climate and biomes are
-unchanged, and every value is a pure function of world position and seeds.
+which has its own golden hashes. The valley's output is pinned by
+`valley_output_matches_its_golden_hash`. Its rims follow `terrain_height`.
+The floor follows the shared [river grade](river-surfaces.md) five metres
+lower. Climate and biomes still come from the shared field.
 
 ## Seeds
 
@@ -42,8 +38,7 @@ only through the shared natural field the valley reads. The valley is
 world-scale geography, so only the world's valley seed is read: an area's
 valley pin changes no output and no fingerprint. A valley artifact's
 fingerprint covers the world's valley seed and the terrain seeds over its area
-and over the valley axis strip on its rows (the floor on a row is the natural
-height at the axis). Its digest covers the valley's final heights, water levels
+and over the valley axis strip on its rows. Its digest covers the valley's final heights, water levels
 and depths.
 
 ## Valley geometry

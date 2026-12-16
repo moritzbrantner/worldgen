@@ -296,7 +296,7 @@ fn the_fetched_rock_kits_declare_their_collision() {
         .find(|p| p.kit == RockKitName::Limestone && p.collider() != worldgen_rocks::Collider::None)
         .unwrap()
         .key;
-    assert!(rock_collision(&kit, key).is_some());
+    assert!(piece_collision(&kit, key).is_some());
 }
 
 /// The meadow kit reads whole: each species at full detail and `lod1`, feet at the root.
@@ -551,5 +551,20 @@ fn the_overgrowth_sites_are_the_fetched_meshes() {
             "{top:?}: hangs {gap} m over"
         );
         assert!(poking <= 0.05, "{top:?}: the stone pokes through {poking}");
+    }
+}
+
+#[test]
+fn the_fetched_trees_supply_trunk_meshes() {
+    let Some(kits) = kits(KitLayer::Forest) else {
+        return;
+    };
+    let meshes = tree_collisions(&kits);
+    for model in Model::all().filter(|m| m.is_tree()) {
+        let (_, v, t) = meshes
+            .iter()
+            .find(|(m, ..)| *m == model)
+            .unwrap_or_else(|| panic!("no trunk proxy for {}", model.key()));
+        assert!(v.len() >= 12 && t.len() >= 12);
     }
 }

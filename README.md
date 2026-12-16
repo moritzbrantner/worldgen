@@ -181,9 +181,13 @@ A saved `SeedSpec` sets explicit seeds per world, continent, region and subregio
 
 Hydrology is generated in `worldgen-core` from world-space coordinates. A deterministic 512-unit region chooses at most one lake center and level; a continuous meandering river corridor uses the same seed and world-space samples on either side of every chunk edge. The core carves banks below each water surface and emits water mesh indices as part of the chunk snapshot. The frontend only renders that mesh, so chunk order and streaming cannot change water topology.
 
-## Hybrid caves and overhangs
+The [river](docs/river-surfaces.md) descends towards increasing z through pools and faster drops. Bluffs alternate with low banks. Groves share the distant canopy's ecology field, with alders and shrubs along dry banks.
 
-Most terrain remains a deterministic heightfield. Selected chunks additionally own a deterministic closed rock-overhang trimesh: two supports and a roof create an open underpass that a single `(x,z) → height` surface cannot represent. The mesh is fully owned inside one chunk (so no inter-chunk volumetric cracks), emitted by `worldgen-core`, rendered as a separate streamed resource, and attached to a near-field Rapier trimesh collider; the ground itself collides as a Rapier heightfield on the drawn triangles ([terrain collision](docs/terrain-collision.md)). This is intentionally a hybrid extension rather than a general voxel system or editable terrain.
+## Enterable buildings
+
+On the browser's default `green hills` seed, open `?view=83.62,4.22,180,0` and press W to enter the house. Press S to back out. For a river view use `?view=100,22,44,-13,5.3`. Existing checkouts should refresh the Outpost kit once with `bash apps/web-three/scripts/fetch-outpost-kit.sh`.
+
+[Houses, farmhouses and smithies](docs/buildings.md) share the same room and placement system. Asset Tooling supplies collision from the building modules, floor and furniture. The page uses the actual [tree and rock collision meshes](docs/terrain-collision.md) at the transforms used for drawing. Rapier still handles character motion and the generated terrain heightfield.
 
 ## Grass Lab
 

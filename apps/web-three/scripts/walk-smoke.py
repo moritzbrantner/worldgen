@@ -86,6 +86,31 @@ def walk(page, key, seconds):
     return {"key": key, "from": before, "to": after, "metres": ground_distance(before, after)}
 
 
+def walk_house(page, case):
+    """Traverse the east entrance of the green hills house in chunk (1, 0)."""
+    # Plan centre (78.62, 4.22), east wall x=81.62, floor y=0.88.
+    walks = []
+    for key, direction, goal in [("KeyW", -1, 79.9), ("KeyS", 1, 83.0)]:
+        before = player(page)["position"]
+        page.keyboard.down(key)
+        try:
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                page.wait_for_timeout(50)
+                position = player(page)["position"]
+                if direction * (position[0] - goal) >= 0:
+                    break
+        finally:
+            page.keyboard.up(key)
+        assert direction * (position[0] - goal) >= 0, f"{key} blocked at {position}"
+        assert abs(position[2] - 4.22) < 0.3, f"missed doorway at {position}"
+        if key == "KeyW":
+            assert abs(position[1] - 1.78) < 0.1, f"off the floor at {position}"
+        walks.append({"key": key, "from": before, "to": position,
+                      "metres": ground_distance(before, position)})
+    case.update(walks=walks, metres=min(w["metres"] for w in walks), ok=True)
+
+
 def run_case(browser, args, lane, seed):
     context = browser.new_context(viewport={"width": 1280, "height": 720})
     page = context.new_page()
@@ -93,7 +118,8 @@ def run_case(browser, args, lane, seed):
     page.on("pageerror", lambda error: errors.append(str(error)))
     case = {"lane": lane, "seed": seed}
     try:
-        page.goto(f"{args.url}?renderer={lane}")
+        view = "&view=83.62,4.22,180,0" if args.house else ""
+        page.goto(f"{args.url}?renderer={lane}{view}")
         # The default world's player first, then the seed's own.
         first = wait_player(page, 0, args.timeout)
         if seed != page.input_value("#seed"):
@@ -112,6 +138,9 @@ def run_case(browser, args, lane, seed):
         assert case["backend"] == lane, f"drew on {case['backend']}, asked {lane}"
         case["spawn"] = state["spawn"]
         case["settled"] = player(page)["position"]
+        if args.house:
+            walk_house(page, case)
+            return case
         walks = []
         for key in KEYS:
             walks.append(walk(page, key, args.seconds))
@@ -149,7 +178,10 @@ def main():
         "--executable",
         help="a Chromium build to run (a headed one, `~/.cache/ms-playwright/chromium-*/…/chrome`)",
     )
+    parser.add_argument("--house", action="store_true", help="enter and exit the green hills house")
     args = parser.parse_args()
+    if args.house:
+        args.seeds = ["green hills"]
     args.out.mkdir(parents=True, exist_ok=True)
 
     cases = []

@@ -56,7 +56,7 @@ function run(call: CompositionCall, world: MirroredWorld): void {
           post({ op: "plantFit", fit });
         },
       ).then(({ forest, errors }) => {
-        post({ op: "kits", forest, errors, rocks: world.rockCollisions() });
+        post({ op: "kits", forest, errors, collisions: world.sceneryCollisions() });
       });
       break;
     case "meadow":

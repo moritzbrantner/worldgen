@@ -72,3 +72,31 @@ Record where each asset comes from in its kit's `lineage.json` (asset-tooling).
 The [Studio workflow](https://github.com/moritzbrantner/procgen-studio/tree/main/projects/geometry) uses [IRCSS French Houses](https://github.com/IRCSS/Blender-Geometry-Node-French-Houses) for the building, [Modular Tree](https://github.com/GoodPie/modular_tree) for branches and leaves and [Infinigen2 presets](https://github.com/princeton-vl/infinigen/tree/3a33ea7191a9cece395eb572ee6136643b3c2a80/src/infinigen2/objects) with [A.N.T. Landscape](https://github.com/blender/blender-addons/tree/main/ant_landscape) for the boulder, cliff, riverbed and mountain. These previews leave the rolling kits and runtime terrain generation unchanged.
 
 For optimized runs, asset-tooling combines [Blender Decimate](https://docs.blender.org/manual/en/latest/modeling/modifiers/generate/decimate.html) and [meshoptimizer](https://github.com/zeux/meshoptimizer) with its [kit LOD policy](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/levels-of-detail.md). The viewer uses render-engine's projected bounding sphere thresholds and the same complementary dither transitions as worldgen-forest.
+
+## Furnished buildings
+
+The [ordinary buildings](buildings.md) use Asset Tooling's Outpost timber
+floor and the [Studio garden workflow](https://github.com/moritzbrantner/procgen-studio/blob/main/projects/geometry/garden.workflow.json)
+with [Infinigen](https://github.com/princeton-vl/infinigen) seating, tables
+and plants. The snapshot uses furniture LOD1 and foliage LOD2. File hashes,
+resource paths and licenses travel with the snapshot in
+`apps/web-three/interior-kit`. Rebuild from adjacent producer checkouts
+with the documented Blender and Infinigen prerequisites installed.
+
+```bash
+(cd ../asset-tooling && bun scripts/build-outpost-floor.ts --out /tmp/world-floor)
+run=$(cd ../procgen-studio && bun src/cli.mjs bake --project projects/geometry/project.mjs \
+  --workflow projects/geometry/garden.workflow.json --lods --out "$PWD/artifacts/world")
+bun apps/web-three/scripts/interior-kit.ts import /tmp/world-floor/bundle "$run/lods"
+# Use the fetched Outpost descriptor. Rebuild whenever the inputs change.
+bun ../asset-tooling/scripts/kit-collision.ts apps/web-three/interior-kit/collision-recipe.json \
+  apps/web-three/public/kits/outpost/descriptor.json apps/web-three/interior-kit \
+  crates/worldgen-core/data/collision.json
+bun apps/web-three/scripts/interior-kit.ts install apps/web-three/public/kits/outpost
+```
+
+The importer selects the producer variants and verifies their SHA-256 digests.
+For a new furnishing, include its workflow key and selected variant there,
+declare its shape strategy and axis in `collision-recipe.json`, then add its
+key to `Furnishing` and place it in the shared plan. The installer checks the
+descriptor, recipe and model manifest against the baked catalog before use. The kit reader handles meshes and materials in every renderer.

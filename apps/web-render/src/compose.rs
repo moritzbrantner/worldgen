@@ -433,21 +433,24 @@ impl Composition {
         true
     }
 
-    /// The rock kits' declared collision meshes (`docs/rocks.md`) as JSON, by piece index into
-    /// `worldgen_rocks::PIECES`: `{ "<piece>": { "vertices": [x, y, z, …], "triangles": [a, b,
-    /// c, …] } }`, for the page's Rapier colliders. Empty until the rock kits are whole.
-    pub fn rock_collisions(&self) -> String {
-        let collisions: serde_json::Map<String, serde_json::Value> =
-            worldgen_scene::kits::rock_collisions(&self.kits)
-                .into_iter()
-                .map(|(piece, vertices, triangles)| {
-                    (
-                        piece.to_string(),
-                        serde_json::json!({ "vertices": vertices, "triangles": triangles }),
-                    )
-                })
-                .collect();
-        serde_json::Value::Object(collisions).to_string()
+    /// The producer meshes keyed by model IDs from the packed scene.
+    pub fn scenery_collisions(&self) -> String {
+        let rocks = worldgen_scene::kits::rock_collisions(&self.kits)
+            .into_iter()
+            .map(|(i, v, t)| (format!("rock:{i}"), v, t));
+        let trees = worldgen_scene::kits::tree_collisions(&self.kits)
+            .into_iter()
+            .map(|(model, v, t)| (format!("tree:{}:{}", model.entry, model.individual), v, t));
+        let meshes = rocks
+            .chain(trees)
+            .map(|(key, vertices, triangles)| {
+                (
+                    key,
+                    serde_json::json!({"vertices":vertices,"triangles":triangles}),
+                )
+            })
+            .collect();
+        serde_json::Value::Object(meshes).to_string()
     }
 
     /// Shows `payload` under `id`, replacing what `id` showed; uploaded at once into `scene`.
@@ -666,7 +669,7 @@ mod tests {
             );
         }
         assert!(!composition.has_forest(Some(&scene)));
-        assert_eq!(composition.rock_collisions(), "{}");
+        assert_eq!(composition.scenery_collisions(), "{}");
         let errors = composition.kit_errors();
         for script in [
             "fetch-rock-kits.sh",

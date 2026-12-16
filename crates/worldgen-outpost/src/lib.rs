@@ -371,7 +371,11 @@ impl Compositions {
                 let stands_in = slate && item.is_roof() && key.1 != RoofVariant::Slate.variant();
                 Some(Part {
                     key,
-                    transform: world_from_plan * item.transform,
+                    // Door meshes are authored about the left hinge. Swing inward,
+                    // keeping the threshold and the central aisle free.
+                    transform: world_from_plan
+                        * item.transform
+                        * worldgen_core::module_pose(&item.key),
                     slate: stands_in,
                 })
             })

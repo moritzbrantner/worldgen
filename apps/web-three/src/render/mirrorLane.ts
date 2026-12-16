@@ -349,7 +349,16 @@ export async function startMirrorLane(
       return "drawing";
     },
     frameWork() {
+      // Read the engine's pass list. Camera cuts can refresh a map ahead of schedule.
+      let sunCascadeMask = 0;
+      if (lighting) {
+        for (const { pass } of lighting.frameWork.passes) {
+          if (pass.startsWith("cascade "))
+            sunCascadeMask |= 1 << Number(pass.slice("cascade ".length));
+        }
+      }
       return {
+        sunCascadeMask,
         cpuMs: stats.frameMs,
         applyMs: stats.applyMs,
         draws: renderer.info.render.calls,

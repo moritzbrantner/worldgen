@@ -1,6 +1,6 @@
 //! [`SceneLight`] bound to render-engine (`render` feature): the frame's
-//! [`Scene`] and the viewport's post effects, for the native viewer and the
-//! browser's WebGPU lane alike.
+//! [`Scene`] and the viewport's post effects, for the native viewer and
+//! both browser lanes.
 
 use glam::Vec3;
 use render_engine::{
@@ -44,6 +44,10 @@ pub fn scene(
             illuminance: sun.illuminance,
             shadows: Some(SunShadows {
                 max_distance: light.shadow_distance,
+                // Alternate distant maps. The engine retains each fit with its depth map
+                // and refreshes it early on a camera cut or sun turn. Quality can further
+                // limit the active count and cadence (including the second map on Low).
+                cascade_update_intervals: [1, 1, 2, 2],
                 ..SunShadows::DEFAULT
             }),
         }),
@@ -164,4 +168,72 @@ pub fn apply_post(
     // The sky's smooth gradients band in 8 bits without it.
     viewport.set_deband_dither(true);
     missing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Preset, scene_light};
+    use render_engine::{
+        mirror::scene_json,
+        quality::Capabilities,
+        scene::{ShadowFilter, Tonemapping},
+    };
+
+    #[test]
+    fn outdoor_shadow_schedule_reaches_both_lanes_without_changing_coverage() {
+        let capabilities = Capabilities {
+            max_texture_size: 8192,
+            max_texture_array_layers: 256,
+            msaa_samples: 4,
+            clustered_lighting: true,
+            gpu_culling: false,
+            gpu_cut: false,
+            sky: true,
+            unclipped_depth: true,
+            timestamps: false,
+            max_shadowed_point_lights: 4,
+            max_shadowed_spot_lights: 4,
+            max_anisotropy: 16,
+            light_shafts: true,
+        };
+        let camera = Camera {
+            eye: Vec3::Y,
+            target: Vec3::ZERO,
+            fov_y: 1.0,
+            near: 0.1,
+            ev100: 0.0,
+            shadow_filter: ShadowFilter::Gaussian,
+            tonemapping: Tonemapping::TonyMcMapface,
+        };
+        for (profile, intervals) in [
+            (QualityProfile::High, &[1, 1, 2, 2][..]),
+            (QualityProfile::Medium, &[1, 1, 2]),
+            (QualityProfile::Low, &[1, 2]),
+        ] {
+            let quality = profile.resolve(&capabilities);
+            for (preset, far) in [(Preset::Daylight, 300.0), (Preset::GoldenHour, 85.0)] {
+                let light = scene_light(preset, preset.default_hour(), far);
+                let frame = scene(&light, camera, 1.0, &quality);
+                let shadows = frame.sun.as_ref().unwrap().shadows.unwrap();
+                assert_eq!(shadows.num_cascades, intervals.len());
+                assert_eq!(
+                    &shadows.cascade_update_intervals[..shadows.num_cascades],
+                    intervals
+                );
+                assert_eq!(shadows.max_distance, light.shadow_distance);
+                assert_eq!(
+                    shadows.min_caster_texels,
+                    profile.settings().min_caster_texels
+                );
+                let mirror: serde_json::Value = serde_json::from_str(&scene_json(&frame)).unwrap();
+                assert_eq!(
+                    mirror["cascadeUpdateIntervals"],
+                    serde_json::json!(intervals)
+                );
+            }
+            let overcast = scene_light(Preset::Overcast, 12.0, 300.0);
+            assert!(scene(&overcast, camera, 1.0, &quality).sun.is_none());
+        }
+    }
 }

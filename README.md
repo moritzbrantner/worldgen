@@ -192,3 +192,11 @@ A deterministic, terrain-following meadow of asset-tooling's `greyhaven-meadow` 
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.
+
+## Inspect a ProcGen Studio bake
+
+With the ordinary world kits fetched, build with `cargo build -p worldgen-wgpu-viewer`. Pass the run directory printed by Studio's Geometry bake to `heavy --gpu target/debug/worldgen-wgpu-viewer --studio RUN_DIR --no-forest`. On an unshared machine without heavy, invoke the binary directly. The [source generators](docs/techniques.md#local-studio-previews) run offline in asset-tooling. Use the hamlet or landforms workflow in the sibling procgen-studio checkout.
+
+The viewer frames the baked meshes side by side at metre scale on the generated surface. Fly with the usual controls. This native inspection mode keeps the meshes resident and adds no collision, streaming rules or browser features. The placements are for visual review. Use `WORLDGEN_STUDIO_HAMLET=RUN_DIR cargo test -p worldgen-scene studio::` with a hamlet bake to exercise render-engine's kit reader and scene composition without a GPU.
+
+For distance-dependent detail, run `bun scripts/studio-lods.ts RUN_DIR NEW_KIT_DIR` in the sibling asset-tooling checkout with absolute paths and its Blender toolchain. Pass the resulting directory to the same `--studio` option. The viewer loads eligible levels once. Low quality skips full detail on multi-level pieces. Moving the camera blends adjacent levels at the kit's projected-size thresholds. Verify the three hamlet pieces and their live mesh handles with `WORLDGEN_STUDIO_LODS=NEW_KIT_DIR cargo test -p worldgen-scene optimized_hamlet -- --ignored`.

@@ -28,3 +28,4 @@ pub mod meadow;
 pub mod outpost;
 pub mod rocks;
 pub mod sites;
+pub mod studio;

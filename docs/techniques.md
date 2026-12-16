@@ -66,3 +66,9 @@ Use these before modelling something by hand:
 - [ambientCG](https://ambientcg.com): PBR materials, CC0.
 
 Record where each asset comes from in its kit's `lineage.json` (asset-tooling).
+
+## Local Studio previews
+
+The [Studio workflow](https://github.com/moritzbrantner/procgen-studio/tree/main/projects/geometry) uses [IRCSS French Houses](https://github.com/IRCSS/Blender-Geometry-Node-French-Houses) for the building, [Modular Tree](https://github.com/GoodPie/modular_tree) for branches and leaves and [Infinigen2 presets](https://github.com/princeton-vl/infinigen/tree/3a33ea7191a9cece395eb572ee6136643b3c2a80/src/infinigen2/objects) with [A.N.T. Landscape](https://github.com/blender/blender-addons/tree/main/ant_landscape) for the boulder, cliff, riverbed and mountain. These previews leave the rolling kits and runtime terrain generation unchanged.
+
+For optimized runs, asset-tooling combines [Blender Decimate](https://docs.blender.org/manual/en/latest/modeling/modifiers/generate/decimate.html) and [meshoptimizer](https://github.com/zeux/meshoptimizer) with its [kit LOD policy](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/levels-of-detail.md). The viewer uses render-engine's projected bounding sphere thresholds and the same complementary dither transitions as worldgen-forest.

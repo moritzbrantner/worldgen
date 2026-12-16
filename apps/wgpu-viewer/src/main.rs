@@ -52,7 +52,7 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
+  worldgen-wgpu-viewer [SEED] [--studio RUN_DIR] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
   worldgen-wgpu-viewer --route OUT_DIR --river [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
@@ -81,6 +81,8 @@ struct Diagnostics {
 }
 
 struct App {
+    studio: Option<(PathBuf, TerrainSurface)>,
+    preview: Option<worldgen_scene::studio::Preview>,
     title: String,
     instance: Option<wgpu::Instance>,
     display: Option<Display>,
@@ -208,6 +210,8 @@ impl App {
             }
         };
         Self {
+            studio: None,
+            preview: None,
             title,
             instance: None,
             display: None,
@@ -303,6 +307,9 @@ impl App {
             .chunks
             .update_far(self.streamer.center(), &selection.keys, false);
         let (eye, forward) = (self.camera.position, self.camera.forward());
+        if let Some(preview) = &mut self.preview {
+            preview.update(display.chunks.world_mut(), eye);
+        }
         let meadow = display.chunks.update_meadow(eye);
         display.chunks.update_buildings(eye);
         display.chunks.update_forest(eye);
@@ -391,6 +398,35 @@ impl ApplicationHandler for App {
         }
         if let Some(far) = &self.far {
             display.chunks.set_far_terrain(far.clone());
+        }
+        if let Some((directory, surface)) = &self.studio {
+            let kit = render_engine_kits::Kit::open(render_engine_kits::Dir(directory.clone()))
+                .unwrap_or_else(|e| {
+                    usage(&format!(
+                        "--studio needs a baked Geometry run directory: {e}"
+                    ))
+                });
+            use render_engine_kits::lod::Tier;
+            let tier = match self.quality {
+                QualityProfile::Low => Tier::Low,
+                QualityProfile::Medium => Tier::Mid,
+                QualityProfile::High => Tier::High,
+            };
+            let frame = worldgen_scene::studio::preview(
+                display.chunks.world_mut(),
+                surface,
+                &kit,
+                tier,
+                scene::FOV_Y_DEGREES.to_radians(),
+            )
+            .unwrap_or_else(|e| usage(&format!("cannot display Studio run: {e}")));
+            let direction = (frame.target - frame.eye).normalize();
+            self.camera = Camera {
+                position: frame.eye,
+                yaw: direction.z.atan2(direction.x),
+                pitch: direction.y.asin(),
+            };
+            self.preview = Some(frame);
         }
         display.warm_up(!self.valley && self.light.sky.is_some());
         self.display = Some(display);
@@ -511,6 +547,7 @@ fn main() {
     let mut meadow_kit = kits::meadow_dir();
     // A review view of one spot (#168): x, z, yaw and pitch (degrees).
     let mut view = None;
+    let mut studio = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -580,6 +617,7 @@ fn main() {
             }
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
+            "--studio" => studio = Some(PathBuf::from(value("--studio"))),
             "--no-forest" => forest = false,
             "--no-pipeline-cache" => pipeline_cache = false,
             "--pipeline-cache" => {
@@ -636,6 +674,11 @@ fn main() {
         }
     }
 
+    if studio.is_some()
+        && (tier.is_some() || route_out.is_some() || view.is_some() || pool_model_out.is_some())
+    {
+        usage("--studio frames the local kit in the interactive world and requires its own view");
+    }
     // The grass follows the profile, at most medium: high's longer, denser field cost 1–2 ms a
     // view more and looked the same (measured after #206). `--grass high` still draws it.
     let grass = grass.unwrap_or(match MeadowQuality::from_name(quality.name()) {
@@ -701,6 +744,7 @@ fn main() {
         .to_owned()
     });
     let event_loop = EventLoop::new().expect("create event loop");
+    let studio = studio.map(|dir| (dir, TerrainSurface::new(WorldConfig::from_seed_text(&seed))));
     let mut app = App::new(
         seed,
         tier.map(|tier| (tier, mode)),
@@ -714,6 +758,7 @@ fn main() {
         view,
         anti_aliasing,
     );
+    app.studio = studio;
     app.pipeline_cache = pipeline_cache;
     event_loop.run_app(&mut app).expect("run event loop");
 }

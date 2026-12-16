@@ -437,16 +437,23 @@ impl Composition {
     pub fn scenery_collisions(&self) -> String {
         let rocks = worldgen_scene::kits::rock_collisions(&self.kits)
             .into_iter()
-            .map(|(i, v, t)| (format!("rock:{i}"), v, t));
+            .map(|(i, v, t)| (format!("rock:{i}"), v, t, false));
         let trees = worldgen_scene::kits::tree_collisions(&self.kits)
             .into_iter()
-            .map(|(model, v, t)| (format!("tree:{}:{}", model.entry, model.individual), v, t));
+            .map(|(model, v, t, convex)| {
+                (
+                    format!("tree:{}:{}", model.entry, model.individual),
+                    v,
+                    t,
+                    convex,
+                )
+            });
         let meshes = rocks
             .chain(trees)
-            .map(|(key, vertices, triangles)| {
+            .map(|(key, vertices, triangles, convex)| {
                 (
                     key,
-                    serde_json::json!({"vertices":vertices,"triangles":triangles}),
+                    serde_json::json!({"vertices":vertices,"triangles":triangles,"convex":convex}),
                 )
             })
             .collect();

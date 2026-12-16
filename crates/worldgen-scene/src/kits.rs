@@ -315,7 +315,7 @@ pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Vec<f32>, Vec<u32>)> {
         .collect()
 }
 /// Bind each forest individual to the same kit entry as the renderer.
-pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Vec<f32>, Vec<u32>)> {
+pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Vec<f32>, Vec<u32>, bool)> {
     Model::all()
         .filter(|model| model.is_tree())
         .filter_map(|model| {
@@ -326,7 +326,10 @@ pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Vec<f32>, Vec<u32>)> {
                 model.first().key()
             };
             let (vertices, indices) = piece_collision(kit, &key)?;
-            Some((model, vertices, indices))
+            let convex = kit.piece(&key)?.json["collisionMesh"]["convex"]
+                .as_bool()
+                .unwrap_or(false);
+            Some((model, vertices, indices, convex))
         })
         .collect()
 }

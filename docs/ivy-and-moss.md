@@ -95,9 +95,11 @@ heights, the wall pieces' widths and the strips' half widths. The few bounds no 
 `the_overgrowth_fits_are_the_fetched_kits` holds both to the fetched kits, each piece's `attach`
 included.
 
-**Measured until declared (a bridge).** No tree kit declares its trunk's radius and no rock kit
-where moss may lie, so `worldgen-scene`'s `sites` module measures them on the kits' meshes
-through render-engine's kit reader (worldgen parses no glTF):
+**Attachment measurements.** The Greyhaven broadleaves declare each
+individual's `trunk` measurements in the producer descriptor. `PlantFit`
+passes both radii and the signed local centre to native and browser
+placement. The kit test checks them against the finest bark mesh through
+render-engine. Older kits and conifers use the existing measured fallback.
 
 - `TRUNKS`: per grown oak, beech, alder, Scots pine and spruce individual, the bark's radius
   about the trunk's axis at its foot (0.15–0.25 m up) and at 0.8–1.6 m, and the axis' offset,
@@ -111,7 +113,7 @@ through render-engine's kit reader (worldgen parses no glTF):
   hung at most 1.5 cm: on rough limestone they sank into the stone and did not show.
 
 `cargo run --release -p worldgen-scene --example overgrowth_sites` prints both tables from the
-fetched kits; `the_overgrowth_sites_are_the_fetched_meshes` holds the committed tables to the
+fetched kits; `the_overgrowth_sites_are_the_fetched_meshes` checks the effective values against the
 kits. asset-tooling#1135 asks the tree and rock kits to declare them.
 
 ## Composition (`worldgen-scene`)

@@ -223,19 +223,23 @@ pub fn test_fit() -> PlantFit {
     use worldgen_forest::{PieceFit, Role};
     PlantFit::from_fn(|model| match model.role() {
         Role::Tree => PieceFit {
+            trunk: None,
             footprint: [8.0, 8.0, 15.0],
             fitted: 0.0,
         },
         Role::Bush => PieceFit {
+            trunk: None,
             footprint: [2.0, 2.0, 2.0],
             fitted: 0.0,
         },
         Role::Cover | Role::Wood => PieceFit {
+            trunk: None,
             footprint: [1.5, 1.5, 0.5],
             fitted: 0.0,
         },
         // The ivy's and moss's pieces fitted to a host are sized by their fit: give them one.
         Role::Climber | Role::Mat => PieceFit {
+            trunk: None,
             footprint: [1.0, 1.0, 2.0],
             fitted: 0.4,
         },

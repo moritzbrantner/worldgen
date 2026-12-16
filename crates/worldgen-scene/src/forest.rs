@@ -453,7 +453,9 @@ fn link_levels(world: &mut World, model: Model, levels: &mut [Vec<LayerPart>]) {
 
 /// The kits in a [`World`]: every model's levels as meshes and foliage materials, uploaded once.
 pub struct ForestLayer {
-    models: BTreeMap<Model, LayerModel>,
+    // Indexed by the kit entry and its one-based individual. Missing slots
+    // retain the same first-individual fallback as partially loaded kits.
+    models: Vec<Vec<Option<LayerModel>>>,
     materials: Vec<LayerMaterial>,
     /// The scale of every switch distance (`worldgen_forest::lod_scale`).
     lod_scale: f32,
@@ -466,7 +468,10 @@ impl ForestLayer {
         // Per model, level kind and kit material (its name and maps): the uploaded one.
         type Shared = (Model, bool, String, [Option<TextureId>; 3]);
         let mut shared: BTreeMap<Shared, usize> = BTreeMap::new();
-        let mut models = BTreeMap::new();
+        let mut models: Vec<Vec<Option<LayerModel>>> = worldgen_forest::ENTRIES
+            .iter()
+            .map(|entry| (0..=entry.individuals).map(|_| None).collect())
+            .collect();
         for (model, source) in kit.models {
             let Some(finest) = source.levels.first() else {
                 continue;
@@ -540,13 +545,12 @@ impl ForestLayer {
                 levels.push(parts);
             }
             link_levels(world, model, &mut levels);
-            models.insert(
-                model,
-                LayerModel {
-                    levels,
-                    switch: source.switch.clone(),
-                },
-            );
+            let entry = usize::from(model.entry);
+            let individual = usize::from(model.individual);
+            models[entry][individual] = Some(LayerModel {
+                levels,
+                switch: source.switch.clone(),
+            });
         }
         Self {
             models,
@@ -558,9 +562,13 @@ impl ForestLayer {
     /// The model a plant of `model` draws: itself, else its entry's first individual, else none
     /// (its kit was not read, and the plant is not drawn).
     pub fn resolve(&self, model: Model) -> Option<Model> {
-        [model, model.first()]
-            .into_iter()
-            .find(|m| self.models.contains_key(m))
+        self.lookup(model).map(|(resolved, _)| resolved)
+    }
+
+    fn lookup(&self, model: Model) -> Option<(Model, &LayerModel)> {
+        let slots = self.models.get(usize::from(model.entry))?;
+        let get = |m: Model| Some((m, slots.get(usize::from(m.individual))?.as_ref()?));
+        get(model).or_else(|| get(model.first()))
     }
 
     /// Whether the layer draws `plant` (its kit was read).
@@ -576,7 +584,7 @@ impl ForestLayer {
 
     /// The models uploaded.
     pub fn models(&self) -> usize {
-        self.models.len()
+        self.models.iter().flatten().flatten().count()
     }
 
     /// Draws the bark with `bark`'s detail normals (they may arrive after the kits). Materials
@@ -593,7 +601,7 @@ impl ForestLayer {
 
     /// The level state `plant` is drawn at from `eye`.
     pub fn state(&self, plant: &Plant, eye: Vec3) -> Option<LevelState> {
-        let model = &self.models[&self.resolve(plant.model)?];
+        let (_, model) = self.lookup(plant.model)?;
         // Switch distances scaled by the plant and the profile: the distance scaled down instead.
         let scale = plant.scale * self.lod_scale;
         Some(levels_at(
@@ -605,10 +613,10 @@ impl ForestLayer {
 
     /// `plant`'s instances at `state`: each drawn level's parts with its fade.
     pub fn instances(&self, plant: &Plant, state: LevelState) -> Vec<Instance> {
-        let Some(model) = self.resolve(plant.model) else {
+        let Some((_, model)) = self.lookup(plant.model) else {
             return Vec::new();
         };
-        let levels = &self.models[&model].levels;
+        let levels = &model.levels;
         state
             .draws()
             .filter_map(|(level, fade)| Some((levels.get(level)?, fade)))
@@ -632,7 +640,7 @@ impl ForestLayer {
     /// Removes the kits' meshes from `world` (materials and textures stay, as render-engine keeps
     /// them).
     pub fn remove(self, world: &mut World) {
-        for model in self.models.into_values() {
+        for model in self.models.into_iter().flatten().flatten() {
             for part in model.levels.into_iter().flatten() {
                 world.remove_mesh(part.mesh);
             }
@@ -661,6 +669,7 @@ impl std::ops::AddAssign for ForestWork {
 /// view edits nothing.
 #[derive(Debug, Default)]
 pub struct ShownForest {
+    view: crate::transition::LodView,
     /// Per plant the layer draws, its state and instances.
     shown: Vec<(LevelState, u8, Vec<InstanceId>)>,
 }
@@ -672,8 +681,17 @@ fn forest_cover(origin: Vec3, eye: Vec3) -> u8 {
     use worldgen_runtime::{ACTIVE_RADIUS, CHUNK_SIZE};
     let reach = ACTIVE_RADIUS as f32 * CHUNK_SIZE;
     let offset = origin - eye;
-    let distance = offset.x.hypot(offset.z);
     let steps = worldgen_forest::FADE_STEPS;
+    // Reject the outer square and accept the inscribed square before hypot.
+    // Keep the original distance calculation throughout the transition band.
+    let extent = offset.x.abs().max(offset.z.abs());
+    if extent >= reach {
+        return 0;
+    }
+    if extent < (reach - CHUNK_SIZE) * 0.7 {
+        return steps;
+    }
+    let distance = offset.x.hypot(offset.z);
     if distance >= reach {
         return 0;
     }
@@ -699,6 +717,9 @@ impl ShownForest {
         let mut work = ForestWork::default();
         if self.shown.len() != plants.len() {
             work.edits += self.clear(world);
+        }
+        if !self.view.changed(eye, layer.lod_scale) {
+            return work;
         }
         for (i, plant) in plants.iter().enumerate() {
             let Some(state) = layer.state(plant, eye) else {
@@ -761,6 +782,7 @@ impl ShownForest {
 
     /// Removes every instance; returns the edits.
     pub fn clear(&mut self, world: &mut World) -> u32 {
+        self.view.clear();
         let mut edits = 0;
         for (_, _, handles) in self.shown.drain(..) {
             for handle in handles {
@@ -902,6 +924,12 @@ mod tests {
             let at = |d| forest_cover(origin, origin + Vec3::new(d, 500., 0.));
             assert_eq!(at(100.), worldgen_forest::FADE_STEPS);
             assert_eq!(at(192.), 0);
+            // Inside the outer square but beyond circular range.
+            assert_eq!(forest_cover(origin, origin + Vec3::new(145., 0., 145.)), 0);
+            assert_eq!(
+                forest_cover(origin, origin + Vec3::new(88., 0., 88.)),
+                worldgen_forest::FADE_STEPS
+            );
             let coverage: Vec<_> = (100..=192).map(|d| at(d as f32)).collect();
             assert!(
                 coverage
@@ -959,7 +987,7 @@ mod tests {
         };
         let mut world = World::new(headless.renderer());
         let first = kit(&mut world);
-        let layer = ForestLayer::new(&mut world, first, Bark::default(), 1.0);
+        let mut layer = ForestLayer::new(&mut world, first, Bark::default(), 1.0);
         // Without a declared crown, the cards' box (x −2..2, y 2..6, z 0) fits one.
         let fitted = Crown {
             center: Vec3::new(0.0, 4.0, 0.0),
@@ -1001,6 +1029,13 @@ mod tests {
             shown.update(&mut world, &layer, &plants, near),
             ForestWork::default()
         );
+        // Clearing and changing quality both invalidate a stationary view.
+        assert_eq!(shown.clear(&mut world), 4);
+        assert_eq!(shown.update(&mut world, &layer, &plants, near).changed, 2);
+        layer.set_lod_scale(0.05);
+        assert_eq!(shown.update(&mut world, &layer, &plants, near).changed, 2);
+        layer.set_lod_scale(1.0);
+        assert_eq!(shown.update(&mut world, &layer, &plants, near).changed, 2);
         // In the first band both levels draw, dithered; past it the next level alone.
         let band = Vec3::new(0.0, 0.0, 60.0 * (1.0 - FADE_BAND / 2.0));
         shown.update(&mut world, &layer, &plants[..1], band);

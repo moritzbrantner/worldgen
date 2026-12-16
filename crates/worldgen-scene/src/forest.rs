@@ -14,8 +14,7 @@ use render_engine::{
     material::{AlphaMode, DetailNormal, FoliageVolume, StandardMaterial},
     wind::WindWeights,
     world::{
-        Appearance, CoarserLevel, Instance, InstanceId, MaterialId, MeshId, ShadowCasting,
-        TextureId, World,
+        Appearance, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World,
     },
 };
 use render_engine_kits::{Files, Kit, Loader, Model as KitScene, presets};
@@ -395,40 +394,7 @@ pub fn declared_materials() -> Vec<StandardMaterial> {
         .collect()
 }
 
-/// The first sun cascade, nearest first, a tree casts into through its last level's shell: from
-/// about 27 m of the default four over 200 m, whose texels are a decimetre and more.
-pub const FAR_SHADOW_CASCADE: usize = 2;
-
-/// How a part of `level` casts: into the near cascades itself; into the far ones
-/// ([`FAR_SHADOW_CASCADE`] on) through the same part of the last level, the trunk and crown
-/// shell (render-engine `ShadowCasting::proxies`), and the leaf and needle cards, which the shell
-/// replaces, not at all: fewer, smoother crown shadows at distance, and cheaper. Bushes stay out
-/// of the far cascades.
-fn casting(
-    model: Model,
-    levels: &[Vec<LayerPart>],
-    level: usize,
-    kit_material: usize,
-) -> ShadowCasting {
-    let mut shadow = ShadowCasting::ALL;
-    if !model.is_tree() {
-        shadow.sun_cascades = FAR_SHADOW_CASCADE as u8;
-        return shadow;
-    }
-    let last = levels.len() - 1;
-    if level == last {
-        return shadow;
-    }
-    match levels[last].iter().find(|p| p.kit_material == kit_material) {
-        Some(shell) => {
-            for proxy in &mut shadow.proxies[FAR_SHADOW_CASCADE..] {
-                *proxy = Some(shell.mesh);
-            }
-        }
-        None => shadow.sun_cascades = FAR_SHADOW_CASCADE as u8,
-    }
-    shadow
-}
+pub use crate::transition::FAR_SHADOW_CASCADE;
 
 /// One part of a model level in the world.
 #[derive(Clone, Copy, Debug)]
@@ -463,19 +429,24 @@ struct LayerModel {
 /// Links each part to the same part of the next level (render-engine `World::set_coarser_level`,
 /// #294), so the water reflections draw one level coarser than the camera; a part the next level
 /// does not have is dropped there (render-engine `CoarserLevel::Dropped`). Sets each part's
-/// shadow casting ([`casting`]).
+/// shadow casting through the same links.
 fn link_levels(world: &mut World, model: Model, levels: &mut [Vec<LayerPart>]) {
     for level in 0..levels.len() {
         for i in 0..levels[level].len() {
             let part = levels[level][i];
-            if let Some(next) = levels.get(level + 1) {
-                let coarser = next
-                    .iter()
-                    .find(|p| p.kit_material == part.kit_material)
-                    .map_or(CoarserLevel::Dropped, |p| CoarserLevel::Mesh(p.mesh));
-                world.set_coarser_level(part.mesh, Some(coarser));
-            }
-            levels[level][i].shadow = casting(model, levels, level, part.kit_material);
+            levels[level][i].shadow = crate::transition::link_part(
+                world,
+                part.mesh,
+                levels,
+                level,
+                model.is_tree(),
+                |parts| {
+                    parts
+                        .iter()
+                        .find(|p| p.kit_material == part.kit_material)
+                        .map(|p| p.mesh)
+                },
+            );
         }
     }
 }
@@ -1051,8 +1022,16 @@ mod tests {
         let next = layer.instances(&plants[0], whole(1));
         let last = layer.instances(&plants[0], whole(2));
         let shell = Some(last[0].mesh);
-        assert_eq!(near[0].shadow.proxies, [None, None, shell, shell]);
+        assert_eq!(
+            near[0].shadow.proxies,
+            [None, Some(next[0].mesh), shell, shell]
+        );
         assert_eq!(next[0].shadow.proxies, [None, None, shell, shell]);
+        assert_eq!(
+            near[1].shadow.proxies,
+            [None, Some(next[1].mesh), None, None]
+        );
+        assert_eq!(next[1].shadow.proxies, [None; 4]);
         assert_eq!(near[1].shadow.sun_cascades, FAR_SHADOW_CASCADE as u8);
         assert_eq!(next[1].shadow.sun_cascades, FAR_SHADOW_CASCADE as u8);
         assert_eq!(last[0].shadow, ShadowCasting::ALL);

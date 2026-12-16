@@ -17,8 +17,7 @@ use render_engine::{
     material::{DetailNormal, Moss, StandardMaterial, TextureData},
     mesh::MeshData,
     world::{
-        Appearance, CoarserLevel, Instance, InstanceId, MaterialId, MeshId, ShadowCasting,
-        TextureId, World,
+        Appearance, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World,
     },
 };
 use render_engine_kits::{
@@ -275,9 +274,7 @@ pub fn rock_material(
     }
 }
 
-/// The first sun cascade, nearest first, a solid rock casts into through its last level: the
-/// far cascades take the coarse hull. Debris stays out of them.
-pub const FAR_SHADOW_CASCADE: usize = 2;
+pub use crate::transition::FAR_SHADOW_CASCADE;
 
 #[derive(Clone, Copy, Debug)]
 struct LayerPart {
@@ -355,32 +352,22 @@ impl RockLayer {
             }
             // Water reflections draw a level coarser (#294); the far cascades take the last
             // level of a solid rock, and no debris.
-            let last = levels.len() - 1;
             for level in 0..levels.len() {
                 for i in 0..levels[level].len() {
                     let part = levels[level][i];
-                    if let Some(next) = levels.get(level + 1) {
-                        let coarser = next
-                            .iter()
-                            .find(|p| p.material == part.material)
-                            .map_or(CoarserLevel::Dropped, |p| CoarserLevel::Mesh(p.mesh));
-                        world.set_coarser_level(part.mesh, Some(coarser));
-                    }
-                    let mut shadow = ShadowCasting::ALL;
-                    if !solid {
-                        shadow.sun_cascades = FAR_SHADOW_CASCADE as u8;
-                    } else if level < last {
-                        let hull = levels[last].iter().find(|p| p.material == part.material);
-                        match hull {
-                            Some(hull) => {
-                                for proxy in &mut shadow.proxies[FAR_SHADOW_CASCADE..] {
-                                    *proxy = Some(hull.mesh);
-                                }
-                            }
-                            None => shadow.sun_cascades = FAR_SHADOW_CASCADE as u8,
-                        }
-                    }
-                    levels[level][i].shadow = shadow;
+                    levels[level][i].shadow = crate::transition::link_part(
+                        world,
+                        part.mesh,
+                        &levels,
+                        level,
+                        solid,
+                        |parts| {
+                            parts
+                                .iter()
+                                .find(|p| p.material == part.material)
+                                .map(|p| p.mesh)
+                        },
+                    );
                 }
             }
             pieces.insert(
@@ -676,6 +663,10 @@ mod tests {
         };
         let mut world = World::new(headless.renderer());
         let mut layer = RockLayer::new(&mut world, &kit(), None, 1.0);
+        let levels = &layer.pieces[&3].levels;
+        assert_eq!(levels[0][0].shadow.proxies[0], None);
+        assert_eq!(levels[0][0].shadow.proxies[1], Some(levels[1][0].mesh));
+        assert_eq!(levels[1][0].shadow.proxies, [None; 4]);
         let rock = |at: Vec3, scale: f32| Rock {
             piece: 3,
             world_from_local: Mat4::from_scale_rotation_translation(

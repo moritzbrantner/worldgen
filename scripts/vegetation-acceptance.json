@@ -14,11 +14,11 @@
   },
   "sources": {
     "field": {
-      "max": { "trianglesP95": 835000, "shadowTrianglesP95": 1200000, "bladeVertices": 1020000 },
+      "max": { "trianglesP95": 835000, "shadowTrianglesP95": 1020000, "bladeVertices": 1020000 },
       "min": { "forestInstances": 1550, "blades": 86000 }
     },
     "kit": {
-      "max": { "trianglesP95": 865000, "shadowTrianglesP95": 1220000 },
+      "max": { "trianglesP95": 865000, "shadowTrianglesP95": 1040000 },
       "min": { "forestInstances": 1550, "patches": 1500 }
     }
   }

@@ -39,10 +39,13 @@ are gone and the kits are required.
   weights (`WindWeights::Attribute`). Bark takes the surface-detail set's tiling bark normals
   (`bark-broadleaf`, `bark-conifer`) and moss on the tops of limbs (`DetailNormal::bark`,
   `Moss::BARK`). One material per kit material, model and level kind.
-- **Shadows.** A tree casts itself into the two nearest sun cascades and, from the third on
-  (about 27 m of the default four over 200 m), through its last level's trunk and crown shell
-  (render-engine `ShadowCasting::proxies`); its cards cast into the near ones only. Fewer, smoother
-  crown shadows at distance, and cheaper. Bushes cast into the near cascades only.
+- **Shadows.** Trees, bushes and [rocks](rocks.md) share the policy in
+  [transition.rs](../crates/worldgen-scene/src/transition.rs). Local lights and the nearest
+  sun cascade keep the camera mesh. In the second cascade a full-detail part casts through
+  its LOD1 mesh when the kit material matches. Missing matches keep the original shadow.
+  From the third cascade (about 27 m with four cascades over 200 m) trees cast through
+  their final trunk and crown shell. Leaf cards and bushes stop casting there. The engine
+  uses the same material, wind and instance fade on the proxies.
 - **Reflections.** Each part links to the same part of the next level
   (`World::set_coarser_level`), so the water reflections draw one level coarser; leaf cards past
   the last level's shell are dropped there.

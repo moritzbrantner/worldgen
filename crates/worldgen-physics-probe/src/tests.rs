@@ -302,8 +302,30 @@ fn repeated_workloads_are_deterministic() {
 fn bodies_and_characters_rest_on_the_drawn_surface() {
     let chunks = ring(0, 0);
     let mut probe = probe_with(&chunks);
-    let x = 10.0;
-    let z = -6.0;
+    // Resting requires a walkable patch for the entire four-way patrol.
+    // Pick the least relief from the drawn mesh before running either controller.
+    let (x, z) = chunks
+        .iter()
+        .filter(|c| c.cave_indices.is_empty())
+        .flat_map(|c| {
+            [12., 32., 52.].into_iter().flat_map(move |u| {
+                [12., 32., 52.].map(|v| {
+                    let x = c.positions[0] + u;
+                    let z = c.positions[2] + v;
+                    let mut range = (f32::INFINITY, f32::NEG_INFINITY);
+                    for dz in (-8..=8).step_by(2) {
+                        for dx in (-8..=8).step_by(2) {
+                            let h = drawn_height(c, x + dx as f32, z + dz as f32).0;
+                            range = (range.0.min(h), range.1.max(h));
+                        }
+                    }
+                    ((x, z), range.1 - range.0)
+                })
+            })
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("open patch for patrol")
+        .0;
     let ground = probe
         .ground_ray(x, z, 500.0, 1000.0)
         .unwrap()

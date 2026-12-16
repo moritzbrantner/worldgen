@@ -16,6 +16,34 @@ initSync({
     new URL("../src/generated/worldgen_wasm/worldgen_wasm_bg.wasm", import.meta.url),
   ).arrayBuffer(),
 });
+// The keyboard smoke needs an actual placement after terrain or settlement changes.
+if (process.argv.includes("--house-view")) {
+  for (let radius = 0; radius <= 5; radius++) {
+    for (let z = -radius; z <= radius; z++)
+      for (let x = -radius; x <= radius; x++) {
+        if (Math.max(Math.abs(x), Math.abs(z)) !== radius) continue;
+        const chunk = generate_chunk("green hills", { x, z }, { size: 64, resolution: 32 }, []);
+        for (const b of chunk.buildings) {
+          if (b.plan !== "house") continue;
+          const [cx, cy, cz] = b.position;
+          const dx = [0, 1, 0, -1][b.quarter],
+            dz = [1, 0, -1, 0][b.quarter];
+          console.log(
+            JSON.stringify({
+              cx,
+              cz,
+              dx,
+              dz,
+              standing: cy + CENTRE_ABOVE_FEET,
+              view: [cx + 5 * dx, cz + 5 * dz, (270 - 90 * b.quarter) % 360, 0].join(","),
+            }),
+          );
+          process.exit(0);
+        }
+      }
+  }
+  throw new Error("No generated house near spawn");
+}
 const plans = new Set<string>();
 let walked = 0;
 for (let z = -5; z <= 5; z++)

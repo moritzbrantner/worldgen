@@ -271,28 +271,64 @@ fn characters_traverse_like_rapier_across_seams_and_beside_the_building() {
     // building (#126; the overhang arch's underpass before), 1.5 m clear of its wall.
     let [extent_x, extent_z] = centre.buildings[0].extent();
     let (side_x, side_z) = (cx + extent_x * 0.5 + 1.5, cz - extent_z * 0.5 - 12.0);
+    // Pick routes on the drawn ground before simulation. A fixed offset from
+    // the house can miss the seam or run into a new vertical cutbank.
+    let centre_x = centre.coord.x as f32 * 64.;
+    let centre_z = centre.coord.z as f32 * 64.;
+    let surface = worldgen_core::TerrainSurface::new(WorldConfig::new(SEED));
+    let crossing = |vx: f32, vz: f32| {
+        let mut candidates = Vec::new();
+        for sx in [-32., 32.] {
+            for sz in [-32., 32.] {
+                for offset in [-24., -12., 0., 12., 24.] {
+                    let x = centre_x + if vx == 0. { offset } else { sx - 5. * vx };
+                    let z = centre_z + if vz == 0. { offset } else { sz - 5. * vz };
+                    let steepest = (0..=40)
+                        .map(|i| {
+                            let t = i as f32 * 0.25;
+                            surface.gradient(x + t * vx, z + t * vz).slope
+                        })
+                        .fold(0_f32, f32::max);
+                    candidates.push((steepest, x, z));
+                }
+            }
+        }
+        let (_, x, z) = candidates
+            .into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        ([x, ground(x, z) + lift, z], vec![[vx, vz]; 600])
+    };
     let routes: Vec<([f32; 3], Vec<[f32; 2]>)> = vec![
-        (
-            [cx - 70.0, ground(cx - 70.0, cz + 20.0) + lift, cz + 20.0],
-            vec![[4.0, 0.0]; 600],
-        ),
-        (
-            [cx + 30.0, ground(cx + 30.0, cz - 70.0) + lift, cz - 70.0],
-            vec![[0.0, 4.0]; 600],
-        ),
-        (
-            [cx - 50.0, ground(cx - 50.0, cz - 50.0) + lift, cz - 50.0],
-            vec![[2.8, 2.8]; 600],
-        ),
+        crossing(4., 0.),
+        crossing(0., 4.),
+        crossing(2.8, 2.8),
         (
             [side_x, ground(side_x, side_z) + lift, side_z],
             vec![[0.0, 3.0]; 480],
         ),
     ];
     let mut worst = 0.0f32;
-    for (start, route) in routes {
+    for (index, (start, route)) in routes.into_iter().enumerate() {
         let ours = engine.traverse(start, &route).unwrap();
         let theirs = rapier.traverse(start, &route);
+        if index < 3 {
+            for axis in [0, 2] {
+                if route[0][axis / 2] != 0. {
+                    let chunk = |v: f32| ((v + 32.) / 64.).floor();
+                    assert_ne!(
+                        chunk(start[axis]),
+                        chunk(ours.last().unwrap().centre[axis]),
+                        "missed seam"
+                    );
+                    assert_ne!(
+                        chunk(start[axis]),
+                        chunk(theirs.last().unwrap().0[axis]),
+                        "Rapier missed seam"
+                    );
+                }
+            }
+        }
         let mut grounded = 0;
         for (tick, (ours, (theirs, rapier_grounded))) in ours.iter().zip(&theirs).enumerate() {
             let difference = (0..3)
@@ -313,4 +349,32 @@ fn characters_traverse_like_rapier_across_seams_and_beside_the_building() {
         );
     }
     println!("traversal: worst centre difference {worst} m");
+}
+
+/// Keep the old northbound approach as a barrier case. The bank now
+/// climbs over 10 m in 5 m, above both controllers' 45 degree limit.
+#[test]
+fn controllers_cannot_walk_up_the_cutbank() {
+    let (chunks, _) = near_field();
+    let mut engine = probe(&chunks);
+    let rapier = RapierScene::new(&chunks);
+    let x = -82.83241;
+    let z = -123.96014;
+    let floor = |z| engine.ground_ray(x, z, 500., 1000.).unwrap().unwrap().point[1];
+    let start = [
+        x,
+        floor(z) + CHARACTER_HALF_SEGMENT + CHARACTER_RADIUS + 0.1,
+        z,
+    ];
+    assert!(floor(-115.) - floor(-120.) > 8.);
+    let route = vec![[0., 4.]; 180];
+    let ours = engine.traverse(start, &route).unwrap();
+    let theirs = rapier.traverse(start, &route);
+    for walk in [
+        ours.iter().map(|p| p.centre).collect::<Vec<_>>(),
+        theirs.iter().map(|p| p.0).collect(),
+    ] {
+        let furthest = walk.iter().map(|p| p[2]).fold(z, f32::max);
+        assert!(furthest > z + 2. && furthest < -115., "{furthest}");
+    }
 }

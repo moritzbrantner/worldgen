@@ -38,13 +38,13 @@ past the ring's corners. The coarsest reaches 10.24 km
   shadow distance. Each lane draws it with one material of its own (the `far`
   layer).
 - **Woods (#152).** Trees gather in woods and copses about 200 m across: a slow
-  noise of the world's scatter seed. The woods cover as much of the land as
+  noise of the ecology seed shared with near trees and understory. The woods cover as much of the land as
   `generate_instances` grows trees on in each biome: most of a forest, about
   four in ten parts of the plains, a few copses in drylands. Under a wood the
   ground is raised by the canopy's mean height (about 4.7 m in forests, 3.7 m
   elsewhere) and tinted towards the crowns' colour (`CANOPY_COLOR`), so wooded
-  hills read as wooded to the horizon. Nothing is drawn beside water, as no
-  tree grows there. It costs no triangle and no draw. Instanced impostor cards
+  hills read as wooded to the horizon. The far canopy leaves the shoreline clear. Close up,
+  alders and shrubs occupy the dry bank. It costs no triangle and no draw. Instanced impostor cards
   would cost thousands of instances on screen for a silhouette the 32 m to
   1 km lattice already approximates. The woods are a field, not a per-vertex
   value, so every level draws the same woods.

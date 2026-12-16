@@ -3128,6 +3128,7 @@ dependencies = [
 name = "worldgen-core"
 version = "0.1.0"
 dependencies = [
+ "glam 0.34.3",
  "graph-kernels",
  "hash-kernels",
  "noise-kernels",

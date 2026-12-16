@@ -194,7 +194,7 @@ impl TerrainSurface {
     /// Pre-carve terrain height.
     pub fn natural_height(&self, x: f32, z: f32) -> f32 {
         match self.relief {
-            Relief::SeedDemo => terrain_height(x, z, &self.field),
+            Relief::SeedDemo => river_banks(x, z, &self.field, terrain_height(x, z, &self.field)),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         }
     }
@@ -232,7 +232,12 @@ impl TerrainSurface {
         let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
         let biome = biome_at(climate);
         let natural_height = match self.relief {
-            Relief::SeedDemo => terrain_height_with_climate(x, z, &self.field, climate, biome),
+            Relief::SeedDemo => river_banks(
+                x,
+                z,
+                &self.field,
+                terrain_height_with_climate(x, z, &self.field, climate, biome),
+            ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };
         let water = self.water(x, z);
@@ -293,7 +298,12 @@ impl TerrainSurface {
         let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
         let biome = biome_at(climate);
         let natural_height = match self.relief {
-            Relief::SeedDemo => terrain_height_with_climate(x, z, &self.field, climate, biome),
+            Relief::SeedDemo => river_banks(
+                x,
+                z,
+                &self.field,
+                terrain_height_with_climate(x, z, &self.field, climate, biome),
+            ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };
         let water = self.water_with(x, z, memo);
@@ -328,8 +338,12 @@ impl TerrainSurface {
             return ShoreSample {
                 level: water.surface,
                 outside: if water.is_wet() { 0.0 } else { f32::INFINITY },
-                flow_uv: [z, x],
-                current: if water.is_wet() { 1.0 } else { 0.0 },
+                flow_uv: [z, x - valley::axis_x(z, self.field.shared(Layer::Valley))],
+                current: if water.is_wet() {
+                    river_current(z, 1.0 - 0.5 * water.channel_depth)
+                } else {
+                    0.0
+                },
                 foam: 1.0,
             };
         }
@@ -351,7 +365,7 @@ impl TerrainSurface {
         let wet = channel.depth > 0.0;
         let current = if wet && !in_lake {
             let share = (across / RIVER_HALF_WIDTH).clamp(-1.0, 1.0);
-            0.15 + 0.85 * (1.0 - share * share)
+            river_current(z, share)
         } else {
             0.0
         };
@@ -500,7 +514,7 @@ pub struct ShoreSample {
     /// from the river's centre line. Continuous everywhere: lakes take the
     /// river's frame.
     pub flow_uv: [f32; 2],
-    /// The local current as a share of the river's: 1 mid-river, 0.15 at its
+    /// The local current as a share of the river's: 0.55–1 mid-river, 0.15 at its
     /// banks, 0 in lakes and on dry ground.
     pub current: f32,
     /// How much foam the body allows at its shores: 1 for the river, 0.35 for
@@ -552,10 +566,52 @@ impl Lake {
         let lake_z = region_z as f32 * 512.0 + 90.0 + v * 332.0;
         let radius = 24.0 + size * 32.0;
         Self {
-            centre: [lake_x, lake_z],
+            // Keep standing water and its banks clear of the winding channel.
+            centre: [lake_x.signum() * lake_x.abs().max(130.0 + radius), lake_z],
             radius,
         }
     }
+}
+
+/// Positive fall per metre downstream. Both water shading and current use
+/// the same world-space stencil across chunk and resolution boundaries.
+pub fn river_fall(z: f32) -> f32 {
+    (river_grade(z - 1.0) - river_grade(z + 1.0)) * 0.5
+}
+
+fn river_current(z: f32, share: f32) -> f32 {
+    let slope = river_fall(z);
+    let speed = 0.55 + 0.45 * crate::smoothstep(0.012, 0.09, slope);
+    0.15 + (speed - 0.15) * (1.0 - share * share)
+}
+
+// Compress the longitudinal coordinate to bound relief in distant chunks.
+// Smooth bedrock steps separate long pools from short, faster riffles.
+pub(super) fn river_grade(z: f32) -> f32 {
+    let run = z / (1.0 + z.abs() / 800.0);
+    let reach = run / 72.0;
+    -2.0 - 0.011 * run
+        - 1.05 * (reach.floor() + crate::smoothstep(0.42, 0.54, reach - reach.floor()))
+}
+
+/// Build banks up to the waterline even across low terrain. Alternating
+/// bluffs leave a walkable shore opposite the exposed ledges.
+fn river_banks(x: f32, z: f32, field: &SeedField, upland: f32) -> f32 {
+    use crate::smoothstep;
+    if x.abs() > 175.0 {
+        return upland;
+    }
+    let across = x - river_centre_x(z, field);
+    let distance = across.abs() - RIVER_HALF_WIDTH;
+    if distance >= 52.0 {
+        return upland;
+    }
+    let bend = (0.037 * z + 0.013 * x).sin() * across.signum();
+    let bluff = smoothstep(0.1, 0.8, bend);
+    let ledge = distance + (0.25 * z + 0.12 * x).sin() * 1.5 + (z * 0.78).sin() * 0.45;
+    let rock = 7.5 * smoothstep(6.0, 8.5, ledge) + 4.0 * smoothstep(11.0, 13.5, ledge);
+    let bank = river_grade(z) + 0.23 + distance.max(0.0) * 0.13 + bluff * rock;
+    bank + (upland - bank) * smoothstep(14.0, 52.0, distance)
 }
 
 /// The river's centre line at `z`: it depends on `z` alone.
@@ -598,10 +654,13 @@ impl WaterChannel {
         self.lake
     }
 
-    /// Water level: the natural height at the lake centre or the river's
-    /// centre line, minus a fixed freeboard.
+    /// Lakes follow the basin. The whole river follows one downhill grade.
     fn surface(&self, field: &SeedField) -> f32 {
-        terrain_height(self.centre[0], self.centre[1], field) - self.below_centre
+        if self.lake {
+            terrain_height(self.centre[0], self.centre[1], field) - self.below_centre
+        } else {
+            river_grade(self.centre[1])
+        }
     }
 }
 
@@ -781,6 +840,59 @@ impl<K: PartialEq + Copy, V> Ring<K, V> {
 mod tests {
     use super::*;
     use crate::{ChunkCoord, ChunkSnapshot, generate_chunk};
+
+    #[test]
+    fn downstream_never_climbs_and_steep_reaches_run_faster() {
+        for seed in ["green hills", "same seed", "moor"] {
+            let surface = TerrainSurface::new(WorldConfig::from_seed_text(seed));
+            let mut last = f32::INFINITY;
+            let mut currents = (1.0_f32, 0.0_f32);
+            for row in -1200..=1200 {
+                let z = row as f32;
+                let x = river_centre_x(z, &surface.field);
+                let water = surface.water(x, z);
+                assert!(
+                    water.surface < last,
+                    "{seed} at {z}: {} after {last}",
+                    water.surface
+                );
+                assert!(water.is_wet() && surface.height(x, z) < water.surface);
+                let current = surface.shore(x, z).current;
+                currents = (currents.0.min(current), currents.1.max(current));
+                last = water.surface;
+            }
+            assert!(currents.1 - currents.0 > 0.3);
+        }
+    }
+
+    #[test]
+    fn bluffs_rise_beside_accessible_banks_and_valley_water_descends() {
+        let surface = surface();
+        let valley = surface.clone().geological_valley();
+        let mut last = f32::INFINITY;
+        let mut cliffs = [0; 2];
+        for row in -240..240 {
+            let z = row as f32;
+            let x = river_centre_x(z, &surface.field);
+            let mut sides = [0.0_f32; 2];
+            for (i, sign) in [-1.0, 1.0].into_iter().enumerate() {
+                let height = |d: f32| surface.height(x + sign * (RIVER_HALF_WIDTH + d), z);
+                assert!(height(1.0) > surface.water(x, z).surface);
+                for d in 1..13 {
+                    sides[i] = sides[i].max(height(d as f32 + 2.0) - height(d as f32));
+                }
+                if sides[i] > 4.0 {
+                    cliffs[i] += 1;
+                }
+            }
+            assert!(sides[0].min(sides[1]) < 1.0);
+            let axis = valley::axis_x(z, valley.field.shared(Layer::Valley));
+            let shore = valley.shore(axis, z);
+            assert!(shore.level < last && shore.current > 0.0);
+            last = shore.level;
+        }
+        assert!(cliffs.into_iter().all(|count| count > 60));
+    }
 
     fn surface() -> TerrainSurface {
         TerrainSurface::new(WorldConfig::from_seed_text("same seed"))

@@ -10,8 +10,6 @@
 //! - [`place`]: a rock's transform, the same in every lane and for its collider;
 //! - [`pack`] and [`unpack`]: a chunk's placed rocks as the page's generation worker hands them
 //!   to both browser lanes ([`ROCK_FLOATS`] floats each);
-//! - [`primitive`]: a solid piece's collision proxy until its kit's collision mesh is read,
-//!   fitted to the piece's footprint and height (collision only; nothing draws it, #194);
 //!
 //! `worldgen-scene`'s rock layer uploads the kits' pieces once into a render-engine `World` and
 //! keeps each shown chunk's rocks as retained instances at their levels of detail.
@@ -255,72 +253,14 @@ pub fn unpack(packed: &[f32]) -> Vec<Option<(usize, Rock)>> {
         .collect()
 }
 
-/// A solid piece's collision proxy until its kit's declared collision mesh is read, in the
-/// piece's frame: an icosahedron fitted to its footprint and height, its foot sunk a quarter of
-/// its height as the kits bury theirs. Positions and indices. Collision only: nothing draws it
-/// (#194).
-pub fn primitive(piece: usize) -> (Vec<[f32; 3]>, Vec<u32>) {
-    let p = PIECES[piece];
-    let shape = p.kind.shape(p.variant);
-    let [hx, hz] = shape.half;
-    let scale = Vec3::new(hx * 0.85, shape.height * 0.62, hz * 0.85);
-    let lift = shape.height * 0.38;
-    let t = (1.0 + 5.0_f32.sqrt()) * 0.5;
-    let corners = [
-        [-1.0, t, 0.0],
-        [1.0, t, 0.0],
-        [-1.0, -t, 0.0],
-        [1.0, -t, 0.0],
-        [0.0, -1.0, t],
-        [0.0, 1.0, t],
-        [0.0, -1.0, -t],
-        [0.0, 1.0, -t],
-        [t, 0.0, -1.0],
-        [t, 0.0, 1.0],
-        [-t, 0.0, -1.0],
-        [-t, 0.0, 1.0],
-    ]
-    .map(|c| Vec3::from_array(c).normalize() * scale + Vec3::Y * lift);
-    const FACES: [[usize; 3]; 20] = [
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
-        [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
-    ];
-    let positions: Vec<[f32; 3]> = FACES
-        .iter()
-        .flat_map(|face| face.map(|corner| corners[corner].to_array()))
-        .collect();
-    let indices = (0..positions.len() as u32).collect();
-    (positions, indices)
-}
-
 /// The pieces as the page reads them (`worldgen-wasm`'s `rock_pieces`): each one's kit release,
-/// key, kind, variant, footprint and height, collision and collision proxy, so the browser's lanes and
+/// key, kind, variant, footprint and height, collision type, so the browser's lanes and
 /// its Rapier world read one table.
 pub fn pieces_json() -> serde_json::Value {
     let pieces: Vec<_> = PIECES
         .iter()
-        .enumerate()
-        .map(|(index, p)| {
+        .map(|p| {
             let shape = p.kind.shape(p.variant);
-            let (positions, indices) = primitive(index);
             json!({
                 "release": p.kit.release(),
                 "key": p.key,
@@ -335,10 +275,6 @@ pub fn pieces_json() -> serde_json::Value {
                     Collider::Hull => "hull",
                     Collider::Mesh => "mesh",
                     Collider::None => "none",
-                },
-                "primitive": {
-                    "positions": positions.concat(),
-                    "indices": indices,
                 },
             })
         })
@@ -440,31 +376,17 @@ mod tests {
     }
 
     #[test]
-    fn a_collision_proxy_fits_its_piece() {
-        for (index, p) in PIECES.iter().enumerate() {
-            let shape = p.kind.shape(p.variant);
-            let (positions, indices) = primitive(index);
-            assert_eq!((indices.len(), positions.len()), (60, 60));
-            let top = positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
-            let foot = positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
-            let wide = positions.iter().map(|p| p[0].abs()).fold(0.0, f32::max);
-            // The icosahedron's top vertices stand 0.85 of its radius up.
-            assert!((0.85..=1.0).contains(&(top / shape.height)), "{p:?} {top}");
-            assert!(foot < 0.0 && wide <= shape.half[0] + 1e-4, "{p:?}");
-            // Faces wind outward.
-            for tri in positions.chunks(3) {
-                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from_array(tri[i]));
-                let centre = (a + b + c) / 3.0 - Vec3::Y * shape.height * 0.38;
-                assert!(centre.dot((b - a).cross(c - a)) > 0.0);
-            }
-        }
+    fn piece_table_has_no_synthetic_geometry() {
         let json = pieces_json();
+        for piece in json["pieces"].as_array().unwrap() {
+            assert!(piece.get("primitive").is_none());
+        }
         assert_eq!(json["pieces"].as_array().unwrap().len(), PIECES.len());
         assert_eq!(json["rockFloats"], ROCK_FLOATS);
     }
 
     /// What the browser's mirror is checked against (`apps/web-three/tests/rocks.test.ts`): the
-    /// pieces' table, a chunk's packed rocks, the proxy collider of its first solid rock in
+    /// pieces' table, a chunk's packed rocks, its first solid rock in
     /// the world, and the level choice.
     fn rocks_fixture() -> serde_json::Value {
         // The first chunk east of the origin with a solid rock.
@@ -484,16 +406,6 @@ mod tests {
             .into_iter()
             .find(|(_, rock)| PIECES[rock.piece].kind.solid())
             .expect("a solid rock");
-        let (positions, _) = primitive(solid.piece);
-        let world: Vec<f32> = positions
-            .iter()
-            .flat_map(|p| {
-                solid
-                    .world_from_local
-                    .transform_point3(Vec3::from_array(*p))
-                    .to_array()
-            })
-            .collect();
         let levels: Vec<_> = [
             (10.0, 3),
             (59.0, 3),
@@ -514,7 +426,7 @@ mod tests {
         rounded(json!({
             "table": pieces_json(),
             "packed": packed,
-            "standIn": { "rock": index, "piece": solid.piece, "vertices": world },
+            "solid": { "rock": index, "piece": solid.piece },
             "levels": levels,
         }))
     }

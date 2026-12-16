@@ -199,6 +199,6 @@ export type CompositionReply =
       forest: boolean;
       /** The kits that could not be read, each naming its fetch script (#194). */
       errors: string[];
-      /** The rock kits' declared collision meshes (`MirroredWorld.rockCollisions`). */
-      rocks: string;
+      /** The scenery kits' declared collision meshes (`MirroredWorld.sceneryCollisions`). */
+      collisions: string;
     };

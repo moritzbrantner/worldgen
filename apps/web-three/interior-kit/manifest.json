@@ -1,0 +1,96 @@
+{
+  "assets": [
+    {
+      "attachments": [],
+      "key": "outpost-floor.kit.tile",
+      "observations": {
+        "animations": [],
+        "skins": 0,
+        "triangles": 72
+      },
+      "path": "scenes/outpost-floor.kit.tile/default.gltf",
+      "resources": [
+        {
+          "byteLength": 7344,
+          "mediaType": "application/octet-stream",
+          "path": "resources/6604fb35fb968e509d2d4a6e4e69dc6fab9647c8701e29c929f7a2256c1a2a1f.bin",
+          "sha256": "6604fb35fb968e509d2d4a6e4e69dc6fab9647c8701e29c929f7a2256c1a2a1f",
+          "uri": "../../resources/6604fb35fb968e509d2d4a6e4e69dc6fab9647c8701e29c929f7a2256c1a2a1f.bin"
+        },
+        {
+          "byteLength": 47248,
+          "mediaType": "image/ktx2",
+          "path": "resources/67ed16c472f96ba96140aaf739c1b68bda3cf2f98dd157998916963dc1967fd1.ktx2",
+          "sha256": "67ed16c472f96ba96140aaf739c1b68bda3cf2f98dd157998916963dc1967fd1",
+          "uri": "../../resources/67ed16c472f96ba96140aaf739c1b68bda3cf2f98dd157998916963dc1967fd1.ktx2"
+        },
+        {
+          "byteLength": 287326,
+          "mediaType": "image/ktx2",
+          "path": "resources/7652e245a676a42c97ab567213231150869d5a78f14d3f685fba2122c948e683.ktx2",
+          "sha256": "7652e245a676a42c97ab567213231150869d5a78f14d3f685fba2122c948e683",
+          "uri": "../../resources/7652e245a676a42c97ab567213231150869d5a78f14d3f685fba2122c948e683.ktx2"
+        },
+        {
+          "byteLength": 26752,
+          "mediaType": "image/ktx2",
+          "path": "resources/e0a33f4b1969882f10d65626c2cd1e03a42c5a20e3e6ce1cdb902b28f6257179.ktx2",
+          "sha256": "e0a33f4b1969882f10d65626c2cd1e03a42c5a20e3e6ce1cdb902b28f6257179",
+          "uri": "../../resources/e0a33f4b1969882f10d65626c2cd1e03a42c5a20e3e6ce1cdb902b28f6257179.ktx2"
+        }
+      ],
+      "sha256": "bf05595e7974c57ad27746393b21d0d9302a2e505a66fc89dc6383fe09394d7a",
+      "source": {
+        "byteLength": 371464,
+        "kind": "scene",
+        "mediaType": "model/gltf-binary",
+        "metadata": {},
+        "schemaVersion": 1,
+        "sha256": "56684017c718282decb57b5219614ed9764b6ac9481a8099763b21b75cca36da"
+      },
+      "variant": "default"
+    },
+    {
+      "key": "infinigen-table",
+      "variant": "lod1",
+      "path": "infinigen-table.lod1.glb",
+      "sha256": "e252f05426aa78ce006cfe43e00b208f97cc78f320b53d89d6b324005561670c",
+      "byteLength": 20204
+    },
+    {
+      "key": "infinigen-bench",
+      "variant": "lod1",
+      "path": "infinigen-bench.lod1.glb",
+      "sha256": "08f6a7b3759b3bf4597271a0a66c090fba313c6e121eea7c42e361c016acbb90",
+      "byteLength": 57568
+    },
+    {
+      "key": "infinigen-chair",
+      "variant": "lod1",
+      "path": "infinigen-chair.lod1.glb",
+      "sha256": "53893b0c01f1ed92ce520980c660ca31947434417cc4f4eab86763ba7e9e6e86",
+      "byteLength": 71960
+    },
+    {
+      "key": "infinigen-sofa",
+      "variant": "lod1",
+      "path": "infinigen-sofa.lod1.glb",
+      "sha256": "ebf89eceb2252941407f4448cc1afa9387f856de816b2905fdc05f52095bdc0d",
+      "byteLength": 29772
+    },
+    {
+      "key": "infinigen-plant",
+      "variant": "lod2",
+      "path": "infinigen-plant.lod2.glb",
+      "sha256": "8f9a9f54d2de31acb9230bb406ca840dcf912ffc34f1dbc9e294cf09fe3169be",
+      "byteLength": 110444
+    },
+    {
+      "key": "infinigen-flower",
+      "variant": "lod2",
+      "path": "infinigen-flower.lod2.glb",
+      "sha256": "e180bef88e8ca869bed33ec88f97665e2bee3ade1c80005f9b657470957dd448",
+      "byteLength": 102436
+    }
+  ]
+}

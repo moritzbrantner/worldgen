@@ -2,7 +2,7 @@
 //!
 //! The valley is a relief of the shared final-surface sampler
 //! ([`crate::TerrainSurface::geological_valley`]), shaped from the shared
-//! natural field: its floor and rims follow [`terrain_height`], climate is
+//! natural field: rims follow [`terrain_height`], the graded floor descends, climate is
 //! unchanged, and every quantity is a pure function of the world-space
 //! position and the seeds. Its own shapes (axis, strata, gullies, scree,
 //! detail) read the world's [`Layer::Valley`] seed, so they vary
@@ -75,15 +75,11 @@ pub(crate) struct ValleySample {
     pub side: f32,
 }
 
-fn axis_x(z: f32, seed: u64) -> f32 {
+pub(super) fn axis_x(z: f32, seed: u64) -> f32 {
     let phase = hash_2d(0, 0, seed, 0x7a11_0001) * TAU;
     AXIS_X
         + (z * 0.0045 + phase).sin() * 34.0
         + fbm(z * 0.0021, 19.0, stream_key(seed, 0x7a11_0002), 3) * 40.0
-}
-
-fn floor_height(z: f32, axis: f32, field: &SeedField) -> f32 {
-    -7.0 + terrain_height(axis, z, field) * 0.2
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -112,7 +108,7 @@ impl ValleyRow {
             z,
             seed,
             axis,
-            floor: floor_height(z, axis, field),
+            floor: crate::surface::river_grade(z) - 5.0,
             half_width: FLOOR_HALF_WIDTH
                 + fbm(z * 0.006 + 11.0, 3.0, stream_key(seed, 0x7a11_0003), 2) * 10.0,
             scree_noise: value_noise(z * 0.05, 5.0, stream_key(seed, 0x7a11_0007)),

@@ -21,7 +21,7 @@ import {
   type RenderLane,
 } from "./lane";
 import { publishPlantFit } from "../world/plantFit";
-import { publishRockCollisions } from "./rocks";
+import { publishSceneryMeshes } from "./scenery";
 
 /**
  * The forests' and rocks' levels of detail on WebGL 2 (#155): the medium profile's switch distances.
@@ -165,7 +165,7 @@ export async function startMirrorLane(
           publishPlantFit(reply.fit);
           break;
         case "kits":
-          publishRockCollisions(reply.rocks);
+          publishSceneryMeshes(reply.collisions);
           kitsRead?.({ forest: reply.forest, errors: reply.errors });
           break;
       }

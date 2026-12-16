@@ -127,10 +127,7 @@ impl RoofVariant {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildingPlacement {
-    /// The footprint's centre on its base: [`PLINTH_BURY`] under the highest
-    /// ground below the footprint, so the uphill side buries no more than
-    /// that much of the kit's 0.5 m plinth (on flat enough ground, the lowest
-    /// ground).
+    /// The floor centre, just above the highest sampled ground.
     pub position: [f32; 3],
     /// Quarter turns about +y (0–3), counter-clockwise seen from above:
     /// the plan's +z (its door side) faces `[sin, cos]` of `quarter × 90°`.
@@ -287,9 +284,15 @@ pub fn generate_building(
                     foundation: 0.0,
                     door_drop: 0.0,
                 };
-                let Some((_, rise)) = footing(&placement, surface, 2) else {
+                let Some((low, rise)) = footing(&placement, surface, 2) else {
                     continue;
                 };
+                let [_, front] = plan.door();
+                let [px, _, pz] = placement.to_world([0.0, 0.0, front + 0.85]);
+                let drop = low + rise - surface.height(px, pz);
+                if drop > 0.47 || drop < -0.18 || surface.water(px, pz).is_wet() {
+                    continue;
+                }
                 if best.is_none_or(|(r, d, _)| (rise, distance) < (r, d)) {
                     best = Some((rise, distance, placement));
                 }
@@ -297,8 +300,11 @@ pub fn generate_building(
         }
     }
     let (_, _, mut placement) = best?;
-    let (low, rise) = footing(&placement, surface, 4)?;
-    let base = (low + rise - PLINTH_BURY).max(low);
+    let (low, rise) = footing(&placement, surface, 8)?;
+    let base = low + rise + 0.045;
+    if base - low > 1.0 {
+        return None;
+    }
     placement.position[1] = base;
     placement.ground_rise = rise;
     placement.foundation = base - low;
@@ -306,12 +312,8 @@ pub fn generate_building(
     let [door_x, door_z] = plan.door();
     let [x, _, z] = placement.to_world([door_x, 0.0, door_z + STEP_LANDING + STEP_GOING * 0.5]);
     placement.door_drop = (base - surface.height(x, z)).max(0.0);
-    Some(placement)
+    (placement.door_drop <= 0.60).then_some(placement)
 }
-
-/// How much of the kit's 0.5 m plinth the ground may hide on a building's
-/// uphill side, metres.
-pub const PLINTH_BURY: f32 = 0.4;
 
 /// How far around its spot a building may move to find flatter ground,
 /// per step (two steps each way), metres.
@@ -347,153 +349,10 @@ fn footing(
     Some((low, high - low))
 }
 
-/// The building's collision: a closed trimesh of its foundation and walls
-/// (a box from the lowest ground to the wall top over the footprint), its
-/// gable roof (a prism to the ridge), its chimney and, where the ground falls
-/// away in front of the door, its steps (a ramp).
-pub fn building_massing(placement: &BuildingPlacement) -> (Vec<f32>, Vec<u32>) {
-    let [width, depth] = placement.plan.footprint();
-    let (hx, hz) = (width * 0.5, depth * 0.5);
-    let ridge = placement.plan.ridge_top();
-    // Plan-frame vertices: the walls' box, then the ridge's two ends.
-    let bottom = -placement.foundation;
-    let mut local = vec![
-        [-hx, bottom, -hz],
-        [hx, bottom, -hz],
-        [hx, bottom, hz],
-        [-hx, bottom, hz],
-        [-hx, WALL_TOP, -hz],
-        [hx, WALL_TOP, -hz],
-        [hx, WALL_TOP, hz],
-        [-hx, WALL_TOP, hz],
-    ];
-    if placement.plan.ridge_along_x() {
-        local.extend([[-hx, ridge, 0.0], [hx, ridge, 0.0]]);
-    } else {
-        local.extend([[0.0, ridge, -hz], [0.0, ridge, hz]]);
-    }
-    let mut positions: Vec<f32> = local
-        .into_iter()
-        .flat_map(|point| placement.to_world(point))
-        .collect();
-    // Outward-facing triangles (counter-clockwise seen from outside).
-    let mut indices = vec![
-        0, 1, 2, 0, 2, 3, // floor, facing down
-        0, 4, 5, 0, 5, 1, // -z wall
-        1, 5, 6, 1, 6, 2, // +x wall
-        2, 6, 7, 2, 7, 3, // +z wall
-        3, 7, 4, 3, 4, 0, // -x wall
-    ];
-    if placement.plan.ridge_along_x() {
-        // Slopes down to -z and +z; gables at -x and +x.
-        indices.extend([4, 8, 9, 4, 9, 5, 6, 9, 8, 6, 8, 7, 4, 7, 8, 5, 9, 6]);
-    } else {
-        // Slopes down to -x and +x; gables at -z and +z.
-        indices.extend([4, 7, 9, 4, 9, 8, 5, 8, 9, 5, 9, 6, 4, 8, 5, 6, 9, 7]);
-    }
-    // The chimney with its socle (#146): a box from under the socle to its
-    // top, standing out of its wall.
-    let ([cx, cz], yaw) = placement.plan.chimney();
-    let (sin, cos) = yaw.to_radians().sin_cos();
-    let chimney = |[x, y, z]: [f32; 3]| [cx + x * cos + z * sin, y, cz - x * sin + z * cos];
-    let low = -placement.socle_depth().max(0.3);
-    let (w, d) = (CHIMNEY_HALF_WIDTH, CHIMNEY_DEPTH);
-    let corners = [
-        [-w, low, 0.0],
-        [w, low, 0.0],
-        [w, low, d],
-        [-w, low, d],
-        [-w, CHIMNEY_TOP, 0.0],
-        [w, CHIMNEY_TOP, 0.0],
-        [w, CHIMNEY_TOP, d],
-        [-w, CHIMNEY_TOP, d],
-    ]
-    .map(chimney);
-    push_solid(
-        placement,
-        &mut positions,
-        &mut indices,
-        &corners,
-        &BOX_FACES,
-    );
-    // The door steps: a ramp from the threshold down to the ground in front.
-    let treads = placement.treads();
-    if treads > 0 {
-        let [door_x, door_z] = placement.plan.door();
-        let (w, h) = (STEP_WIDTH * 0.5, STEP_RISE * f32::from(treads));
-        let reach = door_z + STEP_LANDING + STEP_GOING * f32::from(treads);
-        let ramp = [
-            [door_x - w, 0.0, door_z],
-            [door_x + w, 0.0, door_z],
-            [door_x - w, -h, door_z],
-            [door_x + w, -h, door_z],
-            [door_x - w, -h, reach],
-            [door_x + w, -h, reach],
-        ];
-        push_solid(placement, &mut positions, &mut indices, &ramp, &RAMP_FACES);
-    }
-    (positions, indices)
-}
-
-/// A box's faces over its corners: the bottom four, then the top four in
-/// the same order.
-const BOX_FACES: [&[u32]; 6] = [
-    &[0, 1, 2, 3],
-    &[4, 5, 6, 7],
-    &[0, 1, 5, 4],
-    &[1, 2, 6, 5],
-    &[2, 3, 7, 6],
-    &[3, 0, 4, 7],
-];
-
-/// A ramp's faces over its corners: the top edge at the wall, the bottom
-/// edge at the wall, the bottom edge in front.
-const RAMP_FACES: [&[u32]; 5] = [
-    &[0, 1, 5, 4],
-    &[2, 3, 5, 4],
-    &[0, 1, 3, 2],
-    &[0, 2, 4],
-    &[1, 3, 5],
-];
-
-/// Appends a convex solid of plan-frame `corners` and polygon `faces` (each
-/// a fan over its corners, in either order) to the massing, every triangle
-/// turned to face away from the solid's centre.
-fn push_solid(
-    placement: &BuildingPlacement,
-    positions: &mut Vec<f32>,
-    indices: &mut Vec<u32>,
-    corners: &[[f32; 3]],
-    faces: &[&[u32]],
-) {
-    let base = (positions.len() / 3) as u32;
-    let n = corners.len() as f32;
-    let centre = corners.iter().fold([0.0; 3], |c, p| {
-        [c[0] + p[0] / n, c[1] + p[1] / n, c[2] + p[2] / n]
-    });
-    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    for face in faces {
-        for k in 1..face.len() - 1 {
-            let [a, b, c] = [face[0], face[k], face[k + 1]];
-            let [pa, pb, pc] = [a, b, c].map(|i| corners[i as usize]);
-            let (u, v) = (sub(pb, pa), sub(pc, pa));
-            let normal = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let out = sub(pa, centre);
-            let outward = normal[0] * out[0] + normal[1] * out[1] + normal[2] * out[2] > 0.0;
-            indices.extend(if outward { [a, b, c] } else { [a, c, b] }.map(|i| base + i));
-        }
-    }
-    positions.extend(corners.iter().flat_map(|&p| placement.to_world(p)));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::WorldConfig;
+    use crate::{WorldConfig, building_massing};
 
     fn surface() -> TerrainSurface {
         TerrainSurface::new(WorldConfig::from_seed_text("green hills"))
@@ -524,8 +383,8 @@ mod tests {
                 let base = building.position[1];
                 // Never floating: the foundation reaches every sample.
                 assert!(base - building.foundation <= ground + 1e-4, "{building:?}");
-                // Never buried beyond the plinth's allowance.
-                assert!(ground <= base + PLINTH_BURY + 1e-4, "{building:?}");
+                // No ground pokes through the finished floor.
+                assert!(ground < base, "{building:?}");
                 assert!(!surface.water(x, z).is_wet());
             }
         }
@@ -594,25 +453,21 @@ mod tests {
                             / 6.0
                     })
                     .sum();
-                let [width, depth] = plan.footprint();
-                let span = if plan.ridge_along_x() { depth } else { width };
-                let roof = 0.5 * span * (plan.ridge_top() - WALL_TOP) * (width * depth / span);
-                let chimney = 2.0 * CHIMNEY_HALF_WIDTH * CHIMNEY_DEPTH * (CHIMNEY_TOP + 0.3);
-                // Two treads down 0.6 m: a ramp 0.5 m high over 0.82 m.
-                assert_eq!(placement.treads(), 2);
-                let steps = 0.5 * 0.5 * (STEP_LANDING + 2.0 * STEP_GOING) * STEP_WIDTH;
-                let expected = width * depth * WALL_TOP + roof + chimney + steps;
-                assert!(
-                    (volume - expected).abs() < 1e-2 * expected,
-                    "{plan:?} {volume}"
-                );
+                // Independent volumes of the kit's individual closed proxies,
+                // including the two-tread ramp, furniture and plank floor.
+                let expected = match plan {
+                    BuildingPlan::House => 99.59684,
+                    BuildingPlan::Farmhouse => 128.15822,
+                    BuildingPlan::Smithy => 91.48488,
+                };
+                assert!((volume - expected).abs() < 0.002, "{plan:?} {volume}");
                 let top = positions
                     .as_chunks::<3>()
                     .0
                     .iter()
                     .map(|p| p[1])
                     .fold(f32::MIN, f32::max);
-                assert!((top - 2.0 - plan.ridge_top().max(CHIMNEY_TOP)).abs() < 1e-4);
+                assert!((top - 2.0 - plan.ridge_top().max(6.38752)).abs() < 1e-4);
             }
         }
     }

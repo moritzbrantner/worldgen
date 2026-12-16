@@ -5,80 +5,80 @@
     {
       "name": "water",
       "nearby": {
-        "rocks": 18,
-        "shrubs": 5,
-        "trees": 6
+        "rocks": 39,
+        "shrubs": 8,
+        "trees": 24
       },
-      "pitch": -0.191,
+      "pitch": -0.168,
       "position": [
-        -126.39,
-        3.11,
-        -206.0
+        125.0,
+        0.61,
+        34.0
       ],
       "subject": [
-        -112.89,
-        -0.93,
-        -190.0
+        111.0,
+        -3.0,
+        50.0
       ],
-      "yaw": 0.87
+      "yaw": 2.29
     },
     {
       "name": "grass",
       "nearby": {
-        "rocks": 20,
-        "shrubs": 1,
-        "trees": 22
+        "rocks": 5,
+        "shrubs": 27,
+        "trees": 27
       },
-      "pitch": -0.36,
+      "pitch": -0.224,
       "position": [
-        -120.67,
-        -1.12,
+        -69.67,
+        4.7,
         -160.0
       ],
       "subject": [
-        -117.67,
-        -2.25,
+        -72.67,
+        4.02,
         -160.0
       ],
-      "yaw": 0.0
+      "yaw": 3.142
     },
     {
       "name": "rock",
       "nearby": {
-        "rocks": 17,
-        "shrubs": 13,
-        "trees": 21
+        "rocks": 21,
+        "shrubs": 47,
+        "trees": 22
       },
-      "pitch": -0.08,
+      "pitch": -0.574,
       "position": [
-        164.17,
-        6.23,
-        98.72
+        98.44,
+        9.62,
+        172.23
       ],
       "subject": [
-        168.27,
-        5.89,
-        100.22
+        105.76,
+        4.79,
+        173.73
       ],
-      "yaw": 0.351
+      "yaw": 0.202
     },
     {
       "name": "house",
       "nearby": {
-        "rocks": 5,
-        "shrubs": 1,
-        "trees": 20
+        "rocks": 29,
+        "shrubs": 13,
+        "trees": 18
       },
-      "pitch": 0.016,
+      "pitch": 0.061,
       "position": [
-        63.06,
-        0.48,
-        -78.46
+        85.65,
+        2.78,
+        -12.35
       ],
       "subject": [
-        56.03,
-        0.76,
-        -61.89
+        78.62,
+        3.88,
+        4.22
       ],
       "yaw": 1.972
     },
@@ -86,10 +86,10 @@
       "name": "landscape",
       "nearby": {
         "rocks": 5,
-        "shrubs": 39,
-        "trees": 37
+        "shrubs": 42,
+        "trees": 34
       },
-      "pitch": -0.003,
+      "pitch": -0.058,
       "position": [
         222.56,
         8.0,
@@ -97,7 +97,7 @@
       ],
       "subject": [
         111.0,
-        7.53,
+        -1.49,
         112.0
       ],
       "yaw": 2.32

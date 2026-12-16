@@ -4,7 +4,11 @@ use serde::{Deserialize, Serialize};
 
 mod acceptance;
 mod amplify;
+mod asset_collision;
+pub use asset_collision::{building_massing, interior_assets, module_pose};
 mod buildings;
+mod interiors;
+pub use interiors::{Fixture, Furnishing};
 mod ecology;
 mod erosion;
 mod far;
@@ -38,7 +42,7 @@ pub use amplify::{
 pub use buildings::{
     ATTACHED_REACH, BuildingPlacement, BuildingPlan, CHIMNEY_DEPTH, CHIMNEY_HALF_WIDTH,
     CHIMNEY_TOP, MAX_TREADS, RoofVariant, SOCLE_MIN, STEP_GOING, STEP_LANDING, STEP_RISE,
-    STEP_WIDTH, WALL_TOP, building_massing, generate_building, in_clearing,
+    STEP_WIDTH, WALL_TOP, generate_building, in_clearing,
 };
 pub use erosion::{
     CatchmentStage, D8, ERODED_FORMAT, ERODED_VERSION, EROSION_BOUNDARY, EROSION_CHANGED,
@@ -86,7 +90,7 @@ pub use spawn::{SPAWN_CLEARANCE, SPAWN_FOOTPRINT, spawn_point};
 pub use surface::{
     FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, ShoreSample, SurfaceGradient, SurfaceSample,
     SurfaceSource, TerrainSurface, WaterSample, dequantize_height, interpolate_cell,
-    lattice_coordinate, quantize_height,
+    lattice_coordinate, quantize_height, river_fall,
 };
 pub use valley::{
     VALLEY_SCENE_CHUNKS_X, VALLEY_SCENE_CHUNKS_Z, ValleyDensityTier, ValleyDetailMesh,
@@ -675,7 +679,13 @@ pub(crate) fn lattice_plant(
     let biome = sample.biome;
     let water = sample.water;
     let near_water = water.channel_depth > 0.05 || (water.surface - y).abs() < 1.2;
-    if !near_water && slope < 0.95 && choice > tree_threshold(biome) {
+    // Use the far canopy field at the real planting point. Saplings and
+    // understory cluster at grove margins and along the dry bank.
+    let stand = far::stand_density(x, z, seed);
+    let bank = water.channel_depth == 0.0 && surface.shore_with(x, z, water_memo).outside < 5.0;
+    let threshold = (tree_threshold(biome) - 0.65 * stand).clamp(0.05, 0.98);
+    let riverside = bank && y - water.surface > 0.42 && slope < 0.42 && kind < 0.35;
+    if (riverside || !near_water) && slope < 0.95 && choice > threshold {
         if clear(TREE_CLEARANCE) {
             return None;
         }
@@ -683,18 +693,25 @@ pub(crate) fn lattice_plant(
             position: [x, y, z],
             rotation: turn * std::f32::consts::TAU,
             scale: 0.58 + size * if biome == Biome::Forest { 1.2 } else { 0.72 },
-            species: Some(tree_species(&sample, slope, y - water.surface, kind, pick)),
+            species: Some(if riverside {
+                TreeSpecies::Alder
+            } else {
+                tree_species(&sample, slope, y - water.surface, kind, pick)
+            }),
             rock: None,
         }));
     }
-    if !near_water && slope < 1.25 && choice > 0.34 {
+    if (bank || !near_water)
+        && slope < 1.25
+        && choice > if bank { 0.08 } else { 0.34 - stand * 0.32 }
+    {
         if clear(SHRUB_CLEARANCE) {
             return None;
         }
         return Some(LatticePlant::Shrub(WorldInstance {
             position: [x, y, z],
             rotation: turn * std::f32::consts::TAU,
-            scale: 0.24 + size * 0.48,
+            scale: 0.24 + size * if bank { 0.68 } else { 0.48 },
             species: None,
             rock: None,
         }));
@@ -1339,6 +1356,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dry_banks_carry_alder_and_understory_without_planting_the_channel() {
+        let surface = TerrainSurface::new(world());
+        let config = ChunkConfig::new(64.0, 32).unwrap();
+        let mut counts = [0; 2];
+        for z in -3..=3 {
+            for x in -2..=2 {
+                let (trees, shrubs, _) =
+                    generate_instances(ChunkCoord::new(x, z), config, &surface);
+                for plant in trees.iter().chain(&shrubs) {
+                    let [x, y, z] = plant.position;
+                    let shore = surface.shore(x, z);
+                    if shore.outside < 5.0 && y > shore.level && y - shore.level < 1.2 {
+                        assert!(!surface.water(x, z).is_wet());
+                        if plant.species == Some(TreeSpecies::Alder) {
+                            counts[0] += 1;
+                        }
+                        if plant.species.is_none() {
+                            counts[1] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(counts[0] > 2 && counts[1] > 15, "{counts:?}");
+    }
+
     /// Every tree has a species and nothing else does (#155); over the river
     /// route's ground every species grows, conifers more on steep and cold
     /// ground than on the plains, and broadleaves still lead the plains.
@@ -1515,22 +1559,16 @@ mod tests {
         hash
     }
 
-    /// The ground channels of the golden chunks, default and valley, as on
-    /// `main` (2b4e5bb) before the water surface and shore colours of #124:
-    /// the terrain, its normals, climate, water depths, overhangs and
-    /// scenery, and so collision, are unchanged by them. Recaptured for the
-    /// rocks (`docs/rocks.md`): the trees and shrubs are main's, checked
-    /// before recapture; only the rocks changed. Recaptured again for the
-    /// hedges' bushes (`hedges`): only the shrubs changed.
+    /// Ground, collision and scenery after river grading and furnishing.
     #[test]
-    fn ground_channels_match_main_before_the_shores() {
+    fn ground_channels_match_both_profiles() {
         for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-            (0x403d_8b0e_9d63_4ea2, 0x781e_3ae0_76fe_7ddb),
-            (0x2fe3_05ec_5be7_12f5, 0x9aa7_2aaa_0487_3dc0),
-            (0x2c0a_9836_cb48_2a09, 0x4c18_ab2b_c7ff_9563),
-            (0xb22e_e273_3e2d_16d8, 0x35f5_697e_afa3_1947),
-            (0xc688_85bb_a29f_ff50, 0x14d1_fc2d_eef9_bc9c),
-            (0xe67c_52c9_ad19_4be7, 0x3216_d17e_2750_724f),
+            (0xbd9e_e105_8757_d1d3, 0x3fa2_f28d_d4fc_0fb2),
+            (0x6042_8359_9f22_4a23, 0xe6f6_ca95_2810_3bb9),
+            (0x0fcc_504f_9ef6_a645, 0x1553_4682_8a3b_3fdd),
+            (0xc423_3db0_5028_1219, 0x1ff1_05ed_7ae0_177b),
+            (0x8b70_df62_a37c_69be, 0x41fd_416d_2bd4_0785),
+            (0x81b4_58ea_1921_1b3f, 0x2c44_4f45_2537_0c83),
         ]) {
             let world = WorldConfig::from_seed_text(seed);
             let coord = ChunkCoord::new(coord.0, coord.1);
@@ -1563,36 +1601,32 @@ mod tests {
         hash
     }
 
-    /// Surface (positions, climate, water) and whole-chunk hashes of reference
-    /// chunks, first captured on `main` (3c5af66) before the final-surface
-    /// sampler and recaptured when seeds became 64-bit rust-kernels keys and
-    /// the noise moved to rust-kernels (#130). The whole-chunk hashes were
-    /// recaptured for the rocks (`docs/rocks.md`): only the rocks changed.
+    /// Surface and complete snapshots across seeds, sizes and resolutions.
     #[test]
-    fn unaffected_reference_samples_match_the_pre_sampler_output() {
+    fn reference_samples_match_the_graded_world() {
         for (seed, coord, size, resolution, surface, whole) in [
             (
                 "same seed",
                 (3, -2),
                 64.0,
                 16,
-                0x6d3a_faa3_8c5d_7cc5,
-                Some(0x9fac_c50a_d496_1407),
+                0x2d26_9156_ecfc_d65c,
+                Some(0x30ea_8aa6_0528_478d),
             ),
             (
                 "same seed",
                 (-1, 4),
                 37.5,
                 7,
-                0x899c_bde7_27f4_cd90,
-                Some(0x4b74_3970_e5e0_9847),
+                0x4126_bdbc_a25a_676b,
+                Some(0xa58a_4a64_92d2_48df),
             ),
             (
                 "finite demo",
                 (0, 0),
                 240.0,
                 128,
-                0xe5ea_921d_baf5_72e0,
+                0x2f7f_5960_4630_fd86,
                 None,
             ),
             (
@@ -1600,8 +1634,8 @@ mod tests {
                 (2, 5),
                 120.0,
                 48,
-                0x00de_ca26_9f78_82ba,
-                Some(0x3a04_3045_8d51_d60e),
+                0x19c8_5a5b_f9e4_9074,
+                Some(0x0036_cbfd_593a_2945),
             ),
             ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
             ("same seed", (-6, -3), 64.0, 16, 0x13a5_40ab_a923_8d1c, None),
@@ -1644,28 +1678,22 @@ mod tests {
             .collect()
     }
 
-    /// Every channel of the default output, captured on `main` (790b1cb)
-    /// before the geological valley surface source existed and recaptured for
-    /// 64-bit keys and rust-kernels noise (#130). Recaptured for the water
-    /// surface and shore colours of #124; [`ground_channels_match_main_before_the_shores`]
-    /// pins every other channel to the earlier output. Recaptured for the bushes of
-    /// the forest edges, hedgerows and gardens (`hedges`). The default output must stay
-    /// byte-identical; only the opt-in valley adds output.
+    /// Complete graded terrain, water, vegetation and building snapshots.
     #[test]
-    fn default_output_matches_the_main_golden_hash() {
+    fn default_output_matches_its_golden_hash() {
         let hashes =
             golden_hashes(|world, coord, config| generate_chunk(world, coord, config).unwrap());
         assert_eq!(
             hashes,
             [
-                0x9fac_c50a_d496_1407,
-                0x4b74_3970_e5e0_9847,
-                0x07bd_66f1_7b25_a383,
-                0x3a04_3045_8d51_d60e,
-                0xf9d8_ad43_a66d_5400,
-                0xc3f4_4973_0998_bb7d,
+                0x30ea_8aa6_0528_478d,
+                0xa58a_4a64_92d2_48df,
+                0xa1fb_bd93_7cf3_dc8a,
+                0x0036_cbfd_593a_2945,
+                0xa7d9_4280_f710_a36e,
+                0xe953_dc9c_0e75_445d,
             ],
-            "default chunk output drifted from main"
+            "default chunk output drifted from its fixture"
         );
         let demo = generate_world("finite demo");
         let mut hash = 0xcbf2_9ce4_8422_2325;
@@ -1673,8 +1701,8 @@ mod tests {
         hash_floats(&mut hash, &demo.colors);
         hash_floats(&mut hash, &demo.spawn);
         assert_eq!(
-            hash, 0x7e2b_0f62_e174_416e,
-            "default demo world drifted from main"
+            hash, 0x753c_2092_3846_223c,
+            "default demo world drifted from its fixture"
         );
     }
 
@@ -1691,12 +1719,12 @@ mod tests {
         assert_eq!(
             chunks,
             [
-                0x83d0_fdb6_14df_7075,
-                0xd77e_f0fa_3910_6550,
-                0x7f37_efa9_11b3_a151,
-                0x9f4b_d74c_909a_6c8a,
-                0xa139_18b7_2082_deee,
-                0x5495_9d6e_8816_f25d
+                0xb4db_0e18_3e15_134f,
+                0x867e_454f_dacc_8f7d,
+                0x063f_c8ef_3d28_ae2a,
+                0x01f9_f05d_f5f3_640f,
+                0xec5c_f6ed_979e_bc5b,
+                0xf46b_e4b1_350d_9bcb
             ],
             "valley chunk output changed"
         );
@@ -1717,6 +1745,6 @@ mod tests {
                 fnv1a(&mut hash, &index.to_le_bytes());
             }
         }
-        assert_eq!(hash, 0x8ddf_ea72_3878_9288, "valley detail output changed");
+        assert_eq!(hash, 0xc8c9_091f_f52c_efb4, "valley detail output changed");
     }
 }

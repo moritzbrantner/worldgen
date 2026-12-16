@@ -9,14 +9,16 @@ use std::collections::BTreeMap;
 
 use glam::Vec3;
 use render_engine::world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World};
-use render_engine_kits::{Files, Kit, Loader};
+use render_engine_kits::{Files, Kit, Loader, Model};
 use worldgen_core::BuildingPlacement;
+pub(crate) use worldgen_core::interior_assets;
 
 use worldgen_outpost::{Compositions, ModuleKey, Tier};
 
 /// The kit in a [`World`]: every module primitive as a mesh and material, uploaded once. Its
 /// socles carry a building down a slope; nothing is drawn in their place (#194).
 pub struct BuildingLayer {
+    room: BTreeMap<&'static str, Model>,
     modules: BTreeMap<ModuleKey, Vec<(MeshId, MaterialId)>>,
     compositions: Compositions,
     /// The shingle the kit's coarser roofs are in, and the slate drawn in
@@ -72,7 +74,15 @@ impl BuildingLayer {
             .get("outpost-shingle")
             .copied()
             .zip(named.get("outpost-slate").copied());
+        let mut room = BTreeMap::new();
+        for (key, variant) in interior_assets() {
+            let model = loader
+                .model(world, kit, key, variant)
+                .map_err(|e| format!("{key}: {e}. Run fetch-outpost-kit.sh"))?;
+            room.insert(key, model);
+        }
         Ok(Self {
+            room,
             modules,
             compositions,
             shingle_to_slate,
@@ -104,6 +114,12 @@ impl BuildingLayer {
                 });
             }
         }
+        if level <= 1 {
+            let plan = worldgen_outpost::building_transform(building);
+            for item in building.plan.fixtures() {
+                instances.extend(self.room[item.kind.key()].instances(plan * item.transform()));
+            }
+        }
         instances
     }
 
@@ -116,6 +132,11 @@ impl BuildingLayer {
     /// Removes the kit's meshes from `world` (materials and textures stay,
     /// as render-engine keeps them).
     pub fn remove(self, world: &mut World) {
+        for piece in self.room.into_values() {
+            for part in piece.parts {
+                world.remove_mesh(part.mesh);
+            }
+        }
         for (mesh, _) in self.modules.into_values().flatten() {
             world.remove_mesh(mesh);
         }

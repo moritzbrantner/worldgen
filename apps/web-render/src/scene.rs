@@ -31,12 +31,8 @@ use worldgen_meadow::{MeadowChunk, field::GrassField};
 use worldgen_scene::meadow::field_tile;
 pub use worldgen_scene::{
     chunks::{Chunk as ChunkPayload, ChunkHandles, UploadStats},
-    layers::{Layer, POSITION_QUANTUM, WATER_FALLBACK_DEPTH, apply_water_reflections},
+    layers::{Layer, POSITION_QUANTUM, apply_water_reflections, water_surface},
 };
-
-/// Floats per vertex of the snapshot's water attributes
-/// (`worldgen_core::WATER_ATTRIBUTES`): u, v, current, foam.
-pub const WATER_ATTRIBUTES: usize = 4;
 
 /// One chunk as the page hands it over: the arrays of its snapshot (the terrain already built
 /// and tinted by the page's `terrainMesh`) and its kit content packed by the generation crates,
@@ -249,43 +245,6 @@ pub fn channels(positions: &[f32], normals: &[f32], colors: &[f32], indices: Vec
         indices,
         ..MeshData::default()
     }
-}
-
-/// The water surface (#124): the flow plane's downstream and across metres
-/// as UVs, the local current and the foam allowed as the colour's red and
-/// green (`WaterMaterial::vertex_inputs`), the depth as its alpha for the
-/// material's fallback where nothing is drawn behind it. Only referenced
-/// vertices are kept; a chunk without attributes gets still water.
-fn water_surface(
-    positions: &[f32],
-    depths: &[f32],
-    attributes: &[f32],
-    indices: &[u32],
-) -> Option<MeshData> {
-    if indices.is_empty() {
-        return None;
-    }
-    let source = vectors(positions);
-    let mut remap = vec![u32::MAX; source.len()];
-    let mut mesh = MeshData::default();
-    for &index in indices {
-        let slot = &mut remap[index as usize];
-        if *slot == u32::MAX {
-            *slot = mesh.positions.len() as u32;
-            mesh.positions.push(source[index as usize]);
-            mesh.normals.push(Vec3::Y);
-            let depth = depths.get(index as usize).copied().unwrap_or(0.0);
-            let alpha = (depth / WATER_FALLBACK_DEPTH).clamp(0.0, 1.0);
-            let at = index as usize * WATER_ATTRIBUTES;
-            let [u, v, current, foam] = attributes
-                .get(at..at + WATER_ATTRIBUTES)
-                .map_or([0.0; 4], |a| [a[0], a[1], a[2], a[3]]);
-            mesh.uvs.push(Vec2::new(u, v));
-            mesh.colors.push(Vec4::new(current, foam, 0.0, alpha));
-        }
-        mesh.indices.push(*slot);
-    }
-    Some(mesh)
 }
 
 /// The page's chunks: `worldgen-scene`'s lifecycle and layers

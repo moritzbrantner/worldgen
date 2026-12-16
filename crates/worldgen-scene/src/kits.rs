@@ -274,7 +274,7 @@ pub fn rock_levels<F: Files>(kit: &Kit<F>, name: RockKitName, key: &str) -> Opti
 /// The closed collision mesh a rock kit declares for `key` (its descriptor entry's
 /// `collisionMesh`: `vertices` as `[x, y, z]` rows, `triangles` as `[a, b, c]` rows), flat, in
 /// the piece's frame; `None` without one or with an index past its vertices.
-pub fn rock_collision<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Vec<u32>)> {
+pub fn piece_collision<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Vec<u32>)> {
     let mesh = &kit.piece(key)?.json["collisionMesh"];
     let flat = |rows: &Json| -> Option<Vec<f64>> {
         let rows = rows.as_array()?;
@@ -300,7 +300,7 @@ pub fn rock_collision<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Ve
         .then_some((vertices, triangles))
 }
 
-/// Every collision mesh the rock kits in `kits` declare ([`rock_collision`]), by index into
+/// Every collision mesh the rock kits in `kits` declare ([`piece_collision`]), by index into
 /// [`PIECES`]: what the browser's Rapier world collides with (`docs/terrain-collision.md`), read
 /// from the same kits the rock layer draws.
 pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Vec<f32>, Vec<u32>)> {
@@ -309,8 +309,24 @@ pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Vec<f32>, Vec<u32>)> {
         .enumerate()
         .filter_map(|(index, piece)| {
             let kit = kits.get(piece.kit.release())?;
-            let (vertices, triangles) = rock_collision(kit, piece.key)?;
+            let (vertices, triangles) = piece_collision(kit, piece.key)?;
             Some((index, vertices, triangles))
+        })
+        .collect()
+}
+/// Bind each forest individual to the same kit entry as the renderer.
+pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Vec<f32>, Vec<u32>)> {
+    Model::all()
+        .filter(|model| model.is_tree())
+        .filter_map(|model| {
+            let kit = kits.get(model.entry().kit.release())?;
+            let key = if kit.has(&model.key(), "default") {
+                model.key()
+            } else {
+                model.first().key()
+            };
+            let (vertices, indices) = piece_collision(kit, &key)?;
+            Some((model, vertices, indices))
         })
         .collect()
 }
@@ -362,6 +378,10 @@ pub fn reads<F: Files>(layer: KitLayer, release: &str, kit: &Kit<F>) -> Vec<(Str
             .map(|c| {
                 c.modules()
                     .into_iter()
+                    .chain(
+                        crate::outpost::interior_assets()
+                            .map(|(k, v)| (k.to_owned(), v.to_owned())),
+                    )
                     .filter(|(key, variant)| kit.has(key, variant))
                     .collect()
             })

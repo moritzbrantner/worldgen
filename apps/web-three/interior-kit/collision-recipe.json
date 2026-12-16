@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "poses": {"outpost.kit.door": 90},
+  "models": {
+    "outpost-floor.kit.tile": {"strategy":"box","yawDegrees":0},
+    "infinigen-table": {"strategy":"box","yawDegrees":0},
+    "infinigen-chair": {"strategy":"box","yawDegrees":-90},
+    "infinigen-bench": {"strategy":"box","yawDegrees":-90},
+    "infinigen-sofa": {"strategy":"box","yawDegrees":-90},
+    "infinigen-plant": {"strategy":"none","yawDegrees":0},
+    "infinigen-flower": {"strategy":"none","yawDegrees":0}
+  }
+}

@@ -1,17 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  onRockCollisions,
-  publishRockCollisions,
   ROCK_FLOATS,
   rockMatrix,
   rockOrigin,
   rocksEnabled,
   unpackRocks,
-  type RockCollisions,
   type RockTable,
 } from "../src/render/rocks";
-import { rockColliders } from "../src/world/rockColliders";
+import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
+import { rockColliders, treeColliders } from "../src/world/sceneryColliders";
 
 /** `worldgen-rocks`' values, which its own test keeps in step with the Rust. */
 const fixture = JSON.parse(
@@ -22,7 +20,7 @@ const fixture = JSON.parse(
 ) as {
   table: RockTable;
   packed: number[];
-  standIn: { rock: number; piece: number; vertices: number[] };
+  solid: { rock: number; piece: number };
 };
 
 describe("rocks", () => {
@@ -45,42 +43,33 @@ describe("rocks", () => {
     expect(rocksEnabled("")).toBe(true);
   });
 
-  test("a solid rock's proxy collider is its piece at its transform", () => {
-    const packed = new Float32Array(fixture.packed);
-    const colliders = rockColliders(packed, fixture.table, null);
-    const solid = fixture.table.pieces.filter((p) => p.solid).map((p) => p.key);
-    expect(colliders.length).toBe(
-      unpackRocks(packed, fixture.table.pieces.length).filter((r) =>
-        solid.includes(fixture.table.pieces[r.piece]?.key ?? ""),
-      ).length,
-    );
-    const first = colliders.find((c) => c.rock === fixture.standIn.rock);
-    expect(first?.shape).toBe("hull");
-    fixture.standIn.vertices.forEach((v, i) => {
-      expect(first?.vertices[i] ?? NaN).toBeCloseTo(v, 3);
-    });
+  test("missing and disabled kits never spawn substitute geometry", () => {
+    expect(rockColliders(new Float32Array(fixture.packed), fixture.table, new Map())).toEqual([]);
     // Debris has none.
     for (const piece of fixture.table.pieces) {
       expect(piece.collider === "none").toBe(!piece.solid);
     }
   });
 
-  test("a kit's collision mesh replaces the proxy, as the composition read it", () => {
+  test("a kit's collision mesh follows the rock, as the composition read it", () => {
     const packed = new Float32Array(fixture.packed);
-    const piece = fixture.standIn.piece;
-    const read: RockCollisions[] = [];
-    const stop = onRockCollisions((collisions) => read.push(collisions));
-    // A unit tetrahedron for the proxy's piece, by piece index as the wasm writes it.
-    publishRockCollisions(
+    const piece = fixture.solid.piece;
+    const read: SceneryMeshes[] = [];
+    const stop = onSceneryMeshes((collisions) => read.push(collisions));
+    // A unit tetrahedron for a solid piece, by piece index as the wasm writes it.
+    publishSceneryMeshes(
       JSON.stringify({
-        [piece]: { vertices: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], triangles: [0, 1, 2, 0, 1, 3] },
+        [`rock:${piece}`]: {
+          vertices: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+          triangles: [0, 1, 2, 0, 1, 3],
+        },
       }),
     );
     stop();
     expect(read.length).toBe(1);
-    const collisions = read[0] ?? null;
+    const collisions = read[0]!;
     const collider = rockColliders(packed, fixture.table, collisions).find(
-      (c) => c.rock === fixture.standIn.rock,
+      (c) => c.instance === fixture.solid.rock,
     );
     expect(collider?.shape).toBe(
       fixture.table.pieces[piece]?.collider === "mesh" ? "mesh" : "hull",
@@ -89,9 +78,21 @@ describe("rocks", () => {
     expect([...(collider?.indices ?? [])]).toEqual([0, 1, 2, 0, 1, 3]);
     // The origin lands on the rock's transform.
     const rock = unpackRocks(packed, fixture.table.pieces.length).find(
-      (r) => r.index === fixture.standIn.rock,
+      (r) => r.index === fixture.solid.rock,
     );
     const origin = rock ? rockOrigin(packed, rock) : [NaN, NaN, NaN];
     origin.forEach((v, i) => expect(collider?.vertices[i] ?? NaN).toBeCloseTo(v, 4));
   });
+});
+
+test("trunks use the selected individual and the complete rendering transform", () => {
+  const plants = new Float32Array([
+    0, 5, 4, 2, 2, 1, 1, 1, 0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 3, 7, 9, 1,
+  ]);
+  const vertices = new Float32Array([1, 2, 3, 0, 0, 0, 0, 1, 0]);
+  const mesh = { vertices, triangles: new Uint32Array([0, 1, 2]) };
+  expect(treeColliders(plants, new Map([["tree:4:1", mesh]]))).toHaveLength(0);
+  const placed = treeColliders(plants, new Map([["tree:4:2", mesh]]));
+  expect([...placed[0]!.vertices]).toEqual([9, 11, 7, 3, 7, 9, 3, 9, 9]);
+  expect(vertices[0]).toBe(1);
 });

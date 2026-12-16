@@ -216,20 +216,15 @@ const CROWN_TIP: f32 = 3.95;
 
 /// The forest impression at a dry far vertex (#152): how much of the ground
 /// is under crowns, and the canopy's height above the ground. Trees gather in
-/// woods and copses about 200 m across, a slow noise of the world's scatter
+/// woods and copses about 200 m across, a slow noise of the world's ecology
 /// seed, which cover as much of the land as `generate_instances` grows trees
 /// in `biome` (most of a forest, a few copses in drylands). A field, not a
 /// per-vertex value, so every level of the far terrain draws the same woods.
 fn canopy(surface: &TerrainSurface, x: i32, z: i32, biome: Biome) -> (f32, f32) {
     let share = 1.0 - tree_threshold(biome);
     let (fx, fz) = (x as f32, z as f32);
-    let [_, _, _, scatter, _] = surface.field.local(fx, fz);
-    let stands = fbm(
-        fx / WOOD_SCALE,
-        fz / WOOD_SCALE,
-        stream_key(scatter, 0x7c3a_91e5),
-        3,
-    );
+    let [_, _, ecology, _, _] = surface.field.local(fx, fz);
+    let stands = stand_density(fx, fz, ecology);
     // The noise is roughly symmetric about 0 with most values within ±0.5:
     // woods where it exceeds the threshold that leaves `share` of the land.
     let threshold = (0.5 - share) * 0.8;
@@ -237,6 +232,15 @@ fn canopy(surface: &TerrainSurface, x: i32, z: i32, biome: Biome) -> (f32, f32) 
     // generate_instances' mean tree scale: 0.58 + size · 1.2 in forests, · 0.72 elsewhere.
     let scale = 0.58 + 0.5 * if biome == Biome::Forest { 1.2 } else { 0.72 };
     (cover, cover / WOOD_COVER * CROWN_TIP * scale)
+}
+
+pub(super) fn stand_density(fx: f32, fz: f32, ecology: u64) -> f32 {
+    fbm(
+        fx / WOOD_SCALE,
+        fz / WOOD_SCALE,
+        stream_key(ecology, 0x7c3a_91e5),
+        3,
+    )
 }
 
 /// The size of the woods' noise (m).

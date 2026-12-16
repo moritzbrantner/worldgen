@@ -16,6 +16,27 @@ the local shore. Low ground far from water can support soil and trees. The
 heightfield, collision and water all sample this profile in world space.
 The interior of a lake stays level and its basin stays clear of the river.
 
+## Check a standing lake
+
+On the ordinary `green hills` world, open `?view=203.5,120,180,-41` for the
+east bank. Look for gravel visible through the shallows and a continuous
+transition to dry ground. Also check `?view=-279.5,266,0,-41` on the west
+side of a different lake.
+
+Regional lakes use one contour for the wet mask, ground materials and
+terrain height. Small coves cut up to two metres into the reserved radius.
+Across the beach the ground rises about 14 cm per metre, crossing lake
+level at the contour. Where the land slopes away, the raised bank extends
+14 m before blending back into the hillside. This covers the diagonal of
+an 8 m terrain cell plus the cove inset. The grade fades out near the
+reserved river corridor. The geological valley has its own profile.
+
+When changing the contour or the coarsest grid, run
+`cargo test -p worldgen-core lake_edges` for wet and dry cross sections and
+`cargo test -p worldgen-core shore_triangles` for the generated water mesh.
+Check the ground under the outer vertices even when the lake interior
+looks level. A low dry vertex can pull a whole triangle down the bank.
+
 ## Follow the whole river
 
 For the default `green hills` seed, use these native `--view` arguments or

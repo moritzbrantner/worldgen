@@ -57,17 +57,21 @@ measure snapshot availability, not GPU upload completion.
 ## Sun shadow updates
 
 `worldgen_light::render::scene` sets the outdoor shadow schedule for WebGPU,
-WebGL 2 and the native viewer (#234). On High, the two nearest maps update
-every frame and the two distant maps take turns. The engine holds each depth
-map with its original projection. A camera cut, a large sun turn or a changed
-fit can force an early refresh. Distant moving shadows can lag by one frame.
-The extra margin on those maps slightly reduces their texel density.
-Medium and Low keep their existing budgets. New scenery uses this policy
-through the shared light without changing its meshes or materials.
+WebGL 2 and the native viewer (#234). The nearest map (normally the
+first 10 m) updates every frame. The remaining maps take turns, one per
+frame on High and Medium. Low retains its second map every other frame.
+The schedule uses the resolved device cascade count. A new light preset
+using this shared scene needs no material or layer changes.
+
+Each cached map keeps its projection. A camera cut, a large sun turn or a
+changed fit can trigger an early refresh. Moving shadows beyond the first
+split can lag by two frames on High and one on Medium or Low. The engine
+adds a margin to cached maps, which slightly reduces their texel density.
+The camera geometry, shadow distance and number of maps are unchanged.
 
 For a daylight check, run the river route on WebGL 2. In `frames.csv`,
 `sunCascadeMask` records submitted passes, with bit zero for the nearest map.
-High normally gives 7 or 11 (both near maps plus one distant map), and 15 on
+High normally gives 3, 5 or 9 (nearest plus one outer map), and 15 on
 a full refresh. Successive sampled positions can have the same mask because
 the renderer draws additional frames between poses. Overcast has no direct
 sun and gives 0. Check `draws`, `triangles` and `missing` alongside the mask.

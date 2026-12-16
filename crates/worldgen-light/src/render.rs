@@ -33,6 +33,10 @@ pub fn scene(
     } else {
         light
     };
+    // render-engine staggers by cascade index. Keep the nearest map live
+    // and share one update per frame among all active outer maps. Quality
+    // can still require longer intervals (the second map on Low).
+    let outer = quality.settings.sun_cascades.saturating_sub(1).max(1) as u32;
     camera.ev100 = light.ev100;
     let fade = light.edge_fade;
     let mut scene = Scene {
@@ -44,10 +48,7 @@ pub fn scene(
             illuminance: sun.illuminance,
             shadows: Some(SunShadows {
                 max_distance: light.shadow_distance,
-                // Alternate distant maps. The engine retains each fit with its depth map
-                // and refreshes it early on a camera cut or sun turn. Quality can further
-                // limit the active count and cadence (including the second map on Low).
-                cascade_update_intervals: [1, 1, 2, 2],
+                cascade_update_intervals: [1, outer, outer, outer],
                 ..SunShadows::DEFAULT
             }),
         }),
@@ -207,8 +208,8 @@ mod tests {
             tonemapping: Tonemapping::TonyMcMapface,
         };
         for (profile, intervals) in [
-            (QualityProfile::High, &[1, 1, 2, 2][..]),
-            (QualityProfile::Medium, &[1, 1, 2]),
+            (QualityProfile::High, &[1, 3, 3, 3][..]),
+            (QualityProfile::Medium, &[1, 2, 2]),
             (QualityProfile::Low, &[1, 2]),
         ] {
             let quality = profile.resolve(&capabilities);

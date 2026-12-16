@@ -20,9 +20,11 @@ use worldgen_scene::{
 
 use crate::scene::ChunkScene;
 
-/// Where the fetch scripts put the kits: one directory per release.
+/// A complete candidate kit set for comparison, or the fetched releases.
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits")
+    std::env::var_os("WORLDGEN_KIT_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits"))
 }
 
 /// The meadow kit's directory unless `--meadow-kit` names another.

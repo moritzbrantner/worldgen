@@ -20,7 +20,7 @@ pub const SEED_SPEC_VERSION: u32 = 1;
 /// Revision of the generation algorithm that artifact fingerprints cover.
 /// A change to what any layer generates from the same seeds bumps it, so every
 /// accepted artifact is reported stale instead of silently replaced.
-pub const ARTIFACT_REVISION: u32 = 2;
+pub const ARTIFACT_REVISION: u32 = 3;
 
 /// Width, in world units, of the band inside a child area's border across
 /// which its local terrain detail blends into its parent's. On the border

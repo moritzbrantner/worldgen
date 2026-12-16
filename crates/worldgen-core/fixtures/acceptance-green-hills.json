@@ -5,9 +5,9 @@
     {
       "name": "water",
       "nearby": {
-        "rocks": 32,
-        "shrubs": 7,
-        "trees": 19
+        "rocks": 33,
+        "shrubs": 9,
+        "trees": 23
       },
       "pitch": -0.15,
       "position": [
@@ -26,8 +26,8 @@
       "name": "grass",
       "nearby": {
         "rocks": 6,
-        "shrubs": 36,
-        "trees": 30
+        "shrubs": 39,
+        "trees": 31
       },
       "pitch": -0.234,
       "position": [
@@ -45,8 +45,8 @@
     {
       "name": "rock",
       "nearby": {
-        "rocks": 25,
-        "shrubs": 7,
+        "rocks": 26,
+        "shrubs": 10,
         "trees": 29
       },
       "pitch": -0.059,
@@ -66,8 +66,8 @@
       "name": "house",
       "nearby": {
         "rocks": 25,
-        "shrubs": 6,
-        "trees": 49
+        "shrubs": 7,
+        "trees": 41
       },
       "pitch": 0.131,
       "position": [
@@ -86,8 +86,8 @@
       "name": "landscape",
       "nearby": {
         "rocks": 5,
-        "shrubs": 24,
-        "trees": 33
+        "shrubs": 28,
+        "trees": 26
       },
       "pitch": -0.064,
       "position": [

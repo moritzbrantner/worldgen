@@ -46,11 +46,15 @@ are gone and the kits are required.
 - **Reflections.** Each part links to the same part of the next level
   (`World::set_coarser_level`), so the water reflections draw one level coarser; leaf cards past
   the last level's shell are dropped there.
+- **Continuous stands.** Cells tile the full chunk without an inset. Old seeds keep their
+  terrain but produce different scenery. The scene fades individual trees by horizontal
+  distance in the last active chunk band (128–192 m at default settings). World position
+  varies the fade distance so the square streaming boundary stays hidden. Distant terrain
+  still represents stands at lower detail.
 - **Litter.** Each tree lays leaf litter on the ground under its crown
-  (`worldgen_forest::canopy`, the benchmark's litter colour, full at the trunk and gone at the
-  crown's reach, at most 5.5 m so it never crosses a chunk's border), before the grass field's
-  ground tint: the trees sit in their own shade and fall. Where the grass is dense its tint covers
-  most of it.
+  (`worldgen_forest::chunk_canopy`, full at the trunk and gone by 5.5 m). Neighbours
+  sample the same overlapping crowns in stable order. Only the owner draws the trunk.
+  Dense grass covers most of the litter with its ground tint.
 - **Crown volume** (#172, render-engine#342: `StandardMaterial::foliage_volume`, three-lighting's
   `foliageVolume`). Each model's crown is the ellipsoid its kit's descriptor declares
   (asset-tooling#1023, `crown`), else the one inscribed in its finest cards' box (the nature kit's
@@ -141,8 +145,8 @@ drawn there and 1.49 m over the 4 m one.
   only its height follows the triangles drawn under it. `rooted` plants a chunk's trees and
   shrubs so; the native viewer's chunk payload and `pack` (the page's generation worker, both
   lanes) both take them from it. worldgen-core's placement and collision are untouched.
-- **More bushes** (`worldgen_core`'s `hedges`). The lattice grows one tree or shrub per 7 m
-  cell, which scatters bushes evenly. Bushes now also gather where they do in the country:
+- **More bushes** (`worldgen_core`'s `hedges`). The lattice grows one tree or shrub per jittered
+  cell (seven cells across a 64 m chunk), which scatters bushes evenly. Bushes now also gather where they do in the country:
   along forest edges (the plains within 7 m of the forest biome, half the candidates), as loose
   hedgerows along the borders between fields (the open plains' Voronoi cells of a jittered
   58 m grid, about half of the borders hedged, broken by gaps), and round houses (a band 1.8 to

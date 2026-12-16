@@ -41,7 +41,7 @@ pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload 
             &worldgen_forest::plants(&chunk.trees, &[]),
             fit,
         );
-        canopy = worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory, fit);
+        canopy = worldgen_forest::chunk_canopy(&chunk, &understory, fit);
         // The kits' plants (#155) on the drawn ground, and the ivy and moss on them, the rocks
         // and the buildings (`docs/ivy-and-moss.md`), as the page's generation worker packs them
         // (`worldgen_forest::pack`).

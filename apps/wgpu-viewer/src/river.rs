@@ -11,7 +11,7 @@
 
 use glam::Vec3;
 use serde_json::{Value, json};
-use worldgen_core::{ChunkSnapshot, WorldConfig, WorldInstance, generate_chunk};
+use worldgen_core::{ChunkSnapshot, TerrainSurface, WorldConfig, WorldInstance};
 use worldgen_runtime::{ChunkKey, PlannedChunk, StreamingProfile, WorldRuntime};
 
 use crate::route::Pose;
@@ -129,7 +129,7 @@ pub fn planned_along(route: &[Pose]) -> Vec<PlannedChunk> {
 
 /// The same-seed check: digests of every snapshot and of every near-field
 /// chunk's collision inputs along the route, with their topology counts.
-pub fn same_seed_digest(world: WorldConfig, route: &[Pose]) -> Value {
+pub fn same_seed_digest(world: &TerrainSurface, route: &[Pose]) -> Value {
     let planned = planned_along(route);
     let chunks: Vec<(PlannedChunk, ChunkSnapshot)> = std::thread::scope(|scope| {
         let workers = crate::streaming::default_worker_count();
@@ -140,7 +140,8 @@ pub fn same_seed_digest(world: WorldConfig, route: &[Pose]) -> Value {
                     slice
                         .iter()
                         .map(|planned| {
-                            let chunk = generate_chunk(world, planned.coord, planned.config)
+                            let chunk = world
+                                .generate_chunk(planned.coord, planned.config)
                                 .expect("planned chunks generate");
                             (planned.clone(), chunk)
                         })
@@ -195,7 +196,7 @@ pub fn same_seed_digest(world: WorldConfig, route: &[Pose]) -> Value {
 mod tests {
     use super::*;
     use crate::route::FPS;
-    use worldgen_core::{RIVER_ROUTE_SECONDS as ROUTE_SECONDS, TerrainSurface};
+    use worldgen_core::RIVER_ROUTE_SECONDS as ROUTE_SECONDS;
 
     #[test]
     fn route_is_deterministic_follows_the_river_and_stays_above_the_ground() {
@@ -227,10 +228,13 @@ mod tests {
     fn digest_is_stable_for_a_seed_and_changes_with_it() {
         let world = WorldConfig::from_seed_text(DEFAULT_SEED);
         let route: Vec<Pose> = river_route(world).into_iter().take(40).collect();
-        let first = same_seed_digest(world, &route);
-        assert_eq!(first, same_seed_digest(world, &route));
+        let first = same_seed_digest(&TerrainSurface::new(world), &route);
+        assert_eq!(first, same_seed_digest(&TerrainSurface::new(world), &route));
         assert!(first["collision"]["chunks"].as_u64() >= Some(9));
-        let other = same_seed_digest(WorldConfig::from_seed_text("other"), &route);
+        let other = same_seed_digest(
+            &TerrainSurface::new(WorldConfig::from_seed_text("other")),
+            &route,
+        );
         assert_ne!(first["snapshotDigest"], other["snapshotDigest"]);
         assert_ne!(first["collision"]["digest"], other["collision"]["digest"]);
     }

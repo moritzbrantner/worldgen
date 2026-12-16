@@ -14,6 +14,7 @@ mod erosion;
 mod far;
 mod hedges;
 mod imported;
+mod landform;
 mod map;
 mod review;
 mod rocks;
@@ -104,7 +105,7 @@ use seeds::SeedField;
 
 const DEFAULT_SIZE: f32 = 240.0;
 const DEFAULT_RESOLUTION: u32 = 128;
-const TREE_SPACING: f32 = 7.0;
+const TREE_SPACING: f32 = 9.0;
 /// How far beyond a building's footprint, chimney and steps trees, shrubs
 /// and rocks keep clear of it (#146): a crown's reach, a bush's, a stone's.
 const TREE_CLEARANCE: f32 = 3.0;
@@ -249,6 +250,9 @@ pub struct ChunkSnapshot {
     /// The chunk's building, if it has one (#126): the renderers assemble
     /// the kit's composition there; `cave_*` is its collision.
     pub buildings: Vec<BuildingPlacement>,
+    /// Neighbouring trunks whose crowns can reach this chunk. Never draw them twice.
+    #[serde(skip)]
+    pub adjacent_trees: Vec<WorldInstance>,
     pub trees: Vec<WorldInstance>,
     pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
@@ -494,11 +498,10 @@ fn generate_surface_chunk(
         }
     }
 
-    let (trees, shrubs, rocks) = generate_instances(coord, config, surface);
+    let mut lattice = PlantLattice::new(surface, config);
+    let (trees, shrubs, rocks) = scenery(coord, &mut lattice);
     let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, surface);
-    let buildings = generate_building(coord, config, surface)
-        .into_iter()
-        .collect();
+    let buildings = lattice.building(coord).into_iter().collect();
 
     Ok(ChunkSnapshot {
         coord,
@@ -520,6 +523,7 @@ fn generate_surface_chunk(
         cave_positions,
         cave_indices,
         buildings,
+        adjacent_trees: adjacent_trees(coord, &mut lattice),
         trees,
         shrubs,
         rocks,
@@ -585,7 +589,7 @@ fn vertex_world_coordinate(
 /// Placement does not depend on `config.resolution`. Public so consumers and
 /// benchmarks can measure or stage it (#38).
 ///
-/// Trees and shrubs grow one per cell of a 7 m lattice, and more bushes along
+/// Trees and shrubs grow one per jittered cell across the full chunk, and more bushes along
 /// the forests' edges, the fields' hedgerows and round the houses
 /// (`hedges`); rocks lie where their
 /// geology puts them, in world space and clear of the trunks
@@ -595,15 +599,21 @@ pub fn generate_instances(
     config: ChunkConfig,
     surface: &TerrainSurface,
 ) -> (Vec<WorldInstance>, Vec<WorldInstance>, Vec<WorldInstance>) {
+    scenery(coord, &mut PlantLattice::new(surface, config))
+}
+
+fn scenery(
+    coord: ChunkCoord,
+    lattice: &mut PlantLattice<'_>,
+) -> (Vec<WorldInstance>, Vec<WorldInstance>, Vec<WorldInstance>) {
+    let (surface, config) = (lattice.surface, lattice.config);
     let mut trees = Vec::new();
     let mut shrubs = Vec::new();
     let mut water_memo = WaterMemo::default();
     // The chunk's building keeps its ground clear (#146): no tree, shrub or
     // rock stands in its walls, chimney or steps.
-    let building = generate_building(coord, config, surface);
+    let building = lattice.building(coord);
     let cells = PlantLattice::cells(config);
-    let mut lattice = PlantLattice::new(surface, config);
-    lattice.buildings.insert(coord, building);
     for row in 0..cells {
         for column in 0..cells {
             let plant = lattice_plant(
@@ -622,17 +632,64 @@ pub fn generate_instances(
             }
         }
     }
-    let rocks = rocks::rocks_of(coord, &mut lattice, &mut water_memo);
+    let rocks = rocks::rocks_of(coord, lattice, &mut water_memo);
     // Then the bushes of the forests' edges, the fields' hedgerows and the
     // houses' gardens, after the lattice's shrubs (`hedges`).
     shrubs.extend(hedges::hedge_shrubs(
         coord,
         building.as_ref(),
         &rocks,
-        &mut lattice,
+        lattice,
         &mut water_memo,
     ));
     (trees, shrubs, rocks)
+}
+
+/// Maximum radius of ground litter around a tree, shared with the planting layer.
+pub const CROWN_REACH: f32 = 5.5;
+
+// Query just the neighbouring cells that can cover our edge. Same ownership,
+// house clearance, water and ecology as the owner, independent of load order.
+fn adjacent_trees(coord: ChunkCoord, lattice: &mut PlantLattice<'_>) -> Vec<WorldInstance> {
+    let config = lattice.config;
+    let [ox, oz] = chunk_origin(coord, config.size);
+    let n = PlantLattice::cells(config);
+    if n == 0 {
+        return vec![];
+    }
+    let ring = (CROWN_REACH / PlantLattice::pitch(config)).ceil() as i32;
+    let mut memo = WaterMemo::default();
+    let mut trees = Vec::new();
+    for row in -ring..n + ring {
+        for col in -ring..n + ring {
+            if (0..n).contains(&row) && (0..n).contains(&col) {
+                continue;
+            }
+            let owner = ChunkCoord::new(coord.x + col.div_euclid(n), coord.z + row.div_euclid(n));
+            let cell = [col.rem_euclid(n), row.rem_euclid(n)];
+            // Most surrounding cells cast no litter here. Defer the owner's
+            // building search until a tree actually reaches this chunk.
+            let plant = lattice
+                .cells
+                .get(&(owner, cell))
+                .copied()
+                .unwrap_or_else(|| {
+                    lattice_plant(owner, config, lattice.surface, None, cell, &mut memo)
+                });
+            if let Some(LatticePlant::Tree(tree)) = plant {
+                let [x, _, z] = tree.position;
+                if (x - x.clamp(ox, ox + config.size)).abs() <= CROWN_REACH
+                    && (z - z.clamp(oz, oz + config.size)).abs() <= CROWN_REACH
+                    && !lattice
+                        .building(owner)
+                        .is_some_and(|b| b.clears(x, z, TREE_CLEARANCE))
+                {
+                    trees.push(tree);
+                }
+            }
+        }
+    }
+    trees
 }
 
 /// What one cell of the scenery lattice grows.
@@ -654,12 +711,12 @@ pub(crate) fn lattice_plant(
     water_memo: &mut WaterMemo,
 ) -> Option<LatticePlant> {
     let [origin_x, origin_z] = chunk_origin(coord, config.size);
-    let inset = PlantLattice::inset(config);
+    let pitch = PlantLattice::pitch(config);
     let cells = PlantLattice::cells(config);
     let world_cell_x = coord.x * cells + column;
     let world_cell_z = coord.z * cells + row;
-    let base_x = origin_x + inset + (column as f32 + 0.5) * TREE_SPACING;
-    let base_z = origin_z + inset + (row as f32 + 0.5) * TREE_SPACING;
+    let base_x = origin_x + (column as f32 + 0.5) * pitch;
+    let base_z = origin_z + (row as f32 + 0.5) * pitch;
     // The area owning the cell centre chooses the instance (ecology)
     // and its cosmetic rotation and scale (scatter).
     let [_, _, seed, scatter, _] = surface.field.local(base_x, base_z);
@@ -667,8 +724,8 @@ pub(crate) fn lattice_plant(
     let [jitter_x, jitter_z, choice, kind] =
         cell_units(world_cell_x, world_cell_z, seed, 0x51ed_270b);
     let [turn, size, pick, _] = cell_units(world_cell_x, world_cell_z, scatter, 0x243f_6a88);
-    let jitter_x = (jitter_x - 0.5) * TREE_SPACING * 0.72;
-    let jitter_z = (jitter_z - 0.5) * TREE_SPACING * 0.72;
+    let jitter_x = (jitter_x - 0.5) * pitch * 0.78;
+    let jitter_z = (jitter_z - 0.5) * pitch * 0.78;
     let x = base_x + jitter_x;
     let z = base_z + jitter_z;
     let clear = |margin: f32| building.is_some_and(|b| b.clears(x, z, margin));
@@ -678,7 +735,8 @@ pub(crate) fn lattice_plant(
     let slope = surface.gradient_with(x, z, water_memo).slope;
     let biome = sample.biome;
     let water = sample.water;
-    let above = surface.shore_with(x, z, water_memo).bank_height(y);
+    let shore = surface.shore_with(x, z, water_memo);
+    let above = shore.bank_height(y);
     let near_water = water.is_wet() || above.abs() < 1.2;
     // Use the far canopy field at the real planting point. Saplings and
     // understory cluster at grove margins and along the dry bank.
@@ -687,7 +745,7 @@ pub(crate) fn lattice_plant(
     let threshold = (tree_threshold(biome) - 0.65 * stand).clamp(0.05, 0.98);
     let riverside = bank && above > 0.42 && slope < 0.42 && kind < 0.35;
     if (riverside || !near_water) && slope < 0.95 && choice > threshold {
-        if clear(TREE_CLEARANCE) {
+        if clear(TREE_CLEARANCE) || shore.outside < 1.5 {
             return None;
         }
         return Some(LatticePlant::Tree(WorldInstance {
@@ -740,12 +798,12 @@ impl<'a> PlantLattice<'a> {
         }
     }
 
-    fn inset(config: ChunkConfig) -> f32 {
-        5.0_f32.min(config.size * 0.5)
+    fn cells(config: ChunkConfig) -> i32 {
+        (config.size / TREE_SPACING).round() as i32
     }
 
-    fn cells(config: ChunkConfig) -> i32 {
-        ((config.size - Self::inset(config) * 2.0).max(0.0) / TREE_SPACING).floor() as i32
+    fn pitch(config: ChunkConfig) -> f32 {
+        config.size / Self::cells(config).max(1) as f32
     }
 
     /// The chunk owning world coordinate `value` along one axis.
@@ -774,16 +832,16 @@ impl<'a> PlantLattice<'a> {
     ) -> bool {
         let config = self.config;
         let cells = Self::cells(config);
-        let inset = Self::inset(config);
-        // A cell's plant stands up to 0.36 of a cell from its centre.
-        let reach = radius.max(shrubs) + TREE_SPACING * 0.37;
+        let pitch = Self::pitch(config);
+        // A cell's plant stands up to 0.39 of a cell from its centre.
+        let reach = radius.max(shrubs) + pitch * 0.4;
         for cz in self.chunk_of(z - reach)..=self.chunk_of(z + reach) {
             for cx in self.chunk_of(x - reach)..=self.chunk_of(x + reach) {
                 let coord = ChunkCoord::new(cx, cz);
                 let [origin_x, origin_z] = chunk_origin(coord, config.size);
                 let range = |centre: f32, origin: f32| {
-                    let first = ((centre - reach - origin - inset) / TREE_SPACING - 0.5).ceil();
-                    let last = ((centre + reach - origin - inset) / TREE_SPACING - 0.5).floor();
+                    let first = ((centre - reach - origin) / pitch - 0.5).ceil();
+                    let last = ((centre + reach - origin) / pitch - 0.5).floor();
                     (first.max(0.0) as i32)..=(last.min((cells - 1) as f32) as i32)
                 };
                 for row in range(z, origin_z) {
@@ -1326,22 +1384,10 @@ mod tests {
         assert_eq!(first.shrubs, second.shrubs);
         assert_eq!(first.rocks, second.rocks);
         let [origin_x, origin_z] = chunk_origin(coord, config.size);
-        // The lattice's trees keep its inset; the hedges' bushes (`hedges`)
-        // lie anywhere the chunk owns.
-        for instance in &first.shrubs {
+        for instance in first.trees.iter().chain(&first.shrubs) {
             let [x, _, z] = instance.position;
             assert!((origin_x..origin_x + config.size).contains(&x));
             assert!((origin_z..origin_z + config.size).contains(&z));
-        }
-        for instance in &first.trees {
-            assert!(
-                instance.position[0] > origin_x + 4.0
-                    && instance.position[0] < origin_x + config.size - 4.0
-            );
-            assert!(
-                instance.position[2] > origin_z + 4.0
-                    && instance.position[2] < origin_z + config.size - 4.0
-            );
         }
         // Rocks lie in world space (`docs/rocks.md`): anywhere the chunk
         // owns, up to its borders.
@@ -1560,12 +1606,12 @@ mod tests {
     #[test]
     fn ground_channels_match_both_profiles() {
         for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-            (0xd9e8_96de_b562_40b7, 0x3fa2_f28d_d4fc_0fb2),
-            (0xa83e_a62e_4b02_eb76, 0xe6f6_ca95_2810_3bb9),
-            (0x69c6_1726_621b_90a1, 0xd28a_e609_8fa9_0470),
-            (0xc423_3db0_5028_1219, 0x1ff1_05ed_7ae0_177b),
-            (0x8b70_df62_a37c_69be, 0x41fd_416d_2bd4_0785),
-            (0x7bfc_4296_52fe_910e, 0x2c44_4f45_2537_0c83),
+            (0xeaf8_38e0_a906_ea8a, 0x8395_5cde_9364_84a0),
+            (0x0570_5f59_8cd4_d68b, 0xe9ab_fd0e_8232_c5cc),
+            (0xbe2b_1fbb_a9e2_736c, 0x4259_cdff_ded4_4310),
+            (0x023e_19d8_4c3b_73ea, 0x6164_4b0e_e296_3196),
+            (0xb951_f3af_dff1_995c, 0xfcd9_7dc8_c949_d2a7),
+            (0x261a_0451_2c2e_0e8c, 0x461d_43ef_4f9d_005d),
         ]) {
             let world = WorldConfig::from_seed_text(seed);
             let coord = ChunkCoord::new(coord.0, coord.1);
@@ -1608,7 +1654,7 @@ mod tests {
                 64.0,
                 16,
                 0x2d26_9156_ecfc_d65c,
-                Some(0x3e85_a0ef_117d_f1dd),
+                Some(0x9200_d2bd_0685_dec0),
             ),
             (
                 "same seed",
@@ -1616,7 +1662,7 @@ mod tests {
                 37.5,
                 7,
                 0x4aff_e27a_45d4_215f,
-                Some(0x1a7a_3e64_b0bb_f46e),
+                Some(0x34c9_6631_442f_48c3),
             ),
             (
                 "finite demo",
@@ -1632,7 +1678,7 @@ mod tests {
                 120.0,
                 48,
                 0x68a8_a0cd_5efc_cbb8,
-                Some(0x7a8c_683d_e1a0_7b73),
+                Some(0x66c3_2904_5e93_3bfc),
             ),
             ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
             ("same seed", (-6, -3), 64.0, 16, 0x13a5_40ab_a923_8d1c, None),
@@ -1683,12 +1729,12 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x3e85_a0ef_117d_f1dd,
-                0x1a7a_3e64_b0bb_f46e,
-                0xb3c7_757b_c280_804e,
-                0x7a8c_683d_e1a0_7b73,
-                0xa7d9_4280_f710_a36e,
-                0x94e9_7b31_d2bf_3644,
+                0x9200_d2bd_0685_dec0,
+                0x34c9_6631_442f_48c3,
+                0x997b_a83a_bcb8_cdc7,
+                0x66c3_2904_5e93_3bfc,
+                0xc313_1324_4883_caac,
+                0xb54c_6984_5908_4fde,
             ],
             "default chunk output drifted from its fixture"
         );
@@ -1716,12 +1762,12 @@ mod tests {
         assert_eq!(
             chunks,
             [
-                0xb4db_0e18_3e15_134f,
-                0x867e_454f_dacc_8f7d,
-                0x2658_ad0e_28f7_8831,
-                0x01f9_f05d_f5f3_640f,
-                0xec5c_f6ed_979e_bc5b,
-                0xf46b_e4b1_350d_9bcb
+                0xb727_1fc1_bc9a_866d,
+                0x6089_53b9_201b_bf48,
+                0xbca9_1872_6fc6_334d,
+                0x5890_735f_d4fc_cb1a,
+                0x76c6_9bc7_99bb_56e9,
+                0xd32a_42ef_bcfc_2925
             ],
             "valley chunk output changed"
         );

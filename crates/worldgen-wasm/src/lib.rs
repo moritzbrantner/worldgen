@@ -443,7 +443,7 @@ fn chunk_to_js(
         Some(fit) => {
             let understory = worldgen_forest::understory(&chunk.trees, &ground);
             (
-                worldgen_forest::floor_canopy(&chunk.positions, &chunk.trees, &understory, fit),
+                worldgen_forest::chunk_canopy(chunk, &understory, fit),
                 worldgen_forest::pack(&chunk.trees, &chunk.shrubs, &ground, fit),
             )
         }

@@ -847,6 +847,15 @@ impl<'a> Ground<'a> {
             })
             .map(|(height, _)| height)
             .fold(centre, f32::min);
+        // A bank can break just outside the inner ring. Keep the outer foliage
+        // within half a metre of the surface, subject to the same sink cap.
+        let lowest = (0..8)
+            .filter_map(|i| {
+                let angle = i as f32 * std::f32::consts::FRAC_PI_4;
+                self.sample(x + 0.6 * reach * angle.cos(), z + 0.6 * reach * angle.sin())
+            })
+            .map(|(height, _)| height + 0.5)
+            .fold(lowest, f32::min);
         Some(centre - (centre - lowest).min(FOOT_SINK * reach))
     }
 
@@ -1125,6 +1134,19 @@ pub fn floor_clearings(plants: &[Plant], fit: &PlantFit) -> Vec<[f32; 5]> {
 /// clearing's half extents: full in the clearing, gone at this.
 const FLOOR_LITTER_REACH: f32 = 1.7;
 
+/// Ground coverage includes crowns from both sides of every shared edge.
+/// Only owned trunks supply plants and collision.
+pub fn chunk_canopy(chunk: &ChunkSnapshot, cover: &[Plant], fit: &PlantFit) -> Vec<u8> {
+    let mut trees = chunk.trees.clone();
+    trees.extend_from_slice(&chunk.adjacent_trees);
+    trees.sort_unstable_by(|a, b| {
+        a.position[0]
+            .total_cmp(&b.position[0])
+            .then(a.position[2].total_cmp(&b.position[2]))
+    });
+    floor_canopy(&chunk.positions, &trees, cover, fit)
+}
+
 /// Per vertex of `positions`, the litter of the crowns of `trees` ([`canopy`]) and of the
 /// forest floor's pieces among `understory`: full under each piece's grass clearing
 /// ([`floor_clearings`]), fading out over [`FLOOR_LITTER_REACH`] times its extents, so the
@@ -1141,7 +1163,7 @@ pub fn floor_canopy(
         return litter;
     }
     // The lattice's border is shared with the neighbouring chunks, which lay their own
-    // understory: it keeps the crowns' litter alone (none), so both chunks agree on it.
+    // understory: it keeps the crowns' litter alone, so both chunks agree on it.
     let side = ((positions.len() / 3) as f64).sqrt().round() as usize;
     for (vertex, (p, value)) in positions.chunks_exact(3).zip(&mut litter).enumerate() {
         let (row, column) = (vertex / side.max(1), vertex % side.max(1));
@@ -1264,9 +1286,8 @@ pub mod litter {
     pub const COLOR: [f32; 3] = [0.075, 0.05, 0.028];
     /// How much of the ground's own colour the litter covers under a trunk.
     pub const STRENGTH: f32 = 0.88;
-    /// The litter's reach at most (m): trees stand at least 6 m inside their chunk, so a chunk's
-    /// litter never reaches its border and neighbouring chunks meet without a seam.
-    pub const MAX_REACH: f32 = 5.5;
+    /// Also used by the core to find neighbouring crowns at shared edges.
+    pub const MAX_REACH: f32 = worldgen_core::CROWN_REACH;
     /// Where under its reach the litter is full, as a share of the reach.
     pub const FULL: f32 = 0.3;
 }
@@ -1336,8 +1357,7 @@ const SHADE_SAMPLE: f32 = 2.0;
 /// chunk's, `size` metres across with `resolution + 1` vertices a side at `positions` (x, y, z
 /// each, row-major along +Z). Where its step is coarser than 2 m, each vertex averages the shade
 /// over its cell, so a coarse level's ground sees the crowns' mean shade, not whether a vertex
-/// happens to fall by a trunk. Crowns never reach a chunk's border ([`litter::MAX_REACH`]), so a
-/// vertex on it is open from both chunks.
+/// happens to fall by a trunk. Boundary grass samples stay open on both lattices.
 pub fn shade(
     positions: &[f32],
     size: f32,
@@ -1806,34 +1826,24 @@ mod tests {
         assert_eq!(unpack(&broken), vec![None]);
     }
 
-    /// Litter lies under the crowns, full at a trunk, none beyond its reach and never at a chunk's
-    /// border; deterministic.
     #[test]
-    fn litter_lies_under_the_crowns_and_stays_in_the_chunk() {
+    fn neighbouring_crowns_cover_both_sides_of_the_same_edge() {
         let world = WorldConfig::from_seed_text("green hills");
         let config = ChunkConfig::new(64.0, 32).unwrap();
         let mut covered = 0;
-        for (x, z) in [(0, 0), (1, 0), (2, 1), (-3, 2)] {
-            let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
-            let canopy = canopy(&chunk.positions, &chunk.trees, &fit());
-            assert_eq!(
-                canopy,
-                super::canopy(&chunk.positions, &chunk.trees, &fit())
-            );
-            assert_eq!(canopy.len(), chunk.positions.len() / 3);
-            let [ox, oz] = [x as f32 * 64.0 - 32.0, z as f32 * 64.0 - 32.0];
-            for (p, &c) in chunk.positions.chunks_exact(3).zip(&canopy) {
-                let border = p[0] <= ox + 0.01
-                    || p[0] >= ox + 63.99
-                    || p[2] <= oz + 0.01
-                    || p[2] >= oz + 63.99;
-                if border {
-                    assert_eq!(c, 0, "litter at the chunk border {p:?}");
-                }
-                covered += usize::from(c > 0);
+        for x in -4..4 {
+            let field = |x| {
+                let chunk = generate_chunk(world, ChunkCoord::new(x, 0), config).unwrap();
+                chunk_canopy(&chunk, &[], &fit())
+            };
+            let left = field(x);
+            let right = field(x + 1);
+            for row in 0..=32 {
+                assert_eq!(left[33 * row + 32], right[33 * row]);
+                covered += usize::from(right[33 * row] > 0);
             }
         }
-        assert!(covered > 0);
+        assert!(covered > 0, "an empty strip at every chunk edge");
         assert_eq!(litter([0.3, 0.4, 0.2], 0), [0.3, 0.4, 0.2]);
         let full = litter([0.3, 0.4, 0.2], 255);
         assert!(full[1] < 0.4 && full[1] > litter::COLOR[1]);
@@ -1914,21 +1924,6 @@ mod tests {
         let coarse = shade(&lattice(8), 64.0, 8, &planted, &fit());
         let beech = coarse[4 * 9 + 2];
         assert!(beech > 0.1 && beech < at(-12.0, 0.0), "{beech}");
-        // No crown reaches a chunk's border, so the border's vertices, open by rule, are open
-        // in fact, from both chunks.
-        let world = WorldConfig::from_seed_text("green hills");
-        let config = ChunkConfig::new(64.0, 32).unwrap();
-        for x in -2..=0 {
-            let chunk = generate_chunk(world, ChunkCoord::new(x, -1), config).unwrap();
-            let crowns = shading_crowns(&plants(&chunk.trees, &[]), &fit());
-            assert!(!crowns.is_empty());
-            for (vertex, p) in chunk.positions.chunks_exact(3).enumerate() {
-                let (row, column) = (vertex / 33, vertex % 33);
-                if row == 0 || column == 0 || row == 32 || column == 32 {
-                    assert_eq!(light_under(&crowns, p[0], p[2]), 1.0);
-                }
-            }
-        }
     }
 
     #[test]
@@ -1955,7 +1950,7 @@ mod tests {
         for (vertex, p) in chunk.positions.chunks_exact(3).enumerate() {
             let (row, column) = (vertex / 33, vertex % 33);
             if row == 0 || column == 0 || row == 32 || column == 32 {
-                assert_eq!(floor[vertex], 0);
+                assert_eq!(floor[vertex], crowns[vertex]);
             } else if clearings
                 .iter()
                 .any(|c| worldgen_core::in_clearing(c, p[0], p[2]))

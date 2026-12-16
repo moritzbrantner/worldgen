@@ -245,7 +245,9 @@ impl WorldRenderer {
             failed: None,
             device: serde_json::Value::Null,
         };
-        let running = render_engine_web::start(canvas, Options::default(), page)
+        let mut options = Options::default();
+        options.optional_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let running = render_engine_web::start(canvas, options, page)
             .await
             .map_err(JsValue::from)?;
         Ok(Self { running })

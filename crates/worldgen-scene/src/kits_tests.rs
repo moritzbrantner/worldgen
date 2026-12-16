@@ -341,6 +341,23 @@ fn the_fetched_meadow_kit_loads() {
         }
     }
     assert!(kit.atlas.levels.len() > 1);
+    let compressed = MeadowKit::read_with_encoding(
+        kits.get(MEADOW).unwrap(),
+        render_engine_kits::texture::Encoding::Bc7,
+    )
+    .unwrap();
+    assert_eq!(kit.triangles(), compressed.triangles());
+    assert_eq!(compressed.atlas.levels.len(), kit.atlas.levels.len());
+    assert_eq!(
+        compressed.atlas.format,
+        render_engine::wgpu::TextureFormat::Bc7RgbaUnormSrgb
+    );
+    for (level, bytes) in compressed.atlas.levels.iter().enumerate() {
+        let w = (kit.atlas.width >> level).max(1);
+        let h = (kit.atlas.height >> level).max(1);
+        assert_eq!(bytes.len(), (w.div_ceil(4) * h.div_ceil(4) * 16) as usize);
+        assert_eq!(kit.atlas.levels[level].len(), (w * h * 4) as usize);
+    }
 }
 
 /// The textured ground's four layers, the surface detail's maps and the buildings load.

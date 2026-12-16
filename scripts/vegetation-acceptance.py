@@ -26,6 +26,8 @@ def measure(report, source):
     costs = {
         "forestInstances": sum(forest["views"]["grass"]["levels"]),
         "drawsP95": frames["draws"]["p95"],
+        "forestUploadBytes": forest["uploadBytes"],
+        "meadowAtlasBytes": meadow["atlasBytes"],
         "forestLoadMs": forest["loadMs"],
         "meadowLoadMs": meadow["loadMs"],
         "cpuP95Ms": frames["cpuMs"]["p95"],

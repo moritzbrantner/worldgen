@@ -13,7 +13,7 @@
 use glam::{Vec3, Vec4};
 use render_engine::{
     grass::{GrassSpecies, GrassTile, GrassView, TileSplit},
-    material::{AlphaMode, StandardMaterial, TextureData},
+    material::{AlphaMode, BackFaceNormals, StandardMaterial, TextureData},
     mesh::MeshData,
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
@@ -35,27 +35,19 @@ pub struct Kit {
     pub atlas: TextureData,
 }
 
-/// Adds every triangle again with the opposite winding, so a single-sided
-/// material draws both faces of a card with its own normals. The kit's cards
-/// carry upward normals (soft, sky-lit grass); a double-sided material would
-/// flip them on back faces (render-engine, like Bevy, mirrors the normal of a
-/// back face) and light half the cards from below.
-pub fn two_sided(mesh: &mut MeshData) {
-    let reversed: Vec<u32> = mesh
-        .indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .flat_map(|&[a, b, c]| [a, c, b])
-        .collect();
-    mesh.indices.extend(reversed);
-}
-
 impl Kit {
     /// The `greyhaven-meadow` kit through render-engine's kit reader: every species' pieces in
     /// [`worldgen_meadow::VARIANTS`] (one glTF scene of one mesh each: positions, normals, UVs
     /// and `COLOR_0`) and the atlas they share (KTX2, transcoded to RGBA8 with its mips).
     pub fn read<F: Files>(kit: &ReadKit<F>) -> Result<Self, String> {
+        Self::read_with_encoding(kit, Encoding::Rgba8)
+    }
+
+    /// Decode from the original kit for the current device, preserving the mip chain.
+    pub fn read_with_encoding<F: Files>(
+        kit: &ReadKit<F>,
+        encoding: Encoding,
+    ) -> Result<Self, String> {
         let mut atlas: Option<render_engine_kits::scene::TextureRef> = None;
         let mut meshes = Vec::new();
         for species in Species::ALL {
@@ -87,7 +79,7 @@ impl Kit {
         }
         let atlas = atlas.ok_or("no pieces")?;
         let bytes = kit.read(&atlas.path).map_err(|e| e.to_string())?;
-        let atlas = texture::decode(&bytes, atlas.srgb, atlas.sampler, Encoding::Rgba8)
+        let atlas = texture::decode(&bytes, atlas.srgb, atlas.sampler, encoding)
             .map_err(|e| format!("{}: {e}", atlas.path))?;
         Ok(Self { meshes, atlas })
     }
@@ -123,13 +115,7 @@ impl MeadowLayer {
         let meshes = kit
             .meshes
             .iter()
-            .map(|pair| {
-                pair.each_ref().map(|mesh| {
-                    let mut mesh = mesh.clone();
-                    two_sided(&mut mesh);
-                    world.add_mesh(&mesh)
-                })
-            })
+            .map(|pair| pair.each_ref().map(|mesh| world.add_mesh(mesh)))
             .collect();
         let materials = TINTS
             .iter()
@@ -137,10 +123,10 @@ impl MeadowLayer {
                 world.add_material(&StandardMaterial {
                     base_color: Vec4::new(r, g, b, 1.0),
                     base_color_texture: Some(atlas),
-                    // The kit's glTF material, but single-sided over
-                    // two-sided geometry ([`two_sided`]).
+                    // Grass and flower cards point their normals skyward on both faces.
                     alpha_mode: AlphaMode::Mask(0.5),
-                    double_sided: false,
+                    double_sided: true,
+                    back_face_normals: BackFaceNormals::Keep,
                     metallic: 0.0,
                     perceptual_roughness: 0.92,
                     ..StandardMaterial::default()
@@ -496,6 +482,32 @@ mod tests {
                 levels: vec![vec![255; 4]],
                 sampler: Default::default(),
             },
+        }
+    }
+
+    #[test]
+    fn cards_keep_authored_normals_without_duplicate_triangles() {
+        let mut world = World::mirrored();
+        let kit = kit();
+        let _layer = MeadowLayer::new(&mut world, &kit, Quality::High);
+        let frame = world.mirror_changes(&[]);
+        let commands: Vec<serde_json::Value> = serde_json::from_str(&frame.commands).unwrap();
+        let meshes = commands
+            .iter()
+            .filter(|c| c["op"] == "mesh")
+            .collect::<Vec<_>>();
+        assert_eq!(meshes.len(), kit.meshes.len() * 2);
+        for mesh in meshes {
+            assert_eq!(mesh["indices"][1], 3, "one triangle at each level");
+        }
+        let materials = commands
+            .iter()
+            .filter(|c| c["op"] == "material")
+            .collect::<Vec<_>>();
+        assert_eq!(materials.len(), TINTS.len());
+        for material in materials {
+            assert_eq!(material["lit"]["doubleSided"], true);
+            assert_eq!(material["lit"]["backFaceNormals"], "keep");
         }
     }
 

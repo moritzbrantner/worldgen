@@ -5,7 +5,13 @@
   "seed": "green hills",
   "frames": 1800,
   "fps": 60,
-  "max": { "drawsP95": 390, "forestLoadMs": 550, "meadowLoadMs": 50 },
+  "max": {
+    "drawsP95": 390,
+    "forestLoadMs": 550,
+    "meadowLoadMs": 50,
+    "forestUploadBytes": 60000000,
+    "meadowAtlasBytes": 1400000
+  },
   "sources": {
     "field": {
       "max": { "trianglesP95": 835000, "shadowTrianglesP95": 1200000, "bladeVertices": 1020000 },

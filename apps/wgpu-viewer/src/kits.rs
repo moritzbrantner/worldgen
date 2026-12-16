@@ -58,10 +58,14 @@ fn require(errors: Vec<String>) {
 }
 
 /// The meadow kit when grass is drawn at all; without it the viewer stops ([`require`]).
-pub fn meadow(kits: &Kits, grass: Option<MeadowQuality>) -> Option<MeadowKit> {
+pub fn meadow(
+    kits: &Kits,
+    grass: Option<MeadowQuality>,
+    encoding: render_engine_kits::texture::Encoding,
+) -> Option<MeadowKit> {
     grass?;
     let read = match kits.get(MEADOW) {
-        Some(kit) => MeadowKit::read(kit),
+        Some(kit) => MeadowKit::read_with_encoding(kit, encoding),
         None => Err("not fetched".to_owned()),
     };
     match read {

@@ -83,9 +83,10 @@ fn derivation_is_stable_across_builds() {
     let tree = tree(&spec());
     let a = tree.node("a").unwrap();
     assert_eq!(a.layer(Layer::Terrain).value, 0x382e_3814_ff9c_9b6c);
+    // The artifact fingerprint also includes the generation revision.
     assert_eq!(
         fingerprint(&tree, "a", Layer::Scatter),
-        0x877a_98bc_0169_cdcb
+        0x8d09_25ab_8b37_81ea
     );
 }
 

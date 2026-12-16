@@ -945,19 +945,13 @@ pub(crate) fn tree_threshold(biome: Biome) -> f32 {
 
 fn terrain_height(x: f32, z: f32, field: &SeedField) -> f32 {
     let climate = climate_at(x, z, field.shared(Layer::Terrain));
-    terrain_height_with_climate(x, z, field, climate, biome_at(climate))
+    terrain_height_with_climate(x, z, field, climate)
 }
 
 /// Climate, domain warp and continental swell are shared world context; the
 /// relief (broad hills, detail, ridges, biome texture) is local terrain,
 /// blended across area borders (`docs/seeds.md`).
-fn terrain_height_with_climate(
-    x: f32,
-    z: f32,
-    field: &SeedField,
-    climate: Climate,
-    biome: Biome,
-) -> f32 {
+fn terrain_height_with_climate(x: f32, z: f32, field: &SeedField, climate: Climate) -> f32 {
     let shared = field.shared(Layer::Terrain);
     let warp_x = fbm(x * 0.006, z * 0.006, stream_key(shared, 0x85eb_ca6b), 3) * 22.0;
     let warp_z = fbm(
@@ -969,6 +963,7 @@ fn terrain_height_with_climate(
     let wx = x + warp_x;
     let wz = z + warp_z;
 
+    let weights = relief_weights(climate);
     let [broad, detail, ridges, texture] = field.terrain_relief(x, z, |seed| {
         let broad = fbm(wx * 0.008, wz * 0.008, seed, 5) * 8.5;
         let detail = fbm(wx * 0.026, wz * 0.026, stream_key(seed, 0x27d4_eb2f), 4) * 2.6;
@@ -979,25 +974,40 @@ fn terrain_height_with_climate(
             4,
         );
         let ridges = (1.0 - ridge_noise.abs()).powi(3) * 7.0 - 2.2;
-        let texture = match biome {
-            Biome::Plains => fbm(x * 0.035, z * 0.035, stream_key(seed, 0xa1), 2) * 0.8,
-            Biome::Forest => fbm(x * 0.022, z * 0.022, stream_key(seed, 0xb2), 3) * 1.5,
-            Biome::Drylands => fbm(x * 0.075, z * 0.018, stream_key(seed, 0xc3), 2) * 2.0,
-            Biome::Alpine => 0.0,
-            Biome::Tundra => fbm(x * 0.012, z * 0.012, stream_key(seed, 0xd4), 2) * 1.2,
-        };
+        // A climate interior only pays for its own detail field.
+        let mut texture = 0.;
+        for (biome, weight) in weights {
+            if weight == 0. {
+                continue;
+            }
+            texture += weight
+                * match biome {
+                    Biome::Plains => fbm(x * 0.035, z * 0.035, stream_key(seed, 0xa1), 2) * 0.8,
+                    Biome::Forest => fbm(x * 0.022, z * 0.022, stream_key(seed, 0xb2), 3) * 1.5,
+                    Biome::Drylands => fbm(x * 0.075, z * 0.018, stream_key(seed, 0xc3), 2) * 2.0,
+                    Biome::Alpine => 0.0,
+                    Biome::Tundra => fbm(x * 0.012, z * 0.012, stream_key(seed, 0xd4), 2) * 1.2,
+                };
+        }
         [broad, detail, ridges, texture]
     });
     let continental = value_noise(x * 0.0035, z * 0.0035, stream_key(shared, 0xd3a2_646c)) * 4.5;
 
     let base = broad + detail + ridges + continental;
-    match biome {
-        Biome::Plains => base * 0.62 + texture,
-        Biome::Forest => base * 0.82 + texture,
-        Biome::Drylands => base * 0.48 + texture,
-        Biome::Alpine => base * (1.35 + climate.ruggedness * 0.45) + ridges.abs() * 5.0,
-        Biome::Tundra => base * 0.9 + texture,
-    }
+    let relief: f32 = weights
+        .into_iter()
+        .map(|(biome, weight)| {
+            weight
+                * match biome {
+                    Biome::Plains => base * 0.62,
+                    Biome::Forest => base * 0.82,
+                    Biome::Drylands => base * 0.48,
+                    Biome::Alpine => base * (1.35 + climate.ruggedness * 0.45) + ridges.abs() * 5.0,
+                    Biome::Tundra => base * 0.9,
+                }
+        })
+        .sum();
+    relief + texture
 }
 
 fn climate_at(x: f32, z: f32, seed: u64) -> Climate {
@@ -1024,14 +1034,40 @@ fn climate_at(x: f32, z: f32, seed: u64) -> Climate {
     }
 }
 
+const COLD: f32 = -0.28;
+const CONTINENTAL: f32 = 0.22;
+const RUGGED: f32 = -0.05;
+const DRY: f32 = -0.2;
+const WET: f32 = 0.12;
+
+/// Apply the classifier's priorities with smooth falloff. Each gate takes
+/// a share of the remaining terrain so junctions retain unit total weight.
+/// Alpine relief needs a wider transition because of its taller ridges.
+fn relief_weights(c: Climate) -> [(Biome, f32); 5] {
+    let gate = |value, edge, band| smoothstep(edge - band, edge + band, value);
+    let warm = gate(c.temperature, COLD, 0.065);
+    let alpine =
+        warm * gate(c.continentalness, CONTINENTAL, 0.14) * gate(c.ruggedness, RUGGED, 0.14);
+    let lowland = warm - alpine;
+    let moist = gate(c.moisture, DRY, 0.065);
+    let forest = gate(c.moisture, WET, 0.065);
+    [
+        (Biome::Tundra, 1. - warm),
+        (Biome::Alpine, alpine),
+        (Biome::Drylands, lowland * (1. - moist)),
+        (Biome::Plains, lowland * (moist - forest)),
+        (Biome::Forest, lowland * forest),
+    ]
+}
+
 fn biome_at(climate: Climate) -> Biome {
-    if climate.temperature < -0.28 {
+    if climate.temperature < COLD {
         Biome::Tundra
-    } else if climate.continentalness > 0.22 && climate.ruggedness > -0.05 {
+    } else if climate.continentalness > CONTINENTAL && climate.ruggedness > RUGGED {
         Biome::Alpine
-    } else if climate.moisture < -0.2 {
+    } else if climate.moisture < DRY {
         Biome::Drylands
-    } else if climate.moisture > 0.12 {
+    } else if climate.moisture > WET {
         Biome::Forest
     } else {
         Biome::Plains
@@ -1315,6 +1351,66 @@ mod tests {
                 west.continentalness[west_index],
                 east.continentalness[east_index]
             );
+        }
+    }
+
+    #[test]
+    fn green_hills_dryland_to_tundra_is_walkable_across_the_old_scarp() {
+        let surface = TerrainSurface::new(WorldConfig::from_seed_text("green hills"));
+        let mut crossings = 0;
+        for z in -235..-130 {
+            for x in 385..465 {
+                let a = surface.sample(x as f32, z as f32);
+                if a.biome != Biome::Drylands {
+                    continue;
+                }
+                let b = surface.sample(x as f32 + 1., z as f32);
+                if b.biome == Biome::Tundra {
+                    crossings += 1;
+                    assert!((a.height - b.height).abs() < 0.5, "step at {x},{z}");
+                }
+            }
+        }
+        assert!(crossings >= 100);
+    }
+
+    #[test]
+    fn climate_thresholds_do_not_step_the_ground() {
+        let field = SeedField::Uniform(world().seed);
+        let climate = Climate {
+            temperature: 0.,
+            moisture: 0.,
+            continentalness: 0.,
+            ruggedness: 0.,
+        };
+        for d in [-0.28f32, -0.2, 0.12, 0.22, -0.05] {
+            let at = |offset: f32| match d {
+                -0.28 => Climate {
+                    temperature: d + offset,
+                    moisture: -0.4,
+                    ..climate
+                },
+                0.22 => Climate {
+                    continentalness: d + offset,
+                    ..climate
+                },
+                -0.05 => Climate {
+                    ruggedness: d + offset,
+                    continentalness: 0.5,
+                    ..climate
+                },
+                _ => Climate {
+                    moisture: d + offset,
+                    ..climate
+                },
+            };
+            let (a, b) = (at(-0.00001), at(0.00001));
+            assert_ne!(biome_at(a), biome_at(b));
+            for (x, z) in [(436., -176.), (-220., 170.), (100., 240.)] {
+                let height = |c| terrain_height_with_climate(x, z, &field, c);
+                let step = (height(a) - height(b)).abs();
+                assert!(step < 0.01, "threshold {d} at {x},{z} steps {step} metres");
+            }
         }
     }
 
@@ -1606,12 +1702,12 @@ mod tests {
     #[test]
     fn ground_channels_match_both_profiles() {
         for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-            (0xc888_8f4c_eb8b_d336, 0x8395_5cde_9364_84a0),
+            (0x6fe9_df78_6f2c_25e9, 0xdef2_1547_d22a_a54e),
             (0x0570_5f59_8cd4_d68b, 0xe9ab_fd0e_8232_c5cc),
-            (0xbe2b_1fbb_a9e2_736c, 0x4259_cdff_ded4_4310),
-            (0x023e_19d8_4c3b_73ea, 0x6164_4b0e_e296_3196),
-            (0xb951_f3af_dff1_995c, 0xfcd9_7dc8_c949_d2a7),
-            (0xe78c_3099_2812_75b1, 0x461d_43ef_4f9d_005d),
+            (0x232c_a6f0_dfdf_542a, 0xf288_5880_0479_8dd0),
+            (0x80e2_66e7_1cd2_9ab1, 0x104e_2871_a065_a5df),
+            (0x57fc_4bd1_d8fa_a118, 0x6bec_259b_1c90_da50),
+            (0x670e_2b5e_69d5_3d0a, 0xbdca_2baf_95b1_215f),
         ]) {
             let world = WorldConfig::from_seed_text(seed);
             let coord = ChunkCoord::new(coord.0, coord.1);
@@ -1653,8 +1749,8 @@ mod tests {
                 (3, -2),
                 64.0,
                 16,
-                0x4dfe_99cc_5808_f07c,
-                Some(0x2ca4_0ab9_ce35_0a82),
+                0x8275_3a72_af44_4d28,
+                Some(0x609a_c733_8a05_93b8),
             ),
             (
                 "same seed",
@@ -1669,7 +1765,7 @@ mod tests {
                 (0, 0),
                 240.0,
                 128,
-                0x78ad_8ed4_f970_a952,
+                0xddc1_59e4_488e_28f9,
                 None,
             ),
             (
@@ -1677,11 +1773,11 @@ mod tests {
                 (2, 5),
                 120.0,
                 48,
-                0x68a8_a0cd_5efc_cbb8,
-                Some(0x66c3_2904_5e93_3bfc),
+                0x3c2e_9c0d_e176_5645,
+                Some(0xf9e7_b2f0_4f98_fd32),
             ),
-            ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
-            ("same seed", (-6, -3), 64.0, 16, 0x3c28_74f3_cfa3_ab9d, None),
+            ("same seed", (6, 3), 64.0, 16, 0x92b2_bb53_e963_3730, None),
+            ("same seed", (-6, -3), 64.0, 16, 0x9654_32eb_de7b_fd29, None),
         ] {
             let chunk = generate_chunk(
                 WorldConfig::from_seed_text(seed),
@@ -1729,12 +1825,12 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x2ca4_0ab9_ce35_0a82,
+                0x609a_c733_8a05_93b8,
                 0x34c9_6631_442f_48c3,
-                0x997b_a83a_bcb8_cdc7,
-                0x66c3_2904_5e93_3bfc,
-                0xc313_1324_4883_caac,
-                0x0462_27d5_79f7_9b43,
+                0x575f_d1d3_dc2e_7d81,
+                0xf9e7_b2f0_4f98_fd32,
+                0xb8c8_dc04_93e6_49b8,
+                0x8ffa_d468_8a77_121f,
             ],
             "default chunk output drifted from its fixture"
         );
@@ -1744,7 +1840,7 @@ mod tests {
         hash_floats(&mut hash, &demo.colors);
         hash_floats(&mut hash, &demo.spawn);
         assert_eq!(
-            hash, 0x2a25_598d_bd04_ea57,
+            hash, 0xf81d_70f3_65e8_fa80,
             "default demo world drifted from its fixture"
         );
     }
@@ -1762,12 +1858,12 @@ mod tests {
         assert_eq!(
             chunks,
             [
-                0xb727_1fc1_bc9a_866d,
+                0x5d84_2c09_7a64_0319,
                 0x6089_53b9_201b_bf48,
-                0xbca9_1872_6fc6_334d,
-                0x5890_735f_d4fc_cb1a,
-                0x76c6_9bc7_99bb_56e9,
-                0xd32a_42ef_bcfc_2925
+                0x2f99_b87a_7519_823e,
+                0xb8f9_a875_4bd8_be29,
+                0xc273_7fad_d526_4770,
+                0x55ec_c946_7abb_e85f
             ],
             "valley chunk output changed"
         );
@@ -1788,6 +1884,6 @@ mod tests {
                 fnv1a(&mut hash, &index.to_le_bytes());
             }
         }
-        assert_eq!(hash, 0xc8c9_091f_f52c_efb4, "valley detail output changed");
+        assert_eq!(hash, 0x1f8c_b20f_c2f2_df1a, "valley detail output changed");
     }
 }

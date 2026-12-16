@@ -123,6 +123,20 @@ neighbours use their parent's relief, so areas with unrelated seeds meet without
 a crack. Water levels are the natural height at a lake centre or at the river's
 centre line, so a river crossing a border keeps one surface on both sides.
 
+Climate boundaries use a separate blend. The map and ecology still use the
+discrete biome. Terrain uses `relief_weights` to blend both the height scale
+and the small surface features across the same climate thresholds. Cold land
+takes its share first, then mountains, then the remaining lowlands split by
+moisture. This keeps the total weight at one even at three-way junctions.
+The falloff is in climate units, so its width in metres follows the local
+climate gradient. The geological valley uses this relief for its rims too.
+
+For a ground-level check, open `?view=430,-196,-98,-10` in `green hills`.
+The dry grass meets the tundra here. Check that the slope continues through
+the colour change without a wall. When adding a biome, update the classifier
+and its falloff together, then exercise both sides of the new threshold in
+`climate_thresholds_do_not_step_the_ground`.
+
 ## Artifacts, fingerprints and candidates
 
 An artifact is one layer of one node's area (`ArtifactKey`, written

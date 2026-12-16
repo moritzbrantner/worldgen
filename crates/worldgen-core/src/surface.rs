@@ -281,7 +281,7 @@ impl TerrainSurface {
                 self.upland(
                     x,
                     z,
-                    terrain_height_with_climate(x, z, &self.field, climate, biome),
+                    terrain_height_with_climate(x, z, &self.field, climate),
                 ),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
@@ -362,7 +362,7 @@ impl TerrainSurface {
                 self.upland(
                     x,
                     z,
-                    terrain_height_with_climate(x, z, &self.field, climate, biome),
+                    terrain_height_with_climate(x, z, &self.field, climate),
                 ),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,

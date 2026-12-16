@@ -105,7 +105,7 @@ pub(crate) fn hedge_shrubs(
             let sample = surface.sample_with(x, z, memo);
             let water = sample.water;
             let y = sample.height;
-            if water.channel_depth > 0.05 || (water.surface - y).abs() < 2.0 || water.is_wet() {
+            if water.is_wet() || surface.shore_with(x, z, memo).bank_height(y).abs() < 2.0 {
                 continue;
             }
             if surface.gradient_with(x, z, memo).slope > HEDGE_SLOPE {

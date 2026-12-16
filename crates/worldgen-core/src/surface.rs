@@ -194,8 +194,21 @@ impl TerrainSurface {
     /// Pre-carve terrain height.
     pub fn natural_height(&self, x: f32, z: f32) -> f32 {
         match self.relief {
-            Relief::SeedDemo => river_banks(x, z, &self.field, terrain_height(x, z, &self.field)),
+            Relief::SeedDemo => river_banks(
+                x,
+                z,
+                RiverRow::at(z, &self.field),
+                terrain_height(x, z, &self.field),
+            ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
+        }
+    }
+
+    /// Axis for the current profile, including the centres of the end basins.
+    pub fn river_axis_x(&self, z: f32) -> f32 {
+        match self.relief {
+            Relief::SeedDemo => river_centre_x(z, &self.field),
+            Relief::GeologicalValley => valley::axis_x(z, self.field.shared(Layer::Valley)),
         }
     }
 
@@ -235,7 +248,7 @@ impl TerrainSurface {
             Relief::SeedDemo => river_banks(
                 x,
                 z,
-                &self.field,
+                RiverRow::at(z, &self.field),
                 terrain_height_with_climate(x, z, &self.field, climate, biome),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
@@ -280,7 +293,12 @@ impl TerrainSurface {
         if self.relief == Relief::GeologicalValley {
             return self.height(x, z);
         }
-        let natural = self.natural_height(x, z);
+        let natural = river_banks(
+            x,
+            z,
+            memo.row(z, &self.field),
+            terrain_height(x, z, &self.field),
+        );
         let (channel, slot) = memo.channel(x, z, &self.field);
         if channel.depth > 0.0 {
             carve(
@@ -301,7 +319,7 @@ impl TerrainSurface {
             Relief::SeedDemo => river_banks(
                 x,
                 z,
-                &self.field,
+                memo.row(z, &self.field),
                 terrain_height_with_climate(x, z, &self.field, climate, biome),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
@@ -335,10 +353,16 @@ impl TerrainSurface {
     pub(crate) fn shore_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> ShoreSample {
         if self.relief == Relief::GeologicalValley {
             let water = valley::water(x, z, &self.field);
+            let across = x - self.river_axis_x(z);
             return ShoreSample {
                 level: water.surface,
-                outside: if water.is_wet() { 0.0 } else { f32::INFINITY },
-                flow_uv: [z, x - valley::axis_x(z, self.field.shared(Layer::Valley))],
+                outside: river_section(
+                    across,
+                    z,
+                    valley::river_width(z, self.field.shared(Layer::Valley)),
+                )
+                .0,
+                flow_uv: [z, across],
                 current: if water.is_wet() {
                     river_current(z, 1.0 - 0.5 * water.channel_depth)
                 } else {
@@ -348,11 +372,11 @@ impl TerrainSurface {
             };
         }
         let (channel, _) = memo.channel(x, z, &self.field);
-        let (lake, river_x) = memo.bodies(x, z, &self.field);
+        let (lake, river) = memo.bodies(x, z, &self.field);
         let [lake_x, lake_z] = lake.centre;
         let lake_outside = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt() - lake.radius;
-        let across = x - river_x;
-        let river_outside = across.abs() - RIVER_HALF_WIDTH;
+        let across = x - river.centre_x;
+        let river_outside = river_section(across, z, river.width).0;
         // Wet points keep the body their water is (the deeper one); dry ones
         // take the body whose edge is nearer.
         let in_lake = if channel.depth > 0.0 {
@@ -364,7 +388,7 @@ impl TerrainSurface {
         let level = memo.surface(&body, body_slot, &self.field);
         let wet = channel.depth > 0.0;
         let current = if wet && !in_lake {
-            let share = (across / RIVER_HALF_WIDTH).clamp(-1.0, 1.0);
+            let share = (across / river.width).clamp(-1.0, 1.0);
             river_current(z, share)
         } else {
             0.0
@@ -514,15 +538,25 @@ pub struct ShoreSample {
     /// from the river's centre line. Continuous everywhere: lakes take the
     /// river's frame.
     pub flow_uv: [f32; 2],
-    /// The local current as a share of the river's: 0.55–1 mid-river, 0.15 at its
-    /// banks, 0 in lakes and on dry ground.
+    /// The local current fades from the channel to zero in its terminal pools.
     pub current: f32,
     /// How much foam the body allows at its shores: 1 for the river, 0.35 for
     /// lakes.
     pub foam: f32,
 }
 
-/// Half the river corridor's width, metres.
+impl ShoreSample {
+    /// Dry ground only feels the local water table near a real shoreline.
+    pub(super) fn bank_height(self, ground: f32) -> f32 {
+        if self.outside < 5. {
+            ground - self.level
+        } else {
+            f32::INFINITY
+        }
+    }
+}
+
+/// Minimum half width of the river corridor, metres.
 const RIVER_HALF_WIDTH: f32 = 7.5;
 /// How far a lake's and the river's level lie below the natural height at
 /// their centre, metres.
@@ -573,6 +607,48 @@ impl Lake {
     }
 }
 
+/// The river joins two level basins. Keep each axis fixed across its basin
+/// so the far shore closes even on a sharply curving reach.
+const BASIN_CENTRE: f32 = 1280.;
+fn basin_radius(z: f32) -> f32 {
+    if z < 0. { 22. } else { 42. }
+}
+
+pub(super) fn reach_z(z: f32) -> f32 {
+    z.clamp(
+        -BASIN_CENTRE + basin_radius(-1.),
+        BASIN_CENTRE - basin_radius(1.),
+    )
+}
+
+/// Signed distance to the union of a channel and its two round ends.
+/// Return the fraction of full depth separately to preserve a continuous
+/// submerged thalweg through the mouths.
+pub(super) fn river_section(across: f32, z: f32, width: f32) -> (f32, f32) {
+    let along = z.abs() - BASIN_CENTRE;
+    let radius = basin_radius(z);
+    let edge = across.abs() - width;
+    let depth = (-edge / width).clamp(0., 1.);
+    if along < -radius - 60. {
+        return (edge, depth);
+    }
+    // Break up the circular outline with coves. Only narrow the bowl, so
+    // the whole shoreline remains inside the flat part of the grade.
+    let warp = (0.12 * across + 0.07 * along).sin() * (0.15 * along - 0.04 * across).cos();
+    let radius = radius * (0.89 + 0.11 * warp);
+    let rim = (across * across + along * along).sqrt() - radius;
+    let basin = (-rim / radius).clamp(0., 1.);
+    if along > 0. {
+        (rim, basin)
+    } else {
+        let blend = crate::smoothstep(-radius, 0., along);
+        (
+            edge.min(rim),
+            depth.max(basin) * (1. - blend) + basin * blend,
+        )
+    }
+}
+
 /// Positive fall per metre downstream. Both water shading and current use
 /// the same world-space stencil across chunk and resolution boundaries.
 pub fn river_fall(z: f32) -> f32 {
@@ -581,13 +657,15 @@ pub fn river_fall(z: f32) -> f32 {
 
 fn river_current(z: f32, share: f32) -> f32 {
     let slope = river_fall(z);
+    let flow = crate::smoothstep(0., 24., BASIN_CENTRE - basin_radius(z) - z.abs());
     let speed = 0.55 + 0.45 * crate::smoothstep(0.012, 0.09, slope);
-    0.15 + (speed - 0.15) * (1.0 - share * share)
+    flow * (0.15 + (speed - 0.15) * (1.0 - share * share))
 }
 
 // Compress the longitudinal coordinate to bound relief in distant chunks.
 // Smooth bedrock steps separate long pools from short, faster riffles.
 pub(super) fn river_grade(z: f32) -> f32 {
+    let z = reach_z(z);
     let run = z / (1.0 + z.abs() / 800.0);
     let reach = run / 72.0;
     -2.0 - 0.011 * run
@@ -596,18 +674,22 @@ pub(super) fn river_grade(z: f32) -> f32 {
 
 /// Build banks up to the waterline even across low terrain. Alternating
 /// bluffs leave a walkable shore opposite the exposed ledges.
-fn river_banks(x: f32, z: f32, field: &SeedField, upland: f32) -> f32 {
+fn river_banks(x: f32, z: f32, river: RiverRow, upland: f32) -> f32 {
     use crate::smoothstep;
-    if x.abs() > 175.0 {
+    if x.abs() > 182.0 {
         return upland;
     }
-    let across = x - river_centre_x(z, field);
-    let distance = across.abs() - RIVER_HALF_WIDTH;
+    let centre = river.centre_x;
+    let across = x - centre;
+    let distance = river_section(across, z, river.width).0;
     if distance >= 52.0 {
         return upland;
     }
-    let bend = (0.037 * z + 0.013 * x).sin() * across.signum();
-    let bluff = smoothstep(0.1, 0.8, bend);
+    // The outside of a bend is where the axis bows away from the chord
+    // spanning its neighbours. Leave the inside low for a depositional bank.
+    let bend = river.bend * across.signum();
+    let bluff =
+        smoothstep(0.5, 5., bend) * smoothstep(0., 35., BASIN_CENTRE - basin_radius(z) - z.abs());
     let ledge = distance + (0.25 * z + 0.12 * x).sin() * 1.5 + (z * 0.78).sin() * 0.45;
     let rock = 7.5 * smoothstep(6.0, 8.5, ledge) + 4.0 * smoothstep(11.0, 13.5, ledge);
     let bank = river_grade(z) + 0.23 + distance.max(0.0) * 0.13 + bluff * rock;
@@ -616,23 +698,25 @@ fn river_banks(x: f32, z: f32, field: &SeedField, upland: f32) -> f32 {
 
 /// The river's centre line at `z`: it depends on `z` alone.
 fn river_centre_x(z: f32, field: &SeedField) -> f32 {
+    let z = reach_z(z);
+    // Keep widened ends clear of the regional lakes (nearest edge |x| >= 130).
+    let amplitude = 115. - 40. * crate::smoothstep(1140., 1238., z.abs());
     let river_seed = field.shared(Layer::Erosion);
-    (z * 0.012 + fbm(z * 0.003, 17.0, stream_key(river_seed, 0x44), 3) * 4.0).sin() * 115.0
+    (z * 0.012 + fbm(z * 0.003, 17.0, stream_key(river_seed, 0x44), 3) * 4.0).sin() * amplitude
 }
 
 impl WaterChannel {
     fn at(x: f32, z: f32, field: &SeedField) -> Self {
         let lake = Lake::of_region(lake_region(x, z), field);
-        Self::nearer(x, z, lake, river_centre_x(z, field))
+        Self::nearer(x, z, lake, RiverRow::at(z, field))
     }
 
     /// The deeper of the region's lake and the river at `(x, z)`.
-    fn nearer(x: f32, z: f32, lake: Lake, river_x: f32) -> Self {
+    fn nearer(x: f32, z: f32, lake: Lake, river: RiverRow) -> Self {
         let [lake_x, lake_z] = lake.centre;
         let lake_distance = ((x - lake_x).powi(2) + (z - lake_z).powi(2)).sqrt();
         let lake_depth = ((lake.radius - lake_distance) / lake.radius).clamp(0.0, 1.0) * 3.2;
-        let river_depth =
-            ((RIVER_HALF_WIDTH - (x - river_x).abs()) / RIVER_HALF_WIDTH).clamp(0.0, 1.0) * 2.3;
+        let river_depth = river_section(x - river.centre_x, z, river.width).1 * 2.3;
         if lake_depth > river_depth {
             Self {
                 centre: [lake_x, lake_z],
@@ -642,7 +726,7 @@ impl WaterChannel {
             }
         } else {
             Self {
-                centre: [river_x, z],
+                centre: [river.centre_x, z],
                 below_centre: RIVER_BELOW_CENTRE,
                 depth: river_depth,
                 lake: false,
@@ -683,7 +767,35 @@ pub(crate) struct WaterMemo {
 #[derive(Debug, Clone, Copy)]
 struct RiverRow {
     centre_x: f32,
+    width: f32,
+    bend: f32,
     surface: Option<f32>,
+}
+
+/// At a slant, a fixed east-west span pinches the river. Reserve half the
+/// lateral travel to each neighbouring row plus a little over half an 8 m
+/// cell. Both rows then contain the lattice column nearest their midpoint.
+pub(super) fn channel_width(z: f32, centre: f32, minimum: f32, axis: impl Fn(f32) -> f32) -> f32 {
+    let drift = (axis(z - 8.) - centre)
+        .abs()
+        .max((axis(z + 8.) - centre).abs());
+    minimum.max(4.5 + drift * 0.5)
+}
+
+impl RiverRow {
+    fn at(z: f32, field: &SeedField) -> Self {
+        let centre_x = river_centre_x(z, field);
+        let width = channel_width(z, centre_x, RIVER_HALF_WIDTH, |row| {
+            river_centre_x(row, field)
+        });
+        Self {
+            centre_x,
+            bend: centre_x
+                - (river_centre_x(z - 24., field) + river_centre_x(z + 24., field)) * 0.5,
+            width: width.min(127. - centre_x.abs()),
+            surface: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -700,22 +812,24 @@ enum WaterSlot {
 }
 
 impl WaterMemo {
+    fn row(&mut self, z: f32, field: &SeedField) -> RiverRow {
+        let index = self
+            .rivers
+            .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
+        *self.rivers.value(index)
+    }
+
     fn channel(&mut self, x: f32, z: f32, field: &SeedField) -> (WaterChannel, WaterSlot) {
         let region = lake_region(x, z);
         let lake = self.lakes.find_or_insert(region, || LakeEntry {
             lake: Lake::of_region(region, field),
             surface: None,
         });
-        let river = self.rivers.find_or_insert(z.to_bits(), || RiverRow {
-            centre_x: river_centre_x(z, field),
-            surface: None,
-        });
-        let channel = WaterChannel::nearer(
-            x,
-            z,
-            self.lakes.value(lake).lake,
-            self.rivers.value(river).centre_x,
-        );
+        let river = self
+            .rivers
+            .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
+        let channel =
+            WaterChannel::nearer(x, z, self.lakes.value(lake).lake, *self.rivers.value(river));
         let slot = if channel.is_lake() {
             WaterSlot::Lake(lake)
         } else {
@@ -735,20 +849,16 @@ impl WaterMemo {
 
     /// The region's lake and the river's centre line at `(x, z)`, after
     /// [`Self::channel`] looked them up.
-    fn bodies(&mut self, x: f32, z: f32, field: &SeedField) -> (Lake, f32) {
+    fn bodies(&mut self, x: f32, z: f32, field: &SeedField) -> (Lake, RiverRow) {
         let region = lake_region(x, z);
         let lake = self.lakes.find_or_insert(region, || LakeEntry {
             lake: Lake::of_region(region, field),
             surface: None,
         });
-        let river = self.rivers.find_or_insert(z.to_bits(), || RiverRow {
-            centre_x: river_centre_x(z, field),
-            surface: None,
-        });
-        (
-            self.lakes.value(lake).lake,
-            self.rivers.value(river).centre_x,
-        )
+        let river = self
+            .rivers
+            .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
+        (self.lakes.value(lake).lake, *self.rivers.value(river))
     }
 
     /// The lake (`in_lake`) or the river at `(x, z)` as a dry channel, with its
@@ -765,10 +875,9 @@ impl WaterMemo {
             lake: Lake::of_region(region, field),
             surface: None,
         });
-        let river = self.rivers.find_or_insert(z.to_bits(), || RiverRow {
-            centre_x: river_centre_x(z, field),
-            surface: None,
-        });
+        let river = self
+            .rivers
+            .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
         if in_lake {
             let centre = self.lakes.value(lake).lake.centre;
             (
@@ -842,6 +951,91 @@ mod tests {
     use crate::{ChunkCoord, ChunkSnapshot, generate_chunk};
 
     #[test]
+    fn headwaters_drain_into_a_contained_still_lake() {
+        for seed in ["green hills", "same seed", "moor"] {
+            let plain = TerrainSurface::new(WorldConfig::from_seed_text(seed));
+            for s in [plain.clone(), plain.geological_valley()] {
+                let axis = |z| s.river_axis_x(z);
+                let mut last = f32::INFINITY;
+                let mut previous = axis(-1280.);
+                for row in -1280..=1280 {
+                    let z = row as f32;
+                    let x = axis(z);
+                    let level = s.water(x, z).surface;
+                    assert!(level <= last, "{seed} uphill at {z}");
+                    for probe in [previous, x, x - 2., x + 2.] {
+                        let p = s.sample(probe, z);
+                        assert!(
+                            p.water.is_wet() && p.height < level,
+                            "{seed} gap at {probe},{z}"
+                        );
+                        assert_eq!(p.water.surface, level);
+                    }
+                    if z > -1258. && z < 1238. {
+                        assert!(level < last && s.shore(x, z).current > 0.);
+                    }
+                    previous = x;
+                    last = level;
+                }
+                for (z, radius) in [(-1280_f32, 22.), (1280., 42.)] {
+                    let x = axis(z);
+                    let pool = s.water(x, z).surface;
+
+                    for i in 0..=180 {
+                        let angle = std::f32::consts::PI * i as f32 / 180.;
+                        let probe = |r: f32| {
+                            s.sample(x + r * angle.cos(), z + z.signum() * r * angle.sin())
+                        };
+                        let inside = probe(radius * 0.75);
+                        assert!(inside.water.is_wet() && inside.height < pool);
+                        assert_eq!(inside.water.surface, pool);
+                        assert_eq!(s.shore(inside.x, inside.z).current, 0.);
+                        let rim = probe(radius + 2.);
+                        assert!(
+                            !rim.water.is_wet() && rim.height > pool,
+                            "open rim at {rim:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn downstream_rows_share_a_submerged_mesh_edge_at_every_streaming_level() {
+        for seed in ["green hills", "same seed", "moor"] {
+            let plain = TerrainSurface::new(WorldConfig::from_seed_text(seed));
+            for s in [plain.clone(), plain.geological_valley()] {
+                for step in [2, 4, 8] {
+                    for row in (-1280..1280).step_by(step) {
+                        let z = row as f32;
+                        let next = z + step as f32;
+                        let middle = (s.river_axis_x(z) + s.river_axis_x(next)) * 0.5;
+                        let x = (middle / step as f32).round() * step as f32;
+                        for at in [z, next] {
+                            assert!(
+                                s.sample(x, at).water_depth() > 0.,
+                                "{seed} {:?} gap at {x},{at} spacing {step}",
+                                s.relief
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn low_dry_cliffs_keep_rock_and_flat_lowlands_keep_soil() {
+        let shore = surface().shore(900., 0.);
+        assert!(shore.outside > 5.);
+        assert!(shore.bank_height(shore.level).is_infinite());
+        assert_eq!(crate::ground_layers(-9., 2., 0., &shore), [1., 0.]);
+        assert_eq!(crate::ground_layers(-9., 0., 0., &shore), [0., 0.]);
+        assert_eq!(crate::bare_ground_color(-9., 0.), None);
+    }
+
+    #[test]
     fn downstream_never_climbs_and_steep_reaches_run_faster() {
         for seed in ["green hills", "same seed", "moor"] {
             let surface = TerrainSurface::new(WorldConfig::from_seed_text(seed));
@@ -874,15 +1068,22 @@ mod tests {
         for row in -240..240 {
             let z = row as f32;
             let x = river_centre_x(z, &surface.field);
+            let width = RiverRow::at(z, &surface.field).width;
             let mut sides = [0.0_f32; 2];
             for (i, sign) in [-1.0, 1.0].into_iter().enumerate() {
-                let height = |d: f32| surface.height(x + sign * (RIVER_HALF_WIDTH + d), z);
+                let height = |d: f32| surface.height(x + sign * (width + d), z);
                 assert!(height(1.0) > surface.water(x, z).surface);
                 for d in 1..13 {
                     sides[i] = sides[i].max(height(d as f32 + 2.0) - height(d as f32));
                 }
                 if sides[i] > 4.0 {
                     cliffs[i] += 1;
+                    let upstream = river_centre_x(z - 24., &surface.field);
+                    let downstream = river_centre_x(z + 24., &surface.field);
+                    assert!(
+                        sign * (2. * x - upstream - downstream) > 0.,
+                        "cliff on inner bend at {z}"
+                    );
                 }
             }
             assert!(sides[0].min(sides[1]) < 1.0);

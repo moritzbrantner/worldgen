@@ -22,8 +22,6 @@ pub const RIVER_ROUTE_STILLS: [(&str, u32); 4] = [
     ("rise", 1440),
     ("overview", 1740),
 ];
-/// Widest wet run taken for the river; lakes are wider.
-const RIVER_WIDTH: f32 = 16.0;
 
 /// One frame's camera: where it is, and where it looks. Yaw turns from +x
 /// towards +z; pitch is up from the horizon.
@@ -110,38 +108,12 @@ const KEYS: [Key; 6] = [
     },
 ];
 
-/// The river's centre line every 8 m of z from `from` to `to`: the middle of
-/// the wet run no wider than [`RIVER_WIDTH`] nearest the previous centre,
-/// with the water level there.
+/// Smooth the actual meander for the camera, including broad bends.
 pub(crate) fn river_axis(surface: &TerrainSurface, from: f32, to: f32) -> Vec<(f32, f32, f32)> {
-    let mut previous = 0.0_f32;
     let mut axis = Vec::new();
     let mut z = from;
     while z <= to {
-        let mut runs = Vec::new();
-        let mut start = None;
-        for i in 0..=280 {
-            let x = -140.0 + i as f32;
-            let wet = surface.water(x, z).is_wet();
-            match (wet, start) {
-                (true, None) => start = Some(x),
-                (false, Some(s)) => {
-                    runs.push((s, x - 1.0));
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(s) = start {
-            runs.push((s, 140.0));
-        }
-        let centre = runs
-            .iter()
-            .filter(|(a, b)| b - a <= RIVER_WIDTH)
-            .map(|(a, b)| (a + b) * 0.5)
-            .min_by(|a, b| (a - previous).abs().total_cmp(&(b - previous).abs()))
-            .unwrap_or(previous);
-        previous = centre;
+        let centre = surface.river_axis_x(z);
         axis.push((z, centre, surface.water(centre, z).surface));
         z += 8.0;
     }

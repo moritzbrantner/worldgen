@@ -525,8 +525,13 @@ impl FarTerrain {
                         let sample = self.surface.sample_with(fx, fz, &mut memo);
                         let water = sample.water;
                         // No trees in or beside the water, as generate_instances places them.
-                        let near_water = water.channel_depth > 0.05
-                            || (water.surface - sample.height).abs() < 1.2;
+                        let near_water = water.is_wet()
+                            || self
+                                .surface
+                                .shore_with(fx, fz, &mut memo)
+                                .bank_height(sample.height)
+                                .abs()
+                                < 1.2;
                         let (cover, canopy) = if near_water {
                             (0.0, 0.0)
                         } else {

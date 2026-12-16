@@ -101,7 +101,7 @@ pub fn map_tile(world: WorldConfig, coord: ChunkCoord, size: f32, pixels: u32) -
 impl TerrainSurface {
     /// The map tile of chunk `coord` of `size` metres, `pixels` a side
     /// (at least one): the ground by the rules the chunk's mesh colours it by
-    /// (rock, snow and sand from height and slope, the shore's gravel, the
+    /// (rock and snow from height and slope, the shore's gravel, the
     /// biome elsewhere, in the map's grass colours), shaded by its slope;
     /// water where the snapshot has water; the crowns of the chunk's trees
     /// and its building's roof.

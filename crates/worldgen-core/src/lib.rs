@@ -678,13 +678,14 @@ pub(crate) fn lattice_plant(
     let slope = surface.gradient_with(x, z, water_memo).slope;
     let biome = sample.biome;
     let water = sample.water;
-    let near_water = water.channel_depth > 0.05 || (water.surface - y).abs() < 1.2;
+    let above = surface.shore_with(x, z, water_memo).bank_height(y);
+    let near_water = water.is_wet() || above.abs() < 1.2;
     // Use the far canopy field at the real planting point. Saplings and
     // understory cluster at grove margins and along the dry bank.
     let stand = far::stand_density(x, z, seed);
-    let bank = water.channel_depth == 0.0 && surface.shore_with(x, z, water_memo).outside < 5.0;
+    let bank = !water.is_wet() && above.is_finite() && above > 0.;
     let threshold = (tree_threshold(biome) - 0.65 * stand).clamp(0.05, 0.98);
-    let riverside = bank && y - water.surface > 0.42 && slope < 0.42 && kind < 0.35;
+    let riverside = bank && above > 0.42 && slope < 0.42 && kind < 0.35;
     if (riverside || !near_water) && slope < 0.95 && choice > threshold {
         if clear(TREE_CLEARANCE) {
             return None;
@@ -696,7 +697,7 @@ pub(crate) fn lattice_plant(
             species: Some(if riverside {
                 TreeSpecies::Alder
             } else {
-                tree_species(&sample, slope, y - water.surface, kind, pick)
+                tree_species(&sample, slope, above, kind, pick)
             }),
             rock: None,
         }));
@@ -1017,7 +1018,7 @@ fn bank_wetness(height: f32, water_depth: f32, shore: &ShoreSample) -> f32 {
 /// What the ground at a vertex is made of besides soil and grass (#127), each
 /// in `0..=1`: exposed rock where [`terrain_color`] paints rock (steep slopes
 /// and the heights), and bank gravel where [`shore_color`] lays gravel (the
-/// bed, the waterline) and on the low beaches, each softened across its
+/// bed, the waterline), each softened across its
 /// threshold so the textures blend.
 fn ground_layers(height: f32, slope: f32, water_depth: f32, shore: &ShoreSample) -> [f32; 2] {
     if water_depth > 0.0 {
@@ -1026,8 +1027,7 @@ fn ground_layers(height: f32, slope: f32, water_depth: f32, shore: &ShoreSample)
     let rock = smoothstep(1.0, 1.4, slope).max(smoothstep(7.0, 8.5, height));
     let near = smoothstep(4.0, 0.5, shore.outside);
     let gravel = smoothstep(0.5, 0.05, height - shore.level) * near;
-    let bank = gravel.max(smoothstep(-1.5, -2.5, height));
-    [rock * (1.0 - bank), bank]
+    [rock * (1.0 - gravel), gravel]
 }
 
 fn shore_color(color: [f32; 3], height: f32, water_depth: f32, shore: &ShoreSample) -> [f32; 3] {
@@ -1049,16 +1049,13 @@ fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
 }
 
 /// The colour of ground no biome covers: snow on the heights, rock on them
-/// and on steep slopes, sand below the low beaches.
+/// and on steep slopes. Beaches follow local shore distance.
 fn bare_ground_color(height: f32, slope: f32) -> Option<[f32; 3]> {
     if height > 12.0 {
         return Some([0.72, 0.73, 0.70]);
     }
     if height > 8.0 || slope > 1.35 {
         return Some([0.39, 0.38, 0.34]);
-    }
-    if height < -2.0 {
-        return Some([0.56, 0.52, 0.34]);
     }
     None
 }
@@ -1563,12 +1560,12 @@ mod tests {
     #[test]
     fn ground_channels_match_both_profiles() {
         for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-            (0xbd9e_e105_8757_d1d3, 0x3fa2_f28d_d4fc_0fb2),
-            (0x6042_8359_9f22_4a23, 0xe6f6_ca95_2810_3bb9),
-            (0x0fcc_504f_9ef6_a645, 0x1553_4682_8a3b_3fdd),
+            (0xd9e8_96de_b562_40b7, 0x3fa2_f28d_d4fc_0fb2),
+            (0xa83e_a62e_4b02_eb76, 0xe6f6_ca95_2810_3bb9),
+            (0x69c6_1726_621b_90a1, 0xd28a_e609_8fa9_0470),
             (0xc423_3db0_5028_1219, 0x1ff1_05ed_7ae0_177b),
             (0x8b70_df62_a37c_69be, 0x41fd_416d_2bd4_0785),
-            (0x81b4_58ea_1921_1b3f, 0x2c44_4f45_2537_0c83),
+            (0x7bfc_4296_52fe_910e, 0x2c44_4f45_2537_0c83),
         ]) {
             let world = WorldConfig::from_seed_text(seed);
             let coord = ChunkCoord::new(coord.0, coord.1);
@@ -1611,22 +1608,22 @@ mod tests {
                 64.0,
                 16,
                 0x2d26_9156_ecfc_d65c,
-                Some(0x30ea_8aa6_0528_478d),
+                Some(0x3e85_a0ef_117d_f1dd),
             ),
             (
                 "same seed",
                 (-1, 4),
                 37.5,
                 7,
-                0x4126_bdbc_a25a_676b,
-                Some(0xa58a_4a64_92d2_48df),
+                0x4aff_e27a_45d4_215f,
+                Some(0x1a7a_3e64_b0bb_f46e),
             ),
             (
                 "finite demo",
                 (0, 0),
                 240.0,
                 128,
-                0x2f7f_5960_4630_fd86,
+                0x78ad_8ed4_f970_a952,
                 None,
             ),
             (
@@ -1634,8 +1631,8 @@ mod tests {
                 (2, 5),
                 120.0,
                 48,
-                0x19c8_5a5b_f9e4_9074,
-                Some(0x0036_cbfd_593a_2945),
+                0x68a8_a0cd_5efc_cbb8,
+                Some(0x7a8c_683d_e1a0_7b73),
             ),
             ("same seed", (6, 3), 64.0, 16, 0x593c_3424_2f91_512c, None),
             ("same seed", (-6, -3), 64.0, 16, 0x13a5_40ab_a923_8d1c, None),
@@ -1686,12 +1683,12 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x30ea_8aa6_0528_478d,
-                0xa58a_4a64_92d2_48df,
-                0xa1fb_bd93_7cf3_dc8a,
-                0x0036_cbfd_593a_2945,
+                0x3e85_a0ef_117d_f1dd,
+                0x1a7a_3e64_b0bb_f46e,
+                0xb3c7_757b_c280_804e,
+                0x7a8c_683d_e1a0_7b73,
                 0xa7d9_4280_f710_a36e,
-                0xe953_dc9c_0e75_445d,
+                0x94e9_7b31_d2bf_3644,
             ],
             "default chunk output drifted from its fixture"
         );
@@ -1701,7 +1698,7 @@ mod tests {
         hash_floats(&mut hash, &demo.colors);
         hash_floats(&mut hash, &demo.spawn);
         assert_eq!(
-            hash, 0x753c_2092_3846_223c,
+            hash, 0x2a25_598d_bd04_ea57,
             "default demo world drifted from its fixture"
         );
     }
@@ -1721,7 +1718,7 @@ mod tests {
             [
                 0xb4db_0e18_3e15_134f,
                 0x867e_454f_dacc_8f7d,
-                0x063f_c8ef_3d28_ae2a,
+                0x2658_ad0e_28f7_8831,
                 0x01f9_f05d_f5f3_640f,
                 0xec5c_f6ed_979e_bc5b,
                 0xf46b_e4b1_350d_9bcb

@@ -27,6 +27,7 @@ Evidence, not a CI gate (hosted runners have no GPU).
 import argparse
 import json
 import math
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -86,11 +87,12 @@ def walk(page, key, seconds):
     return {"key": key, "from": before, "to": after, "metres": ground_distance(before, after)}
 
 
-def walk_house(page, case):
-    """Traverse the east entrance of the green hills house in chunk (1, 0)."""
-    # Plan centre (78.62, 4.22), east wall x=81.62, floor y=0.88.
+def walk_house(page, case, house):
+    """Walk in the generated doorway's local frame for any rotation."""
+    case["house"] = house
+    dx, dz = house["dx"], house["dz"]
     walks = []
-    for key, direction, goal in [("KeyW", -1, 79.9), ("KeyS", 1, 83.0)]:
+    for key, direction, goal in [("KeyW", -1, 1.28), ("KeyS", 1, 4.38)]:
         before = player(page)["position"]
         page.keyboard.down(key)
         try:
@@ -98,14 +100,16 @@ def walk_house(page, case):
             while time.monotonic() < deadline:
                 page.wait_for_timeout(50)
                 position = player(page)["position"]
-                if direction * (position[0] - goal) >= 0:
+                x, z = position[0] - house["cx"], position[2] - house["cz"]
+                forward = x * dx + z * dz
+                if direction * (forward - goal) >= 0:
                     break
         finally:
             page.keyboard.up(key)
-        assert direction * (position[0] - goal) >= 0, f"{key} blocked at {position}"
-        assert abs(position[2] - 4.22) < 0.3, f"missed doorway at {position}"
+        assert direction * (forward - goal) >= 0, f"{key} blocked at {position}"
+        assert abs(x * dz - z * dx) < 0.3, f"missed doorway at {position}"
         if key == "KeyW":
-            assert abs(position[1] - 1.78) < 0.1, f"off the floor at {position}"
+            assert abs(position[1] - house["standing"]) < 0.1, f"off the floor at {position}"
         walks.append({"key": key, "from": before, "to": position,
                       "metres": ground_distance(before, position)})
     case.update(walks=walks, metres=min(w["metres"] for w in walks), ok=True)
@@ -118,7 +122,7 @@ def run_case(browser, args, lane, seed):
     page.on("pageerror", lambda error: errors.append(str(error)))
     case = {"lane": lane, "seed": seed}
     try:
-        view = "&view=83.62,4.22,180,0" if args.house else ""
+        view = "&view=" + args.target["view"] if args.house else ""
         page.goto(f"{args.url}?renderer={lane}{view}")
         # The default world's player first, then the seed's own.
         first = wait_player(page, 0, args.timeout)
@@ -139,7 +143,7 @@ def run_case(browser, args, lane, seed):
         case["spawn"] = state["spawn"]
         case["settled"] = player(page)["position"]
         if args.house:
-            walk_house(page, case)
+            walk_house(page, case, args.target)
             return case
         walks = []
         for key in KEYS:
@@ -182,6 +186,10 @@ def main():
     args = parser.parse_args()
     if args.house:
         args.seeds = ["green hills"]
+        args.target = json.loads(subprocess.check_output(
+            ["bun", "scripts/walk-interiors.ts", "--house-view"],
+            cwd=Path(__file__).resolve().parents[1], text=True,
+        ))
     args.out.mkdir(parents=True, exist_ok=True)
 
     cases = []

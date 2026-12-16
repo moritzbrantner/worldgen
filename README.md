@@ -185,7 +185,7 @@ The [river](docs/river-surfaces.md) descends towards increasing z through pools 
 
 ## Enterable buildings
 
-On the browser's default `green hills` seed, open `?view=83.62,4.22,180,0` and press W to enter the house. Press S to back out. For a river view use `?view=100,22,44,-13,5.3`. Existing checkouts should refresh the Outpost kit once with `bash apps/web-three/scripts/fetch-outpost-kit.sh`.
+On the browser's default `green hills` seed, open `?view=-2.126,67.999,180,0` and press W to enter the house. Press S to back out. Follow the [river survey](docs/river-surfaces.md) from the headwater pool to the receiving lake. Try `?view=99,89,61,-15,14` for the cliff and `?view=-10,1193,83,-31,51` for the mouth. Existing checkouts should refresh the Outpost kit once with `bash apps/web-three/scripts/fetch-outpost-kit.sh`.
 
 [Houses, farmhouses and smithies](docs/buildings.md) share the same room and placement system. Asset Tooling supplies collision from the building modules, floor and furniture. The page uses the actual [tree and rock collision meshes](docs/terrain-collision.md) at the transforms used for drawing. Rapier still handles character motion and the generated terrain heightfield.
 

@@ -8,16 +8,60 @@ Long pools alternate with steeper reaches. The profile compresses distance
 far from the origin to bound elevation. It approximates river flow with a
 graded surface and animated current. It does not simulate discharge or floods.
 
-In the ordinary world the banks rise from the waterline in two rock ledges
-on alternating sides. The opposite bank offers a gentler approach. The
+In the ordinary world the outer bank rises in two ledges where the river
+bows away from the chord between points 24 m upstream and downstream.
+A straighter reach has lower banks. The inner bank stays accessible.
+Bank gravel, alder habitat, understory and canopy clearance use distance to
+the local shore. Low ground far from water can support soil and trees. The
 heightfield, collision and water all sample this profile in world space.
 The interior of a lake stays level and its basin stays clear of the river.
+
+## Follow the whole river
+
+For the default `green hills` seed, use these native `--view` arguments or
+the same numbers in the browser's `?view=` parameter.
+
+| View | x, z, yaw, pitch, height above ground |
+| --- | --- |
+| Headwater pool | `-66,-1328,89,-36,38` |
+| Riffle | `103,21,65,-10,5` |
+| Cliff on the outer bend | `99,89,61,-15,14` |
+| River entering the lake | `-10,1193,83,-31,51` |
+
+Export a metre-by-metre survey along z for any seed. The two profiles
+use the same section, grade, current fade and tests.
+
+```sh
+cargo run -p worldgen-core --example river_profile -- "green hills" plain > plain.csv
+cargo run -p worldgen-core --example river_profile -- moor valley > valley.csv
+cargo test -p worldgen-core --lib surface::tests
+```
+
+Each row reports z, axis x, water and bed elevations in metres, current
+as a share of maximum, and the first dry x on each side at 1 m spacing.
+Sum the horizontal distances between consecutive (x, z) points for the
+winding length. On green hills the 2,617 wet rows span 3.92 km of channel
+including the pools. The level falls from +10.73 m to −14.70 m.
+
+The axis settles into two level basins centred at z = −1280 and +1280 m.
+The current fades over 24 m as it meets either basin. The 22 m source
+and 42 m receiving lake radii are outer bounds. Coves narrow each outline.
+The receiving lake is a closed sink. The model prescribes a water level
+and does not balance rainfall, infiltration, evaporation or discharge.
+Independent regional lakes remain separate.
+
+The three streaming levels sample every 2, 4 and 8 m. A bend widens by
+the local sideways travel of the axis so consecutive rows share a submerged
+edge. The tests check the shared column on each row pair, the elevation
+and submerged bed through both mouths, the outer rims and the absence of
+current on still water. Extend the spacing test and width rule together if
+a coarser streaming level is added. The far horizon uses a separate tint.
 
 ## What generation provides
 
 Everything comes from the final surface's existing water bodies:
 
-- the river corridor along `river_centre_x(z)`, 15 m wide with a 1.61 m bed cut at
+- the river corridor along `river_centre_x(z)`, at least 15 m wide between basins with a 1.61 m bed cut at
   its centre;
 - the lake of each region;
 - their levels (`WaterSample`).
@@ -39,7 +83,7 @@ channels:
   - flow-plane u and v in metres. u is world z (downstream) and v is the
     distance across from the river's centre line, continuous everywhere,
     lakes included.
-  - the local current, as a share of the river's. It ranges from 0.55 to 1 mid-river with slope, reaches 0.15
+  - the local current, as a share of the river's. It ranges from 0.55 to 1 mid-river with slope away from the mouths, reaches 0.15
     at the banks, following the corridor's profile, and 0 on lakes and dry
     ground.
   - the foam the shore allows: 1 on the river, 0.35 on lakes.

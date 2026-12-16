@@ -36,6 +36,13 @@ Physics Engine gives dynamic spheres and boxes rigid contacts with heightfields 
 | Capsule sweeps: down from 4 m above the ground, sideways into the overhang | 4,144 | 2 cm time of impact | 5.4 mm |
 | Character traversal: four 8–10 s routes across seams, diagonally and under the overhang (Rapier's controller with the engine's offset, slope and snap) | 2,280 ticks | 5 cm centre per tick | 0.8 cm |
 
+The current walking probes place the patrol on an open patch selected by relief,
+and select a low-slope crossing for each seam direction before simulation.
+Both controllers must cross the specified seams, including both axes on the
+diagonal. The fourth route passes the building wall. The former northbound
+path now meets a cliff and separately checks that both controllers advance
+and stop below it. The table above records the earlier benchmark.
+
 Unit tests also pin rays to the drawn triangle IDs and to `TerrainSurface::mesh_height` (≤ 1 mm), gap-free seams and corners at negative coordinates (rays and capsule casts), identical results and keys across load orders and evict/reload churn, bounded residency while streaming 12 chunks out and back, bodies and characters resting on the drawn surface, and fail-closed input.
 
 ## Determinism, native and WASM

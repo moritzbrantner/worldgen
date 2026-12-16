@@ -39,6 +39,9 @@ const AXIS_X: f32 = -120.0;
 const AXIS_MEANDER: f32 = 34.0 + 40.0;
 /// World-space x range the valley axis stays inside.
 pub(crate) const AXIS_RANGE: [f32; 2] = [AXIS_X - AXIS_MEANDER, AXIS_X + AXIS_MEANDER];
+pub(super) fn river_width(z: f32, seed: u64) -> f32 {
+    crate::surface::channel_width(z, axis_x(z, seed), 6., |row| axis_x(row, seed))
+}
 const FLOOR_HALF_WIDTH: f32 = 34.0;
 const WALL_WIDTH: f32 = 72.0;
 const STRATUM_THICKNESS: f32 = 5.0;
@@ -76,6 +79,7 @@ pub(crate) struct ValleySample {
 }
 
 pub(super) fn axis_x(z: f32, seed: u64) -> f32 {
+    let z = crate::surface::reach_z(z);
     let phase = hash_2d(0, 0, seed, 0x7a11_0001) * TAU;
     AXIS_X
         + (z * 0.0045 + phase).sin() * 34.0
@@ -95,6 +99,7 @@ pub(crate) struct ValleyRow {
     z: f32,
     seed: u64,
     axis: f32,
+    river_width: f32,
     floor: f32,
     half_width: f32,
     scree_noise: f32,
@@ -108,6 +113,7 @@ impl ValleyRow {
             z,
             seed,
             axis,
+            river_width: river_width(z, seed),
             floor: crate::surface::river_grade(z) - 5.0,
             half_width: FLOOR_HALF_WIDTH
                 + fbm(z * 0.006 + 11.0, 3.0, stream_key(seed, 0x7a11_0003), 2) * 10.0,
@@ -192,7 +198,7 @@ pub(crate) fn water(x: f32, z: f32, field: &SeedField) -> WaterSample {
 fn water_in_row(x: f32, row: &ValleyRow) -> WaterSample {
     WaterSample {
         surface: row.floor - 0.3,
-        channel_depth: ((6.0 - (x - row.axis).abs()) / 6.0).clamp(0.0, 1.0) * 2.0,
+        channel_depth: crate::surface::river_section(x - row.axis, row.z, row.river_width).1 * 2.0,
     }
 }
 

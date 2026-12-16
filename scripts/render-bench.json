@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "rounds": 2,
+  "view": "-100,-80,180,-14",
+  "workers": 4,
+  "cases": {
+    "river-field": {"lane": "native", "grass": "field"},
+    "river-kit": {"lane": "native", "grass": "kit"},
+    "valley-1m": {"lane": "native", "valley": "1m"},
+    "webgpu": {"lane": "webgpu", "grass": "field"},
+    "webgl2": {"lane": "webgl2", "grass": "field"}
+  },
+  "limits": {
+    "cpuP95Ms": [0.15, 1.0],
+    "gpuP95Ms": [0.1, 0.5],
+    "intervalP95Ms": [0.15, 1.5],
+    "uploadP95Ms": [0.2, 0.5],
+    "drawsP95": [0.08, 12],
+    "trianglesP95": [0.08, 15000],
+    "missingFrames": [0.2, 30],
+    "viewGpuMs": [0.15, 0.75],
+    "viewWallMs": [0.2, 1.5]
+  }
+}

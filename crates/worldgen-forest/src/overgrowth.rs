@@ -16,7 +16,7 @@
 //!   (`attach: top`) at the sites measured on their meshes ([`ROCK_TOPS`]), more often in the
 //!   woods and where the site faces north; boulders, blocks and talus in the shade a `foot-ring`
 //!   (`attach: foot`) round their foot.
-//! - **Moss at tree feet and foundations.** A third of the grown trees without surface roots
+//! - **Moss at tree feet and foundations.** A third of the grown trees
 //!   take a `foot-ring` sized to the bark's radius at the foot; houses a `step-strip` or
 //!   `corner-strip` (`attach: block-foot`) along the foot of their north walls.
 //! - **Moss in the damp.** `ground-mat` on the north side of alders, `scatter` under the deep
@@ -43,8 +43,8 @@ use glam::{Mat4, Quat, Vec3};
 use worldgen_core::{Biome, BuildingPlacement, BuildingPlan, RockKind, TreeSpecies, WorldInstance};
 
 use crate::{
-    Ground, KitName, Model, Plant, PlantFit, UNDERSTORY_STEP, entry_of, hash, plant_tree, root,
-    tint, tree_size,
+    Ground, Model, Plant, PlantFit, UNDERSTORY_STEP, entry_of, hash, plant_tree, root, tint,
+    tree_size,
 };
 
 /// The bark of a grown tree model, measured on its finest level: its radius about the trunk's
@@ -681,13 +681,6 @@ pub fn overgrowth(trees: &[WorldInstance], ground: &Ground, fit: &PlantFit) -> V
     plants
 }
 
-/// Whether the understory lays surface roots round `tree`'s foot (`crate::understory`'s rule),
-/// which a moss ring would lie in.
-fn rooted(tree: &WorldInstance, ancient: bool) -> bool {
-    let conifer = tree.species.is_some_and(TreeSpecies::is_conifer);
-    !conifer && !ancient && tree_size(tree) > 0.45 && hash(tree.position, 40) < 0.4
-}
-
 fn on_tree(
     tree: &WorldInstance,
     ground: &Ground,
@@ -701,7 +694,6 @@ fn on_tree(
     };
     let p = tree.position;
     let size = tree_size(tree);
-    let ancient = planted.model.entry().kit == KitName::OldGrowth;
     let floor = p[1] - DROP;
     // The tree as it stands on the drawn ground.
     let standing = root(planted, ground, fit);
@@ -740,11 +732,7 @@ fn on_tree(
                 ));
             }
         }
-        if near
-            && !rooted(tree, ancient)
-            && hash(p, 66) < 0.35
-            && may_lie(ground, axis.x, axis.z, floor)
-        {
+        if near && hash(p, 66) < 0.35 && may_lie(ground, axis.x, axis.z, floor) {
             if let Some((height, normal)) = ground.sample(axis.x, axis.z) {
                 let k = (trunk.foot * planted.scale / sizes.ring_half_width).clamp(0.5, 2.5);
                 // Its wide ends (local ±x) north and south.

@@ -12,7 +12,7 @@
 //!   open.
 //! - **Understory.** Under each tree [`understory`] lays the forest floor from the forest-floor,
 //!   old-growth and deadwood kits: ferns, bracken, bluebells, wood anemones, mushrooms and leaf
-//!   litter by the tree's species, surface roots at the feet of grown broadleaves, and now and
+//!   litter by the tree's species, and now and
 //!   then a fallen log, a stump or a pile of branches, set on the chunk's drawn ground.
 //! - **Individuals.** Every tree entry has three individuals with their own silhouettes
 //!   (`<key>`, `<key>-2`, `<key>-3`, asset-tooling#987); a hash of the placement picks one, and
@@ -45,7 +45,7 @@ pub enum KitName {
     Nature,
     /// `woodland-bushes`: the shrubs.
     WoodlandBushes,
-    /// `greyhaven-old-growth`: ancient trees, surface roots, mossy branches and ferns.
+    /// `greyhaven-old-growth`: ancient trees, mossy branches and ferns.
     OldGrowth,
     /// `greyhaven-forest-floor`: ferns, bracken, flowers, mushrooms and leaf litter.
     ForestFloor,
@@ -204,7 +204,7 @@ const fn overgrown(kit: KitName, key: &'static str) -> Entry {
 }
 
 /// Every entry the forests draw, by index ([`Model::entry`]).
-pub const ENTRIES: [Entry; 60] = [
+pub const ENTRIES: [Entry; 58] = [
     tree("greyhaven-trees.kit.oak"),
     tree("greyhaven-trees.kit.oak-young"),
     tree("greyhaven-trees.kit.beech"),
@@ -233,11 +233,6 @@ pub const ENTRIES: [Entry; 60] = [
     ancient("greyhaven-old-growth.kit.ancient-oak"),
     ancient("greyhaven-old-growth.kit.ancient-beech"),
     ancient("greyhaven-old-growth.kit.ancient-yew"),
-    cover(
-        KitName::OldGrowth,
-        "greyhaven-old-growth.kit.roots-trunk-ring",
-    ),
-    cover(KitName::OldGrowth, "greyhaven-old-growth.kit.roots-sprawl"),
     cover(
         KitName::OldGrowth,
         "greyhaven-old-growth.kit.branches-mossy",
@@ -996,10 +991,10 @@ fn choose(weights: Weights, unit: f32) -> &'static str {
     weights[weights.len() - 1].0
 }
 
-/// Whether a piece lies along the ground (litter, roots, branches, logs) rather than standing
+/// Whether a piece lies along the ground (litter, branches, logs) rather than standing
 /// upright on it (ferns, flowers, mushrooms, stumps, the root plate).
 fn lies_flat(key: &str) -> bool {
-    ["litter", "roots-", "branch", "log-"]
+    ["litter", "branch", "log-"]
         .iter()
         .any(|part| key.contains(part))
 }
@@ -1009,8 +1004,6 @@ fn lies_flat(key: &str) -> bool {
 /// - two or three ground-cover patches 1.2 to 4.5 m from its trunk, by its species (spring
 ///   flowers, litter and ferns under oaks and beeches, ferns and hart's-tongue by alders, bracken
 ///   by birches, big ferns and bracken under conifers);
-/// - surface roots round the foot of a grown broadleaf (two in five), not of an ancient one,
-///   whose own buttresses run into the ground;
 /// - now and then (one tree in eight) dead wood 2.5 to 5 m out: a log, a stump, a root plate or
 ///   branches, oak or pine by the tree;
 ///
@@ -1027,14 +1020,13 @@ pub fn understory(trees: &[WorldInstance], ground: &Ground) -> Vec<Plant> {
     }
     let mut plants = Vec::new();
     for tree in trees {
-        let Some(planted) = plant_tree(tree) else {
+        let Some(_) = plant_tree(tree) else {
             continue;
         };
         let Some(species) = tree.species else {
             continue;
         };
         let p = tree.position;
-        let ancient = planted.model.entry().kit == KitName::OldGrowth;
         let reach = 0.85 + 0.3 * tree_size(tree);
         let mut lay = |key: &str, distance: f32, stream: u32| {
             let angle = std::f32::consts::TAU * hash(p, stream);
@@ -1085,12 +1077,6 @@ pub fn understory(trees: &[WorldInstance], ground: &Ground) -> Vec<Plant> {
             lay(key, distance, 23 + 3 * k);
         }
         let conifer = species.is_conifer();
-        if !conifer && !ancient && tree_size(tree) > 0.45 && hash(p, 40) < 0.4 {
-            lay("greyhaven-old-growth.kit.roots-trunk-ring", 0.0, 41);
-        }
-        if ancient {
-            lay("greyhaven-old-growth.kit.roots-sprawl", 3.5, 42);
-        }
         if hash(p, 43) < 0.125 {
             let wood = if conifer {
                 CONIFER_WOOD
@@ -1109,7 +1095,7 @@ pub const FLOOR_CLEARING: f32 = 0.6;
 
 /// The ground the understory among `plants` keeps clear of grass, as the buildings' clearings
 /// (`[x, z, half width, half depth, yaw]`, worldgen-core's `in_clearing`): the core of each
-/// piece's footprint as `fit` has it ([`FLOOR_CLEARING`]), so ferns, flowers, litter, roots and
+/// piece's footprint as `fit` has it ([`FLOOR_CLEARING`]), so ferns, flowers, litter and
 /// dead wood show as patches of forest floor instead of drowning in the sward. Trees and bushes
 /// clear nothing, nor do pieces too small to.
 pub fn floor_clearings(plants: &[Plant], fit: &PlantFit) -> Vec<[f32; 5]> {
@@ -1560,8 +1546,6 @@ mod tests {
                 (_, "bluebells") => [2.1, 1.0],
                 (_, "wood-anemone") => [1.7, 1.1],
                 (_, "leaf-litter") => [2.6, 1.7],
-                (_, "roots-trunk-ring") => [5.0, 5.0],
-                (_, "roots-sprawl") => [3.7, 4.4],
                 (_, "branches-mossy") => [2.8, 2.4],
                 (_, "fern-polypody") => [1.2, 1.0],
                 (_, "log-oak") => [4.8, 0.9],
@@ -1653,11 +1637,11 @@ mod tests {
             }
         }
         // Ten tree entries of three individuals, then one each: the nature kit's three bushes,
-        // twelve woodland bushes, three ancient trees, six old-growth, seven forest-floor and
+        // twelve woodland bushes, three ancient trees, four old-growth, seven forest-floor and
         // eight deadwood pieces, five ivy and six moss pieces.
         assert_eq!(
             Model::all().count(),
-            10 * 3 + 3 + 12 + 3 + 6 + 7 + 8 + 5 + 6
+            10 * 3 + 3 + 12 + 3 + 4 + 7 + 8 + 5 + 6
         );
         let model = Model {
             entry: 0,
@@ -2143,6 +2127,7 @@ mod tests {
                 assert_eq!(cover, understory(&chunk.trees, &ground));
                 for plant in &cover {
                     let role = plant.model.role();
+                    assert!(!plant.model.entry().key.contains(".roots-"));
                     assert!(matches!(role, Role::Cover | Role::Wood), "{role:?}");
                     let (height, normal) = ground.sample(plant.origin.x, plant.origin.z).unwrap();
                     assert!((plant.origin.y - height).abs() < 1e-4);

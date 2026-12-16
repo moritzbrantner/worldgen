@@ -56,7 +56,7 @@ payload takes the same pieces.
   time, more often in the woods (a tree within 10 m) and where the site faces north; none on a
   stone standing in the water, none too small to see (under 0.25 of the kit's size). A shaded
   boulder, block or talus stone takes a `foot-ring` round its foot half the time.
-- **Moss at tree feet.** A third of the grown trees whose foot carries no surface roots take a
+- **Moss at tree feet.** A third of the grown trees take a
   `foot-ring` sized to the bark's radius at its foot, its wide ends north and south.
 - **Moss along foundations.** Three houses in five lay `step-strip`s (a narrower
   `corner-strip` now and then at a wall's ends) every 1.5 m along the foot of their walls that

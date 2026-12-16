@@ -1,3 +1,4 @@
+use crate::KitName;
 use std::collections::BTreeMap;
 
 use super::*;

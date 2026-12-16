@@ -44,9 +44,7 @@ fn map_biome_color(biome: Biome) -> [f32; 3] {
     }
 }
 
-/// A tree crown's radius on the map per unit of the tree's scale, metres:
-/// small enough that crowns stay inside their chunk (the lattice keeps trees
-/// 2.5 m or more from its edges).
+/// A tree crown's radius on the map per unit of the tree's scale, metres.
 const CROWN_PER_SCALE: f32 = 1.4;
 
 /// What the map shows at one pixel, besides its colour.

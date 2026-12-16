@@ -197,6 +197,19 @@ A deterministic, terrain-following meadow of asset-tooling's `greyhaven-meadow` 
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.
 
+## Grow a world around a Studio landform
+
+Build with `cargo build --release -p worldgen-wgpu-viewer`. Use a Studio limestone-cliffs or mesa-scree kit with a regular `terrain` grid. Set `KIT` to the kit directory and choose the centre X, Z in metres and a positive uniform scale with `--at` (default `0,0,4`).
+
+```sh
+heavy --gpu target/release/worldgen-wgpu-viewer --landform "$KIT" --at 0,0,4
+heavy --gpu target/release/worldgen-wgpu-viewer --landform "$KIT" --at 0,0,4 --river --route /tmp/landform-flight --capture --quality high --size 1920x1080
+```
+
+The native viewer takes relative heights from the most detailed terrain mesh and blends them into the upland with a tapered elliptical boundary before river grading and carving. The streamed ground, distant terrain, ground queries and planting use that surface. Worldgen supplies its own materials, rocks and vegetation. This mode handles one height grid per world. Use inspection mode below for individual baked rock meshes or overhangs.
+
+[View limestone](docs/images/landform-cliff.jpg) · [View mesa](docs/images/landform-mesa.jpg)
+
 ## Inspect a ProcGen Studio bake
 
 With the ordinary world kits fetched, build with `cargo build -p worldgen-wgpu-viewer`. Pass the run directory printed by Studio's Geometry bake to `heavy --gpu target/debug/worldgen-wgpu-viewer --studio RUN_DIR --no-forest`. On an unshared machine without heavy, invoke the binary directly. The [source generators](docs/techniques.md#local-studio-previews) run offline in asset-tooling. Use the hamlet or landforms workflow in the sibling procgen-studio checkout.

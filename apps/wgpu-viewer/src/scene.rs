@@ -640,7 +640,7 @@ mod tests {
         let mut scene = ChunkScene::new(headless.renderer());
         let mut streamer = ChunkStreamer::new(
             ChunkSource::World(
-                WorldConfig::from_seed_text("green hills"),
+                worldgen_core::TerrainSurface::new(WorldConfig::from_seed_text("green hills")),
                 Some(Box::leak(Box::new(crate::mesh::test_fit()))),
             ),
             StreamingProfile::WORLD,

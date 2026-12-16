@@ -86,6 +86,7 @@ const CARVE_PER_DEPTH: f32 = 0.7;
 pub struct TerrainSurface {
     pub(crate) field: SeedField,
     relief: Relief,
+    landform: Option<std::sync::Arc<crate::landform::Landform>>,
 }
 
 /// Which natural relief and water a [`TerrainSurface`] samples. Everything
@@ -163,6 +164,7 @@ impl TerrainSurface {
         Self {
             field: SeedField::Uniform(world.seed),
             relief: Relief::SeedDemo,
+            landform: None,
         }
     }
 
@@ -171,6 +173,7 @@ impl TerrainSurface {
         Self {
             field: world.field(),
             relief: Relief::SeedDemo,
+            landform: None,
         }
     }
 
@@ -191,6 +194,30 @@ impl TerrainSurface {
         }
     }
 
+    /// Blend row-major elevations in metres into the rolling terrain. Both
+    /// the drawn lattice and the near-field collision sample this same surface.
+    pub fn with_landform(
+        mut self,
+        center: [f32; 2],
+        size: [f32; 2],
+        columns: usize,
+        heights: &[f32],
+    ) -> Result<Self, &'static str> {
+        if self.is_geological_valley() {
+            return Err("landforms require the rolling terrain");
+        }
+        self.landform = Some(std::sync::Arc::new(crate::landform::Landform::new(
+            center, size, columns, heights,
+        )?));
+        Ok(self)
+    }
+
+    fn upland(&self, x: f32, z: f32, base: f32) -> f32 {
+        self.landform
+            .as_ref()
+            .map_or(base, |field| base + field.lift(x, z))
+    }
+
     /// Pre-carve terrain height.
     pub fn natural_height(&self, x: f32, z: f32) -> f32 {
         match self.relief {
@@ -198,7 +225,7 @@ impl TerrainSurface {
                 x,
                 z,
                 RiverRow::at(z, &self.field),
-                terrain_height(x, z, &self.field),
+                self.upland(x, z, terrain_height(x, z, &self.field)),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         }
@@ -249,7 +276,11 @@ impl TerrainSurface {
                 x,
                 z,
                 RiverRow::at(z, &self.field),
-                terrain_height_with_climate(x, z, &self.field, climate, biome),
+                self.upland(
+                    x,
+                    z,
+                    terrain_height_with_climate(x, z, &self.field, climate, biome),
+                ),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };
@@ -297,7 +328,7 @@ impl TerrainSurface {
             x,
             z,
             memo.row(z, &self.field),
-            terrain_height(x, z, &self.field),
+            self.upland(x, z, terrain_height(x, z, &self.field)),
         );
         let (channel, slot) = memo.channel(x, z, &self.field);
         if channel.depth > 0.0 {
@@ -320,7 +351,11 @@ impl TerrainSurface {
                 x,
                 z,
                 memo.row(z, &self.field),
-                terrain_height_with_climate(x, z, &self.field, climate, biome),
+                self.upland(
+                    x,
+                    z,
+                    terrain_height_with_climate(x, z, &self.field, climate, biome),
+                ),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
         };

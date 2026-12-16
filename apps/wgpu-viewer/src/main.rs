@@ -10,6 +10,7 @@
 mod cut;
 mod gpu_timer;
 mod kits;
+mod landform;
 mod mesh;
 mod pipeline_cache;
 mod pool_model;
@@ -52,9 +53,9 @@ const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--studio RUN_DIR] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
+  worldgen-wgpu-viewer [SEED] [--studio RUN_DIR | --landform KIT --at X,Z,SCALE] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY | --landform KIT --at X,Z,SCALE] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -132,6 +133,7 @@ impl App {
         meadow_kit: &std::path::Path,
         far: bool,
         forest: bool,
+        placement: Option<&landform::Placement>,
         view: Option<route::ReviewView>,
         anti_aliasing: worldgen_light::AntiAliasing,
     ) -> Self {
@@ -143,8 +145,9 @@ impl App {
         let (streamer, camera, reach, title, far_terrain) = match valley {
             None => {
                 let world = WorldConfig::from_seed_text(&seed);
+                let surface = landform::surface(world, placement);
                 let streamer = ChunkStreamer::new(
-                    ChunkSource::World(world, kits::plant_fit(&kits, forest)),
+                    ChunkSource::World(surface.clone(), kits::plant_fit(&kits, forest)),
                     StreamingProfile::WORLD,
                     streaming::default_worker_count(),
                     scheduler::PoolPolicy::CURRENT,
@@ -159,14 +162,25 @@ impl App {
                             pitch: pose.pitch,
                         }
                     }
+                    None if placement.is_some() => {
+                        let pose = route::landform_pose(
+                            &surface,
+                            placement.expect("landform placement"),
+                            0.,
+                        );
+                        Camera {
+                            position: pose.position,
+                            yaw: pose.yaw,
+                            pitch: pose.pitch,
+                        }
+                    }
                     None => Camera {
                         position: Vec3::new(0.0, spawn_height(&seed) + 24.0, 0.0),
                         yaw: std::f32::consts::FRAC_PI_4,
                         pitch: -0.25,
                     },
                 };
-                let far_terrain =
-                    far.then(|| FarTerrain::new(TerrainSurface::new(world), FAR_RING, CHUNK_SIZE));
+                let far_terrain = far.then(|| FarTerrain::new(surface, FAR_RING, CHUNK_SIZE));
                 let reach = if far { WORLD_HORIZON } else { route::WORLD_FAR };
                 (streamer, camera, reach, seed, far_terrain)
             }
@@ -558,6 +572,8 @@ fn main() {
     let mut view = None;
     let mut studio = None;
     let mut focus = None;
+    let mut relief = None;
+    let mut at = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -627,6 +643,21 @@ fn main() {
             }
             "--no-atmosphere" => no_atmosphere = true,
             "--no-far" => far = false,
+            "--landform" => relief = Some(PathBuf::from(value("--landform"))),
+            "--at" => {
+                let xyz: Vec<f32> = value("--at")
+                    .split(',')
+                    .map(|s| s.parse().unwrap_or_else(|_| usage("--at X,Z,SCALE")))
+                    .collect();
+                match xyz.as_slice() {
+                    &[x, z, scale]
+                        if x.is_finite() && z.is_finite() && scale.is_finite() && scale > 0. =>
+                    {
+                        at = Some(([x, z], scale))
+                    }
+                    _ => usage("--at X,Z,SCALE needs finite coordinates and positive scale"),
+                }
+            }
             "--focus" => focus = Some(value("--focus")),
             "--studio" => studio = Some(PathBuf::from(value("--studio"))),
             "--no-forest" => forest = false,
@@ -685,6 +716,16 @@ fn main() {
         }
     }
 
+    if at.is_some() && relief.is_none()
+        || relief.is_some()
+            && (studio.is_some() || tier.is_some() || pool_model_out.is_some() || view.is_some())
+    {
+        usage("--landform KIT [--at X,Z,SCALE] uses the ordinary world and its own camera");
+    }
+    let placement = relief.map(|kit| {
+        let (center, scale) = at.unwrap_or(([0., 0.], 4.));
+        landform::Placement { kit, center, scale }
+    });
     if focus.is_some() != (studio.is_some() && route_out.is_some()) || (focus.is_some() && !river) {
         usage("a Studio flight requires --route OUT --river --studio RUN_DIR --focus KEY");
     }
@@ -740,6 +781,7 @@ fn main() {
             anti_aliasing,
             pipeline_cache: route_pipeline_cache,
             studio: studio.zip(focus),
+            placement,
         });
         println!(
             "{}",
@@ -768,6 +810,7 @@ fn main() {
         &meadow_kit,
         far,
         forest,
+        placement.as_ref(),
         view,
         anti_aliasing,
     );

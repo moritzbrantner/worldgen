@@ -111,6 +111,7 @@ pub enum RouteScene {
 }
 
 pub struct RouteOptions {
+    pub placement: Option<crate::landform::Placement>,
     pub studio: Option<(PathBuf, String)>,
     pub scene: RouteScene,
     pub mode: Mode,
@@ -528,6 +529,24 @@ fn studio_flight(route: &mut [Pose], center: Vec3, first: f32, last: f32) {
     }
 }
 
+pub fn landform_pose(
+    surface: &TerrainSurface,
+    placement: &crate::landform::Placement,
+    t: f32,
+) -> Pose {
+    let [x, z] = placement.center;
+    let target = Vec3::new(x, surface.height(x, z), z);
+    let angle = -0.8 + 3.2 * t;
+    let radius = placement.scale * (24. + 15. * (t * std::f32::consts::PI).sin());
+    let position = target + Vec3::new(angle.sin() * radius, radius * 0.56, angle.cos() * radius);
+    let forward = (target - position).normalize();
+    Pose {
+        position,
+        yaw: forward.z.atan2(forward.x),
+        pitch: forward.y.asin(),
+    }
+}
+
 pub fn run(options: &RouteOptions) -> Value {
     if matches!(options.mode, Mode::Cut { .. } | Mode::CutSource) {
         return crate::cut::run(options);
@@ -557,6 +576,13 @@ pub fn run(options: &RouteOptions) -> Value {
     } else {
         (valley_route(world), VALLEY_FAR, STILLS)
     };
+    let surface = crate::landform::surface(world, options.placement.as_ref());
+    if let Some(placement) = &options.placement {
+        let last = (route.len() - 1) as f32;
+        for (i, pose) in route.iter_mut().enumerate() {
+            *pose = landform_pose(&surface, placement, i as f32 / last);
+        }
+    }
     let in_scene = |coord| river || in_valley_scene(coord);
 
     let (headless, cache_read) = match &options.pipeline_cache {
@@ -572,7 +598,7 @@ pub fn run(options: &RouteOptions) -> Value {
     // The simplified far terrain beyond the streamed chunks (#150).
     if river && options.far {
         chunks.set_far_terrain(FarTerrain::new(
-            TerrainSurface::new(world),
+            surface.clone(),
             FAR_RING,
             worldgen_runtime::CHUNK_SIZE,
         ));
@@ -677,7 +703,10 @@ pub fn run(options: &RouteOptions) -> Value {
 
     let mut streamer = match (options.scene, options.mode) {
         (RouteScene::River, Mode::Lod) => ChunkStreamer::new(
-            ChunkSource::World(world, crate::kits::plant_fit(&kits, options.forest)),
+            ChunkSource::World(
+                surface.clone(),
+                crate::kits::plant_fit(&kits, options.forest),
+            ),
             StreamingProfile::WORLD,
             options.workers,
             options.policy,
@@ -920,7 +949,7 @@ pub fn run(options: &RouteOptions) -> Value {
     // The scene acceptance views (#129): after the flight, settle at each
     // close view, time VIEW_FRAMES frames of it and, in a capture run, keep
     // its last frame as a still.
-    let views = if river && preview.is_none() {
+    let views = if river && preview.is_none() && options.placement.is_none() {
         let mut views = worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE);
         if options.building_shots {
             // Building close-ups and distance shots after them (#146).
@@ -1080,7 +1109,7 @@ pub fn run(options: &RouteOptions) -> Value {
 
     write_frames_csv(&options.out.join("frames.csv"), &records);
     // After the timed route, so it does not compete with it for the CPU.
-    let same_seed = river.then(|| crate::river::same_seed_digest(world, &route));
+    let same_seed = river.then(|| crate::river::same_seed_digest(&surface, &route));
     let world_work = chunks.world().work();
     let report = json!({
         "studio": options.studio.as_ref().map(|(dir, key)| json!({
@@ -1090,7 +1119,8 @@ pub fn run(options: &RouteOptions) -> Value {
             "fadeGpuMs": summary(&fading.iter().filter_map(|&i| records[i].gpu_ms).collect::<Vec<_>>()),
             "fadeCpuMs": summary(&fading.iter().map(|&i| records[i].cpu_ms).collect::<Vec<_>>()),
         })),
-        "source": if preview.is_some() { "studioFlight" } else if river { "riverWorld" } else { "geologicalValley" },
+        "landform": options.placement.as_ref().map(|p|json!({"kit":p.kit,"center":p.center,"scale":p.scale})),
+        "source": if options.placement.is_some() { "landform" } else if preview.is_some() { "studioFlight" } else if river { "riverWorld" } else { "geologicalValley" },
         "tier": (!river).then(|| options.tier().name()),
         "mode": options.mode.name(),
         "run": if options.capture { "capture" } else { "timed" },

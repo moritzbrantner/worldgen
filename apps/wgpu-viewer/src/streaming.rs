@@ -19,7 +19,7 @@ use std::{
 };
 
 use worldgen_core::{
-    ChunkCoord, ValleyDensityTier, WorldConfig, generate_chunk, generate_valley_detail_unless,
+    ChunkCoord, TerrainSurface, ValleyDensityTier, WorldConfig, generate_valley_detail_unless,
     valley_scene_coords,
 };
 use worldgen_forest::PlantFit;
@@ -36,11 +36,11 @@ use crate::{
 const VALLEY_SKIRT_DEPTH: f32 = 6.0;
 
 /// What a chunk job generates.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum ChunkSource {
     /// The default world's chunk snapshots, their forests planted by the fit the forests' kits
     /// declare (#205), read once; without one (`--no-forest`), none.
-    World(WorldConfig, Option<&'static PlantFit>),
+    World(TerrainSurface, Option<&'static PlantFit>),
     /// The geological valley's visual detail meshes, limited to the bounded
     /// benchmark scene (other chunks are empty). `skirts` hangs LOD skirts.
     Valley { world: WorldConfig, skirts: bool },
@@ -55,10 +55,10 @@ enum Generated {
 }
 
 impl ChunkSource {
-    fn generate(self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
+    fn generate(&self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
-            Self::World(world, fit) => match generate_chunk(world, planned.coord, planned.config) {
-                Ok(chunk) => Generated::Payload(Box::new(crate::mesh::from_chunk(chunk, fit))),
+            Self::World(world, fit) => match world.generate_chunk(planned.coord, planned.config) {
+                Ok(chunk) => Generated::Payload(Box::new(crate::mesh::from_chunk(chunk, *fit))),
                 Err(_) => Generated::Failed,
             },
             Self::Valley { world, skirts } => {
@@ -66,7 +66,7 @@ impl ChunkSource {
                     return Generated::Payload(Box::default());
                 }
                 let detail = match generate_valley_detail_unless(
-                    world,
+                    *world,
                     planned.coord,
                     planned.config,
                     || cancelled.load(Ordering::Relaxed),
@@ -255,6 +255,7 @@ impl ChunkStreamer {
             .map(|_| {
                 let shared = Arc::clone(&shared);
                 let sender = sender.clone();
+                let source = source.clone();
                 thread::spawn(move || worker(source, &shared, &sender))
             })
             .collect();
@@ -455,7 +456,7 @@ mod tests {
     fn long_traversal_keeps_resident_chunks_bounded() {
         let mut streamer = ChunkStreamer::new(
             ChunkSource::World(
-                WorldConfig::from_seed_text("green hills"),
+                worldgen_core::TerrainSurface::new(WorldConfig::from_seed_text("green hills")),
                 Some(Box::leak(Box::new(crate::mesh::test_fit()))),
             ),
             StreamingProfile::WORLD,

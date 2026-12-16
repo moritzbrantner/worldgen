@@ -691,7 +691,28 @@ impl std::ops::AddAssign for ForestWork {
 #[derive(Debug, Default)]
 pub struct ShownForest {
     /// Per plant the layer draws, its state and instances.
-    shown: Vec<(LevelState, Vec<InstanceId>)>,
+    shown: Vec<(LevelState, u8, Vec<InstanceId>)>,
+}
+
+// A square stream boundary must never be the visible tree line. Disperse the
+// last band by world position and finish before a chunk can be evicted. Use
+// horizontal range so flying above a grove does not remove its crowns.
+fn forest_cover(origin: Vec3, eye: Vec3) -> u8 {
+    use worldgen_runtime::{ACTIVE_RADIUS, CHUNK_SIZE};
+    let reach = ACTIVE_RADIUS as f32 * CHUNK_SIZE;
+    let offset = origin - eye;
+    let distance = offset.x.hypot(offset.z);
+    let steps = worldgen_forest::FADE_STEPS;
+    if distance >= reach {
+        return 0;
+    }
+    if distance < reach - CHUNK_SIZE {
+        return steps;
+    }
+    let phase = (origin.x * 0.073 + origin.z * 0.041).sin();
+    let end = reach - (1. + phase) * CHUNK_SIZE * 0.25;
+    let t = ((end - distance) / (CHUNK_SIZE * 0.5)).clamp(0., 1.);
+    (t * t * (3. - 2. * t) * f32::from(steps)).round() as u8
 }
 
 impl ShownForest {
@@ -712,13 +733,26 @@ impl ShownForest {
             let Some(state) = layer.state(plant, eye) else {
                 continue;
             };
-            if self.shown.get(i).is_some_and(|(shown, _)| *shown == state) {
+            let cover = forest_cover(plant.origin, eye);
+            if self
+                .shown
+                .get(i)
+                .is_some_and(|(shown, old, _)| *shown == state && *old == cover)
+            {
                 continue;
             }
             work.changed += 1;
-            let instances = layer.instances(plant, state);
+            let mut instances = if cover == 0 {
+                Vec::new()
+            } else {
+                layer.instances(plant, state)
+            };
+            for instance in &mut instances {
+                instance.appearance.fade *=
+                    f32::from(cover) / f32::from(worldgen_forest::FADE_STEPS);
+            }
             match self.shown.get_mut(i) {
-                Some((shown, handles)) => {
+                Some((shown, old, handles)) => {
                     // Same levels, another fade: the instances change in place.
                     if shown.level == state.level
                         && (shown.step > 0) == (state.step > 0)
@@ -739,6 +773,7 @@ impl ShownForest {
                         }
                     }
                     *shown = state;
+                    *old = cover;
                 }
                 None => {
                     let handles: Vec<InstanceId> = instances
@@ -746,7 +781,7 @@ impl ShownForest {
                         .map(|instance| world.add_instance(instance))
                         .collect();
                     work.edits += handles.len() as u32;
-                    self.shown.push((state, handles));
+                    self.shown.push((state, cover, handles));
                 }
             }
         }
@@ -756,7 +791,7 @@ impl ShownForest {
     /// Removes every instance; returns the edits.
     pub fn clear(&mut self, world: &mut World) -> u32 {
         let mut edits = 0;
-        for (_, handles) in self.shown.drain(..) {
+        for (_, _, handles) in self.shown.drain(..) {
             for handle in handles {
                 world.remove_instance(handle);
                 edits += 1;
@@ -767,12 +802,15 @@ impl ShownForest {
 
     /// How many instances are shown.
     pub fn instances(&self) -> usize {
-        self.shown.iter().map(|(_, handles)| handles.len()).sum()
+        self.shown.iter().map(|(_, _, handles)| handles.len()).sum()
     }
 
     /// The level states shown, per plant drawn.
     pub fn states(&self) -> impl Iterator<Item = LevelState> + '_ {
-        self.shown.iter().map(|(state, _)| *state)
+        self.shown
+            .iter()
+            .filter(|(_, _, handles)| !handles.is_empty())
+            .map(|(state, _, _)| *state)
     }
 }
 
@@ -884,6 +922,21 @@ mod tests {
             origin: at,
             scale: 1.0,
             tint: Vec3::ONE,
+        }
+    }
+
+    #[test]
+    fn tree_line_fades_before_any_chunk_edge() {
+        for origin in [Vec3::ZERO, Vec3::new(73., 2., -81.)] {
+            let at = |d| forest_cover(origin, origin + Vec3::new(d, 500., 0.));
+            assert_eq!(at(100.), worldgen_forest::FADE_STEPS);
+            assert_eq!(at(192.), 0);
+            let coverage: Vec<_> = (100..=192).map(|d| at(d as f32)).collect();
+            assert!(
+                coverage
+                    .windows(2)
+                    .all(|p| p[0] >= p[1] && p[0] - p[1] <= 1)
+            );
         }
     }
 

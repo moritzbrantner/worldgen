@@ -94,11 +94,11 @@ or swaps a tile's meshes. A tile whose view did not change edits nothing.
   On WebGL 2 the same instances cross to three-lighting through the mirrored
   `World` (#193).
 
-The kit's cards carry upward normals, for soft, sky-lit grass. A double-sided
-material would flip them on back faces (render-engine, like Bevy, mirrors the
-normal of a back face) and light half the cards from below, near black. So both
-lanes draw single-sided materials over two-sided geometry: every triangle again
-with the opposite winding, sharing its vertices.
+The kit's grass and flower cards carry upward normals for soft sky lighting.
+Render-engine's `BackFaceNormals::Keep` on double-sided masked materials
+preserves that lighting on both faces. Upload each triangle once. This
+applies to every tint and both levels, including the flowers drawn with
+the procedural field.
 
 ## The grass field (#142, #156)
 
@@ -514,9 +514,8 @@ frame:
 - **Low- and mid-tier GPUs were not measured.** The rungs are sized from these
   counts: low draws about a tenth of high's patches, no grass shadows and
   `lod1` beyond 12 m.
-- **Memory.** The kit is 160 kB of mesh data (1 852 triangles over all pieces
-  and LODs, twice the indices once two-sided) and a 1024² atlas with mips
-  (5.6 MB as RGBA8) per world. A placed patch takes 36 bytes on the CPU, about
+- **Memory.** The kit shares a 1024² atlas with mips across all pieces and
+  LODs (1.40 MB as BC7, 5.59 MB as RGBA8). A placed patch takes 36 bytes on the CPU, about
   200 kB for a 64 m chunk of plains.
 
 The reports, `frames.csv` files, all stills and the before/after sheets per lane
@@ -541,9 +540,6 @@ does not use them yet:
 - **Per-instance tint.** render-engine instances carry only a matrix, so tints
   are materials (five) and each tint is its own draw. three-lighting already
   has `instanceColor`; render-engine would need a per-instance colour too.
-- **Double-sided foliage.** Double-sided materials flip normals on back faces,
-  so foliage with upward normals needs two-sided geometry. A "keep normals"
-  double-sided mode would halve the meadow's indices.
 - **Alpha to coverage.** Not offered; the cards use the alpha mask, which
   aliases at distance under 4× MSAA.
 
@@ -599,3 +595,20 @@ against savings from disappearing grass or forest instances. Inspect the same ca
 Compare alternating runs and retain their raw reports. Also check Asset
 Tooling's release budgets for total download, texture memory, per-piece
 triangles and draws. These checks do not measure browser frame pacing.
+
+### Texture delivery and upload budgets
+
+The renderer requests BC compression only on adapters that offer it.
+The scene checks the enabled device features when it builds its kit loader.
+Forests, surface detail, buildings and the meadow atlas use that choice.
+The WebGL mirror uses its context's BPTC support. Rebuilding the browser
+scene decodes the original kits again for the current device. PNGs and
+devices without BC support retain the RGBA8 path.
+
+The native report records `forest.kitEncoding`, `forest.uploadBytes`
+(the increase in World upload bytes while loading the forest, including
+meshes) and `meadow.atlasBytes` (the complete transcoded mip chain).
+The reference budget expects compressed uploads. Supply separate limits
+via `--budget` when testing a fallback device. Compression can increase
+CPU transcode time, so preserve the load-time checks too. These counters
+do not represent total GPU memory.

@@ -285,7 +285,12 @@ pub struct ChunkScene<K> {
 impl<K: Ord + Copy> ChunkScene<K> {
     /// The scene in a `World` on `renderer`'s device.
     pub fn new(renderer: &Renderer) -> Self {
-        Self::with_world(World::new(renderer))
+        let mut scene = Self::with_world(World::new(renderer));
+        let bc7 = render_engine_kits::texture::Encoding::Bc7;
+        if bc7.supported(renderer.device().features()) {
+            scene.set_kit_encoding(bc7);
+        }
+        scene
     }
 
     /// The same scene in a mirrored `World` (render-engine#551): no GPU resources, its edits
@@ -322,8 +327,13 @@ impl<K: Ord + Copy> ChunkScene<K> {
         &self.world
     }
 
+    /// Encoding for separately decoded atlases on this device.
+    pub fn kit_encoding(&self) -> render_engine_kits::texture::Encoding {
+        self.loader.encoding
+    }
+
     /// What the kits' KTX2 maps are transcoded to (render-engine's kit reader, `Loader::new`):
-    /// RGBA8 by default; BC7 where the device samples it (a WebGL 2 context with
+    /// RGBA8 by default, BC7 on supporting devices (including WebGL 2 with
     /// `EXT_texture_compression_bptc`), a quarter of the memory and upload. Set it before the
     /// first kit loads: maps already read keep theirs.
     pub fn set_kit_encoding(&mut self, encoding: render_engine_kits::texture::Encoding) {

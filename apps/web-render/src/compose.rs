@@ -177,6 +177,7 @@ impl Composition {
             .filter(|l| *l != KitLayer::Meadow)
             .collect();
         self.load_kits(scene, &layers);
+        self.read_meadow(scene);
         self.apply_meadow(scene);
         for (index, part) in self.far.iter().enumerate() {
             let (mesh, quantum) = part
@@ -187,6 +188,23 @@ impl Composition {
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
             self.upload(scene, id);
+        }
+    }
+
+    /// Rebuild from source when the device changes, including its compression support.
+    fn read_meadow(&mut self, scene: &ChunkScene) {
+        if self.whole_layers.contains(&KitLayer::Meadow) {
+            let read = match self.kits.get(worldgen_scene::kits::MEADOW) {
+                Some(kit) => Kit::read_with_encoding(kit, scene.kit_encoding()),
+                None => Err("not fetched".to_owned()),
+            };
+            self.meadow.kit = match read {
+                Ok(kit) => Some(kit),
+                Err(error) => {
+                    self.kit_error(missing_kit(KitLayer::Meadow, &error));
+                    None
+                }
+            };
         }
     }
 
@@ -403,19 +421,6 @@ impl Composition {
             return false;
         }
         self.whole_layers.extend(whole.iter().copied());
-        if whole.contains(&KitLayer::Meadow) {
-            let read = match self.kits.get(worldgen_scene::kits::MEADOW) {
-                Some(kit) => Kit::read(kit),
-                None => Err("not fetched".to_owned()),
-            };
-            self.meadow.kit = match read {
-                Ok(kit) => Some(kit),
-                Err(error) => {
-                    self.kit_error(missing_kit(KitLayer::Meadow, &error));
-                    None
-                }
-            };
-        }
         let Some(scene) = scene else {
             return true;
         };
@@ -425,6 +430,9 @@ impl Composition {
             .filter(|l| *l != KitLayer::Meadow)
             .collect();
         self.load_kits(scene, &layers);
+        if whole.contains(&KitLayer::Meadow) {
+            self.read_meadow(scene);
+        }
         self.apply_meadow(scene);
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
@@ -645,6 +653,35 @@ mod tests {
             &[],
             &[],
         )
+    }
+
+    #[test]
+    fn rebuilding_the_scene_reselects_the_meadow_texture_format() {
+        use render_engine::wgpu::TextureFormat;
+        use render_engine_kits::texture::Encoding;
+
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits");
+        let (kits, missing) = worldgen_scene::kits::Kits::dir(&root, [KitLayer::Meadow]);
+        if !missing.is_empty() {
+            eprintln!("meadow not fetched: {missing:?}");
+            return;
+        }
+        let mut composition = Composition::new(QualityProfile::High, QualityProfile::Medium, clock);
+        composition.kits = kits;
+        composition.whole_layers.insert(KitLayer::Meadow);
+        for (encoding, expected) in [
+            (Encoding::Bc7, TextureFormat::Bc7RgbaUnormSrgb),
+            (Encoding::Rgba8, TextureFormat::Rgba8UnormSrgb),
+        ] {
+            let mut scene = ChunkScene::mirrored();
+            scene.set_kit_encoding(encoding);
+            composition.fill(&mut scene);
+            assert_eq!(
+                composition.meadow.kit.as_ref().unwrap().atlas.format,
+                expected
+            );
+        }
     }
 
     /// The page's composition fills a mirrored scene as a device's (the WebGL 2 lane's

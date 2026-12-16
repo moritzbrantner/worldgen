@@ -615,11 +615,13 @@ pub fn run(options: &RouteOptions) -> Value {
         crate::kits::load(&mut chunks, &kits, &layers, options.quality);
     }
     // The trees and shrubs from the Greyhaven kits (#155).
+    let forest_start_bytes = chunks.world().work().upload_bytes;
     let forest_started = Instant::now();
     if river && options.forest {
         crate::kits::load(&mut chunks, &kits, &[KitLayer::Forest], options.quality);
     }
     let forest_load_ms = forest_started.elapsed().as_secs_f64() * 1000.0;
+    let forest_bytes = chunks.world().work().upload_bytes - forest_start_bytes;
     // The rocks from asset-tooling's rock kits (docs/rocks.md).
     let rocks_started = Instant::now();
     if river {
@@ -628,7 +630,7 @@ pub fn run(options: &RouteOptions) -> Value {
     let rocks_load_ms = rocks_started.elapsed().as_secs_f64() * 1000.0;
     let meadow_started = Instant::now();
     let meadow_kit = river
-        .then(|| crate::kits::meadow(&kits, options.grass))
+        .then(|| crate::kits::meadow(&kits, options.grass, chunks.kit_encoding()))
         .flatten();
     if river && options.grass_source == GrassSource::Field {
         chunks.set_grass_field(options.grass);
@@ -1254,6 +1256,8 @@ pub fn run(options: &RouteOptions) -> Value {
         "forest": json!({
             "source": if chunks.has_forest() { "kits" } else { "none" },
             "loadMs": round(forest_load_ms),
+            "uploadBytes": forest_bytes,
+            "kitEncoding": chunks.kit_encoding().name(),
             "lodScale": worldgen_forest::lod_scale(options.quality.name()),
             "views": views.iter().zip(&view_forest).map(|(view, (levels, fading))| {
                 (view.name.to_string(), json!({ "levels": levels, "crossFading": fading }))
@@ -1401,6 +1405,7 @@ fn meadow_report(
         .collect();
     json!({
         "loadMs": round(load_ms),
+        "atlasBytes": kit.map(|k| k.atlas.levels.iter().map(Vec::len).sum::<usize>()),
         "grass": options.grass.map(MeadowQuality::name),
         "source": options.grass_source.name(),
         "ladder": format!("{:?}", options.grass.map(MeadowQuality::ladder)),

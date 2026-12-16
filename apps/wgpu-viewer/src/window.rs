@@ -63,6 +63,7 @@ impl Display {
         };
         let features = adapter.features()
             & (wgpu::Features::DEPTH_CLIP_CONTROL
+                | wgpu::Features::TEXTURE_COMPRESSION_BC
                 | wgpu::Features::DUAL_SOURCE_BLENDING
                 | wgpu::Features::FLOAT32_FILTERABLE
                 | cache_feature);

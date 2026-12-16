@@ -96,7 +96,6 @@ struct App {
     grass: Option<MeadowQuality>,
     /// What draws the grass (#142): render-engine's field or the kit.
     grass_source: GrassSource,
-    meadow_kit: Option<worldgen_scene::meadow::Kit>,
     /// The kits, read through render-engine's kit reader.
     kits: worldgen_scene::kits::Kits,
     started: Instant,
@@ -138,10 +137,6 @@ impl App {
         anti_aliasing: worldgen_light::AntiAliasing,
     ) -> Self {
         let kits = kits::open(meadow_kit);
-        let meadow_kit = valley
-            .is_none()
-            .then(|| kits::meadow(&kits, grass))
-            .flatten();
         let (streamer, camera, reach, title, far_terrain) = match valley {
             None => {
                 let world = WorldConfig::from_seed_text(&seed);
@@ -234,7 +229,6 @@ impl App {
             light: worldgen_light::scene_light(light.0, light.1, reach),
             grass,
             grass_source,
-            meadow_kit,
             kits,
             started: Instant::now(),
             valley: valley.is_some(),
@@ -404,10 +398,10 @@ impl ApplicationHandler for App {
             if self.grass_source == GrassSource::Field {
                 display.set_grass_field(self.grass);
             }
-            if let Some(kit) = &self.meadow_kit {
+            if let Some(kit) = kits::meadow(&self.kits, self.grass, display.chunks.kit_encoding()) {
                 display
                     .chunks
-                    .set_meadow(self.grass.map(|quality| (kit, quality)));
+                    .set_meadow(self.grass.map(|quality| (&kit, quality)));
             }
         }
         if let Some(far) = &self.far {

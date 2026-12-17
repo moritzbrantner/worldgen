@@ -65,6 +65,17 @@ class Comparison(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "missing frame"):
                     bench.validate_frames(path, native)
 
+    def test_browser_stage_times_account_for_rendering_work(self):
+        gpu = dict(cpuMs="13.5", composeMs="1", prepareMs="2.5", encodeMs="10",
+                   instanceUploads="24", uploadBytes="8192")
+        gl = dict(cpuMs="14", applyMs="1", prepareMs="2.5", renderMs="10")
+        for sample in [gpu, gl, {"cpuMs": "13.5"}]:  # also allow archived frames
+            bench.check_browser_work(sample, 10)
+        for sample in [dict(gpu, encodeMs="0"), dict(gpu, uploadBytes="-1"),
+                       dict(gl, prepareMs="nan"), dict(gl, renderMs="14")]:
+            with self.assertRaisesRegex(ValueError, "frame 10"):
+                bench.check_browser_work(sample, 10)
+
     def test_contaminated_gpu_is_not_a_reference(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "run.log").write_text("gpu-timing: CONTAMINATED")

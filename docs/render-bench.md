@@ -136,6 +136,26 @@ python3 scripts/render-bench.py "$out/routes" --report-only --strict
   meanings. Neither upload bytes nor RSS measures total VRAM. Inspect each
   raw report for device-specific memory counters and pass timings.
 
+## Diagnose slow moving frames
+
+Open the lane’s `frames.csv` alongside the route report. Filter the rows
+where `cpuMs` or `intervalMs` exceeds 1000/60 and inspect the same rows
+across stages. A slow submission can move between API calls when the GPU
+queue backs up. Check the end-to-end interval after every change.
+
+- WebGPU splits CPU work into scene and view updates (`composeMs`), renderer
+  preparation (`prepareMs`) and encoding through submission (`encodeMs`).
+  `instanceUploads` counts destination ranges. `uploadBytes` counts the
+  renderer's tracked uploads including clean rows between edits. These are
+  separate from streamed chunk handover in the report's `uploads`.
+- WebGL 2 records mirror edits (`applyMs`), upload and program preparation
+  (`prepareMs`) and drawing (`renderMs`). Inspect `heldUploadBytes`,
+  `grassPending` and `compiles` before attributing a spike to a layer.
+
+Keep every camera pose and compare the number of animation callbacks and
+drawn frames. A faster callback that only repeats the previous image can
+misrepresent player experience. See the [coverage check](#reproduce-grass-coverage-at-a-still).
+
 ## Extend coverage
 
 Add a named case to the matrix using an existing route and change one

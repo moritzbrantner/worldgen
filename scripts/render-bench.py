@@ -120,6 +120,22 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def check_browser_work(row, frame):
+    """WebGPU splits the full CPU timer. WebGL also has work between stages."""
+    gpu = "composeMs" in row or "encodeMs" in row
+    if not gpu and "renderMs" not in row:
+        return  # Archived WebGPU frames have only the total.
+    fields = ("composeMs", "prepareMs", "encodeMs") if gpu else ("applyMs", "prepareMs", "renderMs")
+    parts = [float(row.get(key) or "nan") for key in fields]
+    require(all(math.isfinite(x) and x >= 0 for x in parts), f"invalid stage at frame {frame}")
+    residual = float(row["cpuMs"]) - sum(parts)
+    require(residual >= -1e-6 and (not gpu or residual <= 1e-6),
+            f"CPU stages disagree at frame {frame}")
+    if gpu:
+        for key in ("instanceUploads", "uploadBytes"):
+            require((row.get(key) or "").isdecimal(), f"bad {key} at frame {frame}")
+
+
 def validate_frames(path, native):
     # The browser route CSV contains one sample per pose. Animation intervals
     # include intervening callbacks too, so use the report for their quantiles.
@@ -137,6 +153,7 @@ def validate_frames(path, native):
             missing += int(row["missing_chunks" if native else "missing"]) > 0
             fallback += int(row["fallback_chunks" if native else "fallbackChunks"]) > 0
             if not native:
+                check_browser_work(row, i)
                 visible = max(visible, int(row["activeSnapshots"]))
                 cache = max(cache, int(row["cachedSnapshots"]))
             count += 1

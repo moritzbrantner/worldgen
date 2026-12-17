@@ -37,6 +37,7 @@ pub enum LaneState {
 #[derive(Default)]
 struct Stats {
     frames: u64,
+    compose_ms: f64,
     prepare_ms: f64,
     encode_ms: f64,
     prepared: PrepareWork,
@@ -132,6 +133,7 @@ impl App for Page {
         let started = now();
         self.composition.update(&mut state.scene, &self.view);
         apply_view(state);
+        let composed = now();
         gpu.renderer
             .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
         let prepared = now();
@@ -147,6 +149,7 @@ impl App for Page {
         );
         gpu.queue.submit([encoder.finish()]);
         self.stats.frames += 1;
+        self.stats.compose_ms = composed - started;
         self.stats.prepare_ms = prepared - started;
         self.stats.encode_ms = now() - prepared;
         self.stats.prepared = state.viewport.work();
@@ -537,7 +540,8 @@ impl WorldRenderer {
     }
 
     /// The last frame's drawn work: `[draws, main triangles, shadow
-    /// triangles, drawn instances]`. Cheap enough to read every frame.
+    /// triangles, drawn instances, composition ms, GPU preparation ms, encode and submit ms,
+    /// instance writes to the queue, total upload bytes]`. Cheap enough to read every frame.
     #[wasm_bindgen(js_name = frameWork)]
     pub fn frame_work(&self) -> Vec<f64> {
         self.running.with(|page, _| {
@@ -547,6 +551,11 @@ impl WorldRenderer {
                 stats.prepared.cpu_triangles as f64,
                 stats.prepared.cpu_shadow_triangles as f64,
                 f64::from(stats.prepared.instances),
+                stats.compose_ms,
+                stats.prepare_ms - stats.compose_ms,
+                stats.encode_ms,
+                f64::from(stats.prepared.instance_uploads),
+                stats.prepared.upload_bytes as f64,
             ]
         })
     }

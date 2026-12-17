@@ -236,6 +236,13 @@ export const WorldCanvas = memo(function WorldCanvas({
   );
   return (
     <Canvas
+      onCreated={({ scene }) => {
+        // Each shadow or main pass is a complete three.js scene render. Hand its
+        // commands to the GPU while the CPU prepares the next pass (#245).
+        if (holder.lane?.backend === "webgl2") {
+          scene.onAfterRender = (renderer) => renderer.getContext().flush();
+        }
+      }}
       className="absolute inset-0"
       data-world-canvas
       camera={{ fov: 72, near: 0.1, far: CAMERA_FAR, position: world.spawn }}

@@ -143,8 +143,28 @@ export async function startWebGpuLane(
       return STATES[state] ?? "drawing";
     },
     frameWork() {
-      const [draws = 0, triangles = 0, shadowTriangles = 0] = renderer.frameWork();
-      return { cpuMs: renderer.frameCpuMs(), draws, triangles, shadowTriangles };
+      const [
+        draws = 0,
+        triangles = 0,
+        shadowTriangles = 0,
+        ,
+        composeMs,
+        prepareMs,
+        encodeMs,
+        instanceUploads,
+        uploadBytes,
+      ] = renderer.frameWork();
+      return {
+        cpuMs: renderer.frameCpuMs(),
+        draws,
+        triangles,
+        shadowTriangles,
+        composeMs,
+        prepareMs,
+        encodeMs,
+        instanceUploads,
+        uploadBytes,
+      };
     },
     settled() {
       return Promise.resolve();

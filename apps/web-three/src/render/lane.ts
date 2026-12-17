@@ -106,6 +106,11 @@ export type FrameWork = {
   shadowTriangles: number | null;
   /** Sun passes actually rendered on WebGL 2. Bit zero is the nearest cascade. */
   sunCascadeMask?: number;
+  /** WebGPU separates scene composition, renderer preparation and encode with submit. */
+  composeMs?: number;
+  encodeMs?: number;
+  instanceUploads?: number;
+  uploadBytes?: number;
   applyMs?: number;
   prepareMs?: number;
   renderMs?: number;

@@ -156,7 +156,11 @@ export async function startWebGpuLane(
       return { backend: "webgpu", ...(JSON.parse(renderer.report()) as Record<string, unknown>) };
     },
     async measure(frames: number) {
-      return JSON.parse((await renderer.measure(frames)) as string) as Record<string, unknown>;
+      const probe = new URLSearchParams(window.location.search).get("grassProbe") === "1";
+      return JSON.parse((await renderer.measure(frames, probe)) as string) as Record<
+        string,
+        unknown
+      >;
     },
     loseDevice() {
       renderer.loseDevice();

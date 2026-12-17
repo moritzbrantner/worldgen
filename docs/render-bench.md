@@ -145,3 +145,41 @@ collector. Keep the same environment checks and comparison path. Bump
 the plan version when metric semantics change. Run the CPU controls with
 `python3 -B -m unittest discover -s scripts -p 'test_render_bench.py'`,
 exercise the actual new route and retain the prior baseline for review.
+
+## Reproduce grass coverage at a still
+
+Run the browser matrix above with `--cases webgpu webgl2`. Open the two
+rounds of each lane separately in [Studio](https://github.com/moritzbrantner/procgen-studio/blob/main/docs/visual-inspection.md).
+Inspect the shadowed slope near (608, 800) in the 1080p rock view and the
+forest floor. Use fresh captures on both sides. Older screenshots sampled
+wall time, so differences in load time could look like changes to grass.
+
+Browser stills now use the [native route clock](../apps/wgpu-viewer/src/route.rs)
+through settling, measurement and capture. Each still records `sceneSeconds`
+(frame / 60, or 30 seconds for the final inspection poses). A settle timeout
+fails the route. Flight and regular play keep animating.
+
+For WebGPU field flights the harness adds `?grassProbe=1`. After each timed
+batch it reads the [engine's placed blades](https://github.com/moritzbrantner/render-engine/blob/7af9a8f7d50793f17160ccc6ebf6562241bd97fb/src/renderer/grass.rs)
+and records `stills[].measure.grassRoots` in the lane report. Check
+`results.webgpu.grassRoots` in the summary. Repeated rounds must agree on
+both count and a fingerprint of sorted root coordinates. This detects a
+missing patch even if the tile total or overall blade count stays constant.
+Use the fingerprint only within the same device, build, pose and settings.
+It includes occluded roots and excludes the outer 2.5% on each side to avoid
+jitter at the frustum edge. Inspect the pixels too, especially on WebGL 2
+where the check is visual.
+
+To revisit a spot after the other poses, pass its x, z, yaw and pitch
+(angles in degrees) as the optional final view of the existing route.
+For the green hills rock pose, with the production preview running, use
+
+```sh
+heavy --gpu bash ../render-engine/scripts/gpu-timing.sh run -- \
+  uv run --offline --with playwright python apps/web-three/scripts/river-route.py \
+  --url 'http://127.0.0.1:4173/?grassProbe=1' --out "$out/revisit" \
+  --lanes webgpu --grass medium --grass-source field \
+  --view=90.45820617675781,1.1454010009765625,165.44093769869724,-3.3569459829508834
+```
+
+Compare the `rock` and `view` samples and images from that run.

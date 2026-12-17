@@ -6,6 +6,7 @@ import importlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,9 @@ def command(case, directory, binary, url):
                 "apps/web-three/scripts/player-bench.py", "--url", url, "--lane", lane,
                 "--out", str(directory), "--route", case["route"], "--seconds", str(case["seconds"])]
     if lane != "native":
+        # Read the placed roots after timing each WebGPU still (#244).
+        if lane == "webgpu" and case["grass"] == "field":
+            url += "?grassProbe=1"
         return ["uv", "run", "--offline", "--with", "playwright", "python",
                 "apps/web-three/scripts/river-route.py", "--url", url,
                 "--out", str(directory), "--lanes", lane, "--grass", BUDGET["grass"],
@@ -304,6 +308,25 @@ def measure(directory, case):
     return metrics, failures, device
 
 
+def grass_coverage(stills, previous=None):
+    """Check cold repeats on the same device, never hashes across devices or builds."""
+    roots = {}
+    for still in stills:
+        name = still["name"]
+        frame = still["frame"]
+        expected = (BUDGET["frames"] if frame is None else frame) / 60
+        require(still.get("sceneSeconds") == expected, f"{name}: wrong capture clock")
+        sample = still["measure"].get("grassRoots")
+        require(isinstance(sample, dict) and type(sample.get("count")) is int
+                and sample["count"] > 0 and isinstance(sample.get("fnv1a64"), str)
+                and re.fullmatch("[0-9a-f]{16}", sample["fnv1a64"]),
+                f"{name}: missing placed grass roots")
+        if previous is not None:
+            require(previous.get(name) == sample, f"{name}: placed grass roots changed across rounds")
+        roots[name] = sample
+    return roots
+
+
 def summarize(out):
     spec = json.loads((out / "inputs.json").read_text())
     require(spec["plan"] == selected_plan(spec["cases"]) and spec["budget"] == BUDGET,
@@ -312,6 +335,7 @@ def summarize(out):
     result = {"inputs": spec, "results": {}}
     for name in spec["cases"]:
         samples, warnings = {}, set()
+        roots = None
         for i in range(PLAN["rounds"]):
             directory = out / str(i + 1) / name
             costs, failures, device = measure(directory, PLAN["cases"][name])
@@ -320,6 +344,15 @@ def summarize(out):
                         f"{name}: device or metric set changed across rounds")
             else:
                 first_device = device
+            case = PLAN["cases"][name]
+            if case["lane"] == "webgpu" and case.get("grass") == "field":
+                # Old archives did not request root readback. Never mix the two formats.
+                command_args = json.loads((directory / "command.json").read_text())
+                probed = any("?grassProbe=1" in arg for arg in command_args)
+                require(not i or probed == (roots is not None), "mixed grass probe settings")
+                if probed:
+                    report = json.loads((directory / "webgpu/report.json").read_text())
+                    roots = grass_coverage(report["stills"], roots)
             warnings.update(failures)
             for key, value in costs.items():
                 samples.setdefault(key, []).append(round(value, 3))
@@ -329,6 +362,8 @@ def summarize(out):
         result["results"][name] = {
             "device": first_device, "samples": samples, "warnings": sorted(warnings),
         }
+        if roots is not None:
+            result["results"][name]["grassRoots"] = roots
     return result
 
 

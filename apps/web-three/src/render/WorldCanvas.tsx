@@ -49,7 +49,11 @@ export type LaneFailure = {
 };
 
 /** The canvas's lane once it started; R3F mounts the scene only after its renderer exists. */
-export type LaneHolder = { lane: RenderLane | null };
+export type LaneHolder = {
+  lane: RenderLane | null;
+  /** Only the river route's stationary inspection passes override the live clock. */
+  stillSeconds?: number;
+};
 
 const LaneContext = createContext<LaneHolder>({ lane: null });
 
@@ -167,7 +171,7 @@ function LaneFrame({
     const laneState = lane.frame(
       state.scene,
       state.camera as PerspectiveCamera,
-      state.clock.elapsedTime,
+      holder.stillSeconds ?? state.clock.elapsedTime,
     );
     if (laneState === "failed" && !failed.current) {
       failed.current = true;

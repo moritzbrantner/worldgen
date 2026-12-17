@@ -9,6 +9,7 @@
 //! browser's only. Generation stays in `worldgen-core`; this crate only composes and draws.
 
 pub mod compose;
+pub mod coverage;
 pub mod scene;
 
 #[cfg(target_arch = "wasm32")]

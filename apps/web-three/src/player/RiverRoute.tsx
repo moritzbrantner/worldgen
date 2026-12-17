@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { PerspectiveCamera } from "three";
 import { farTerrainLog, grassFieldLog, uploadLog, type FrameWork } from "../render/lane";
+import { ROUTE_FPS, stillSeconds } from "./riverClock";
 import { useLane } from "../render/WorldCanvas";
 import { acceptanceViews, reviewView, riverRoute } from "../world/loadWorld";
 import { reviewViewParam } from "../world/reviewView";
@@ -9,8 +10,6 @@ import type { RuntimeDiagnostics, WorldSource } from "../world/types";
 
 /** Floats per pose: x, y, z, yaw, pitch (`worldgen_core::river_route`). */
 const POSE_FLOATS = 5;
-/** Route frames per second (`worldgen_core::RIVER_ROUTE_FPS`). */
-const ROUTE_FPS = 60;
 /** The native route's stills, by route frame (`worldgen_core::RIVER_ROUTE_STILLS`). */
 export const RIVER_STILLS: readonly (readonly [string, number])[] = [
   ["low", 180],
@@ -108,6 +107,7 @@ type Still = {
   name: string;
   /** The route frame it shows; `null` for an acceptance view. */
   frame: number | null;
+  sceneSeconds: number;
   settledMs: number;
   measure: Record<string, unknown> | null;
   /** The lane's meadow at the still (#125): its quality and the patches it showed. */
@@ -243,10 +243,11 @@ export function RiverRoute({
       },
     );
     return () => {
+      delete holder.stillSeconds;
       cancelled = true;
       uploadLog.enabled = false;
     };
-  }, [source]);
+  }, [source, holder]);
 
   useFrame((_, delta) => {
     const route = poses.current;
@@ -270,7 +271,13 @@ export function RiverRoute({
           grassFieldLog.pending === 0;
         current.settled = settled ? current.settled + 1 : 0;
         const waited = performance.now() - current.since;
-        if (current.settled < SETTLED_FRAMES && waited < SETTLE_LIMIT_MS) return;
+        if (current.settled < SETTLED_FRAMES) {
+          if (waited < SETTLE_LIMIT_MS) return;
+          status.phase = "error";
+          status.error = "Streaming or renderer did not settle before the route deadline";
+          phase.current = { kind: "done" };
+          return;
+        }
         if (current.next.kind === "flying") {
           started.current = { settleMs: waited, flightStarted: performance.now() };
           uploadLog.entries = [];
@@ -281,6 +288,7 @@ export function RiverRoute({
         // A still: time it, then hold it for its capture.
         const index = current.next.kind === "stills" ? current.next.index : 0;
         const [name, frame] = stillAt(index);
+        const sceneSeconds = stillSeconds(frame, route.length / POSE_FLOATS);
         phase.current = { kind: "measuring" };
         // The grass field's workers have placed what the view needs (WebGL 2, render-engine#338).
         void lane
@@ -291,6 +299,7 @@ export function RiverRoute({
               stills.current.push({
                 name,
                 frame,
+                sceneSeconds,
                 settledMs: waited,
                 measure,
                 meadow: lane.report().meadow ?? null,
@@ -315,6 +324,7 @@ export function RiverRoute({
               stills.current.push({
                 name,
                 frame,
+                sceneSeconds,
                 settledMs: waited,
                 measure: { error: String(error) },
               });
@@ -358,10 +368,12 @@ export function RiverRoute({
       case "stills": {
         if (current.index * POSE_FLOATS >= stillPoses.current.length) {
           phase.current = { kind: "done" };
+          delete holder.stillSeconds;
           status.phase = "done";
           status.report = report();
           return;
         }
+        holder.stillSeconds = stillSeconds(stillAt(current.index)[1], route.length / POSE_FLOATS);
         phase.current = {
           kind: "settling",
           from: stillPoses.current,

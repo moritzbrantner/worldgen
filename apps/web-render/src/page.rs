@@ -617,15 +617,15 @@ impl WorldRenderer {
     /// Times `frames` frames of the current view off screen with GPU
     /// timestamps where the device has them (render-engine-web's
     /// `timing::frame_times`): resolves to JSON medians in milliseconds.
-    pub fn measure(&self, frames: u32) -> js_sys::Promise {
+    pub fn measure(&self, frames: u32, probe_grass: bool) -> js_sys::Promise {
         let running = self.running.clone();
         wasm_bindgen_futures::future_to_promise(async move {
             let (view, light, time) =
                 running.with(|page, _| (page.view, page.composition.light, page.time));
-            let timed = running
+            let (timed, grass_roots) = running
                 .suspend(async |gpu: &Gpu, state: &mut State| {
                     let scene = frame_scene(view, &light, time, &state.quality);
-                    timing::frame_times(
+                    let times = timing::frame_times(
                         gpu,
                         &mut state.viewport,
                         state.scene.world_mut(),
@@ -634,13 +634,26 @@ impl WorldRenderer {
                         frames,
                         None,
                     )
-                    .await
+                    .await?;
+                    // Optional 16 MB readback outside every timed interval.
+                    let roots = if probe_grass {
+                        gpu.renderer
+                            .read_grass_blades(&state.viewport)
+                            .await
+                            .map(|blades| {
+                                crate::coverage::grass_roots(view, state.viewport.size(), &blades)
+                            })
+                    } else {
+                        None
+                    };
+                    Ok::<_, JsValue>((times, roots))
                 })
                 .await
                 .ok_or_else(|| js_error("no live device"))??;
             Ok(JsValue::from_str(
                 &serde_json::json!({
                     "frames": timed.frames,
+                    "grassRoots": grass_roots,
                     "gpuMs": timed.gpu_ms,
                     "prepareMs": timed.prepare_ms,
                     "encodeMs": timed.encode_ms,

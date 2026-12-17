@@ -112,3 +112,21 @@ class Comparison(unittest.TestCase):
             (directory / "frames.csv").write_text(text)
             with self.assertRaisesRegex(ValueError, "blocked"):
                 bench.player_metrics(directory, bench.PLAN["cases"]["webgpu-reverse"])
+
+    def test_root_coverage_requires_a_matching_clock_and_placement(self):
+        stills = [
+            {"name": name, "frame": frame, "sceneSeconds": seconds,
+             "measure": {"grassRoots": {"count": 200, "fnv1a64": "1234567890abcdef"}}}
+            for name, frame, seconds in [("low", 180, 3), ("rock", None, 30)]]
+        original = bench.grass_coverage(stills)
+        self.assertEqual(bench.grass_coverage(stills, original), original)
+        changed = deepcopy(stills)
+        changed[1]["measure"]["grassRoots"]["fnv1a64"] = "0123456789abcdef"
+        with self.assertRaisesRegex(ValueError, "rock: placed grass roots changed"):
+            bench.grass_coverage(changed, original)
+        changed[1]["measure"]["grassRoots"] = None
+        with self.assertRaisesRegex(ValueError, "missing placed"):
+            bench.grass_coverage(changed)
+        changed[1]["sceneSeconds"] = 31
+        with self.assertRaisesRegex(ValueError, "wrong capture clock"):
+            bench.grass_coverage(changed)

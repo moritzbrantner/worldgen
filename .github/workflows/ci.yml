@@ -37,7 +37,7 @@ jobs:
         uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@f17cd13868ab7d956b9e8a9afae926a84b368d0d
         with:
           tool: wasm-pack
-          version: "0.15.1"
+          version: "0.15.2"
       - name: Install frontend dependencies
         working-directory: apps/web-three
         run: bun install

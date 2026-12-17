@@ -148,6 +148,9 @@ queue backs up. Check the end-to-end interval after every change.
   `instanceUploads` counts destination ranges. `uploadBytes` counts the
   renderer's tracked uploads including clean rows between edits. These are
   separate from streamed chunk handover in the report's `uploads`.
+  Check both. In #245, staging instance edits brought frame times under
+  budget while mesh writes still blocked chunk handover. The engine now
+  stages large mesh transfers across vertex streams and indices as well.
 - WebGL 2 records mirror edits (`applyMs`), upload and program preparation
   (`prepareMs`) and drawing (`renderMs`). Inspect `heldUploadBytes`,
   `grassPending` and `compiles` before attributing a spike to a layer.

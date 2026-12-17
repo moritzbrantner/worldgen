@@ -130,18 +130,19 @@ pub fn map_chunk_size() -> f32 {
 /// `[x, y, z, yaw, pitch]` per view in `worldgen_core::ACCEPTANCE_VIEWS`
 /// order, placed in the runtime's streaming chunks.
 #[wasm_bindgen]
-pub fn acceptance_views(seed: &str) -> Vec<f32> {
+pub fn acceptance_views(seed: &str) -> Result<Vec<f32>, JsValue> {
     console_error_panic_hook::set_once();
-    worldgen_core::acceptance_views(
+    Ok(worldgen_core::acceptance_views(
         worldgen_core::WorldConfig::from_seed_text(seed),
         worldgen_runtime::CHUNK_SIZE,
     )
+    .map_err(JsValue::from_str)?
     .iter()
     .flat_map(|view| {
         let [x, y, z] = view.pose.position;
         [x, y, z, view.pose.yaw, view.pose.pitch]
     })
-    .collect()
+    .collect())
 }
 
 /// The player's feet at the origin of a text seed's world (#200,

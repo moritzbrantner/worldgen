@@ -368,6 +368,25 @@ def grass_coverage(stills, previous=None):
     return roots
 
 
+def camera_poses(directory, case):
+    """Pin measured views. Old browser archives carry only still names."""
+    if "valley" in case or "route" in case:
+        return None
+    if case["lane"] == "native":
+        views = json.loads((directory / "report.json").read_text())["acceptance"]["views"]
+        poses = {v["name"]: [*v["pose"]["position"], v["pose"]["yaw"], v["pose"]["pitch"]]
+                 for v in views}
+    else:
+        views = json.loads((directory / case["lane"] / "report.json").read_text())["stills"]
+        if not any("cameraPose" in v for v in views):
+            return None
+        poses = {v["name"]: v.get("cameraPose") for v in views}
+    require(all(isinstance(p, list) and len(p) == 5 and
+                all(type(n) in (float, int) and math.isfinite(n) for n in p)
+                for p in poses.values()), "invalid camera pose")
+    return poses
+
+
 def summarize(out):
     spec = json.loads((out / "inputs.json").read_text())
     require(spec["plan"] == selected_plan(spec["cases"]) and spec["budget"] == BUDGET,
@@ -387,6 +406,11 @@ def summarize(out):
             else:
                 first_device = device
             case = PLAN["cases"][name]
+            poses = camera_poses(directory, case)
+            if i:
+                require(poses == cameras, f"{name}: cameras changed across rounds")
+            else:
+                cameras = poses
             if case["lane"] == "native":
                 trace = native_coverage(directory)
                 if trace is not None:
@@ -412,6 +436,8 @@ def summarize(out):
         result["results"][name] = {
             "device": first_device, "samples": samples, "warnings": sorted(warnings),
         }
+        if cameras is not None:
+            result["results"][name]["cameras"] = cameras
         if coverage:
             require(len(coverage) == PLAN["rounds"], "mixed terrain coverage formats")
             result["results"][name]["coverage"] = coverage
@@ -432,6 +458,8 @@ def compare(reference, candidate, allow_kit_changes=False):
     deltas, regressions = {}, []
     for name, result in candidate["results"].items():
         old = reference["results"][name]
+        require(result.get("cameras") == old.get("cameras"),
+                f"{name}: cameras differ, capture a fresh matching reference")
         require(result["device"] == old["device"], f"{name}: incomparable device or browser")
         require(result["samples"].keys() == old["samples"].keys(), f"{name}: metric set changed")
         deltas[name] = {}

@@ -44,7 +44,7 @@ const CROUCH: f32 = 1.0;
 pub struct AcceptanceView {
     pub name: &'static str,
     /// The point the view looks at: on the water, the grass, the rock, the
-    /// overhang arch, or the river downstream.
+    /// building, or the river downstream.
     pub subject: [f32; 3],
     pub pose: RoutePose,
     /// Trees, shrubs and rocks within [`ACCEPTANCE_NEARBY_RADIUS`] of the
@@ -98,13 +98,6 @@ impl<'a> Scenery<'a> {
     fn nearby(&mut self, position: [f32; 3]) -> [u32; 3] {
         self.around(position[0], position[2], ACCEPTANCE_NEARBY_RADIUS)
             .map(|instances| instances.len() as u32)
-    }
-
-    /// The building of a chunk, if it has one (#126): the middle of its
-    /// footprint, on its base.
-    fn arch(&self, cx: i32, cz: i32) -> Option<[f32; 3]> {
-        generate_building(ChunkCoord::new(cx, cz), self.config, self.surface)
-            .map(|building| building.position)
     }
 }
 
@@ -268,9 +261,94 @@ pub fn review_view_above(
     }
 }
 
+/// Conservative placement bounds for inspection only. A clear centre ray
+/// alone still lets a foreground crown cover both corners of the wall.
+struct Obstacle {
+    base: [f32; 3],
+    radius: f32,
+    height: f32,
+}
+
+impl Obstacle {
+    fn blocks(&self, eye: [f32; 3], target: [f32; 3]) -> bool {
+        let [dx, dy, dz] = [0, 1, 2].map(|i| target[i] - eye[i]);
+        let [x, y, z] = self.base;
+        let t = (((x - eye[0]) * dx + (z - eye[2]) * dz) / (dx * dx + dz * dz)).clamp(0., 1.);
+        let h = eye[1] + dy * t;
+        h >= y - 0.3
+            && h <= y + self.height
+            && (x - eye[0] - t * dx).hypot(z - eye[2] - t * dz) <= self.radius
+    }
+}
+
+fn house_eye(
+    surface: &TerrainSurface,
+    building: crate::BuildingPlacement,
+    obstacles: &[Obstacle],
+) -> Option<[f32; 3]> {
+    let [width, depth] = building.extent();
+    // Try the door side first, then each adjacent face and finally the rear.
+    for turn in [0, 1, 3, 2] {
+        let side = (building.quarter + turn) % 4;
+        let (nx, nz) = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][side as usize];
+        let (span, depth) = if side % 2 == 0 {
+            (width, depth)
+        } else {
+            (depth, width)
+        };
+        let [x, y, z] = building.position;
+        let point = |out: f32, along: f32| [x + out * nx + along * nz, z + out * nz - along * nx];
+        let mut targets = Vec::new();
+        for offset in [-0.5, -0.25, 0., 0.25, 0.5] {
+            let [tx, tz] = point(depth * 0.5, span * offset);
+            for h in [
+                surface.height(tx, tz) + 0.15,
+                y + crate::WALL_TOP,
+                y + building.plan.ridge_top(),
+            ] {
+                targets.push([tx, h, tz]);
+            }
+        }
+        for distance in [13.5, 16., 18.] {
+            for degrees in [20.0_f32, -20., 10., -10., 30., -30., 0., 40., -40.] {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let [ex, ez] = point(distance * cos, distance * sin);
+                if surface.water(ex, ez).is_wet() {
+                    continue;
+                }
+                let eye = clear_of_ground(surface, ex, ez, EYE);
+                if eye[1] - surface.height(ex, ez) > EYE + 0.5 {
+                    continue;
+                }
+                if targets
+                    .iter()
+                    .any(|&target| obstacles.iter().any(|o| o.blocks(eye, target)))
+                {
+                    continue;
+                }
+                if targets.iter().all(|&target| {
+                    (1..24).all(|step| {
+                        let t = step as f32 / 24.;
+                        let [sx, sy, sz] = [0, 1, 2].map(|i| eye[i] + (target[i] - eye[i]) * t);
+                        surface.height(sx, sz) < sy
+                    })
+                }) {
+                    return Some(eye);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// The close views of `world`'s river, with `chunk_size` the streaming
 /// chunk size the scenery is placed in (`worldgen_runtime::CHUNK_SIZE`).
-pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceView> {
+/// Returns an error if no building or clear house camera exists. Never
+/// substitute another subject in the fixed-order capture sequence.
+pub fn acceptance_views(
+    world: WorldConfig,
+    chunk_size: f32,
+) -> Result<Vec<AcceptanceView>, &'static str> {
     let surface = TerrainSurface::new(world);
     let axis = river_axis(&surface, SPAN.0 - 64.0, SPAN.1 + 256.0);
     let in_span: Vec<(f32, f32, f32)> = axis
@@ -399,69 +477,56 @@ pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceVi
     };
     push("rock", rock_subject, rock_pose, &mut scenery);
 
-    // House: the overhang arch nearest the river in the span, seen at
-    // standing height from 18 m, three-quarters on, so both pillars and the
-    // lintel show.
-    let mut arches = BTreeMap::new();
+    // Keep the nearest building fixed even if it is difficult to see.
+    let mut buildings = BTreeMap::new();
     for &(z, centre, _) in &in_span {
         let (cz, cx) = (scenery.coord(z), scenery.coord(centre));
         for cx in cx - 2..=cx + 2 {
-            arches
-                .entry((cz, cx))
-                .or_insert_with(|| scenery.arch(cx, cz));
+            buildings.entry((cz, cx)).or_insert_with(|| {
+                generate_building(ChunkCoord::new(cx, cz), scenery.config, &surface)
+            });
         }
     }
-    let house = arches
+    let house = buildings
         .into_values()
         .flatten()
-        .filter(|[_, _, z]| (SPAN.0..=SPAN.1).contains(z))
+        .filter(|b| (SPAN.0..=SPAN.1).contains(&b.position[2]))
         .min_by(|a, b| {
-            let off = |p: &[f32; 3]| (p[0] - centre_at(p[2]).0).abs();
-            off(a).total_cmp(&off(b)).then(a[2].total_cmp(&b[2]))
+            let off = |p: [f32; 3]| (p[0] - centre_at(p[2]).0).abs();
+            off(a.position)
+                .total_cmp(&off(b.position))
+                .then(a.position[2].total_cmp(&b.position[2]))
+        })
+        .ok_or("house view unavailable: no building along the river")?;
+    let [x, y, z] = house.position;
+    let [trees, shrubs, rocks] = scenery.around(x, z, ACCEPTANCE_NEARBY_RADIUS);
+    let mut blockers = Vec::new();
+    for tree in trees {
+        blockers.push(Obstacle {
+            base: tree.position,
+            radius: crate::TREE_CLEARANCE,
+            height: f32::INFINITY,
         });
-    let (house_subject, house_pose) = match house {
-        Some([x, ground, z]) => {
-            let subject = [x, ground + 3.0, z];
-            // 18 m away, three-quarters on: the first of eight directions
-            // (from the south-east, turning) on dry ground clear of the
-            // water's level, with an open line of sight over dry land.
-            let start = 7.0_f32.atan2(-16.5);
-            let eyes: Vec<[f32; 3]> = (0..8)
-                .map(|step| {
-                    let angle = start + step as f32 * std::f32::consts::FRAC_PI_4;
-                    clear_of_ground(
-                        &surface,
-                        x + 18.0 * angle.sin(),
-                        z + 18.0 * angle.cos(),
-                        EYE,
-                    )
-                })
-                .collect();
-            let open = |&[ex, ey, ez]: &[f32; 3]| {
-                let ground = surface.height(ex, ez);
-                !surface.water(ex, ez).is_wet()
-                    && ground > surface.shore(ex, ez).level + 0.3
-                    && ey - ground < EYE + 0.5
-                    && sees(&surface, [ex, ey, ez], subject)
-            };
-            let over_land = |&[ex, _, ez]: &[f32; 3]| {
-                (1..16).all(|k| {
-                    let t = k as f32 / 16.0;
-                    !surface.water(ex + (x - ex) * t, ez + (z - ez) * t).is_wet()
-                })
-            };
-            // Over dry land where there is a way; across the water otherwise.
-            let eye = eyes
-                .iter()
-                .copied()
-                .find(|eye| open(eye) && over_land(eye))
-                .or_else(|| eyes.iter().copied().find(open))
-                .unwrap_or_else(|| clear_of_ground(&surface, x + 7.0, z - 16.5, EYE));
-            (subject, look(eye, subject))
-        }
-        None => (rock_subject, rock_pose),
-    };
-    push("house", house_subject, house_pose, &mut scenery);
+    }
+    for shrub in shrubs {
+        blockers.push(Obstacle {
+            base: shrub.position,
+            radius: crate::SHRUB_CLEARANCE,
+            height: crate::SHRUB_CLEARANCE,
+        });
+    }
+    for rock in rocks {
+        let (radius, height) = extent(&rock);
+        blockers.push(Obstacle {
+            base: rock.position,
+            radius,
+            height,
+        });
+    }
+    let eye = house_eye(&surface, house, &blockers)
+        .ok_or("house view unavailable: no clear facade and foundation")?;
+    let subject = [x, y + 3., z];
+    push("house", subject, look(eye, subject), &mut scenery);
 
     // Landscape: from the highest dry ground 40–160 m beside the river with
     // no tree within 10 m and an open line of sight, eye level, looking at
@@ -489,7 +554,7 @@ pub fn acceptance_views(world: WorldConfig, chunk_size: f32) -> Vec<AcceptanceVi
         })
         .unwrap_or((0.0, water_pose.position, water_subject));
     push("landscape", subject, look(eye, subject), &mut scenery);
-    views
+    Ok(views)
 }
 
 /// Whether the ground stays below the line from `eye` to `target`, with
@@ -518,7 +583,7 @@ mod tests {
     /// scenery, rounded to centimetres and milliradians.
     fn fixture(seed: &str) -> serde_json::Value {
         let world = WorldConfig::from_seed_text(seed);
-        let views = acceptance_views(world, CHUNK_SIZE);
+        let views = acceptance_views(world, CHUNK_SIZE).unwrap();
         serde_json::json!({
             "seed": seed,
             "chunkSize": CHUNK_SIZE,
@@ -555,8 +620,8 @@ mod tests {
     #[test]
     fn views_are_pure_and_look_at_their_subjects() {
         let world = WorldConfig::from_seed_text("green hills");
-        let views = acceptance_views(world, CHUNK_SIZE);
-        assert_eq!(views, acceptance_views(world, CHUNK_SIZE));
+        let views = acceptance_views(world, CHUNK_SIZE).unwrap();
+        assert_eq!(views, acceptance_views(world, CHUNK_SIZE).unwrap());
         let names: Vec<_> = views.iter().map(|view| view.name).collect();
         assert_eq!(names, ACCEPTANCE_VIEWS);
         let surface = TerrainSurface::new(world);
@@ -592,7 +657,7 @@ mod tests {
             .sum::<f32>()
             .sqrt();
         assert!((2.5..10.0).contains(&distance), "{distance}");
-        // The house view stands back from its arch.
+        // The house view stands back from its subject.
         let house = by("house");
         let distance = [0, 2]
             .map(|axis| house.subject[axis] - house.pose.position[axis])
@@ -609,9 +674,23 @@ mod tests {
 
     #[test]
     fn views_follow_the_seed() {
-        let first = acceptance_views(WorldConfig::from_seed_text("green hills"), CHUNK_SIZE);
-        let other = acceptance_views(WorldConfig::from_seed_text("other"), CHUNK_SIZE);
+        let first =
+            acceptance_views(WorldConfig::from_seed_text("green hills"), CHUNK_SIZE).unwrap();
+        let other = acceptance_views(WorldConfig::from_seed_text("other"), CHUNK_SIZE).unwrap();
         assert_ne!(first, other);
+        assert_eq!(
+            other,
+            acceptance_views(WorldConfig::from_seed_text("other"), CHUNK_SIZE).unwrap()
+        );
+        let camera = |views: &[AcceptanceView]| {
+            views
+                .iter()
+                .find(|v| v.name == "house")
+                .unwrap()
+                .pose
+                .position
+        };
+        assert_ne!(camera(&first), camera(&other));
     }
 
     #[test]
@@ -643,5 +722,64 @@ mod tests {
             "{ay} over {ground}"
         );
         assert_eq!(above.pose.yaw, yaw);
+    }
+
+    #[test]
+    fn green_hills_house_keeps_the_subject_and_clears_the_foreground() {
+        let world = WorldConfig::from_seed_text("green hills");
+        let surface = TerrainSurface::new(world);
+        let views = acceptance_views(world, CHUNK_SIZE).unwrap();
+        let house = views.iter().find(|v| v.name == "house").unwrap();
+        let [x, _, z] = house.subject;
+        assert!((x - 63.35).abs() < 0.01 && (z - 66.13).abs() < 0.01);
+        let [trees, _, _] = Scenery::new(&surface, CHUNK_SIZE).around(x, z, 24.0);
+        let [ex, _, ez] = house.pose.position;
+        // A two-metre corridor to the middle must be free of tree centres.
+        for tree in trees {
+            let [tx, _, tz] = tree.position;
+            let t = (((tx - ex) * (x - ex) + (tz - ez) * (z - ez))
+                / ((x - ex).powi(2) + (z - ez).powi(2)))
+            .clamp(0., 1.);
+            assert!(
+                (tx - ex - (x - ex) * t).hypot(tz - ez - (z - ez) * t) > 1.0,
+                "{tree:?} blocks {house:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_aim_cannot_see_through_a_tree_or_an_enclosed_site() {
+        let surface = TerrainSurface::new(WorldConfig::from_seed_text("green hills"));
+        let house = generate_building(
+            ChunkCoord::new(1, 1),
+            ChunkConfig::new(CHUNK_SIZE, 1).unwrap(),
+            &surface,
+        )
+        .unwrap();
+        let eye = house_eye(&surface, house, &[]).unwrap();
+        let [x, y, z] = house.position;
+        let target = [x, y + 3., z];
+        let pose = look(eye, target);
+        let forward = pose.forward();
+        let blocker = Obstacle {
+            base: [(x + eye[0]) * 0.5, y - 3., (z + eye[2]) * 0.5],
+            radius: 2.,
+            height: 20.,
+        };
+        let midpoint = [
+            (x + eye[0]) * 0.5,
+            (target[1] + eye[1]) * 0.5,
+            (z + eye[2]) * 0.5,
+        ];
+        let t = (midpoint[0] - eye[0]) / forward[0];
+        assert!((eye[2] + forward[2] * t - midpoint[2]).abs() < 0.001);
+        assert!(blocker.blocks(pose.position, target));
+        assert_ne!(house_eye(&surface, house, &[blocker]), Some(eye));
+        let closed = Obstacle {
+            base: [x, y - 50., z],
+            radius: 30.,
+            height: 100.,
+        };
+        assert_eq!(house_eye(&surface, house, &[closed]), None);
     }
 }

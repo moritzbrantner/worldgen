@@ -775,6 +775,10 @@ fn main() {
             pipeline_cache: route_pipeline_cache,
             studio: studio.zip(focus),
             placement,
+        })
+        .unwrap_or_else(|reason| {
+            eprintln!("{reason}");
+            std::process::exit(1)
         });
         println!(
             "{}",

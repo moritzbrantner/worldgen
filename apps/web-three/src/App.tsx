@@ -127,8 +127,11 @@ function physicsProbeLines(diagnostics: WorldDiagnostics | undefined, enabled: b
 }
 
 export function App() {
-  const [seedInput, setSeedInput] = useState(DEFAULT_SEED);
-  const [activeSeed, setActiveSeed] = useState(DEFAULT_SEED);
+  const query = useMemo(() => new URLSearchParams(window.location.search), []);
+  const riverRoute = query.get("route") === "river";
+  const routeSeed = riverRoute && query.get("seed")?.trim();
+  const [seedInput, setSeedInput] = useState(routeSeed || DEFAULT_SEED);
+  const [activeSeed, setActiveSeed] = useState(seedInput);
   const [world, setWorld] = useState<WorldSnapshot>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -146,10 +149,8 @@ export function App() {
   const settingsButton = useRef<HTMLButtonElement>(null);
   const latestDiagnostics = useRef<WorldDiagnostics>(undefined);
 
-  const query = useMemo(() => new URLSearchParams(window.location.search), []);
   const physicsProbe = query.get("physics") === "probe";
   const benchmark = parseBenchmarkRoute(query.get("benchmark"));
-  const riverRoute = query.get("route") === "river";
   // URL switches (?renderer=webgl2, ?diagnostics=1, …) are command-line
   // overlays inside the settings session, above saved and session values.
   const settingsState = useWorldgenSettings();

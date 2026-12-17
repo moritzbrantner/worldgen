@@ -550,13 +550,30 @@ pub fn landform_pose(
     }
 }
 
-pub fn run(options: &RouteOptions) -> Value {
+pub fn run(options: &RouteOptions) -> Result<Value, &'static str> {
     if matches!(options.mode, Mode::Cut { .. } | Mode::CutSource) {
-        return crate::cut::run(options);
+        return Ok(crate::cut::run(options));
     }
     fs::create_dir_all(&options.out).expect("create route output directory");
     let world = WorldConfig::from_seed_text(&options.seed);
     let river = options.scene == RouteScene::River;
+    // Fail before flying when a required subject cannot be inspected.
+    let views = if river && options.studio.is_none() && options.placement.is_none() {
+        let mut views = worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE)?;
+        if options.building_shots {
+            // Building close-ups and distance shots after them (#146).
+            views.extend(worldgen_core::building_views(
+                world,
+                worldgen_runtime::CHUNK_SIZE,
+                6,
+            ));
+        }
+        // A review view of one spot last (#168).
+        views.extend(options.view.map(|view| view.of(world)));
+        views
+    } else {
+        Vec::new()
+    };
     let (mut route, far, stills) = if river {
         (
             crate::river::river_route(world),
@@ -959,22 +976,6 @@ pub fn run(options: &RouteOptions) -> Value {
     // The scene acceptance views (#129): after the flight, settle at each
     // close view, time VIEW_FRAMES frames of it and, in a capture run, keep
     // its last frame as a still.
-    let views = if river && preview.is_none() && options.placement.is_none() {
-        let mut views = worldgen_core::acceptance_views(world, worldgen_runtime::CHUNK_SIZE);
-        if options.building_shots {
-            // Building close-ups and distance shots after them (#146).
-            views.extend(worldgen_core::building_views(
-                world,
-                worldgen_runtime::CHUNK_SIZE,
-                6,
-            ));
-        }
-        // A review view of one spot last (#168).
-        views.extend(options.view.map(|view| view.of(world)));
-        views
-    } else {
-        Vec::new()
-    };
     let mut view_records: Vec<Vec<FrameRecord>> = Vec::with_capacity(views.len());
     // How many buildings each view drew at each level of detail (#146).
     let mut view_levels = Vec::with_capacity(views.len());
@@ -1303,7 +1304,7 @@ pub fn run(options: &RouteOptions) -> Value {
         serde_json::to_string_pretty(&report).expect("serialize report"),
     )
     .expect("write report");
-    report
+    Ok(report)
 }
 
 /// The median GPU ms of each pass label over `frames` (#155): where the

@@ -104,6 +104,7 @@ type FrameSample = {
 } & FrameWork;
 
 type Still = {
+  cameraPose: number[];
   name: string;
   /** The route frame it shows; `null` for an acceptance view. */
   frame: number | null;
@@ -288,6 +289,9 @@ export function RiverRoute({
         // A still: time it, then hold it for its capture.
         const index = current.next.kind === "stills" ? current.next.index : 0;
         const [name, frame] = stillAt(index);
+        const cameraPose = Array.from(
+          stillPoses.current.subarray(index * POSE_FLOATS, (index + 1) * POSE_FLOATS),
+        );
         const sceneSeconds = stillSeconds(frame, route.length / POSE_FLOATS);
         phase.current = { kind: "measuring" };
         // The grass field's workers have placed what the view needs (WebGL 2, render-engine#338).
@@ -300,6 +304,7 @@ export function RiverRoute({
                 name,
                 frame,
                 sceneSeconds,
+                cameraPose,
                 settledMs: waited,
                 measure,
                 meadow: lane.report().meadow ?? null,
@@ -325,6 +330,7 @@ export function RiverRoute({
                 name,
                 frame,
                 sceneSeconds,
+                cameraPose,
                 settledMs: waited,
                 measure: { error: String(error) },
               });

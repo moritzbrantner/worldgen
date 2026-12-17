@@ -31,8 +31,12 @@ The first five cases are the default. The [scene acceptance route](scene-accepta
 and [valley route](valley-route.md) provide 1,800 deterministic poses each at
 1920 × 1080. The ordinary world adds 120 samples each at water, grass, rock,
 house, landscape and a close forest floor at `-100,-80,180,-14`. The browser
-also measures the four flight stills. The house camera shows the nearest
-building. It does not measure walking through a crowded village.
+also measures the four flight stills. The house camera moved in #247 to show the
+nearest building through a clear sightline. Start a fresh reference with
+both rounds on the new camera before comparing timings or pixels. The
+archived `routes.json` predates recorded browser poses. The comparison
+rejects changed or unmatched camera data. The separate player cases are
+unaffected.
 
 The player cases drive the [existing input routes](../apps/web-three/src/player/benchmarkRoutes.ts)
 on green hills. After the player is released and a four-second warmup,
@@ -98,7 +102,8 @@ A/B decision, alternate builds as well and repeat. These are local measurements,
 not portable performance guarantees.
 
 ```sh
-python3 scripts/render-bench.py "$out/routes" --report-only --baseline docs/benchmarks/routes.json
+# Capture the reference separately with the same cameras, build settings and cases.
+python3 scripts/render-bench.py "$out/routes" --report-only --baseline "$reference/routes/summary.json"
 python3 scripts/render-bench.py "$out/player" --report-only --baseline docs/benchmarks/player.json
 python3 scripts/render-bench.py "$out/routes" --report-only --strict
 ```

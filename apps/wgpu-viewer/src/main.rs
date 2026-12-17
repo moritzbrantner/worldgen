@@ -56,7 +56,7 @@ const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--studio RUN_DIR | --landform KIT --at X,Z,SCALE] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
   worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY | --landform KIT --at X,Z,SCALE] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
-                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--size WxH]
+                       [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--no-prefetch] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
 struct Camera {
@@ -303,17 +303,15 @@ impl App {
         }
 
         let valley = self.valley;
-        let selection = display.chunks.select(
+        display.chunks.present(
+            self.streamer.center(),
             self.streamer
                 .desired()
                 .iter()
                 .filter(|planned| !valley || streaming::in_valley_scene(planned.coord)),
+            false,
         );
-        display.chunks.show(&selection.keys);
         display.store_pipelines_when_compiled();
-        display
-            .chunks
-            .update_far(self.streamer.center(), &selection.keys, false);
         let (eye, forward) = (self.camera.position, self.camera.forward());
         if let Some(preview) = &mut self.preview {
             preview.update(display.chunks.world_mut(), eye);
@@ -597,6 +595,7 @@ fn main() {
             "--building-shots" => building_shots = true,
             "--river" => river = true,
             "--pool-before" => policy = scheduler::PoolPolicy::BEFORE,
+            "--no-prefetch" => policy.prefetch = false,
             "--no-previews" => policy.previews = false,
             "--pool-model" => pool_model_out = Some(PathBuf::from(value("--pool-model"))),
             "--compare" => compare = Some(PathBuf::from(value("--compare"))),

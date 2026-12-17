@@ -166,6 +166,30 @@ def validate_frames(path, native):
     return data
 
 
+def native_coverage(directory):
+    """Check timed footprints separately from timings shared with older archives."""
+    frames = json.loads((directory / "report.json").read_text())["frames"]
+    with (directory / "frames.csv").open() as stream:
+        rows = csv.DictReader(stream)
+        keys = {"uncovered_chunks", "absent_chunks", "resident_chunks"}
+        if not keys.intersection(rows.fieldnames) and "framesWithUncoveredChunks" not in frames:
+            return None
+        require(keys.issubset(rows.fieldnames), "incomplete terrain coverage trace")
+        uncovered = absent = peak = 0
+        for i, row in enumerate(rows):
+            gaps, near, resident = (int(row[k]) for k in
+                                    ("uncovered_chunks", "absent_chunks", "resident_chunks"))
+            require(min(gaps, near) >= 0 and resident >= int(row["shown_chunks"]) > 0,
+                    f"invalid terrain coverage at {i}")
+            uncovered += gaps > 0
+            absent += near > 0
+            peak = max(peak, resident)
+    require((uncovered, absent, peak) == (frames["framesWithUncoveredChunks"],
+            frames["framesWithoutNearChunks"], frames["maxResidentChunks"]),
+            "terrain coverage report and CSV disagree")
+    return {"uncoveredFrames": uncovered, "withoutNearFrames": absent, "maxResident": peak}
+
+
 def native_metrics(r, case):
     frames = r["frames"]
     count = BUDGET["frames"]
@@ -353,6 +377,7 @@ def summarize(out):
     for name in spec["cases"]:
         samples, warnings = {}, set()
         roots = None
+        coverage = []
         for i in range(PLAN["rounds"]):
             directory = out / str(i + 1) / name
             costs, failures, device = measure(directory, PLAN["cases"][name])
@@ -362,6 +387,14 @@ def summarize(out):
             else:
                 first_device = device
             case = PLAN["cases"][name]
+            if case["lane"] == "native":
+                trace = native_coverage(directory)
+                if trace is not None:
+                    coverage.append(trace)
+                    if trace["uncoveredFrames"]:
+                        warnings.add("uncovered terrain")
+                    if "valley" not in case and trace["maxResident"] > 96:
+                        warnings.add("native world cache budget exceeded")
             if case["lane"] == "webgpu" and case.get("grass") == "field":
                 # Old archives did not request root readback. Never mix the two formats.
                 command_args = json.loads((directory / "command.json").read_text())
@@ -379,6 +412,9 @@ def summarize(out):
         result["results"][name] = {
             "device": first_device, "samples": samples, "warnings": sorted(warnings),
         }
+        if coverage:
+            require(len(coverage) == PLAN["rounds"], "mixed terrain coverage formats")
+            result["results"][name]["coverage"] = coverage
         if roots is not None:
             result["results"][name]["grassRoots"] = roots
     return result
@@ -433,6 +469,9 @@ def table(result):
         rows.extend(["", f"## {name}", "", *[f"- {s}" for s in case["warnings"]], "",
                      "| Metric | Range |", "|---|---:|"])
         rows.extend(f"| {k} | {span(v)} |" for k, v in case["samples"].items())
+        if case.get("coverage"):
+            for key in case["coverage"][0]:
+                rows.append(f"| {key} | {span([r[key] for r in case['coverage']])} |")
     return "\n".join(rows) + "\n"
 
 

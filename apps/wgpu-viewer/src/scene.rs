@@ -145,8 +145,20 @@ pub struct Selection {
     pub keys: BTreeSet<ChunkKey>,
     /// Desired chunks with no resident LOD.
     pub missing: u32,
+    /// Desired positions without a displayed near chunk, including deferred swaps.
+    pub absent: Vec<ChunkCoord>,
     /// Desired chunks shown at another resident LOD meanwhile.
     pub fallback: u32,
+}
+
+impl Selection {
+    fn at(&self, coord: ChunkCoord) -> Option<ChunkKey> {
+        let ChunkCoord { x, z } = coord;
+        self.keys
+            .range(ChunkKey::new(x, z, 0)..=ChunkKey::new(x, z, u32::MAX))
+            .next()
+            .copied()
+    }
 }
 
 /// The viewer's chunks: `worldgen-scene`'s lifecycle and layers
@@ -350,12 +362,92 @@ impl ChunkScene {
             .max_by_key(|candidate| candidate.resolution)
     }
 
+    /// Commit the near footprint and its far cutouts together. Only captures
+    /// wait. During a flight the camera keeps moving over the previous mesh.
+    pub fn present<'a>(
+        &mut self,
+        center: ChunkCoord,
+        desired: impl IntoIterator<Item = &'a PlannedChunk> + Clone,
+        wait: bool,
+    ) -> (Selection, worldgen_scene::chunks::ShowStats) {
+        let mut selection = self.select(desired.clone());
+        self.update_far(center, &selection.keys, wait);
+        if self.far.as_ref().is_some_and(|f| f.asked != f.drawn_key) {
+            self.align_to_drawn(&mut selection, desired);
+        }
+        let shown = self.show(&selection.keys);
+        (selection, shown)
+    }
+
+    fn align_to_drawn<'a>(
+        &self,
+        selection: &mut Selection,
+        desired: impl IntoIterator<Item = &'a PlannedChunk>,
+    ) {
+        let Some(key) = self.far.as_ref().and_then(|f| f.drawn_key.as_ref()) else {
+            return;
+        };
+        let mut matched = BTreeSet::new();
+        for cutout in &key.shown {
+            let ChunkCoord { x, z } = cutout.coord;
+            // Border resolutions control stitching. Interior cutouts can take
+            // the current LOD even if the boundary is still being rebuilt.
+            let border = ChunkKey::new(x, z, cutout.resolution);
+            let resident = if cutout.resolution == 0 {
+                selection
+                    .at(cutout.coord)
+                    .or_else(|| self.resident_for(border))
+            } else {
+                self.resident_for(border)
+            };
+            if let Some(k) = resident {
+                matched.insert(k);
+            }
+        }
+        selection.keys = matched;
+        selection.fallback = 0;
+        selection.absent.clear();
+        for planned in desired {
+            match selection.at(planned.coord) {
+                None => selection.absent.push(planned.coord),
+                Some(k) => selection.fallback += u32::from(k != planned.key),
+            }
+        }
+    }
+
+    /// Count unfilled footprints, including holes left behind by a moving ring.
+    /// Only the uploaded far mesh counts. Its requested replacement may still be
+    /// on the worker. FarKey keeps every cutout even for interior LOD changes.
+    pub fn uncovered(&self, selection: &Selection) -> u32 {
+        let Some(key) = self.far.as_ref().and_then(|f| f.drawn_key.as_ref()) else {
+            return selection.missing;
+        };
+        let holes = key
+            .shown
+            .iter()
+            .filter(|chunk| selection.at(chunk.coord).is_none())
+            .count();
+        let beyond = selection
+            .absent
+            .iter()
+            .filter(|c| {
+                let distance = c.x.abs_diff(key.center.x).max(c.z.abs_diff(key.center.z));
+                (distance as f32 + 0.5) * worldgen_runtime::CHUNK_SIZE
+                    > worldgen_runtime::WORLD_HORIZON
+            })
+            .count();
+        (holes + beyond) as u32
+    }
+
     /// The chunks to show for the `desired` ones.
     pub fn select<'a>(&self, desired: impl IntoIterator<Item = &'a PlannedChunk>) -> Selection {
         let mut selection = Selection::default();
         for planned in desired {
             match self.resident_for(planned.key) {
-                None => selection.missing += 1,
+                None => {
+                    selection.missing += 1;
+                    selection.absent.push(planned.coord)
+                }
                 Some(key) => {
                     if key != planned.key {
                         selection.fallback += 1;
@@ -649,6 +741,11 @@ mod tests {
         );
         for step in 0..10 {
             streamer.update_view(step as f32 * CHUNK_SIZE, 0.0);
+            if step > 0 {
+                // Before polling even one new result, the previous warm ring
+                // already covers this step. No extra active instances.
+                assert_eq!(scene.select(streamer.desired()).missing, 0);
+            }
             loop {
                 for event in streamer.poll() {
                     match event {
@@ -676,5 +773,78 @@ mod tests {
             assert_eq!(selection.missing, 0);
             assert_eq!(scene.shown_chunks(), streamer.desired().len());
         }
+    }
+
+    #[test]
+    fn handover_keeps_ground_under_the_uploaded_cutout() {
+        let Some(headless) = headless() else { return };
+        let mut scene = ChunkScene::new(headless.renderer());
+        scene.set_far_terrain(FarTerrain::new(
+            worldgen_core::TerrainSurface::new(WorldConfig::from_seed_text("green hills")),
+            worldgen_runtime::FAR_RING,
+            worldgen_runtime::CHUNK_SIZE,
+        ));
+        // This camera looks straight through the cutout. Read back the
+        // centre pixel independently of selection accounting.
+        let camera = plain_scene(Vec3::new(0.0, 150.0, 1.0), Vec3::new(0.0, -1.0, -0.01));
+        let sample = |chunks: &ChunkScene| {
+            let mut viewport = render_engine::renderer::Viewport::new(headless.renderer(), 96, 96);
+            let image = headless
+                .render(&mut viewport, chunks.world(), &camera, &[])
+                .unwrap();
+            let offset = 4 * (48 * 96 + 48);
+            image.rgba[offset..offset + 3].to_vec()
+        };
+        let empty = sample(&scene);
+        let plan = |x| PlannedChunk {
+            key: ChunkKey::new(x, 0, 32),
+            coord: ChunkCoord::new(x, 0),
+            config: ChunkConfig::new(64.0, 32).unwrap(),
+            lod: 0,
+            collision: false,
+            distance: 0,
+            priority: 0.0,
+            fallback: None,
+        };
+        let old = plan(0);
+        let incoming = plan(1);
+        let coarse = ChunkKey::new(0, 0, 8);
+        for key in [coarse, old.key, incoming.key] {
+            scene.accept(key, &payload(ChunkCoord::new(key.x, key.z), key.resolution));
+        }
+        let current = scene.select([&old]);
+        scene.update_far(old.coord, &current.keys, true);
+        scene.show(&current.keys);
+        assert_eq!(scene.uncovered(&current), 0);
+
+        let original = sample(&scene);
+        assert_ne!(original, empty);
+
+        // A ready replacement on the worker cannot cover a cutout yet.
+        let mut next = scene.select([&incoming]);
+        assert_eq!(scene.uncovered(&next), 1);
+        scene.align_to_drawn(&mut next, [&incoming]);
+        scene.show(&next.keys);
+        assert_eq!(scene.uncovered(&next), 0);
+        assert_eq!(next.keys, BTreeSet::from([old.key]));
+        assert_eq!(sample(&scene), original);
+
+        // Withhold the central chunk, then its fallback too. Keep the actual
+        // far mesh unchanged so the second removal exposes its hole.
+        scene.evict(old.key);
+        let fallback = scene.select([&old]);
+        scene.show(&fallback.keys);
+        assert_eq!((fallback.fallback, scene.uncovered(&fallback)), (1, 0));
+        assert_ne!(sample(&scene), empty);
+        scene.evict(coarse);
+        let gap = scene.select([&old]);
+        scene.show(&gap.keys);
+        assert_eq!(scene.uncovered(&gap), 1);
+        assert_eq!(sample(&scene), empty);
+        let next = scene.select([&incoming]);
+        scene.update_far(incoming.coord, &next.keys, true);
+        scene.show(&next.keys);
+        assert_eq!(scene.uncovered(&next), 0);
+        assert_ne!(sample(&scene), empty);
     }
 }

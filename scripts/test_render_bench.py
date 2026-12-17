@@ -53,6 +53,20 @@ class Comparison(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.compare(before, after)
 
+    def test_a_covered_delay_and_an_exposed_cutout_are_distinct(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            csv = out / "frames.csv"
+            csv.write_text("shown_chunks,absent_chunks,uncovered_chunks,resident_chunks\n"
+                           "49,7,0,96\n49,0,1,95\n")
+            bench.write(out / "report.json", {"frames": {"framesWithUncoveredChunks": 1,
+                        "framesWithoutNearChunks": 1, "maxResidentChunks": 96}})
+            self.assertEqual(bench.native_coverage(out), {"uncoveredFrames": 1,
+                             "withoutNearFrames": 1, "maxResident": 96})
+            csv.write_text(csv.read_text().replace("49,0,1", "49,0,0"))
+            with self.assertRaisesRegex(ValueError, "coverage report and CSV disagree"):
+                bench.native_coverage(out)
+
     def test_missing_and_duplicate_poses_fail_for_both_schemas(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "frames.csv"

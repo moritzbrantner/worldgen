@@ -34,6 +34,8 @@ pub struct PoolPolicy {
     /// Profiles that ask for coarse previews (#38) get them; off disables
     /// them for comparisons.
     pub previews: bool,
+    /// Fill the next ring without activating its instances (#246).
+    pub prefetch: bool,
 }
 
 impl PoolPolicy {
@@ -41,12 +43,14 @@ impl PoolPolicy {
         stop_obsolete: true,
         urgent_first: true,
         previews: true,
+        prefetch: true,
     };
     /// The pool before #37, for comparisons.
     pub const BEFORE: Self = Self {
         stop_obsolete: false,
         urgent_first: false,
         previews: false,
+        prefetch: false,
     };
 
     pub fn name(self) -> String {
@@ -54,6 +58,7 @@ impl PoolPolicy {
             (self.stop_obsolete, "stop obsolete"),
             (self.urgent_first, "urgent first"),
             (self.previews, "previews"),
+            (self.prefetch, "boundary prefetch"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -69,6 +74,11 @@ impl PoolPolicy {
     pub fn runtime(self, mut profile: StreamingProfile) -> WorldRuntime {
         profile.previews &= self.previews;
         let runtime = WorldRuntime::with_profile(profile);
+        let runtime = if self.prefetch {
+            runtime.with_boundary_prefetch()
+        } else {
+            runtime
+        };
         if self.urgent_first {
             runtime
         } else {

@@ -501,6 +501,9 @@ struct FrameRecord {
     resident_bytes: u64,
     missing_chunks: u32,
     fallback_chunks: u32,
+    absent_chunks: usize,
+    uncovered_chunks: u32,
+    resident_chunks: usize,
     in_flight: usize,
     /// Generation jobs waiting for a worker and running.
     pending: usize,
@@ -824,14 +827,14 @@ pub fn run(options: &RouteOptions) -> Value {
         } else {
             stats.apply(&mut chunks, &mut streamer);
         }
-        let selection = chunks.select(
+        let (selection, shown) = chunks.present(
+            streamer.center(),
             streamer
                 .desired()
                 .iter()
                 .filter(|planned| in_scene(planned.coord)),
+            read_frame,
         );
-        let shown = chunks.show(&selection.keys);
-        chunks.update_far(streamer.center(), &selection.keys, read_frame);
         let meadow_started = Instant::now();
         let meadow = chunks.update_meadow(pose.position);
         let building_edits = chunks.update_buildings(pose.position);
@@ -920,6 +923,9 @@ pub fn run(options: &RouteOptions) -> Value {
             resident_bytes,
             missing_chunks: selection.missing,
             fallback_chunks: selection.fallback,
+            absent_chunks: selection.absent.len(),
+            uncovered_chunks: chunks.uncovered(&selection),
+            resident_chunks: chunks.resident_chunks(),
             in_flight: streamer.diagnostics().in_flight_chunks,
             pending: pool.pending,
             running: pool.running,
@@ -999,9 +1005,7 @@ pub fn run(options: &RouteOptions) -> Value {
             let last = step + 1 == VIEW_FRAMES;
             let started = Instant::now();
             stats.apply(&mut chunks, &mut streamer);
-            let selection = chunks.select(streamer.desired().iter());
-            let shown = chunks.show(&selection.keys);
-            chunks.update_far(streamer.center(), &selection.keys, true);
+            let (selection, shown) = chunks.present(streamer.center(), streamer.desired(), true);
             let meadow = chunks.update_meadow(pose.position);
             chunks.update_buildings(pose.position);
             let forest = chunks.update_forest(pose.position);
@@ -1058,6 +1062,9 @@ pub fn run(options: &RouteOptions) -> Value {
                 resident_bytes,
                 missing_chunks: selection.missing,
                 fallback_chunks: selection.fallback,
+                absent_chunks: selection.absent.len(),
+                uncovered_chunks: chunks.uncovered(&selection),
+                resident_chunks: chunks.resident_chunks(),
                 in_flight: streamer.diagnostics().in_flight_chunks,
                 pending: 0,
                 running: 0,
@@ -1115,6 +1122,29 @@ pub fn run(options: &RouteOptions) -> Value {
     // After the timed route, so it does not compete with it for the CPU.
     let same_seed = river.then(|| crate::river::same_seed_digest(&surface, &route));
     let world_work = chunks.world().work();
+    let frame_report = json!({
+        "routeWallMs": round(route_wall_ms),
+        "cpuMs": summary(&records.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
+        "gpuMs": summary(&records.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
+        "gpuGeometryMs": summary(&records.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
+        "gpuPassMs": pass_medians(&records),
+        "gpuTimedFrames": records.iter().filter(|r| r.gpu_ms.is_some()).count(),
+        "submittedTriangles": summary_u64(records.iter().map(|r| r.triangles)),
+        "shadowTriangles": summary_u64(records.iter().map(|r| r.shadow_triangles)),
+        "skirtTrianglesShown": summary_u64(records.iter().map(|r| r.skirt_triangles)),
+        "shownChunks": summary_u64(records.iter().map(|r| u64::from(r.shown_chunks))),
+        "visibleInstances": summary_u64(records.iter().map(|r| u64::from(r.visible_instances))),
+        "draws": summary_u64(records.iter().map(|r| u64::from(r.draws))),
+        "instanceEdits": summary_u64(records.iter().map(|r| u64::from(r.instance_edits))),
+        "residentTriangles": summary_u64(records.iter().map(|r| r.resident_triangles)),
+        "framesWithMissingChunks": records.iter().filter(|r| r.missing_chunks > 0).count(),
+        "framesWithFallbackChunks": records.iter().filter(|r| r.fallback_chunks > 0).count(),
+        "framesWithoutNearChunks": records.iter().filter(|r| r.absent_chunks > 0).count(),
+        "framesWithUncoveredChunks": records.iter().filter(|r| r.uncovered_chunks > 0).count(),
+        "maxResidentChunks": records.iter().map(|r| r.resident_chunks).max(),
+        "maxMissingChunks": records.iter().map(|r| r.missing_chunks).max(),
+        "maxInFlight": records.iter().map(|r| r.in_flight).max(),
+    });
     let report = json!({
         "studio": options.studio.as_ref().map(|(dir, key)| json!({
             "directory": dir, "focus": key, "fadeFrames": fading.len(),
@@ -1208,26 +1238,7 @@ pub fn run(options: &RouteOptions) -> Value {
                 "uploadBytes": world_work.upload_bytes,
             },
         },
-        "frames": {
-            "routeWallMs": round(route_wall_ms),
-            "cpuMs": summary(&records.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
-            "gpuMs": summary(&records.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
-            "gpuGeometryMs": summary(&records.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
-            "gpuPassMs": pass_medians(&records),
-            "gpuTimedFrames": records.iter().filter(|r| r.gpu_ms.is_some()).count(),
-            "submittedTriangles": summary_u64(records.iter().map(|r| r.triangles)),
-            "shadowTriangles": summary_u64(records.iter().map(|r| r.shadow_triangles)),
-            "skirtTrianglesShown": summary_u64(records.iter().map(|r| r.skirt_triangles)),
-            "shownChunks": summary_u64(records.iter().map(|r| u64::from(r.shown_chunks))),
-            "visibleInstances": summary_u64(records.iter().map(|r| u64::from(r.visible_instances))),
-            "draws": summary_u64(records.iter().map(|r| u64::from(r.draws))),
-            "instanceEdits": summary_u64(records.iter().map(|r| u64::from(r.instance_edits))),
-            "residentTriangles": summary_u64(records.iter().map(|r| r.resident_triangles)),
-            "framesWithMissingChunks": records.iter().filter(|r| r.missing_chunks > 0).count(),
-            "framesWithFallbackChunks": records.iter().filter(|r| r.fallback_chunks > 0).count(),
-            "maxMissingChunks": records.iter().map(|r| r.missing_chunks).max(),
-            "maxInFlight": records.iter().map(|r| r.in_flight).max(),
-        },
+        "frames": frame_report,
         "pool": pool_report(&streamer, &records, options.policy),
         "memory": {
             "terrainVertexBytes": render_engine::compact::COMPACT_VERTEX_BYTES,
@@ -1559,14 +1570,14 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
     let mut out = BufWriter::new(fs::File::create(path).expect("create frames.csv"));
     writeln!(
         out,
-        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,meadow_patches,meadow_edits,meadow_ms,grass_tiles,grass_candidates,prepare_ms,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running"
+        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,meadow_patches,meadow_edits,meadow_ms,grass_tiles,grass_candidates,prepare_ms,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running,absent_chunks,uncovered_chunks,resident_chunks"
     )
     .expect("write frames.csv");
     let ms = |value: Option<f64>| value.map_or(String::new(), |ms| format!("{ms:.3}"));
     for r in records {
         writeln!(
             out,
-            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{:.3},{},{},{},{},{},{},{}",
+            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{:.3},{},{},{},{},{},{},{},{},{},{}",
             r.frame,
             r.cpu_ms,
             ms(r.gpu_ms),
@@ -1591,6 +1602,9 @@ fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
             r.in_flight,
             r.pending,
             r.running,
+            r.absent_chunks,
+            r.uncovered_chunks,
+            r.resident_chunks,
         )
         .expect("write frames.csv");
     }

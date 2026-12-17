@@ -136,6 +136,36 @@ python3 scripts/render-bench.py "$out/routes" --report-only --strict
   meanings. Neither upload bytes nor RSS measures total VRAM. Inspect each
   raw report for device-specific memory counters and pass timings.
 
+## Check native terrain coverage
+
+Run the timed matrix with `--cases river-field river-kit valley-1m --strict`.
+Read each round’s `frames.csv` in order. A settled `--capture` drains the queue
+before readback and cannot establish coverage in flight.
+
+| Counter | What each position means |
+|---|---|
+| `missing_chunks` | No resident LOD for the desired position. |
+| `fallback_chunks` | A different near LOD is on screen there. |
+| `absent_chunks` | No near LOD is drawn there, including a ready chunk waiting for the far mesh to change. |
+| `uncovered_chunks` | Neither mesh covers the footprint. This includes outgoing holes in the uploaded far mesh, even outside the new desired set. |
+| `resident_chunks` | All cached meshes, including inactive ones. |
+
+These counts overlap. A nonzero uncovered count fails strict mode. The check
+uses the uploaded far mesh’s cutouts and extent before frustum culling. It
+does not measure individual triangles, seam cracks or perceptual popping.
+Old archives without coverage columns support timing comparisons only.
+The GPU test `handover_keeps_ground_under_the_uploaded_cutout` removes both
+near LODs, checks the exposed clear pixel and verifies the far mesh fills it.
+
+The runtime warms one ring only when the edge is visual and the profile
+budget fits it. Native cache entries own mesh resources. Selection activates
+instances only for the displayed footprint. When the far worker trails a
+move, preserve its border resolutions until the replacement mesh arrives.
+Use `--no-prefetch` on a native route to isolate that handover from warming.
+Watch initial load, total uploads and fallback frames too. Cold starts,
+teleports and sustained motion faster than generation can still exhaust
+available coverage.
+
 ## Diagnose slow moving frames
 
 Open the lane’s `frames.csv` alongside the route report. Filter the rows

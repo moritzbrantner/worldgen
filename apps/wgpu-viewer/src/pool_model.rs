@@ -344,20 +344,21 @@ pub const TABLE_HEADER: &str = "| Tier | Workers | Policy | Coverage / load s | 
 /// Worker counts the comparison models.
 pub const MODEL_WORKERS: [usize; 5] = [1, 2, 4, 6, 8];
 /// Policies the comparison models: before #37, each of its changes alone,
-/// both, and both with #38's previews.
-pub const MODEL_POLICIES: [PoolPolicy; 5] = [
+/// both, then previews (#38) and boundary prefetch (#246).
+pub const MODEL_POLICIES: [PoolPolicy; 6] = [
     PoolPolicy::BEFORE,
     PoolPolicy {
         stop_obsolete: true,
         urgent_first: false,
-        previews: false,
+        ..PoolPolicy::BEFORE
     },
     PoolPolicy {
         stop_obsolete: false,
         urgent_first: true,
-        previews: false,
+        ..PoolPolicy::BEFORE
     },
     AFTER_37,
+    AFTER_38,
     PoolPolicy::CURRENT,
 ];
 
@@ -365,7 +366,12 @@ pub const MODEL_POLICIES: [PoolPolicy; 5] = [
 pub const AFTER_37: PoolPolicy = PoolPolicy {
     stop_obsolete: true,
     urgent_first: true,
-    previews: false,
+    ..PoolPolicy::BEFORE
+};
+
+const AFTER_38: PoolPolicy = PoolPolicy {
+    prefetch: false,
+    ..PoolPolicy::CURRENT
 };
 
 /// Models every worker count with and without stopping obsolete jobs for
@@ -433,7 +439,7 @@ mod tests {
     fn previews_cover_the_first_pose_sooner_for_little_extra_work() {
         let world = WorldConfig::from_seed_text(route::DEFAULT_SEED);
         let without = run_model(world, ValleyDensityTier::TenMillion, 2, AFTER_37);
-        let with = run_model(world, ValleyDensityTier::TenMillion, 2, PoolPolicy::CURRENT);
+        let with = run_model(world, ValleyDensityTier::TenMillion, 2, AFTER_38);
         assert!(
             with.initial_coverage_frames * 2 < without.initial_coverage_frames,
             "{} vs {}",
@@ -447,7 +453,7 @@ mod tests {
     fn urgent_first_leaves_fewer_frames_missing_a_chunk() {
         let world = WorldConfig::from_seed_text(route::DEFAULT_SEED);
         let before = run_model(world, ValleyDensityTier::TenMillion, 2, PoolPolicy::BEFORE);
-        let current = run_model(world, ValleyDensityTier::TenMillion, 2, PoolPolicy::CURRENT);
+        let current = run_model(world, ValleyDensityTier::TenMillion, 2, AFTER_38);
         assert!(
             current.frames_with_missing_chunks * 4 < before.frames_with_missing_chunks,
             "{} vs {}",
@@ -455,5 +461,14 @@ mod tests {
             before.frames_with_missing_chunks
         );
         assert!(current.pending_jobs.max < before.pending_jobs.max);
+    }
+
+    #[test]
+    fn prefetch_covers_the_valley_crossings() {
+        let world = WorldConfig::from_seed_text(route::DEFAULT_SEED);
+        let cold = run_model(world, ValleyDensityTier::TenMillion, 2, AFTER_38);
+        let warm = run_model(world, ValleyDensityTier::TenMillion, 2, PoolPolicy::CURRENT);
+        assert!(cold.frames_with_missing_chunks > 0);
+        assert_eq!(warm.frames_with_missing_chunks, 0);
     }
 }

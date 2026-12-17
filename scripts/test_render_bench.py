@@ -17,6 +17,18 @@ def summary(values):
 
 
 class Comparison(unittest.TestCase):
+    def test_moved_cameras_require_a_fresh_reference(self):
+        old = summary({"cpuP95Ms": [2, 2]})
+        new = deepcopy(old)
+        new["results"]["test"]["cameras"] = {"house": [1, 2, 3, 0, 0]}
+        with self.assertRaisesRegex(ValueError, "camera"):
+            bench.compare(old, new)
+        self.assertEqual(bench.compare(new, new)["regressions"], [])
+        old = deepcopy(new)
+        old["results"]["test"]["cameras"]["house"][3] = 0.1
+        with self.assertRaisesRegex(ValueError, "camera"):
+            bench.compare(old, new)
+
     def test_noise_and_overlapping_ranges_do_not_fail(self):
         before = summary({"cpuP95Ms": [2, 2.2], "drawsP95": [100, 140]})
         after = summary({"cpuP95Ms": [2.9, 3.2], "drawsP95": [130, 170]})

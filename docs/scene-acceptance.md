@@ -18,7 +18,7 @@ stands still at each view, at eye height:
 | `water` | Shoreline and river surface | The lowest natural bank of the river between z = −200 and 200. The camera stands 4 m behind the water's edge and looks across and down the river. |
 | `grass` | Meadow at your feet | The moistest flat, dry plains point 12–70 m from the river with no tree within 6 m. The camera is crouched (1 m) and 3 m away. |
 | `rock` | One rock up close | The largest dry rock 6–60 m from the river. The camera is on its river side, 2 m plus twice its scale away. |
-| `house` | The built structure nearest the river | The overhang arch nearest the river (see below). The camera is 18 m away, three-quarters on. |
+| `house` | The built structure nearest the river | A clear view of its wall, roof edge and ground contact from 13.5–18 m. |
 | `landscape` | Eye-level vista | The highest dry ground 40–160 m from the river with no tree within 10 m. The camera looks at the river corridor 120 m downstream, and the ground stays below that line of sight. |
 
 `worldgen_core::acceptance_views` derives the views from the generated world:
@@ -26,10 +26,17 @@ the terrain surface, the river axis and the scenery of the streaming chunks.
 It is a pure function of the seed. The native viewer and the browser
 (`worldgen-wasm`'s `acceptance_views`) fly the same poses.
 
-**The house view.** It looks at the building nearest the river: since #126 the
-outpost kit's buildings stand at the overhang arches' former spots, and their
-collision massing (`generate_overhang_mesh`) is collision only. Before #126
-the view looked at the arches, then the only built-looking structures.
+**The house view.** Since #247 the shared selector keeps the nearest
+building fixed and checks candidate views starting on the door side. It
+samples terrain and tests sightlines across the wall against conservative
+plant and rock bounds. No trees are removed. A missing subject or blocked
+site reports an unavailable house view. Review the rendered wall joints,
+roof edge and contact with the ground because placement bounds approximate
+the kit meshes. Use a fresh matched reference after this camera change.
+
+For a second layout use `--seed other` natively and append `?seed=other`
+to the preview URL passed to `river-route.py`. Browser stills record
+`cameraPose` as x, y, z, yaw and pitch in the shared route convention.
 
 **Kits.** The route draws every layer from asset-tooling's kits, fetched with
 `apps/web-three/scripts/fetch-*.sh`. They are required (#194): a missing kit

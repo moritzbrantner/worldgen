@@ -96,6 +96,7 @@ fn main() {
     let mut cameras: Vec<[f32; 3]> = river_route(world).iter().map(|p| p.position).collect();
     cameras.extend(
         acceptance_views(world, CHUNK_SIZE)
+            .expect("acceptance views available")
             .iter()
             .map(|v| v.pose.position),
     );

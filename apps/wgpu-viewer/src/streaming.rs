@@ -217,6 +217,8 @@ impl ChunkStreamer {
         workers: usize,
         policy: PoolPolicy,
     ) -> Self {
+        // A warm cache entry owns meshes but has no active instances until
+        // selected by the viewer. The pool model uses the same runtime policy.
         Self::spawn(
             source,
             Policy::Runtime(Box::new(policy.runtime(profile))),

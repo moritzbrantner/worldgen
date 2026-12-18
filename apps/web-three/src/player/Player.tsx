@@ -73,6 +73,10 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     playerStatus.spawns += 1;
     window.__worldgenPlayer = playerStatus;
     // The canvas, and so this player, is remounted for each new world.
+    return () => {
+      // Gone: its body no longer pushes the grass aside (`grassBodies`).
+      playerStatus.holding = true;
+    };
   }, []);
   const grounded = useRef(false);
   const jumpQueued = useRef(false);

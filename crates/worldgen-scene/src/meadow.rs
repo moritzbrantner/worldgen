@@ -315,16 +315,33 @@ impl ShownMeadow {
 /// The grass field's species (#142) in [`FieldSpecies`] order: render-engine's
 /// presets, the forest floor's darker and the banks' taller and lusher, and the gardens' mown
 /// lawn (#255, render-engine's `LAWN` as it is).
+///
+/// Where a body walks through them (#254, [`crate::trample`]) each stands up
+/// again over its own `recovery` and lies under its own `trail_tint`: the
+/// plains as render-engine's meadow (4 s, the lighter, warmer undersides of
+/// laid grass); the forest floor's short grass springs back quickly (2 s) and
+/// shows little sheen in the shade; the tall dry stalks stay down longest
+/// (9 s, a pale straw trail); the banks' wet, lush grass lies flat longer than
+/// the plains' (6 s) with a cooler sheen; the lawn keeps render-engine's (2 s,
+/// a mown lawn's stripes).
 pub fn field_species() -> [GrassSpecies; SPECIES] {
-    let plains = GrassSpecies::MEADOW;
+    let plains = GrassSpecies {
+        recovery: 4.0,
+        trail_tint: Vec3::new(1.25, 1.2, 0.95),
+        ..GrassSpecies::MEADOW
+    };
     let short = GrassSpecies {
         height: [0.09, 0.24],
         clump_size: 0.4,
         tip_color: Vec3::new(0.115, 0.235, 0.045),
+        recovery: 2.0,
+        trail_tint: Vec3::new(1.1, 1.08, 1.0),
         ..GrassSpecies::SHORT
     };
     let dry = GrassSpecies {
         height: [0.35, 0.85],
+        recovery: 9.0,
+        trail_tint: Vec3::new(1.1, 1.05, 0.9),
         ..GrassSpecies::TALL_DRY
     };
     let bank = GrassSpecies {
@@ -339,6 +356,8 @@ pub fn field_species() -> [GrassSpecies; SPECIES] {
         tip_color: Vec3::new(0.12, 0.29, 0.065),
         dryness: 0.08,
         stiffness: 0.9,
+        recovery: 6.0,
+        trail_tint: Vec3::new(1.15, 1.2, 1.05),
         ..GrassSpecies::MEADOW
     };
     let species = [plains, short, dry, bank, GrassSpecies::LAWN];
@@ -435,6 +454,12 @@ pub fn tint_ground(colors: &mut [Vec4], cover: &[Cover]) {
 /// three-lighting's on WebGL 2), so the field keeps the default caps again
 /// (#172; #168 had raised them by half, when blades over the cap dropped in no
 /// set order).
+///
+/// The trail a body leaves (#254) keeps render-engine's trample windows too:
+/// 64, 48 and 32 m around the eye in 25, 30 and 33 cm texels at high, medium
+/// and low. Each rung's window reaches past its near field (12, 9 and 6 m),
+/// where a walker sees the blades bend, and the player's 70 cm wide body
+/// spans two or more texels on every rung.
 pub fn field_view(quality: Quality) -> GrassView {
     let mut view = match quality {
         Quality::Low => GrassView::LOW,
@@ -471,6 +496,29 @@ mod tests {
                 },
                 original
             );
+        }
+    }
+
+    /// Trails (#254): every species stands up again within render-engine's limit, the short
+    /// forest-floor grass first and the dry stalks last, each laid blade lighter; every rung's
+    /// trample window reaches past its near field in texels the player's body spans twice.
+    #[test]
+    fn trails_recover_by_species_and_fit_every_rung() {
+        let [plains, short, dry, bank, lawn] = field_species();
+        for species in [plains, short, dry, bank, lawn] {
+            assert!(species.recovery > 0.0);
+            assert!(species.recovery <= render_engine::grass::MAX_TRAMPLE_RECOVERY);
+            assert!(species.trail_tint.min_element() >= 0.9);
+            assert!(species.trail_tint.max_element() > 1.0, "a visible trail");
+        }
+        assert!(short.recovery < plains.recovery);
+        assert!(plains.recovery < bank.recovery);
+        assert!(bank.recovery < dry.recovery);
+        for quality in [Quality::Low, Quality::Medium, Quality::High] {
+            let view = field_view(quality);
+            assert!(view.trample_extent > view.near * 2.0, "{quality:?}");
+            let texel = view.trample_extent / view.trample_texels as f32;
+            assert!(texel * 2.0 <= 0.7, "{quality:?}: {texel} m texels");
         }
     }
 

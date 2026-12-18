@@ -69,7 +69,18 @@ function run(call: CompositionCall, world: MirroredWorld): void {
       const started = performance.now();
       const [ex, ey, ez] = call.eye;
       const [fx, fy, fz] = call.forward;
-      const frame = world.frame(ex, ey, ez, fx, fy, fz, call.fovY, call.near, call.time) as {
+      const frame = world.frame(
+        ex,
+        ey,
+        ez,
+        fx,
+        fy,
+        fz,
+        call.fovY,
+        call.near,
+        call.time,
+        call.bodies,
+      ) as {
         commands: string;
         data: Uint8Array;
         work: Record<string, number>;

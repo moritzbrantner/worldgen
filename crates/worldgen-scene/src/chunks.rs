@@ -24,7 +24,7 @@ use std::{
 
 use glam::{Mat4, Vec3, Vec4};
 use render_engine::{
-    grass::{GrassTile, GrassView},
+    grass::{GrassInteractor, GrassTile, GrassView},
     mesh::MeshData,
     quality::ResolvedQuality,
     renderer::{Renderer, ViewSettings, Warmup},
@@ -256,6 +256,8 @@ pub struct ChunkScene<K> {
     meadow: Option<MeadowLayer>,
     /// The grass field's quality (#142), when it draws the grass.
     field: Option<MeadowQuality>,
+    /// The bodies pushing the grass field aside this frame (#254), as the `World` has them.
+    interactors: Vec<GrassInteractor>,
     /// The outpost kit (#126), once it is here; until then no building is drawn.
     buildings: Option<BuildingLayer>,
     /// The kit tier the buildings' levels of detail follow (#146).
@@ -310,6 +312,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             shared_bytes,
             meadow: None,
             field: None,
+            interactors: Vec::new(),
             buildings: None,
             building_tier: Tier::High,
             forest: None,
@@ -639,11 +642,54 @@ impl<K: Ord + Copy> ChunkScene<K> {
         if let Some(layer) = &mut self.meadow {
             layer.set_grass(quality.is_none());
         }
+        if quality.is_none() {
+            self.set_grass_interactors(&[]);
+        }
     }
 
     /// The grass view the viewport draws the field with, when it is on.
     pub fn grass_view(&self) -> Option<GrassView> {
         self.field.map(field_view)
+    }
+
+    /// What moves through the grass field this frame (#254, [`crate::trample`]): the player's
+    /// body, a ball. Call it once a frame, before the frame is prepared (or mirrored), on the
+    /// native viewer and both browser lanes alike; the `World` gets the list when it changed
+    /// (render-engine's `World::set_grass_interactors`), and nothing while the field is off.
+    /// Blades the bodies reach bend away, lie flat behind them and stand up again over their
+    /// species' `recovery` (`meadow::field_species`). Rendering only: nothing feeds back.
+    pub fn set_grass_interactors(&mut self, interactors: &[GrassInteractor]) {
+        let interactors = if self.field.is_some() {
+            interactors
+        } else {
+            &[]
+        };
+        if self.interactors != interactors {
+            self.interactors = interactors.to_vec();
+            self.world.set_grass_interactors(interactors);
+        }
+    }
+
+    /// The bodies the `World` has (#254, [`Self::set_grass_interactors`]).
+    pub fn grass_interactors(&self) -> &[GrassInteractor] {
+        &self.interactors
+    }
+
+    /// The height of the drawn ground at world `x`, `z` under the grass field (#254): where a
+    /// shown chunk's grass tile covers it, the ground its blades root on, else `None`. For a
+    /// consumer placing a body on the grass without physics of its own (the native viewer's
+    /// test ball).
+    pub fn grass_ground_at(&self, x: f32, z: f32) -> Option<f32> {
+        let at = glam::Vec2::new(x, z);
+        self.chunks
+            .values()
+            .filter(|resident| resident.grass_shown.is_some())
+            .filter_map(|resident| resident.grass.as_ref())
+            .find(|tile| {
+                let local = at - tile.origin;
+                local.min_element() >= 0.0 && local.max_element() <= tile.size
+            })
+            .map(|tile| tile.height_at(at))
     }
 
     /// The viewport's settings this scene draws with (render-engine#551), one value for the
@@ -1146,6 +1192,67 @@ mod tests {
         assert!(scene.evict(1));
         let evicted = scene.world_mut().mirror_changes(&[]);
         assert!(evicted.commands.contains(r#""op":"dropMesh""#));
+    }
+
+    /// The frame's bodies reach the `World` once, while the field is on (#254): on a mirrored
+    /// world they cross to the page when they changed, and the field turning off clears them.
+    /// The ground under the field is its tile's.
+    #[test]
+    fn bodies_reach_the_world_while_the_field_is_on() {
+        let interactors = |commands: &str| commands.matches(r#""op":"grassInteractors""#).count();
+        let mut scene = ChunkScene::<u32>::mirrored();
+        scene.world_mut().mirror_changes(&[]);
+        let player = crate::trample::upright_body(Vec3::new(1.0, 1.45, 1.0), 0.55, 0.35);
+        // No field, no bodies.
+        scene.set_grass_interactors(&[player]);
+        assert!(scene.grass_interactors().is_empty());
+        assert_eq!(
+            interactors(&scene.world_mut().mirror_changes(&[]).commands),
+            0
+        );
+
+        let field = worldgen_meadow::field::GrassField {
+            origin: [0.0, 0.0],
+            size: 2.0,
+            samples: 3,
+            heights: vec![0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
+            coverage: vec![[255, 0, 0, 0, 0]; 9],
+        };
+        scene.set_grass_field(Some(MeadowQuality::Medium));
+        scene.accept(
+            1,
+            &Chunk {
+                grass: Some(crate::meadow::field_tile(&field)),
+                ..tree_chunk()
+            },
+        );
+        assert_eq!(scene.grass_ground_at(1.0, 1.0), None, "not shown yet");
+        scene.set_shown(1, true);
+        assert!((scene.grass_ground_at(1.0, 1.0).unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(scene.grass_ground_at(3.0, 1.0), None);
+        scene.world_mut().mirror_changes(&[]);
+
+        scene.set_grass_interactors(&[player]);
+        assert_eq!(scene.grass_interactors(), [player]);
+        assert_eq!(
+            interactors(&scene.world_mut().mirror_changes(&[]).commands),
+            1
+        );
+        // The same body again: nothing crosses.
+        scene.set_grass_interactors(&[player]);
+        assert_eq!(
+            interactors(&scene.world_mut().mirror_changes(&[]).commands),
+            0
+        );
+        // The field off: the bodies are cleared, and stay cleared.
+        scene.set_grass_field(None);
+        assert!(scene.grass_interactors().is_empty());
+        assert_eq!(
+            interactors(&scene.world_mut().mirror_changes(&[]).commands),
+            1
+        );
+        scene.set_grass_interactors(&[player]);
+        assert!(scene.grass_interactors().is_empty());
     }
 
     /// One `ViewSettings` for every lane: the grass field's view while it is on, a breeze for

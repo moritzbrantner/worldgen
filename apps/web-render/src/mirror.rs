@@ -214,6 +214,8 @@ impl MirroredWorld {
     /// updates for that view (meadow patches, levels of detail), then `{ commands, data, work }`
     /// for `WorldMirror.apply`: the world's changes since the last frame, the scene's
     /// environment, the frame's `Scene` and, when they changed, its view settings.
+    /// `bodies` move through the grass field (#254): packed
+    /// `worldgen_scene::trample::BODY_FLOATS` floats each, the player's Rapier capsule.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
@@ -226,8 +228,10 @@ impl MirroredWorld {
         fov_y: f32,
         near: f32,
         time: f32,
+        bodies: &[f32],
     ) -> js_sys::Object {
         let started = now();
+        self.composition.set_bodies(bodies);
         self.view = view(
             [eye_x, eye_y, eye_z],
             [forward_x, forward_y, forward_z],

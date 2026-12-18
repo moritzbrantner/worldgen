@@ -40,10 +40,18 @@ export function grassSource(search: string): GrassSource {
  * A chunk's cover holds a byte per species, in this order.
  */
 export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
-  GrassSpecies.MEADOW,
+  // Each species' trail (#254): how long it takes to stand up again and its laid tint.
+  { ...GrassSpecies.MEADOW, recovery: 4, trailTint: [1.25, 1.2, 0.95] },
   // The forest floor's darker.
-  { ...GrassSpecies.SHORT, height: [0.09, 0.24], clumpSize: 0.4, tipColor: [0.115, 0.235, 0.045] },
-  { ...GrassSpecies.TALL_DRY, height: [0.35, 0.85] },
+  {
+    ...GrassSpecies.SHORT,
+    height: [0.09, 0.24],
+    clumpSize: 0.4,
+    tipColor: [0.115, 0.235, 0.045],
+    recovery: 2,
+    trailTint: [1.1, 1.08, 1.0],
+  },
+  { ...GrassSpecies.TALL_DRY, height: [0.35, 0.85], recovery: 9, trailTint: [1.1, 1.05, 0.9] },
   // The banks' taller and lusher.
   {
     ...GrassSpecies.MEADOW,
@@ -58,6 +66,8 @@ export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
     tipColor: [0.12, 0.29, 0.065],
     dryness: 0.08,
     stiffness: 0.9,
+    recovery: 6,
+    trailTint: [1.15, 1.2, 1.05],
   },
   // The gardens' mown lawn (#255).
   GrassSpecies.LAWN,

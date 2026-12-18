@@ -162,9 +162,18 @@ pub struct Source<'a> {
     /// `worldgen_core::BuildingPlacement::clearing`: centre x and z, half
     /// extents along the plan's x and z, yaw. No grass grows in them.
     pub clearings: &'a [[f32; 5]],
+    /// How far people tend the ground at each vertex, `0..=255` (`worldgen_core`'s
+    /// `ChunkSnapshot::tended`, #255): the grass field grows a mown lawn there instead of the
+    /// wild meadow, and nothing blooms. Empty: wild ground everywhere.
+    pub tended: &'a [u8],
 }
 
 impl Source<'_> {
+    /// How far people tend the ground at a vertex, 0 wild to 1 kept ([`Self::tended`]).
+    pub fn tended_at(&self, vertex: usize) -> f32 {
+        f32::from(self.tended.get(vertex).copied().unwrap_or(0)) / 255.0
+    }
+
     /// Whether world `(x, z)` is in one of the buildings' clearings.
     pub fn cleared(&self, x: f32, z: f32) -> bool {
         self.clearings.iter().any(|&[cx, cz, hx, hz, yaw]| {
@@ -343,8 +352,9 @@ const HOUSE_CLEARING: f32 = 3.0;
 /// edges (light crown shade, [`Source::shade`]) and the ground round houses
 /// (a few metres beyond their clearings, [`Source::clearings`]) bloom more
 /// often, in their own patches. Nothing blooms in the forests' biome or
-/// gloom, under or at the edge of water, on steep ground or on rock (the
-/// high ground worldgen-core colours as rock). A pure function of the
+/// gloom, under or at the edge of water, on steep ground, on rock (the
+/// high ground worldgen-core colours as rock) or on the gardens' mown lawns
+/// ([`Source::tended`], #255), whose edge blooms. A pure function of the
 /// snapshot, so every lane agrees; the grass field shortens its sward where
 /// the meadow blooms ([`field::grass_cover`]) and the kit's patches turn to
 /// flower clusters ([`FLOWERS_IN_BLOOM`]).
@@ -366,7 +376,9 @@ fn bloom_ground(source: &Source, vertex: usize) -> [f32; 2] {
     let wetness = source.wetness.get(vertex).copied().unwrap_or(0.0);
     let upright = source.normals.get(vertex * 3 + 1).copied().unwrap_or(1.0);
     let shade = source.shade.get(vertex).copied().unwrap_or(0.0);
+    // Tended ground is mown (#255): nothing blooms on a lawn, and its edge blooms as it fades.
     let ground = biome
+        * (1.0 - source.tended_at(vertex))
         * (1.0 - smoothstep(0.2, 0.5, wetness))
         * smoothstep(0.8, 0.9, upright)
         * (1.0 - smoothstep(field::ROCK_HEIGHT[0], field::ROCK_HEIGHT[1], at(1)))

@@ -76,7 +76,10 @@ function chunk(coord: { x: number; z: number }, cover: number[]): ChunkSnapshot 
     shrubs: [],
     rocks: [],
     buildings: [],
-    grassCover: Uint8Array.from({ length: vertices * 4 }, (_, i) => cover[i % 4] ?? 0),
+    grassCover: Uint8Array.from(
+      { length: vertices * FIELD_SPECIES.length },
+      (_, i) => cover[i % FIELD_SPECIES.length] ?? 0,
+    ),
     grassField: true,
   };
 }

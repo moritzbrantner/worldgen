@@ -24,7 +24,7 @@ use render_engine_kits::{
 };
 use worldgen_meadow::{
     Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView, VARIANTS,
-    field::{FieldSpecies, GrassField},
+    field::{Cover, FieldSpecies, GrassField, SPECIES},
 };
 
 /// The kit as the consumer loaded it: per species (in [`Species::ALL`]
@@ -313,8 +313,9 @@ impl ShownMeadow {
 }
 
 /// The grass field's species (#142) in [`FieldSpecies`] order: render-engine's
-/// presets, the forest floor's darker and the banks' taller and lusher.
-pub fn field_species() -> [GrassSpecies; 4] {
+/// presets, the forest floor's darker and the banks' taller and lusher, and the gardens' mown
+/// lawn (#255, render-engine's `LAWN` as it is).
+pub fn field_species() -> [GrassSpecies; SPECIES] {
     let plains = GrassSpecies::MEADOW;
     let short = GrassSpecies {
         height: [0.09, 0.24],
@@ -340,21 +341,35 @@ pub fn field_species() -> [GrassSpecies; 4] {
         stiffness: 0.9,
         ..GrassSpecies::MEADOW
     };
-    let species = [plains, short, dry, bank];
+    let species = [plains, short, dry, bank, GrassSpecies::LAWN];
     debug_assert_eq!(species.len(), FieldSpecies::ALL.len());
     species
 }
 
 /// A chunk's grass field as render-engine's grass tile, its cells split
 /// along the same diagonal as the chunk's triangles (`[a, c, b]`,
-/// `[b, c, d]`), so every blade roots on the drawn ground.
+/// `[b, c, d]`), so every blade roots on the drawn ground. Species 0 to 3 go in
+/// its first coverage set and the lawn in its second (render-engine#591), which
+/// a tile without lawn leaves empty, so it uploads what it did before #255.
 pub fn field_tile(field: &GrassField) -> GrassTile {
+    let set = |cover: &Cover, first: usize| -> [u8; 4] {
+        std::array::from_fn(|k| cover.get(first + k).copied().unwrap_or(0))
+    };
+    let second = field
+        .coverage
+        .iter()
+        .any(|cover| cover[4..].iter().any(|&c| c > 0));
     GrassTile {
         origin: glam::Vec2::from_array(field.origin),
         size: field.size,
         samples: field.samples,
         heights: field.heights.clone(),
-        coverage: field.coverage.clone(),
+        coverage: field.coverage.iter().map(|cover| set(cover, 0)).collect(),
+        coverage_1: if second {
+            field.coverage.iter().map(|cover| set(cover, 4)).collect()
+        } else {
+            Vec::new()
+        },
         // Nothing scattered through the field (render-engine#368).
         scatter: Vec::new(),
         split: TileSplit::AntiDiagonal,
@@ -389,7 +404,7 @@ fn luminance(c: Vec3) -> f32 {
 /// colour, and the alpha (the wetness) is untouched.
 ///
 /// [`grass_cover`]: worldgen_meadow::field::grass_cover
-pub fn tint_ground(colors: &mut [Vec4], cover: &[[u8; 4]]) {
+pub fn tint_ground(colors: &mut [Vec4], cover: &[Cover]) {
     let grounds = field_species().map(|species| species.ground_color());
     for (color, cover) in colors.iter_mut().zip(cover) {
         let weights = cover.map(|c| f32::from(c) / 255.0);
@@ -531,7 +546,10 @@ mod tests {
     fn the_ground_under_grass_takes_its_colour() {
         let sand = Vec4::new(0.6, 0.55, 0.4, 0.3);
         let mut colors = [sand; 3];
-        tint_ground(&mut colors, &[[0; 4], [255, 0, 0, 0], [128, 0, 0, 0]]);
+        tint_ground(
+            &mut colors,
+            &[[0; SPECIES], [255, 0, 0, 0, 0], [128, 0, 0, 0, 0]],
+        );
         assert_eq!(colors[0], sand);
         let ground = field_species()[0].ground_color();
         let full =
@@ -546,7 +564,7 @@ mod tests {
         assert_eq!(colors[1].w, 0.3);
         // Dark humus under grass stays darker than sand under the same grass.
         let mut humus = [Vec4::new(0.045, 0.034, 0.024, 1.0)];
-        tint_ground(&mut humus, &[[255, 0, 0, 0]]);
+        tint_ground(&mut humus, &[[255, 0, 0, 0, 0]]);
         assert!(luminance(humus[0].truncate()) < luminance(colors[1].truncate()));
     }
 
@@ -580,18 +598,24 @@ mod tests {
                     "stiffness": round(s.stiffness),
                     "edgeNoise": round(s.edge_noise),
                     "broadBlades": round(s.broad_blades),
+                    // How trampled blades rise and tint (render-engine#590).
+                    "recovery": round(s.recovery),
+                    "trailTint": rgb(s.trail_tint),
                 })
             })
             .collect();
         let sand = Vec4::new(0.6, 0.55, 0.4, 1.0);
-        let covers: [[u8; 4]; 5] = [
-            [0; 4],
-            [255, 0, 0, 0],
-            [0, 128, 64, 0],
-            [40, 0, 0, 200],
-            [255, 255, 255, 255],
+        let covers: [Cover; 7] = [
+            [0; SPECIES],
+            [255, 0, 0, 0, 0],
+            [0, 128, 64, 0, 0],
+            [40, 0, 0, 200, 0],
+            [255, 255, 255, 255, 0],
+            // A lawn, and its edge into the meadow (#255).
+            [0, 0, 0, 0, 255],
+            [120, 0, 10, 0, 128],
         ];
-        let mut tinted = [sand; 5];
+        let mut tinted = [sand; 7];
         tint_ground(&mut tinted, &covers);
         serde_json::json!({
             "species": species,
@@ -640,9 +664,20 @@ mod tests {
             samples: 3,
             // Rows along +Z; the first cell twists.
             heights: vec![0.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.2, 0.3, 0.4],
-            coverage: vec![[255, 0, 0, 0]; 9],
+            coverage: vec![[255, 0, 0, 0, 0]; 9],
         };
         let tile = field_tile(&field);
+        // Without lawn the tile carries only the first coverage set (render-engine#591); with
+        // it, the lawn is the second set's first species.
+        assert_eq!(tile.coverage, vec![[255, 0, 0, 0]; 9]);
+        assert!(tile.coverage_1.is_empty());
+        let mut lawn = field.clone();
+        lawn.coverage[4] = [20, 0, 0, 0, 200];
+        let lawn = field_tile(&lawn);
+        assert_eq!(lawn.coverage[4], [20, 0, 0, 0]);
+        assert_eq!(lawn.coverage_1.len(), 9);
+        assert_eq!(lawn.coverage_1[4], [200, 0, 0, 0]);
+        assert_eq!(lawn.coverage_1[0], [0; 4]);
         assert_eq!(
             (tile.samples, tile.size, tile.split),
             (3, 2.0, TileSplit::AntiDiagonal)

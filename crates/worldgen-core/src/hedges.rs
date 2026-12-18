@@ -38,9 +38,9 @@ pub const EDGE_REACH: f32 = 7.0;
 const EDGE_SHARE: f32 = 0.5;
 /// The band round a house's clearing its garden bushes stand in: from this far beyond its
 /// clearing (m) ...
-const GARDEN: f32 = 1.8;
-/// ... to this far.
-const GARDEN_END: f32 = 3.8;
+const GARDEN: f32 = crate::GARDEN_HEDGE[0];
+/// ... to this far, the garden's edge (`land_use`).
+const GARDEN_END: f32 = crate::GARDEN_HEDGE[1];
 /// The share of a garden's candidates that grow a bush.
 const GARDEN_SHARE: f32 = 0.7;
 /// The steepest ground (gradient) a hedge bush grows on.

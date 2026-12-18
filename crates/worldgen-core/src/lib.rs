@@ -14,6 +14,7 @@ mod erosion;
 mod far;
 mod hedges;
 mod imported;
+mod land_use;
 mod landform;
 mod map;
 mod review;
@@ -60,6 +61,9 @@ pub use imported::{
     FixtureRoad, FixtureSeed, FixtureSeeds, FixtureSubject, FixtureWindow,
     GEOGRAPHY_FIXTURE_FORMAT, GEOGRAPHY_FIXTURE_VERSION, GeographyFixture, ImportError,
     ImportedGeography, Protection,
+};
+pub use land_use::{
+    GARDEN_FADE, GARDEN_HEDGE, GARDEN_LAWN, TendedArea, tended_areas, tended_at, tended_layer,
 };
 pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
 pub use review::{
@@ -245,6 +249,10 @@ pub struct ChunkSnapshot {
     /// height and shore its colour comes from ([`ground_layers`]). The
     /// renderers blend the terrain's textures by them. Presentation only.
     pub ground: Vec<u8>,
+    /// Per lattice vertex, how far people tend the ground in `0..=255` (#255, [`tended_layer`]):
+    /// the gardens round the houses, where the grass is a mown lawn. Empty where nothing tends the
+    /// chunk. Presentation only.
+    pub tended: Vec<u8>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
     /// The chunk's building, if it has one (#126): the renderers assemble
@@ -501,7 +509,8 @@ fn generate_surface_chunk(
     let mut lattice = PlantLattice::new(surface, config);
     let (trees, shrubs, rocks) = scenery(coord, &mut lattice);
     let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, surface);
-    let buildings = lattice.building(coord).into_iter().collect();
+    let buildings: Vec<BuildingPlacement> = lattice.building(coord).into_iter().collect();
+    let tended = tended_layer(&positions, &tended_areas(&buildings));
 
     Ok(ChunkSnapshot {
         coord,
@@ -520,6 +529,7 @@ fn generate_surface_chunk(
         water_attributes,
         wetness,
         ground,
+        tended,
         cave_positions,
         cave_indices,
         buildings,

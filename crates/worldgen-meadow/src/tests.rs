@@ -68,6 +68,7 @@ impl Lattice {
             wetness: &self.wetness,
             shade: &self.shade,
             clearings: &[],
+            tended: &[],
         }
     }
 }
@@ -359,7 +360,7 @@ fn grass_fields_follow_the_ecology_and_agree_on_shared_borders() {
     };
     // Under water nothing; beside it bank grass; out on the plains (biome
     // 0) plains grass and a little dry grass.
-    assert_eq!(at(&fa, 0.0, -10.0), [0; 4]);
+    assert_eq!(at(&fa, 0.0, -10.0), [0; crate::field::SPECIES]);
     assert!(at(&fa, 4.0, -10.0)[FieldSpecies::Bank as usize] > 100);
     // Banks fade out within 6 m of the water.
     assert_eq!(at(&fa, 10.0, -10.0)[FieldSpecies::Bank as usize], 0);
@@ -438,7 +439,7 @@ fn no_grass_grows_in_a_buildings_clearing() {
     for (vertex, shares) in cover.iter().enumerate() {
         let [x, z] = [0, 2].map(|k| lattice.positions[vertex * 3 + k]);
         if source.cleared(x, z) {
-            assert_eq!(*shares, [0; 4], "{x} {z}");
+            assert_eq!(*shares, [0; crate::field::SPECIES], "{x} {z}");
         }
     }
 }
@@ -448,7 +449,8 @@ fn grass_fields_close_into_a_sward_and_thin_where_the_ecology_says() {
     use crate::field::{FieldSpecies, grass_cover};
     // Open, flat, moist plains: a sward, whatever the stands.
     let open = Lattice::flat([0, 0], 32);
-    let total = |cover: &[u8; 4]| cover.iter().map(|&c| f32::from(c)).sum::<f32>() / 255.0;
+    let total =
+        |cover: &crate::field::Cover| cover.iter().map(|&c| f32::from(c)).sum::<f32>() / 255.0;
     let plains = grass_cover(&open.source());
     assert!(plains.iter().all(|c| total(c) > 0.95), "{:?}", plains[100]);
     // The forest floor in the open and under a light crown: its short grass
@@ -505,8 +507,8 @@ fn grass_fields_close_into_a_sward_and_thin_where_the_ecology_says() {
     let banks = grass_cover(&margin.source());
     let column = |x: f32| (x + 32.0) as usize / 2;
     let row = 16 * side;
-    assert_eq!(banks[row + column(-20.0)], [0; 4]);
-    assert_eq!(banks[row + column(-22.0)], [0; 4]);
+    assert_eq!(banks[row + column(-20.0)], [0; crate::field::SPECIES]);
+    assert_eq!(banks[row + column(-22.0)], [0; crate::field::SPECIES]);
     assert!(banks[row + column(-18.0)][FieldSpecies::Bank as usize] > 50);
     // Rock above 8 m keeps tufts; the pale rock above 12 m none.
     let rock = |height: f32| {
@@ -514,7 +516,7 @@ fn grass_fields_close_into_a_sward_and_thin_where_the_ecology_says() {
         grass_cover(&lattice.source())
     };
     assert!(rock(10.0).iter().all(|c| total(c) > 0.05 && total(c) < 0.4));
-    assert!(rock(13.0).iter().all(|c| *c == [0; 4]));
+    assert!(rock(13.0).iter().all(|c| *c == [0; crate::field::SPECIES]));
 }
 
 /// The mean [`bloom`] over a lattice's vertices.
@@ -626,4 +628,85 @@ fn blooming_meadows_grow_flowers_over_a_short_sward() {
         flowers_elsewhere * 50 < elsewhere,
         "{flowers_elsewhere} of {elsewhere}"
     );
+}
+
+#[test]
+fn tended_ground_grows_a_mown_lawn_fading_into_the_meadow() {
+    use crate::field::{FieldSpecies, SPECIES, grass_cover};
+    // Tended in full within 12 m of x = 32, the border between chunks (0, 0) and (1, 0), fading
+    // out over the next 6 m: a function of the world position, as worldgen-core's layer is.
+    let tend = |x: f32| {
+        let beyond = ((x - 32.0).abs() - 12.0) / 6.0;
+        (255.0 * (1.0 - beyond.clamp(0.0, 1.0))).round() as u8
+    };
+    let layer = |lattice: &Lattice| -> Vec<u8> {
+        lattice
+            .positions
+            .chunks_exact(3)
+            .map(|p| tend(p[0]))
+            .collect()
+    };
+    let (a, b) = (Lattice::flat([0, 0], 32), Lattice::flat([1, 0], 32));
+    let (ta, tb) = (layer(&a), layer(&b));
+    let sa = Source {
+        tended: &ta,
+        ..a.source()
+    };
+    let sb = Source {
+        tended: &tb,
+        ..b.source()
+    };
+    let (ca, cb) = (grass_cover(&sa), grass_cover(&sb));
+    assert_eq!(ca, grass_cover(&sa));
+    // Chunk b's first column is chunk a's last: the same cover.
+    for row in 0..33 {
+        assert_eq!(ca[row * 33 + 32], cb[row * 33]);
+    }
+    let wild = grass_cover(&a.source());
+    let lawn = FieldSpecies::Lawn as usize;
+    let (mut full, mut edge) = (0, 0);
+    for (vertex, (cover, wild)) in ca.iter().zip(&wild).enumerate() {
+        assert_eq!(wild[lawn], 0, "no lawn on wild ground");
+        match ta[vertex] {
+            // Untended ground grows the wild meadow as before.
+            0 => assert_eq!(cover, wild),
+            // Tended ground a mown lawn alone, and nothing blooms there.
+            255 => {
+                full += 1;
+                assert_eq!(cover[lawn], 255);
+                assert!(cover[..lawn].iter().all(|&c| c == 0), "{cover:?}");
+                assert_eq!(bloom(&sa, vertex), 0.0);
+            }
+            // The edge hands the lawn over to the meadow.
+            tended => {
+                edge += 1;
+                assert_eq!(cover[lawn], tended);
+                let meadow: u32 = cover[..lawn].iter().map(|&c| u32::from(c)).sum();
+                let before: u32 = wild[..lawn].iter().map(|&c| u32::from(c)).sum();
+                assert!(
+                    meadow < before && (meadow > 0 || before == 0),
+                    "{cover:?} {wild:?}"
+                );
+            }
+        }
+    }
+    assert!(full > 100 && edge > 30, "{full} full, {edge} at the edge");
+    // The kit's flowers keep off the lawn.
+    for patch in place(&sa) {
+        if tend(patch.position[0]) == 255 {
+            assert!(!patch.species.is_flower(), "{patch:?}");
+        }
+    }
+    // The clearing stays bare, however tended.
+    let clearings = [[24.0, 0.0, 4.0, 4.0, 0.0]];
+    let cleared = Source {
+        clearings: &clearings,
+        ..sa
+    };
+    for (vertex, cover) in grass_cover(&cleared).iter().enumerate() {
+        let [x, z] = [0, 2].map(|k| a.positions[vertex * 3 + k]);
+        if cleared.cleared(x, z) {
+            assert_eq!(*cover, [0; SPECIES]);
+        }
+    }
 }

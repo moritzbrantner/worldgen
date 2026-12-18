@@ -5,15 +5,18 @@
 //!     cargo run --release -p worldgen-scene --example grass_coverage -- [SEED] [RADIUS] [RESOLUTION]
 //!
 //! Defaults: `green hills`, chunks −6..=6 on both axes (832 m square), resolution 32 (2 m, the
-//! nearest ring's). Per kind: its lattice vertices, their mean coverage (the four species' sum,
+//! nearest ring's). Per kind: its lattice vertices, their mean coverage (the species' sum,
 //! at most 1), the shares at a sward (≥ 0.85) and bare (≤ 0.15), its mean bloom
-//! (`worldgen_meadow::bloom`) and the share in full bloom (> 0.9). The crowns shade by the fit
-//! the fetched forest kits declare (#205). Evidence, not a gate.
+//! (`worldgen_meadow::bloom`), the share in full bloom (> 0.9) and the mean mown lawn (#255).
+//! The crowns shade by the fit the fetched forest kits declare (#205). Evidence, not a gate.
 
 use std::collections::BTreeMap;
 
 use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk};
-use worldgen_meadow::{Source, bloom, field::grass_cover};
+use worldgen_meadow::{
+    Source, bloom,
+    field::{FieldSpecies, grass_cover},
+};
 
 /// The plants' fit the fetched forest kits declare (`apps/web-three/scripts/fetch-*.sh`), read
 /// as the native viewer reads it; without them the example stops, naming the fetch script.
@@ -37,6 +40,7 @@ struct Kind {
     sward: usize,
     bare: usize,
     bloom: f64,
+    lawn: f64,
     blooming: usize,
 }
 
@@ -73,6 +77,7 @@ fn main() {
                 wetness: &chunk.wetness,
                 shade: &shade,
                 clearings: &clearings,
+                tended: &chunk.tended,
             };
             for (vertex, cover) in grass_cover(&source).iter().enumerate() {
                 if chunk.water_depths[vertex] > 0.0 {
@@ -85,6 +90,8 @@ fn main() {
                 let (wet, shade) = (chunk.wetness[vertex], shade[vertex]);
                 let flat = upright >= 0.95;
                 let blooms = bloom(&source, vertex);
+                let lawn = f32::from(cover[FieldSpecies::Lawn as usize]) / 255.0;
+                let tended = chunk.tended.get(vertex).copied().unwrap_or(0);
                 let mut add = |name| {
                     let kind = kinds.entry(name).or_default();
                     kind.vertices += 1;
@@ -93,6 +100,7 @@ fn main() {
                     kind.bare += usize::from(total <= 0.15);
                     kind.bloom += f64::from(blooms);
                     kind.blooming += usize::from(blooms > 0.9);
+                    kind.lawn += f64::from(lawn);
                 };
                 add("all dry ground");
                 match biome {
@@ -115,24 +123,33 @@ fn main() {
                 if height > 8.0 {
                     add("rock (above 8 m)");
                 }
+                // The gardens round the houses (#255), beyond their clearings.
+                let [x, z] = [0, 2].map(|k| chunk.positions[vertex * 3 + k]);
+                match tended {
+                    _ if source.cleared(x, z) => {}
+                    0 => {}
+                    255 => add("garden, tended in full"),
+                    _ => add("garden's edge"),
+                }
             }
         }
     }
     println!("{seed}: chunks -{radius}..={radius}, resolution {resolution}");
     println!(
-        "{:<28} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6}",
-        "ground", "vertices", "mean", "sward", "bare", "bloom", "full"
+        "{:<28} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "ground", "vertices", "mean", "sward", "bare", "bloom", "full", "lawn"
     );
     for (name, kind) in &kinds {
         let n = kind.vertices as f64;
         println!(
-            "{name:<28} {:>8} {:>6.2} {:>5.0}% {:>5.0}% {:>6.2} {:>5.0}%",
+            "{name:<28} {:>8} {:>6.2} {:>5.0}% {:>5.0}% {:>6.2} {:>5.0}% {:>6.2}",
             kind.vertices,
             kind.sum / n,
             100.0 * kind.sward as f64 / n,
             100.0 * kind.bare as f64 / n,
             kind.bloom / n,
             100.0 * kind.blooming as f64 / n,
+            kind.lawn / n,
         );
     }
 }

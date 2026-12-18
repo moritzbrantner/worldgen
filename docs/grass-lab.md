@@ -439,6 +439,111 @@ only its species shift. `meadows_bloom_in_patches_more_by_forests_and_houses` an
 `--view 224,-60,25,-15` looks over a meadow in bloom
 ([`acceptance/bushes-and-flowers/`](acceptance/bushes-and-flowers/README.md)).
 
+### Mown lawns in house gardens (#255)
+
+The houses now stand in mown gardens that fade into the meadow. This is the
+first use of render-engine's lawn (`GrassSpecies::LAWN`, render-engine#591) and
+the first slice of tended land: one grass renderer, with tended ground growing
+the lawn species (owner decision, 2026-12-18).
+
+- **Land use** (`worldgen-core`'s `land_use`). A tended value from 0 (wild) to
+  1 (kept), in the manner of Horizon Zero Dawn's density layers
+  ([techniques](techniques.md)). Every source of tended ground is a
+  `TendedArea`: an oriented rectangle, tended in full a set distance beyond its
+  edge, fading out over a further one. A point takes the most any area tends it.
+  `tended_areas` gathers every source in one place. The first source is the
+  garden round each house (`BuildingPlacement::garden`): tended in full out to
+  its hedge's outer side (`GARDEN_LAWN`, 3.8 m beyond the clearing, the band
+  `hedges.rs` lays the garden hedge in), fading over 2.5 m more (`GARDEN_FADE`).
+  The lawn runs on in front of the door, where the hedge is open. Parks, squares
+  and yards from a settlements layer will be further `TendedArea`s in
+  `tended_areas`; every consumer reads the same layer.
+- **The snapshot** carries the value at each lattice vertex
+  (`ChunkSnapshot::tended`, a byte a vertex; empty where nothing tends the
+  chunk). It is a pure function of the world position. A garden lies within its
+  house's chunk (`gardens_stay_in_their_chunk`), so a vertex two chunks share
+  has the same value in both, at every level of detail.
+- **The grass** (`worldgen_meadow::field`). On tended ground the wild mix
+  (plains, short, dry and bank grass) gives way to the lawn (`FieldSpecies::Lawn`,
+  species 4) in proportion to the tending, so the edge hands over softly. The
+  lawn closes into a whole sward whatever the biome and the soil, which people
+  water and keep. Rock, steep ground, the wet margin and the crowns' shade thin
+  it as they thin the wild grass. The clearing, paths and water stay as before.
+  Nothing blooms on a lawn: the kit's flowers keep off it and bloom again where
+  it fades.
+- **Drawing** (`worldgen_scene::meadow`). The field registers render-engine's
+  `LAWN` as it is. A tile carries the lawn in its second coverage set
+  (`GrassTile::coverage_1`) only where it grows, so the other tiles upload what
+  they did before. The ground under the lawn takes its colour through
+  `tint_ground`, natively and in both browser lanes (`tintGround`, whose
+  `FIELD_SPECIES` mirror `tests/grassField.test.ts` checks against
+  `fixtures/grass-field.json`). The browser's generation worker passes the
+  snapshot's `tended` to `meadow_grass` and `meadow_patches`.
+
+The plains house at (333, −255) on seed `green hills`
+(`--view 314.6,-249.7,-15,-22,9`). Columns: `main` and after. Rows: native,
+WebGPU and WebGL 2.
+
+![A house garden, main (left) and after (right): native, WebGPU and WebGL 2](images/garden-lawn.jpg)
+
+**Coverage.** Measured with `grass_coverage` (its new `lawn` column and garden
+rows) over the 13 × 13 chunks about the origin at the 2 m lattice, outside the
+houses' clearings. On the 1 639 vertices tended in full, the cover went from
+0.88 to 0.98, the sward from 79 % to 96 %, and full bloom from 17 % to 0 %. The
+lawn is 0.98 there. The 1 391 vertices on the gardens' edge grow half lawn
+(0.46). On untended ground the cover is byte for byte the same as before, at
+both the 2 m and the 4 m lattice.
+
+**Digests.** The same-seed snapshot and collision digests are unchanged
+(`59834355930937dd` / `29f8f9e9df10f3a3` on the river route, on `main` and
+after), and so are the trees, shrubs and rocks. The snapshot gains `tended`,
+which the digest does not hash, as it does not hash `wetness` or `ground`. Only
+the grass cover changes, and the kit's flower patches within the gardens.
+
+**Cost.** River route, native, high, 1280 × 720, RTX 3060 Ti (NVIDIA
+595.112.07), 2026-12-18. `main` and after were alternated three times under the
+GPU timing lease, with only the desktop's apps on the GPU. The table gives the
+fastest frame median (120 frames) of each side and the spread over its rounds,
+then the grass pass.
+
+| View | `main` GPU (ms) | After GPU (ms) | Grass pass (ms) |
+| --- | ---: | ---: | ---: |
+| `water` | 3.91 ± 0.12 | 3.92 ± 0.13 | 0.334 → 0.337 |
+| `grass` | 3.76 ± 0.01 | 3.76 ± 0.02 | 0.508 → 0.513 |
+| `rock` | 4.18 ± 0.03 | 4.18 ± 0.01 | 0.495 → 0.498 |
+| `house` | 3.88 ± 0.01 | 4.19 ± 0.02 | 0.338 → 0.551 |
+| `landscape` | 3.64 ± 0.03 | 3.66 ± 0.01 | 0.424 → 0.430 |
+| The garden above (`view`) | 3.60 ± 0.01 | 3.65 ± 0.01 | 0.580 → 0.644 |
+| Route median | 5.41 ± 0.06 | 5.42 ± 0.10 | 0.479 → 0.497 |
+
+The lawn costs what its blades cost. It grows 1 400 blades a square metre, a
+quarter more than the short grass. At `house`, which looks across a garden, the
+near blades went from 45 000 to 55 000 and the far ones from 110 000 to 117 000.
+The grass pass there grew by 0.21 ms and the frame by 0.31 ms. Elsewhere the
+lawn is out of sight or far off, and the cost is within the runs' spread. The
+world's grass tiles grow by 448 bytes; the viewport's grass buffers are
+unchanged.
+
+In Chromium 161 (`river-route.py --view 314.6,-249.7,-15,-22,9`, 1920 × 1080,
+quality medium, the page's defaults), `main` and after were alternated twice
+under the lease, with only the desktop's apps on the GPU. The table gives
+WebGPU's GPU time and WebGL 2's wall time per frame (medians of 120 frames),
+fastest of each side and their spread.
+
+| View | WebGPU `main` → after (ms) | WebGL 2 `main` → after (ms) |
+| --- | ---: | ---: |
+| `water` | 6.94 ± 0.07 → 6.99 ± 0.02 | 11.9 ± 3.0 → 11.8 ± 10.7 |
+| `grass` | 6.43 ± 0.06 → 6.45 ± 0.05 | 10.2 ± 1.3 → 10.2 ± 5.8 |
+| `rock` | 6.49 ± 0.02 → 6.47 ± 0.07 | 12.5 ± 0.4 → 12.6 ± 4.0 |
+| `house` | 6.48 ± 0.02 → 6.77 ± 0.06 | 13.9 ± 0.6 → 14.3 ± 4.5 |
+| `landscape` | 6.13 ± 0.01 → 6.12 ± 0.02 | 12.1 ± 0.5 → 12.5 ± 1.3 |
+| The garden (`view`) | 5.98 ± 0.04 → 6.04 ± 0.01 | 13.3 ± 1.0 → 13.3 ± 1.3 |
+| Flight interval p50 | 5.1 ± 0.1 → 5.0 ± 0.2 | 8.4 ± 0.0 → 8.3 ± 0.1 |
+
+WebGPU costs what the native viewer costs: 0.29 ms at `house`, within the
+spread elsewhere. WebGL 2's wall times scatter by several milliseconds between
+runs; the fastest of each side are within 0.4 ms at every view.
+
 ## Quality ladder
 
 asset-tooling #960's tiers. The native viewer's rung follows `--quality`, at most medium, unless

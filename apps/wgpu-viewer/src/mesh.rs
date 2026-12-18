@@ -67,6 +67,7 @@ pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload 
         wetness: &chunk.wetness,
         shade: &shade,
         clearings: &clearings,
+        tended: &chunk.tended,
     };
     let meadow = source
         .carries_meadow()

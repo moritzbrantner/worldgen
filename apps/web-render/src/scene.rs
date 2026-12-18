@@ -27,7 +27,10 @@ use render_engine::{
     renderer::Renderer,
     scene::{Camera, Scene, ShadowFilter, Tonemapping},
 };
-use worldgen_meadow::{MeadowChunk, field::GrassField};
+use worldgen_meadow::{
+    MeadowChunk,
+    field::{GrassField, SPECIES},
+};
 use worldgen_scene::meadow::field_tile;
 pub use worldgen_scene::{
     chunks::{Chunk as ChunkPayload, ChunkHandles, UploadStats},
@@ -62,7 +65,7 @@ pub trait PagePayload: Sized {
     /// malformed rows are left out.
     fn with_plants(self, packed: &[f32]) -> Self;
 
-    /// Grows the chunk's grass field (#156): `cover` (`worldgen_meadow`'s `grass_cover`, four
+    /// Grows the chunk's grass field (#156): `cover` (`worldgen_meadow`'s `grass_cover`, five
     /// bytes a vertex, as the generation worker hands it over) on the lattice of the chunk at
     /// `coord`, `size` metres across at `resolution`, whose vertices are the first of
     /// `positions`, as `worldgen_meadow::field::grass_field` builds it natively. An empty
@@ -94,7 +97,7 @@ impl Payload {
     /// packed by `worldgen_rocks::pack`, its meadow patches packed by `worldgen-meadow` (#125),
     /// its building packed `worldgen_outpost::BUILDING_FLOATS`
     /// floats (#126), its plants (#155), the textured ground's masks (#127) and `grass`, the
-    /// cover of the grass field it grows (#156, `worldgen-wasm`'s `meadow_grass`, four bytes a
+    /// cover of the grass field it grows (#156, `worldgen-wasm`'s `meadow_grass`, five bytes a
     /// lattice vertex; empty for none) on the lattice of the chunk at `x`, `z`, `size` metres
     /// across at `resolution`, whose vertices lead `positions`.
     #[cfg_attr(
@@ -202,7 +205,7 @@ impl PagePayload for ChunkPayload {
         resolution: u32,
     ) -> Self {
         self.grass = (!cover.is_empty()).then(|| {
-            let coverage = cover.as_chunks::<4>().0.to_vec();
+            let coverage = cover.as_chunks::<SPECIES>().0.to_vec();
             field_tile(&GrassField::on_lattice(
                 coord, size, resolution, positions, coverage,
             ))
@@ -476,7 +479,7 @@ mod tests {
                     positions.extend([x + column as f32, 0.5, z as f32]);
                 }
             }
-            payload(x).with_grass(&positions, &[200, 0, 0, 40].repeat(9), coord, 2.0, 2)
+            payload(x).with_grass(&positions, &[200, 0, 0, 40, 90].repeat(9), coord, 2.0, 2)
         };
         let chunk = with_grass(0.0, [0, 0]);
         let tile = chunk.grass.as_ref().unwrap();
@@ -486,6 +489,8 @@ mod tests {
         );
         assert_eq!(tile.split, render_engine::grass::TileSplit::AntiDiagonal);
         assert_eq!((tile.heights[4], tile.coverage[4]), (0.5, [200, 0, 0, 40]));
+        // The lawn (#255) in the second coverage set.
+        assert_eq!(tile.coverage_1[4], [90, 0, 0, 0]);
         assert!(
             payload(0.0)
                 .with_grass(&[], &[], [0, 0], 2.0, 2)

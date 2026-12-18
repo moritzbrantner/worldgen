@@ -17,8 +17,10 @@
 //! full sward. The four species split it by biome (plains grass, the forest
 //! floor's and alpine short grass, the drylands' dry grass), and the dry
 //! ground beside water grows bank grass instead, as the patches' tall grass
-//! does. The kit's patches keep their own, sparser ecology, so their
-//! placement is unchanged.
+//! does. Tended ground ([`Source::tended`], #255: the gardens round the
+//! houses) grows a mown lawn instead of all of these, fading into them as its
+//! tending fades. The kit's patches keep their own, sparser ecology, so their
+//! placement is unchanged; only their flowers keep off the lawns.
 
 #[cfg(doc)]
 use crate::Species;
@@ -36,11 +38,20 @@ pub enum FieldSpecies {
     Dry = 2,
     /// Tall lush grass on the banks of water.
     Bank = 3,
+    /// A mown lawn on tended ground (#255, render-engine's `GrassSpecies::LAWN`): the gardens
+    /// round the houses.
+    Lawn = 4,
 }
 
 impl FieldSpecies {
-    pub const ALL: [Self; 4] = [Self::Plains, Self::Short, Self::Dry, Self::Bank];
+    pub const ALL: [Self; SPECIES] = [Self::Plains, Self::Short, Self::Dry, Self::Bank, Self::Lawn];
 }
+
+/// How many [`FieldSpecies`] there are: the bytes of a vertex's cover.
+pub const SPECIES: usize = 5;
+
+/// Each [`FieldSpecies`]' coverage at a vertex, in their order, 0 none to 255 full density.
+pub type Cover = [u8; SPECIES];
 
 /// Share of each biome's grass (`worldgen_core::Biome` order) per species
 /// (plains, short, dry): the patches' grasses (`BIOME_GRASSES`) grouped by
@@ -109,10 +120,26 @@ fn sward(source: &Source, vertex: usize) -> f32 {
     let biome = usize::from(source.biomes.get(vertex).copied().unwrap_or(0).min(4));
     let moisture = source.moistures.get(vertex).copied().unwrap_or(0.0);
     let soil = 1.0 - DRY_THINNING * smoothstep(DRY_SOIL[0], DRY_SOIL[1], moisture);
+    BIOME_SWARD[biome]
+        * soil
+        * rock(source, vertex)
+        * ground(source, vertex)
+        * crowns(source, vertex)
+}
+
+/// How much of a vertex's ground a mown lawn closes over where it is tended (#255): whole, as
+/// people water and keep it whatever the biome and the soil, but not on rock, steep ground, the
+/// wet margin or under the crowns' shade, which take it as they take the wild grass.
+fn lawn(source: &Source, vertex: usize) -> f32 {
+    rock(source, vertex) * ground(source, vertex) * crowns(source, vertex)
+}
+
+/// What rock leaves of any grass at a vertex: 1 below the rock, [`ON_ROCK`] on its thin soil,
+/// none on the bare rock above.
+fn rock(source: &Source, vertex: usize) -> f32 {
     let height = source.positions.get(vertex * 3 + 1).copied().unwrap_or(0.0);
-    let rock = (1.0 - (1.0 - ON_ROCK) * smoothstep(ROCK_HEIGHT[0], ROCK_HEIGHT[1], height))
-        * (1.0 - smoothstep(BARE_ROCK_HEIGHT[0], BARE_ROCK_HEIGHT[1], height));
-    BIOME_SWARD[biome] * soil * rock * ground(source, vertex) * crowns(source, vertex)
+    (1.0 - (1.0 - ON_ROCK) * smoothstep(ROCK_HEIGHT[0], ROCK_HEIGHT[1], height))
+        * (1.0 - smoothstep(BARE_ROCK_HEIGHT[0], BARE_ROCK_HEIGHT[1], height))
 }
 
 /// What the slope and the wet margin by the water leave of any grass at a
@@ -144,7 +171,7 @@ pub struct GrassField {
     pub heights: Vec<f32>,
     /// Coverage of each [`FieldSpecies`] at every vertex, 0 none to 255 full
     /// density.
-    pub coverage: Vec<[u8; 4]>,
+    pub coverage: Vec<Cover>,
 }
 
 impl GrassField {
@@ -158,7 +185,7 @@ impl GrassField {
         size: f32,
         resolution: u32,
         positions: &[f32],
-        coverage: Vec<[u8; 4]>,
+        coverage: Vec<Cover>,
     ) -> Self {
         let side = resolution as usize + 1;
         let heights = (0..side * side)
@@ -208,7 +235,7 @@ pub fn grass_field(source: &Source) -> Option<GrassField> {
 
 /// Whether a chunk whose [`grass_cover`] is `cover` grows a grass field
 /// ([`grass_field`]): fine enough to carry a meadow, with grass somewhere.
-pub fn grows_field(source: &Source, cover: &[[u8; 4]]) -> bool {
+pub fn grows_field(source: &Source, cover: &[Cover]) -> bool {
     source.carries_meadow() && cover.iter().any(|c| c.iter().any(|&v| v > 0))
 }
 
@@ -216,7 +243,7 @@ pub fn grows_field(source: &Source, cover: &[[u8; 4]]) -> bool {
 /// any level of detail: what its grass field grows, and what the ground under
 /// the grass is tinted by beyond the field's reach, so the grass hands over to
 /// the terrain without a line (render-engine's `GrassSpecies::ground_color`).
-pub fn grass_cover(source: &Source) -> Vec<[u8; 4]> {
+pub fn grass_cover(source: &Source) -> Vec<Cover> {
     if source.resolution == 0 {
         return Vec::new();
     }
@@ -256,7 +283,7 @@ pub fn grass_cover(source: &Source) -> Vec<[u8; 4]> {
             // A building's ground grows nothing, banks included (#146), nor
             // the ground under water.
             if source.cleared(x, z) || wet(vertex) {
-                coverage.push([0; 4]);
+                coverage.push([0; SPECIES]);
                 continue;
             }
             // The stands: a slow noise opens marginal ground into clumps and
@@ -266,7 +293,7 @@ pub fn grass_cover(source: &Source) -> Vec<[u8; 4]> {
             let grass = sward * stands;
             let biome = usize::from(source.biomes.get(vertex).copied().unwrap_or(0).min(4));
             let banked = bank(row, column);
-            let mut shares = [0.0f32; 4];
+            let mut shares = [0.0f32; SPECIES];
             for (share, weight) in shares.iter_mut().zip(BIOME_SPECIES[biome]) {
                 *share = grass * weight * (1.0 - banked);
             }
@@ -282,6 +309,15 @@ pub fn grass_cover(source: &Source) -> Vec<[u8; 4]> {
                 * (0.45 + 0.4 * value_noise(x, z, 5.0, 14))
                 * ground(source, vertex)
                 * crowns(source, vertex);
+            // Tended ground grows a mown lawn instead of the wild mix, banks included (#255),
+            // handing over to the meadow as its tending fades.
+            let tended = source.tended_at(vertex);
+            if tended > 0.0 {
+                for share in &mut shares {
+                    *share *= 1.0 - tended;
+                }
+                shares[FieldSpecies::Lawn as usize] = tended * lawn(source, vertex);
+            }
             coverage.push(shares.map(|share| (share.clamp(0.0, 1.0) * 255.0).round() as u8));
         }
     }

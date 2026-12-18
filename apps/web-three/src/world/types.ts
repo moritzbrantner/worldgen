@@ -57,6 +57,12 @@ export type ChunkSnapshot = {
    * which the textured ground blends by. Absent from snapshots made before it.
    */
   ground?: Uint8Array;
+  /**
+   * Per lattice vertex, how far people tend the ground, 0–255 (#255, `ChunkSnapshot::tended`): the
+   * gardens round the houses, where the grass field grows a mown lawn. Empty where nothing tends
+   * the chunk, absent from snapshots made before it.
+   */
+  tended?: Uint8Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];
@@ -80,9 +86,9 @@ export type ChunkSnapshot = {
    */
   meadow?: Float32Array;
   /**
-   * The grass field's cover (#156, `worldgen-wasm`'s `meadow_grass`): each of its four species'
-   * coverage at every lattice vertex, four bytes a vertex, at any level of detail. It tints the
-   * ground under the field. Presentation only.
+   * The grass field's cover (#156, `worldgen-wasm`'s `meadow_grass`): each of its species'
+   * (`FIELD_SPECIES`, the lawn's included since #255) coverage at every lattice vertex, a byte a
+   * species, at any level of detail. It tints the ground under the field. Presentation only.
    */
   grassCover?: Uint8Array;
   /** Whether the chunk grows a grass field (#156): its lattice with `grassCover` as coverage. */

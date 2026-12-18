@@ -36,7 +36,8 @@ export function grassSource(search: string): GrassSource {
 
 /**
  * The grass field's species in `worldgen_meadow::field::FieldSpecies` order (plains, short, dry,
- * bank), as `worldgen_scene::meadow::field_species` builds them from render-engine's presets.
+ * bank, lawn), as `worldgen_scene::meadow::field_species` builds them from render-engine's presets.
+ * A chunk's cover holds a byte per species, in this order.
  */
 export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
   GrassSpecies.MEADOW,
@@ -58,6 +59,8 @@ export const FIELD_SPECIES: readonly Readonly<GrassSpeciesParams>[] = [
     dryness: 0.08,
     stiffness: 0.9,
   },
+  // The gardens' mown lawn (#255).
+  GrassSpecies.LAWN,
 ];
 
 /** How far the ground under full grass turns to the grass's ground colour. */
@@ -74,21 +77,22 @@ const GROUNDS = FIELD_SPECIES.map((species) => grassGroundColor(species));
 
 /**
  * Tints RGBA terrain colours (linear, `stride` floats a vertex) towards the field's ground colour by
- * the grass's cover at each vertex (four bytes a vertex, one per species), as
+ * the grass's cover at each vertex (a byte a vertex per {@link FIELD_SPECIES}), as
  * `worldgen_scene::meadow::tint_ground` does: the blades stand on ground of their own colour and
  * hand over to the terrain beyond the field's reach without a line. Under grass the ground takes the
  * grass's hue most of the way already at half cover, keeps its own brightness only as value around
  * the grass's, and darkens where the grass is dense (#163).
  */
 export function tintGround(colors: Float32Array, cover: Uint8Array, stride = 4): void {
-  const vertices = Math.min(Math.floor(cover.length / 4), Math.floor(colors.length / stride));
+  const kinds = FIELD_SPECIES.length;
+  const vertices = Math.min(Math.floor(cover.length / kinds), Math.floor(colors.length / stride));
   for (let vertex = 0; vertex < vertices; vertex += 1) {
     let total = 0;
     let r = 0;
     let g = 0;
     let b = 0;
-    for (let species = 0; species < 4; species += 1) {
-      const weight = (cover[vertex * 4 + species] ?? 0) / 255;
+    for (let species = 0; species < kinds; species += 1) {
+      const weight = (cover[vertex * kinds + species] ?? 0) / 255;
       const ground = GROUNDS[species];
       if (weight <= 0 || !ground) continue;
       total += weight;

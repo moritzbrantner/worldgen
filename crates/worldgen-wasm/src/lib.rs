@@ -205,6 +205,7 @@ pub fn meadow_patches(
     size: f32,
     resolution: u32,
     buildings: JsValue,
+    tended: &[u8],
 ) -> Vec<f32> {
     let clearings = clearings(buildings);
     let source = worldgen_meadow::Source {
@@ -220,6 +221,8 @@ pub fn meadow_patches(
         wetness: &[],
         shade: &[],
         clearings: &clearings,
+        // The flowers keep off the gardens' lawns (#255).
+        tended,
     };
     worldgen_meadow::pack(&worldgen_meadow::place(&source))
 }
@@ -235,8 +238,8 @@ fn clearings(buildings: JsValue) -> Vec<[f32; 5]> {
 /// from [`meadow_grass`].
 #[wasm_bindgen(getter_with_clone)]
 pub struct MeadowGrass {
-    /// Each grass species' coverage at every lattice vertex, four bytes a
-    /// vertex in `worldgen_meadow::field::FieldSpecies` order, at any level of
+    /// Each grass species' coverage at every lattice vertex, five bytes a
+    /// vertex (`worldgen_meadow::field::SPECIES`) in `FieldSpecies` order, at any level of
     /// detail (`grass_cover`): what the ground under the field is tinted by.
     pub cover: Vec<u8>,
     /// Whether the chunk grows a grass field (`grows_field`): its tile is the
@@ -266,6 +269,7 @@ pub fn meadow_grass(
     size: f32,
     resolution: u32,
     buildings: JsValue,
+    tended: &[u8],
 ) -> Result<MeadowGrass, JsValue> {
     let fit = fit_of(plant_fit)?;
     // The buildings' clearings, and the forest floor's pieces, to which the grass gives way.
@@ -292,6 +296,8 @@ pub fn meadow_grass(
         wetness,
         shade: &shade,
         clearings: &clearings,
+        // The gardens grow a mown lawn (#255).
+        tended,
     };
     let cover = worldgen_meadow::field::grass_cover(&source);
     Ok(MeadowGrass {
@@ -434,6 +440,13 @@ fn chunk_to_js(
         &object,
         "ground",
         &js_sys::Uint8Array::from(chunk.ground.as_slice()),
+    )?;
+    // How far people tend the ground (#255): the gardens, where the grass is a mown lawn. Empty
+    // where nothing tends the chunk.
+    set(
+        &object,
+        "tended",
+        &js_sys::Uint8Array::from(chunk.tended.as_slice()),
     )?;
     // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
     // trees and under the understory's pieces, where the grass gives way, and the forests'

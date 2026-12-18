@@ -62,7 +62,7 @@ pub struct Chunk {
     pub canopy: Vec<u8>,
     /// The grass's cover at every terrain vertex (#142), which tints the ground under the grass
     /// field while it is on. Empty where the consumer tinted already.
-    pub grass_cover: Vec<[u8; 4]>,
+    pub grass_cover: Vec<worldgen_meadow::field::Cover>,
     /// The textured ground's masks (#127), RGBA8 a terrain vertex
     /// ([`GroundLayers::masks`]); empty ones mask nothing.
     pub surface_mask: Vec<u8>,

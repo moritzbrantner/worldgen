@@ -43,6 +43,13 @@ The renderers own the kit and fit its compositions to the placement.
   (`BuildingPlacement::clearing`) by 3 m for trees, 1.5 m for shrubs and
   1.2 m for rocks, and the meadow's patches and grass field by the clearing
   itself. A building's clearing lies within its own chunk.
+- **Garden** (#255). The ground round a house is tended: in full out to its
+  hedge's outer side (`GARDEN_LAWN`, 3.8 m beyond the clearing), fading into
+  the wild over 2.5 m more (`BuildingPlacement::garden`, `worldgen-core`'s
+  `land_use`). The snapshot carries the value per vertex
+  (`ChunkSnapshot::tended`); the grass grows a mown lawn there
+  ([grass lab](grass-lab.md#mown-lawns-in-house-gardens-255)). A garden lies
+  within its own chunk too.
 - **Collision.** Rapier receives closed solids in the existing `cave_*`
   trimesh for the floor, walls, lintel, gable, chimney, open door leaf,
   farmhouse partition and furniture. The 1.2 × 2.2 m entrance has a smooth

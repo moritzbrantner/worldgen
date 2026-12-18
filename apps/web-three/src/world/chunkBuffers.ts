@@ -33,5 +33,6 @@ export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
   if (chunk.plants) buffers.add(chunk.plants.buffer as ArrayBuffer);
   if (chunk.canopy) buffers.add(chunk.canopy.buffer as ArrayBuffer);
   if (chunk.ground) buffers.add(chunk.ground.buffer as ArrayBuffer);
+  if (chunk.tended) buffers.add(chunk.tended.buffer as ArrayBuffer);
   return [...buffers];
 }

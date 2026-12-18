@@ -31,6 +31,13 @@ In progress:
   timestamps; the meadow costs about 0.1–1.2 ms of GPU, so GPU-driven expansion
   and culling are not justified.
 
+Next:
+
+- [ ] Settlements: medieval villages to modern towns, linked by roads, generated
+  top-down on one rule system that also takes over hedges, gardens and houses
+  ([settlements](settlements.md)). First milestone: the region plan and a
+  village layout, seen on the minimap and in 3D.
+
 The intended architecture remains: deterministic browser-agnostic Rust generation;
 a thin WASM adapter; R3F/Three.js rendering; Rapier as authoritative interactive
 physics; an optional non-authoritative `physics-engine` stress probe; and a

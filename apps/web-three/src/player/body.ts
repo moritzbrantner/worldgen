@@ -33,6 +33,25 @@ export const playerStatus: PlayerStatus = {
   spawns: 0,
 };
 
+/** Floats per body the composition takes (`worldgen_scene::trample::BODY_FLOATS`). */
+export const BODY_FLOATS = 5;
+const NO_BODIES = new Float32Array(0);
+const playerBody = new Float32Array(BODY_FLOATS);
+
+/**
+ * The bodies moving through the grass field this frame (#254): the player's Rapier capsule packed
+ * as `worldgen_scene::trample::unpack_bodies` reads it (centre, half height, radius) while it
+ * walks; none while it is held at its spawn or no player walks (the river route). The composition
+ * hands them to render-engine, which bends and flattens the blades they reach and lets them
+ * recover; rendering only, nothing feeds back into Rapier. The buffer is reused every call.
+ */
+export function grassBodies(): Float32Array {
+  if (playerStatus.holding) return NO_BODIES;
+  const [x, y, z] = playerStatus.position;
+  playerBody.set([x, y, z, CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS]);
+  return playerBody;
+}
+
 declare global {
   interface Window {
     __worldgenPlayer?: PlayerStatus;

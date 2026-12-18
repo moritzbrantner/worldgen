@@ -485,7 +485,9 @@ impl WorldRenderer {
             .with(|_, live| live.map_or(0, |(gpu, _)| gpu.renderer.pipelines_compiling() as u32))
     }
 
-    /// The next frame's camera (metres, radians) and presentation time (s).
+    /// The next frame's camera (metres, radians), presentation time (s) and the bodies moving
+    /// through the grass field (#254): packed `worldgen_scene::trample::BODY_FLOATS` floats each,
+    /// the player's Rapier capsule.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &self,
@@ -498,8 +500,10 @@ impl WorldRenderer {
         fov_y: f32,
         near: f32,
         time: f32,
+        bodies: &[f32],
     ) -> LaneState {
         self.running.with(|page, _| {
+            page.composition.set_bodies(bodies);
             page.view = view(
                 [eye_x, eye_y, eye_z],
                 [forward_x, forward_y, forward_z],

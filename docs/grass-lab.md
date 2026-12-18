@@ -544,6 +544,58 @@ WebGPU costs what the native viewer costs: 0.29 ms at `house`, within the
 spread elsewhere. WebGL 2's wall times scatter by several milliseconds between
 runs; the fastest of each side are within 0.4 ms at every view.
 
+### The player leaves a trail (#254)
+
+The player pushes the grass field aside and leaves a trail that stands up again: render-engine's
+grass interaction (render-engine#590, Jahrmann and Wimmer's *Responsive Real-Time Grass
+Rendering for General 3D Scenes*, I3D 2017, on a trample map, [techniques](techniques.md)).
+Rendering only: nothing feeds back into Rapier, generation or collision, and the snapshot and
+collision digests do not change.
+
+- **One entry point.** `worldgen_scene::trample` turns bodies into render-engine's grass
+  interactors, and `ChunkScene::set_grass_interactors` hands the frame's list to the `World` once
+  a frame for the native viewer and both browser lanes (when it changed; nothing while the field
+  is off). A body is Rapier's capsule (centre, half height of its straight part, radius; half
+  height 0 for a ball), packed as `BODY_FLOATS` floats for the page.
+- **The page.** Each frame `src/player/body.ts`'s `grassBodies` packs the player's capsule
+  (0.55 m half height, 0.35 m radius) while it walks, none while it is held at its spawn or on
+  the river route, and `RenderLane.frame` hands it to the composition (`WorldRenderer.frame` on
+  WebGPU, the composition worker's `MirroredWorld.frame` on WebGL 2, whose `WorldMirror.prepare`
+  stamps it). No grass code in TypeScript.
+- **The native viewer.** `--trample` (or T) puts a 0.4 m ball at the camera's ground point on the
+  grass (`ChunkScene::grass_ground_at`): fly low to walk a trail. On the river route,
+  `--view X,Z,YAW,PITCH,HEIGHT --trample --capture` rolls a 1.2 m ball across the review view
+  after its still (`RollingBall`, 4 m/s, 7 m ahead, 3 s, as render-engine's
+  `grass_field --trample`) and keeps the stills `view.trample.t1.5`, `t3`, `t5` and `t12`.
+- **The species.** Each stands up again over its own `recovery` with its own `trail_tint`
+  (`meadow::field_species`): the plains as render-engine's meadow (4 s, the lighter, warmer
+  undersides of laid grass), the forest floor's short grass 2 s with little sheen, the tall dry
+  stalks 9 s in pale straw, the banks' wet, lush grass 6 s with a cooler sheen; the
+  gardens' lawn (#255) keeps render-engine's (2 s, a mown lawn's stripes). The page's
+  `FIELD_SPECIES` and `crates/worldgen-meadow/fixtures/grass-field.json` carry the same values.
+- **The rungs.** Each keeps render-engine's trample window: 64, 48 and 32 m around the eye in
+  25, 30 and 33 cm texels at high, medium and low, past every rung's near field, the player's
+  70 cm body two texels or more (`trails_recover_by_species_and_fit_every_rung`).
+
+Natively, `green hills`, `--view -60,-176,215,-48,6 --trample --grass medium`: the ball
+1.5 s and 3 s after its start (top), its trail 2 s after it left and stood up again at 12 s
+(bottom). The trail is the ball's width, its blades laid away from its path and lighter:
+
+![The ball's trail natively at 1.5, 3, 5 and 12 s](images/grass-trail-native.jpg)
+
+In the page, `apps/web-three/scripts/grass-trail.py` starts the player at `?view=-60,-176,215,-25`,
+holds S for 1.5 s (walking backwards, about 10.7 m, so the trail lies ahead of the camera) and
+keeps stills 0.2, 2.5 and 10 s after it stopped, on WebGPU and WebGL 2:
+
+![The player's trail in the page: WebGPU (top) and WebGL 2 (bottom), 0.2, 2.5 and 10 s after it stopped](images/grass-trail-browser.jpg)
+
+On WebGPU the trail runs from the player's feet up the slope where it walked and has stood up again
+by 10 s. On WebGL 2 the player's capsule reaches three-lighting's `GrassField` and its trample map
+holds the trail (read back: 85 texels crushed along the 10 m walk, their ages advancing with the
+scene's clock, the four species' recoveries crossed), but the blades drawn under `WorldMirror` do
+not visibly lie down; only those at the player's feet do. That is render-engine's to draw
+(render-engine#594); worldgen hands both lanes the same bodies.
+
 ## Quality ladder
 
 asset-tooling #960's tiers. The native viewer's rung follows `--quality`, at most medium, unless

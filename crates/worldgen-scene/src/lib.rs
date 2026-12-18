@@ -10,7 +10,9 @@
 //!   shown chunk's trees and shrubs, rocks, meadow patches and buildings as retained instances
 //!   at their levels of detail; the forests' layer draws the ivy and moss too;
 //! - [`sites`]: where the ivy and moss fit on the trees and rocks, measured on the kits' meshes
-//!   until those kits declare it (a bridge, `docs/ivy-and-moss.md`).
+//!   until those kits declare it (a bridge, `docs/ivy-and-moss.md`);
+//! - [`trample`]: the bodies that push the grass field aside and leave a trail (#254), handed to
+//!   the `World` once a frame ([`chunks::ChunkScene::set_grass_interactors`]).
 //!
 //! The kits are required (#194): trees, shrubs, rocks and buildings are drawn from them alone,
 //! and a kit that is not there is an error naming its fetch script
@@ -29,4 +31,5 @@ pub mod outpost;
 pub mod rocks;
 pub mod sites;
 pub mod studio;
+pub mod trample;
 mod transition;

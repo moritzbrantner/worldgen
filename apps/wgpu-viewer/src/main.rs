@@ -52,10 +52,13 @@ use worldgen_runtime::{CHUNK_SIZE, FAR_RING, StreamingProfile, WORLD_HORIZON};
 const DEFAULT_SEED: &str = "green hills";
 const BASE_SPEED: f32 = 24.0;
 const LOOK_SENSITIVITY: f32 = 0.0025;
+/// The radius (m) of the ball at the camera's ground point that pushes the grass aside (#254,
+/// `--trample`, T): about a walker's width.
+const CAMERA_BALL_RADIUS: f32 = 0.4;
 const USAGE: &str = "usage:
-  worldgen-wgpu-viewer [SEED] [--studio RUN_DIR | --landform KIT --at X,Z,SCALE] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache]
+  worldgen-wgpu-viewer [SEED] [--studio RUN_DIR | --landform KIT --at X,Z,SCALE] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache] [--trample]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY | --landform KIT --at X,Z,SCALE] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY | --landform KIT --at X,Z,SCALE] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--trample] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--no-prefetch] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -113,6 +116,9 @@ struct App {
     /// Builds the pipelines from the last launch's (render-engine #391) unless
     /// `--no-pipeline-cache`.
     pipeline_cache: bool,
+    /// Whether a ball at the camera's ground point pushes the grass field aside (#254): `--trample`,
+    /// toggled with T.
+    trample: bool,
     camera: Camera,
     pressed: HashSet<KeyCode>,
     looking: bool,
@@ -236,6 +242,7 @@ impl App {
             forest,
             anti_aliasing,
             pipeline_cache: true,
+            trample: false,
             camera,
             pressed: HashSet::new(),
             looking: false,
@@ -320,6 +327,19 @@ impl App {
         display.chunks.update_buildings(eye);
         display.chunks.update_forest(eye);
         display.chunks.update_rocks(eye);
+        // A ball at the camera's ground point pushes the grass field aside (#254): fly low to
+        // walk a trail through it.
+        let ball = self
+            .trample
+            .then(|| display.chunks.grass_ground_at(eye.x, eye.z))
+            .flatten()
+            .map(|ground| {
+                worldgen_scene::trample::ball_on_ground(
+                    Vec3::new(eye.x, ground, eye.z),
+                    CAMERA_BALL_RADIUS,
+                )
+            });
+        display.chunks.set_grass_interactors(ball.as_slice());
         let scene = if valley {
             scene::plain_scene(eye, forward)
         } else {
@@ -432,6 +452,9 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if code == KeyCode::Escape {
                         event_loop.exit();
+                    }
+                    if code == KeyCode::KeyT && event.state.is_pressed() && !event.repeat {
+                        self.trample = !self.trample;
                     }
                     match event.state {
                         ElementState::Pressed => self.pressed.insert(code),
@@ -554,6 +577,9 @@ fn main() {
     let mut pipeline_cache = true;
     let mut route_pipeline_cache = None;
     let mut plain_ground = false;
+    // A body pushing the grass field aside (#254): the camera's ground point interactively, a ball
+    // rolled across the review view on the river route.
+    let mut trample = false;
     // Temporal anti-aliasing in place of 4× MSAA (#172).
     let mut anti_aliasing = worldgen_light::AntiAliasing::default();
     // The meadow follows the quality profile unless `--grass` says otherwise.
@@ -659,6 +685,7 @@ fn main() {
                 route_pipeline_cache = Some(PathBuf::from(value("--pipeline-cache")))
             }
             "--plain-ground" => plain_ground = true,
+            "--trample" => trample = true,
             "--aa" => {
                 let name = value("--aa");
                 anti_aliasing = worldgen_light::AntiAliasing::from_name(&name)
@@ -771,6 +798,7 @@ fn main() {
             forest,
             plain_ground,
             view,
+            trample,
             anti_aliasing,
             pipeline_cache: route_pipeline_cache,
             studio: studio.zip(focus),
@@ -813,5 +841,6 @@ fn main() {
     );
     app.studio = studio;
     app.pipeline_cache = pipeline_cache;
+    app.trample = trample;
     event_loop.run_app(&mut app).expect("run event loop");
 }

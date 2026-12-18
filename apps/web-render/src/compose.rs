@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glam::Vec3;
-use render_engine::{mesh::MeshData, quality::QualityProfile};
+use render_engine::{grass::GrassInteractor, mesh::MeshData, quality::QualityProfile};
 use render_engine_kits::Kit as ReadKit;
 use worldgen_forest::{KitName as ForestKitName, Model, PieceFit};
 use worldgen_light::SceneLight;
@@ -94,6 +94,9 @@ pub struct Composition {
     /// generation worker ([`Self::plant_fit`]). Errors for a release that is not there or
     /// declares none.
     forest_footprints: BTreeMap<ForestKitName, Result<Vec<(Model, PieceFit)>, Vec<String>>>,
+    /// The bodies moving through the grass field (#254): the page's player, handed to the scene
+    /// every frame ([`Self::update`]).
+    bodies: Vec<GrassInteractor>,
     pub stats: Stats,
     /// The page's clock (ms): `performance.now()` in the browser.
     now: fn() -> f64,
@@ -126,6 +129,7 @@ impl Composition {
             whole_layers: BTreeSet::new(),
             kit_errors: BTreeSet::new(),
             forest_footprints: BTreeMap::new(),
+            bodies: Vec::new(),
             stats: Stats::default(),
             now,
         }
@@ -539,9 +543,18 @@ impl Composition {
         }
     }
 
+    /// The bodies moving through the grass field from the next frame on (#254): packed
+    /// [`worldgen_scene::trample::BODY_FLOATS`] floats each (the player's Rapier capsule: centre,
+    /// half height, radius); empty for none.
+    pub fn set_bodies(&mut self, packed: &[f32]) {
+        self.bodies = worldgen_scene::trample::unpack_bodies(packed);
+    }
+
     /// The frame's updates as seen from `view`: per tile the meadow patches its distance keeps,
-    /// the buildings', forests' and rocks' levels of detail.
+    /// the buildings', forests' and rocks' levels of detail, and the bodies pushing the grass
+    /// field aside (#254).
     pub fn update(&mut self, scene: &mut ChunkScene, view: &View) {
+        scene.set_grass_interactors(&self.bodies);
         self.stats.meadow = scene.update_meadow(view.eye);
         scene.update_buildings(view.eye, view.fov_y);
         self.stats.forest_edits = scene.update_forest(view.eye).edits;

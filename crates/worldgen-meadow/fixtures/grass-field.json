@@ -95,7 +95,7 @@
       ],
       "lean": 0.35,
       "perceptualRoughness": 0.6,
-      "recovery": 1.5,
+      "recovery": 2.0,
       "rootColor": [
         0.026,
         0.058,
@@ -109,8 +109,8 @@
         0.045
       ],
       "trailTint": [
-        1.15,
-        1.12,
+        1.1,
+        1.08,
         1.0
       ],
       "translucency": 0.3,
@@ -179,7 +179,7 @@
       ],
       "lean": 0.25,
       "perceptualRoughness": 0.55,
-      "recovery": 4.0,
+      "recovery": 6.0,
       "rootColor": [
         0.024,
         0.06,
@@ -193,9 +193,9 @@
         0.065
       ],
       "trailTint": [
-        1.25,
+        1.15,
         1.2,
-        0.95
+        1.05
       ],
       "translucency": 0.35,
       "variation": 0.65,

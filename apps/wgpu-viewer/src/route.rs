@@ -64,6 +64,15 @@ pub(crate) const VIDEO_STRIDE: u32 = 2;
 pub(crate) const QUALITY_STRIDE: u32 = 30;
 /// Timed frames at each acceptance view (#129).
 const VIEW_FRAMES: u32 = 120;
+/// The ball `--trample` rolls across the review view's grass (#254), as render-engine's
+/// `grass_field --trample` does: 1.2 m wide at 4 m/s, 7 m ahead of the eye from 6 m left to
+/// 6 m right (3 s), kept at these seconds after its start: rolling, just gone, recovering and
+/// stood up again (the plains' 4 s and the dry stalks' 9 s after it passed).
+const TRAMPLE_RADIUS: f32 = 0.6;
+const TRAMPLE_SPEED: f32 = 4.0;
+const TRAMPLE_AHEAD: f32 = 7.0;
+const TRAMPLE_HALF_WIDTH: f32 = 6.0;
+pub const TRAMPLE_STILLS: [f32; 4] = [1.5, 3.0, 5.0, 12.0];
 /// Far plane and fog distance of both modes, metres.
 pub const VALLEY_FAR: f32 = 2600.0;
 /// Ring radius in 240 m chunks: covers [`VALLEY_FAR`].
@@ -152,6 +161,9 @@ pub struct RouteOptions {
     pub plain_ground: bool,
     /// A review view flown after the river route's views (#168, `--view`).
     pub view: Option<ReviewView>,
+    /// Rolls a ball across the review view's grass after its still and keeps stills of its
+    /// trail as it recovers (#254, `--trample`, [`TRAMPLE_STILLS`]).
+    pub trample: bool,
     /// How the river route's edges are smoothed (#172, `--aa`).
     pub anti_aliasing: worldgen_light::AntiAliasing,
     /// A pipeline cache file (`--pipeline-cache FILE`, render-engine #391): read before the
@@ -1087,6 +1099,70 @@ pub fn run(options: &RouteOptions) -> Result<Value, &'static str> {
         view_levels.push(chunks.building_levels());
         view_forest.push(chunks.forest_levels());
         view_rocks.push((chunks.rock_levels(), chunks.shown_instances()));
+    }
+
+    // The trail a ball leaves through the review view's grass (#254, `--trample`): rolled across
+    // the view from its still on, the scene's clock running, its stills kept as it recovers.
+    // Untimed: no frame record, no GPU timer.
+    let review = options.view.and(views.last());
+    if let (true, Some(view)) = (options.trample, review) {
+        let pose = Pose {
+            position: Vec3::from(view.pose.position),
+            yaw: view.pose.yaw,
+            pitch: view.pose.pitch,
+        };
+        let ball = worldgen_scene::trample::RollingBall::across(
+            pose.position,
+            pose.forward(),
+            TRAMPLE_AHEAD,
+            TRAMPLE_HALF_WIDTH,
+            TRAMPLE_SPEED,
+            TRAMPLE_RADIUS,
+        );
+        let last = TRAMPLE_STILLS[TRAMPLE_STILLS.len() - 1];
+        let mut kept = 0;
+        for step in 0..=(last * FPS as f32).round() as u32 {
+            let seconds = step as f32 / FPS as f32;
+            let rolling = ball.interactor(seconds, |x, z| chunks.grass_ground_at(x, z));
+            chunks.set_grass_interactors(rolling.as_slice());
+            stats.apply(&mut chunks, &mut streamer);
+            chunks.present(streamer.center(), streamer.desired(), true);
+            chunks.update_meadow(pose.position);
+            chunks.update_buildings(pose.position);
+            chunks.update_forest(pose.position);
+            chunks.update_rocks(pose.position);
+            let scene = frame_scene(&pose, view_time + seconds);
+            renderer.prepare(&mut viewport, chunks.world(), &scene, &[]);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.encode(
+                &mut encoder,
+                &viewport,
+                chunks.world(),
+                &target.color_view,
+                None,
+            );
+            let still = TRAMPLE_STILLS
+                .get(kept)
+                .filter(|&&at| seconds + 0.5 / FPS as f32 >= at)
+                .copied();
+            if options.capture && still.is_some() {
+                target.copy_out(&mut encoder);
+            }
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::Poll).expect("device poll");
+            if let Some(at) = still {
+                kept += 1;
+                if options.capture {
+                    let pixels = target.read(device);
+                    write_png(
+                        &stills_dir.join(format!("{}.trample.t{at}.png", view.name)),
+                        &pixels,
+                        options,
+                    );
+                }
+            }
+        }
+        chunks.set_grass_interactors(&[]);
     }
 
     if let Some(timer) = timer.as_mut() {

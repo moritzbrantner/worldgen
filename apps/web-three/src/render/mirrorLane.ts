@@ -277,7 +277,12 @@ export async function startMirrorLane(
     readKits: composed.readKits,
     setMeadow: composed.setMeadow,
     setLighting: composed.setLighting,
-    frame(scene: Scene, camera: PerspectiveCamera, seconds: number): LaneState {
+    frame(
+      scene: Scene,
+      camera: PerspectiveCamera,
+      seconds: number,
+      bodies: Float32Array,
+    ): LaneState {
       if (failure) return "failed";
       if (gl.isContextLost()) return "recovering";
       const begun = performance.now();
@@ -296,6 +301,8 @@ export async function startMirrorLane(
             fovY: (camera.fov * Math.PI) / 180,
             near: camera.near,
             time: seconds,
+            // Copied with the call: the page's buffer is reused next frame.
+            bodies: bodies.slice(),
             report: stats.frames % REPORT_FRAMES === 0,
           },
           false,

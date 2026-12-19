@@ -11,6 +11,6 @@ license.workspace = true
 [dependencies]
 
 [dev-dependencies]
-glam = "0.34"
+glam = "=0.34.3"
 # The grass field fixture the page's ground tint is checked against (#156).
 serde_json.workspace = true

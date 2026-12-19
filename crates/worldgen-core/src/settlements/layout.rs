@@ -29,6 +29,7 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use super::geometry::{Bounds, Rect, along, direction};
+use super::plots::{Content, Part, PlotBoundary};
 use super::region::{dry_edge, fords, gate, roads_near, route};
 use super::rules::{GreenRules, KindRules, PlotUse, SettlementKind, WayLevel, WayStyle};
 use super::ways::{Way, WayKind};
@@ -73,7 +74,7 @@ pub struct Block {
 }
 
 /// A plot (levels 3 and 4) and its use.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Plot {
     /// Its ground: an oriented rectangle whose front (+z) faces its street or
     /// the green; for the green, its bounds.
@@ -88,6 +89,15 @@ pub struct Plot {
     pub house: Option<BuildingPlacement>,
     /// The green's outline, for the green.
     pub green: Option<Green>,
+    /// How well off its people are, `0` to `1` (#268): its boundaries
+    /// follow it.
+    pub wealth: f32,
+    /// Its parts, front to back (#268, [`super::plots`]).
+    pub parts: Vec<Part>,
+    /// Its boundaries along its edges, with their gates (#268).
+    pub boundaries: Vec<PlotBoundary>,
+    /// What stands in it (#268): its trees and the garden kit's pieces.
+    pub contents: Vec<Content>,
 }
 
 /// One settlement, from a lone farm to a village.
@@ -100,6 +110,10 @@ pub struct Settlement {
     pub streets: Vec<Way>,
     pub blocks: Vec<Block>,
     pub plots: Vec<Plot>,
+    /// The ground its plots lay (#268): the paths from the doors and down
+    /// the kitchen gardens, the beds and the yards, each drawn as a way's
+    /// ribbon is but never levelled.
+    pub grounds: Vec<Way>,
     /// The bounds of its streets and plots.
     pub bounds: Bounds,
 }
@@ -315,7 +329,7 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
                     blocks.push(Block { way: index, side });
                 }
             }
-            WayKind::Road => {}
+            WayKind::Road | WayKind::Path | WayKind::Patch => {}
         }
     }
     blocks.sort_by_key(|block| match streets[block.way].kind {
@@ -340,21 +354,15 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         for rect in cut(
             memo, cell, &rules, &site, way, block, &streets, &roads, &plots, &mut index,
         ) {
-            plots.push(Plot {
-                rect,
-                use_: PlotUse::Garden,
-                block: Some(block_index),
-                gate: None,
-                house: None,
-                green: None,
-            });
+            plots.push(Plot::new(rect, PlotUse::Garden, Some(block_index)));
         }
     }
 
     // Level 4: each plot's use, and a house plot's house. Houses go where
     // the rules place them on house plots, nearer the street by the green
-    // (#266); a plot without one is a tended garden or, farther out or too
-    // steep for a house, meadow.
+    // (#266); a plot without one is a kitchen garden, an orchard or a
+    // pasture by how far out it lies, and one too steep for a house an
+    // orchard or a pasture (#268).
     let setback = memo
         .rules
         .house()
@@ -362,8 +370,11 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         .map(|(setback, _, _)| setback);
     let between = |range: [f32; 2], out: f32| range[0] + (range[1] - range[0]) * out;
     for (k, plot) in plots.iter_mut().enumerate() {
-        let [draw, garden, _, _] = units(memo, cell, k, 0x5e77_0004);
+        let [draw, garden, wealth, _] = units(memo, cell, k, 0x5e77_0004);
         let out = outward(&site, &rules, plot.rect.centre);
+        // Better off by the green (#268): their boundaries follow.
+        let core = memo.rules.plots.boundaries.core_wealth;
+        plot.wealth = core * (1.0 - out.clamp(0.0, 1.0)) + (1.0 - core) * wealth;
         let mut steep = false;
         if let Some(setback) = setback
             && draw < between(rules.house_share, out)
@@ -371,29 +382,31 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
             plot.house = plot_house(memo, cell, k, &plot.rect, between(setback, out));
             steep = plot.house.is_none();
         }
+        // Steep for a house, or rising too much for a kitchen garden (#268):
+        // an orchard or a pasture, never empty.
+        let steep = steep || rise(memo, &plot.rect) > memo.rules.plots.steep_rise;
         plot.use_ = if plot.house.is_some() {
             PlotUse::House
-        } else if !steep && garden < between(rules.garden_share, out) {
-            PlotUse::Garden
         } else {
-            PlotUse::Meadow
+            memo.rules.vacant_use(&rules, out, steep, garden)
         };
     }
     if let Some(green) = green {
         let reach = green.radius * lobed_most(green.lobes);
+        let rect = Rect {
+            centre: green.centre,
+            half: [reach, reach],
+            yaw: 0.0,
+        };
         plots.push(Plot {
-            rect: Rect {
-                centre: green.centre,
-                half: [reach, reach],
-                yaw: 0.0,
-            },
-            use_: PlotUse::Green,
-            block: None,
-            gate: None,
-            house: None,
             green: Some(green),
+            ..Plot::new(rect, PlotUse::Green, None)
         });
     }
+    // Levels 4 and 5 within the plots (#268): each plot's parts, its
+    // boundaries and what fills each part.
+    let all_ways: Vec<&Way> = streets.iter().chain(&roads).collect();
+    let grounds = super::plots::furnish(memo, cell, &mut plots, &all_ways);
     let bounds = streets
         .iter()
         .flat_map(|street| street.points.iter().copied())
@@ -406,8 +419,42 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         streets,
         blocks,
         plots,
+        grounds,
         bounds,
     })
+}
+
+/// How far (m) the ground rises across `rect`, from its lowest to its highest
+/// of its corners and middle, on the world's own seeds (#268).
+pub(crate) fn rise(memo: &Memo, rect: &Rect) -> f32 {
+    let heights = rect
+        .corners()
+        .into_iter()
+        .chain([rect.centre])
+        .map(|[x, z]| memo.coarse.height(x, z));
+    let (low, high) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), y| {
+        (l.min(y), h.max(y))
+    });
+    high - low
+}
+
+impl Plot {
+    /// A plot of `use_` on `rect`, cut from block `block`, not yet divided
+    /// or furnished.
+    pub(crate) fn new(rect: Rect, use_: PlotUse, block: Option<usize>) -> Self {
+        Self {
+            rect,
+            use_,
+            block,
+            gate: None,
+            house: None,
+            green: None,
+            wealth: 0.0,
+            parts: Vec::new(),
+            boundaries: Vec::new(),
+            contents: Vec::new(),
+        }
+    }
 }
 
 /// The most [`lobed`] can be for `lobes`.
@@ -829,19 +876,26 @@ pub(crate) fn farm(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     };
     // The house's door is the middle of the plan's front, the plot's too.
     let [door_x, _] = plan.door();
+    let [wealth, _, _, _] = cell_units(cell[0], cell[1], memo.key, 0xfa53_0002);
+    let mut plots = vec![Plot {
+        gate: Some(door_x),
+        house: Some(house),
+        wealth: (1.0 - rules.plots.boundaries.core_wealth) * wealth,
+        ..Plot::new(rect, PlotUse::House, None)
+    }];
+    let roads: Vec<Way> = roads_near(memo, rect.bounds().grow(20.0))
+        .iter()
+        .map(|road| road.way.clone())
+        .collect();
+    let ways: Vec<&Way> = roads.iter().collect();
+    let grounds = super::plots::furnish(memo, cell, &mut plots, &ways);
     Some(Settlement {
         site,
         green: None,
         streets: Vec::new(),
         blocks: Vec::new(),
-        plots: vec![Plot {
-            rect,
-            use_: PlotUse::House,
-            block: None,
-            gate: Some(door_x),
-            house: Some(house),
-            green: None,
-        }],
+        plots,
+        grounds,
         bounds: rect.bounds(),
     })
 }

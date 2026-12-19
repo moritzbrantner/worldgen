@@ -31,24 +31,29 @@ use worldgen_core::settlements::{SettlementRules, WayMesh, WaySurface};
 
 use crate::layers::GroundLayers;
 
-/// The way surfaces the settlement rules draw: their layers are required (#194).
+/// The surfaces the settlement rules draw, the ways' and the plots' beds, yards and paths
+/// (#268): their layers are required (#194).
 pub fn way_surfaces() -> Vec<WaySurface> {
-    let mut surfaces: Vec<WaySurface> = SettlementRules::MEDIEVAL
-        .ways
-        .iter()
-        .flat_map(|rule| rule.style.surfaces.iter().map(|(_, surface)| *surface))
-        .collect();
-    surfaces.sort();
-    surfaces.dedup();
-    surfaces
+    SettlementRules::MEDIEVAL.ground_surfaces()
+}
+
+/// How a way surface's layer is tinted (#268): to the surface's colour on average
+/// ([`WaySurface::color`]) over the layer's own mean colour, as the textured ground's layers are
+/// tinted to its vertex colours ([`GroundLayers::tint`]). The ribbon and the ground its edge fades
+/// into, which takes the same colour, then meet, and the cobbles read as grey stone, not as the
+/// gravel's and earth's brown, from the walk-in and from above.
+pub fn way_tint(ground: &GroundLayers, surface: WaySurface) -> Vec4 {
+    let mean = ground.way_means[usize::from(surface.index())];
+    (Vec3::from_array(surface.color()) / mean.max(Vec3::splat(0.01))).extend(1.0)
 }
 
 /// The material of way surface layer `layer` of `ground`'s library: blended by the vertex
-/// coverage, mapped in the world, casting no shadow.
+/// coverage, mapped in the world, tinted to its surface's colour ([`way_tint`]), casting no
+/// shadow.
 pub fn way_material(ground: &GroundLayers, surface: WaySurface) -> Option<StandardMaterial> {
     let layer = ground.way(surface)?;
     Some(StandardMaterial {
-        base_color: Vec4::ONE,
+        base_color: way_tint(ground, surface),
         perceptual_roughness: layer.perceptual_roughness,
         alpha_mode: AlphaMode::Blend,
         // Coverage is not a silhouette: the ground under it casts and takes the shadows.
@@ -137,12 +142,63 @@ pub fn packed_way_meshes(vertices: &[f32], indices: &[u32]) -> Vec<(WaySurface, 
 mod tests {
     use super::*;
 
+    /// A way's layer is tinted to its surface's colour on average (#268), as the ground's
+    /// layers are to the vertex colours: the ribbon meets the worn ground round it, and the
+    /// cobbles read grey, apart from the gravel's and earth's brown.
+    #[test]
+    fn a_way_layer_is_tinted_to_its_surface_colour_on_average() {
+        use render_engine::{
+            layered::{LayerLibrary, SurfaceLayer},
+            material::TextureData,
+            wgpu,
+        };
+        let mut world = World::mirrored();
+        let texel = TextureData {
+            width: 1,
+            height: 1,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            levels: vec![vec![200; 4]],
+            sampler: Default::default(),
+        };
+        let library = LayerLibrary {
+            colors: world.add_texture_array(&[texel]),
+            normals: None,
+        };
+        let layer = SurfaceLayer::new(0, 2.0);
+        let mut ground = GroundLayers::new(library, [layer; 4], [Vec3::splat(0.5); 4]);
+        // The set's means for gravel, earth, mud and cobbles (`greyhaven-terrain`).
+        ground.way_means = [
+            Vec3::new(0.177, 0.135, 0.084),
+            Vec3::new(0.30, 0.222, 0.151),
+            Vec3::new(0.08, 0.063, 0.042),
+            Vec3::new(0.20, 0.169, 0.113),
+        ];
+        for surface in WaySurface::ALL {
+            let mean = ground.way_means[usize::from(surface.index())];
+            let drawn = way_tint(&ground, surface).truncate() * mean;
+            assert!(
+                (drawn - Vec3::from_array(surface.color()))
+                    .abs()
+                    .max_element()
+                    < 1e-5
+            );
+        }
+        // Grey stone: the cobbles' colour is nearly neutral, the gravel's and earth's brown.
+        let chroma = |c: [f32; 3]| (c[0] - c[2]) / c[0];
+        assert!(chroma(WaySurface::Cobble.color()) < 0.15);
+        assert!(
+            chroma(WaySurface::Gravel.color()) > 0.4 && chroma(WaySurface::Earth.color()) > 0.4
+        );
+    }
+
     #[test]
     fn the_rules_draw_gravel_and_earth_and_the_coverage_is_the_alpha() {
         let surfaces = way_surfaces();
         assert!(surfaces.contains(&WaySurface::Gravel) && surfaces.contains(&WaySurface::Earth));
-        // Cobbles through the villages' cores (asset-tooling#1184).
+        // Cobbles through the villages' cores (asset-tooling#1184); the kitchen gardens' dug
+        // beds (#268).
         assert!(surfaces.contains(&WaySurface::Cobble));
+        assert!(surfaces.contains(&WaySurface::Mud));
         let mesh = WayMesh {
             surface: WaySurface::Earth,
             positions: vec![0.0; 9],

@@ -32,6 +32,7 @@
 mod geometry;
 mod layout;
 mod placements;
+mod plots;
 mod region;
 mod rules;
 mod ways;
@@ -45,11 +46,15 @@ use serde::Serialize;
 pub use geometry::{Bounds, Rect};
 pub use layout::{Block, Green, Plot, Settlement};
 pub(crate) use placements::hedge_shrubs;
+pub(crate) use plots::garden_trees;
+pub use plots::{Content, Part, Piece, PlotBoundary};
 pub use region::{Road, suitability};
 pub use rules::{
-    COBBLED_CORE, Context, Edge, Era, FarmRules, GreenRules, KindRules, LaneRules, Opening,
-    PathRules, Placement, PlacementRule, PlotSize, PlotUse, Profile, RegionRules, RoadRules,
-    SettlementKind, SettlementRules, SuitabilityRules, WayKindRule, WayLevel, WayStyle, WaySurface,
+    Band, Boundary, BoundaryRule, BoundaryRules, COBBLED_CORE, Context, Depth, DivisionRule, Edge,
+    EdgeKind, Era, FarmRules, GreenRules, KindRules, LaneRules, PATH_SURFACE, PartUse, PathRules,
+    Placement, PlacementRule, PlotRules, PlotSize, PlotUse, Profile, Prop, RegionRules, RoadRules,
+    SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind, VacantUse, WayKindRule,
+    WayLevel, WayStyle, WaySurface,
 };
 pub use ways::{
     Ground, Projection, SHOULDER, STATION, TRANSITION, WAY_FLOATS, Way, WayKind, WayMesh,
@@ -103,11 +108,24 @@ pub fn way_verge(style: &WayStyle) -> [f32; 2] {
     [-(narrowest * 0.8).min(0.6), 0.5]
 }
 
-/// Where under a house its bare ground eases into the lawn (#263): metres
-/// inside its walls, bare from the first, lawn from the second. Inside, so
-/// the ground lattice (2 m apart near the eye) blends it out by the walls
-/// and the lawn meets the house; no apron of bare ground shows round it.
-pub const HOUSE_SKIRT: [f32; 2] = [1.2, 0.4];
+/// Where the ground under a plot's patch (a bed, a yard) is bare (#268),
+/// metres from its edge: in full to its edge, grass from the second. On the
+/// 2 m lattice the walks between a kitchen garden's beds are dug soil too.
+pub const PATCH_VERGE: [f32; 2] = [0.0, 0.7];
+
+/// Where the ground under a plot's path is bare (#268), metres from its edge:
+/// in its middle only, the lawn growing to its edge, so no pale patch of
+/// thinned lawn shows round it on the 2 m lattice. Its ribbon draws it.
+pub const PATH_VERGE: [f32; 2] = [-0.45, 0.15];
+
+/// Where under a house its bare ground eases into the garden (#263): metres
+/// inside its walls, bare from the first, grass from the second. A lattice
+/// step (2 m near the eye) inside (#268), so no vertex outside the walls is
+/// bare and the grass between a bare vertex and the next thins only under
+/// the walls: no pale patch shows round the house on the lattice. The grass
+/// keeps off the footprint by the house's own clearing
+/// ([`BuildingPlacement::grass_clearing`]).
+pub const HOUSE_SKIRT: [f32; 2] = [2.4, 1.4];
 
 /// Entries a memo map keeps before it starts over.
 const MEMO_CAP: usize = 1 << 14;
@@ -222,8 +240,8 @@ pub struct SettlementPlan {
     /// Hamlets and villages by region cell, then farms by farm cell.
     pub settlements: Vec<Arc<Settlement>>,
     pub roads: Vec<Arc<Road>>,
-    /// The lawn rule's fade and plot uses, if the rules have one.
-    lawn: Option<(f32, &'static [PlotUse])>,
+    /// The lawn rule's fade and the parts it mows, if the rules have one.
+    lawn: Option<(f32, &'static [PartUse])>,
     rules: Option<SettlementRules>,
 }
 
@@ -306,6 +324,28 @@ impl SettlementPlan {
         )
     }
 
+    /// Every path, bed and yard the plan's plots lay on the ground (#268).
+    pub fn grounds(&self) -> impl Iterator<Item = &Way> + '_ {
+        self.settlements
+            .iter()
+            .flat_map(|settlement| settlement.grounds.iter())
+    }
+
+    /// The ways and the plots' ground: everything drawn as a ribbon (#266,
+    /// #268).
+    pub fn surfaces(&self) -> impl Iterator<Item = &Way> + '_ {
+        self.ways().chain(self.grounds())
+    }
+
+    /// The plots' ground whose bounds, `reach` metres larger, hold `point`.
+    fn grounds_near(&self, point: [f32; 2], reach: f32) -> impl Iterator<Item = &Way> + '_ {
+        self.settlements
+            .iter()
+            .filter(move |settlement| settlement.bounds.grow(reach).contains(point))
+            .flat_map(|settlement| settlement.grounds.iter())
+            .filter(move |way| way.bounds.grow(reach).contains(point))
+    }
+
     /// The ways whose bounds, `reach` metres larger, hold `point`.
     fn ways_near(&self, point: [f32; 2], reach: f32) -> impl Iterator<Item = &Way> + '_ {
         self.roads
@@ -322,13 +362,23 @@ impl SettlementPlan {
 
     /// The ways' surface at `point` and how much of the ground there it
     /// covers, `0` to `1` (#266): whole on it, easing out over its verge
-    /// ([`way_verge`]); on a grass track, its ruts only. Where ways meet, the
-    /// one covering most.
+    /// ([`way_verge`]); on a grass track, its ruts only. The plots' paths,
+    /// beds and yards are surfaces too (#268). Where ways meet, the one
+    /// covering most.
     pub fn surface_at(&self, point: [f32; 2]) -> Option<(WaySurface, f32)> {
         let mut best: Option<(WaySurface, f32)> = None;
-        for way in self.ways_near(point, WAY_EDGE) {
+        for way in self
+            .ways_near(point, WAY_EDGE)
+            .chain(self.grounds_near(point, WAY_EDGE))
+        {
             let (off, surface) = way.off_surface(point);
-            let [bare, grass] = way_verge(&way.style);
+            let [bare, grass] = match way.kind {
+                // A bed or a yard is dug or trodden to its edge (#268): on the 2 m lattice the
+                // walks between beds are bare as well, a dug garden.
+                WayKind::Patch => PATCH_VERGE,
+                WayKind::Path => PATH_VERGE,
+                _ => way_verge(&way.style),
+            };
             let share = 1.0 - smoothstep(bare, grass, off);
             if share > best.map_or(0.0, |(_, most)| most) {
                 best = Some((surface, share));
@@ -387,12 +437,11 @@ impl SettlementPlan {
     }
 
     /// How much of the ground at `point` the houses keep bare, `0` to `1`
-    /// (#263): the ground under each house, easing into its garden's lawn
-    /// within [`HOUSE_SKIRT`] of its walls, and the trodden path the house
-    /// rule lays from its door steps to the street or the gate. The rest of
-    /// a house's clearing is lawn: the scenery keeps off it, the grass not.
+    /// (#263): the ground under each house, easing into its garden within
+    /// [`HOUSE_SKIRT`] of its walls. The rest of a house's clearing is its
+    /// garden: the scenery keeps off it, the grass not. The door's path is
+    /// a ribbon of its own since #268 ([`Self::grounds`]).
     pub fn house_bare(&self, point: [f32; 2]) -> f32 {
-        let path = self.rules.and_then(|rules| rules.house()).map(|h| h.1);
         let mut most = 0.0f32;
         for (_, plot) in self.plots() {
             let Some(house) = plot.house else {
@@ -418,16 +467,6 @@ impl SettlementPlan {
             let [lx, lz] = walls.local(point);
             let inside = (hx - lx.abs()).min(hz - lz.abs());
             most = most.max(smoothstep(HOUSE_SKIRT[1], HOUSE_SKIRT[0], inside));
-            if let Some(path) = path.filter(|&path| path > 0.0) {
-                let [door_x, door_z] = house.plan.door();
-                let [dx, _, dz] = house.to_world([door_x, 0.0, door_z]);
-                let [lx, _] = plot.rect.local([dx, dz]);
-                // Out through the front, a little onto the street or past
-                // the gate.
-                let out = plot.rect.world([lx, plot.rect.half[1] + 1.5]);
-                let off = geometry::segment_distance(point, [dx, dz], out);
-                most = most.max(1.0 - smoothstep(path * 0.5 - 0.2, path * 0.5 + 0.6, off));
-            }
             if most >= 1.0 {
                 break;
             }
@@ -467,15 +506,33 @@ impl SettlementPlan {
     /// The tended areas the lawn rule lays (#255): every plot of its uses,
     /// tended in full and fading out beyond; the green round.
     pub fn tended_areas(&self) -> Vec<TendedArea> {
-        let Some((fade, uses)) = self.lawn else {
+        if self.lawn.is_none() {
             return Vec::new();
-        };
+        }
         self.plots()
-            .filter(|(_, plot)| uses.contains(&plot.use_))
-            .map(|(_, plot)| plot.tended(fade))
+            .flat_map(|(_, plot)| plot.tended_parts(self.lawn))
+            .collect()
+    }
+
+    /// Where people grow flowers (#268): every part the flowers rule names,
+    /// in full on it and fading over [`FLOWER_FADE`] beyond, as tended
+    /// ground's areas are laid ([`crate::tended_layer`]).
+    pub fn flower_areas(&self) -> Vec<TendedArea> {
+        self.plots()
+            .flat_map(|(_, plot)| plot.parts.iter())
+            .filter(|part| part.blooms)
+            .map(|part| TendedArea {
+                area: part.rect.as_clearing(),
+                full: 0.0,
+                fade: FLOWER_FADE,
+                lobes: [0.0; 4],
+            })
             .collect()
     }
 }
+
+/// Over how many metres beyond a front garden its flowers thin out (#268).
+pub const FLOWER_FADE: f32 = 0.8;
 
 impl Plot {
     /// How far outside the plot `point` lies, metres; 0 inside. The green
@@ -485,6 +542,27 @@ impl Plot {
             return green.outside(point);
         }
         self.rect.outside(point)
+    }
+
+    /// The parts of the plot the lawn rule (`lawn`: its fade and parts) mows
+    /// (#268), as tended ground: each part's rectangle, the green round.
+    pub fn tended_parts(
+        &self,
+        lawn: Option<(f32, &'static [PartUse])>,
+    ) -> impl Iterator<Item = TendedArea> + '_ {
+        let fade = lawn.map_or(0.0, |(fade, _)| fade);
+        self.parts
+            .iter()
+            .filter(move |part| lawn.is_some_and(|(_, parts)| parts.contains(&part.use_)))
+            .map(move |part| match self.green {
+                Some(_) => self.tended(fade),
+                None => TendedArea {
+                    area: part.rect.as_clearing(),
+                    full: 0.0,
+                    fade,
+                    lobes: [0.0; 4],
+                },
+            })
     }
 
     /// The plot as tended ground, fading out over `fade` metres beyond it.

@@ -166,6 +166,10 @@ pub struct Source<'a> {
     /// `ChunkSnapshot::tended`, #255): the grass field grows a mown lawn there instead of the
     /// wild meadow, and nothing blooms. Empty: wild ground everywhere.
     pub tended: &'a [u8],
+    /// How far people grow flowers at each vertex, `0..=255` (`worldgen_core`'s
+    /// `ChunkSnapshot::flowers`, #268): the front gardens, where the meadow blooms on the lawn.
+    /// Empty: none.
+    pub flowers: &'a [u8],
     /// How much of the ground people keep bare at each vertex, `0..=255` (`worldgen_core`'s
     /// `ChunkSnapshot::bare`, #259): the roads, streets and houses' clearings, whichever chunk owns
     /// the house. No grass grows there and no patch stands there. Empty: none.
@@ -191,6 +195,11 @@ impl Source<'_> {
         };
         let side = self.resolution as usize + 1;
         self.bare_at(index(z, self.coord[1]) * side + index(x, self.coord[0]))
+    }
+
+    /// How far people grow flowers at a vertex, 0 to 1 ([`Self::flowers`]).
+    pub fn flowers_at(&self, vertex: usize) -> f32 {
+        f32::from(self.flowers.get(vertex).copied().unwrap_or(0)) / 255.0
     }
 
     /// How far people tend the ground at a vertex, 0 wild to 1 kept ([`Self::tended`]).
@@ -380,44 +389,59 @@ const HOUSE_CLEARING: f32 = 3.0;
 /// often, in their own patches. Nothing blooms in the forests' biome or
 /// gloom, under or at the edge of water, on steep ground, on rock (the
 /// high ground worldgen-core colours as rock) or on the gardens' mown lawns
-/// ([`Source::tended`], #255), whose edge blooms. A pure function of the
-/// snapshot, so every lane agrees; the grass field shortens its sward where
-/// the meadow blooms ([`field::grass_cover`]) and the kit's patches turn to
-/// flower clusters ([`FLOWERS_IN_BLOOM`]).
+/// ([`Source::tended`], #255), whose edge blooms. Where people grow flowers
+/// ([`Source::flowers`], #268: the front gardens) it blooms on the lawn too,
+/// in clumps. A pure function of the snapshot, so every lane agrees; the
+/// grass field shortens its sward where the meadow blooms
+/// ([`field::grass_cover`]) and the kit's patches turn to flower clusters
+/// ([`FLOWERS_IN_BLOOM`]).
 pub fn bloom(source: &Source, vertex: usize) -> f32 {
     let at = |k: usize| source.positions.get(vertex * 3 + k).copied().unwrap_or(0.0);
     bloom_at(source, at(0), at(2), bloom_ground(source, vertex))
 }
 
 /// What a vertex's ground lets bloom ([`bloom`]): how much of it may bloom
-/// at all (its biome, the water, the slope, rock and the forest's gloom), and
-/// how much of a forest edge it is; interpolated across a lattice cell for a
-/// point in it.
-fn bloom_ground(source: &Source, vertex: usize) -> [f32; 2] {
+/// at all (its biome, the water, the slope, rock and the forest's gloom), how
+/// much of a forest edge it is, and how far people grow flowers there;
+/// interpolated across a lattice cell for a point in it.
+fn bloom_ground(source: &Source, vertex: usize) -> [f32; 3] {
     let at = |k: usize| source.positions.get(vertex * 3 + k).copied().unwrap_or(0.0);
     if source.water_depths.get(vertex).copied().unwrap_or(0.0) > 0.0 {
-        return [0.0; 2];
+        return [0.0; 3];
     }
     let biome = BIOME_BLOOM[usize::from(source.biomes.get(vertex).copied().unwrap_or(0).min(4))];
     let wetness = source.wetness.get(vertex).copied().unwrap_or(0.0);
     let upright = source.normals.get(vertex * 3 + 1).copied().unwrap_or(1.0);
     let shade = source.shade.get(vertex).copied().unwrap_or(0.0);
-    // Tended ground is mown (#255): nothing blooms on a lawn, and its edge blooms as it fades.
-    let ground = biome
-        * (1.0 - source.tended_at(vertex))
-        * (1.0 - smoothstep(0.2, 0.5, wetness))
+    // What any flower needs: dry, gentle ground, below the rock, out of the forest's gloom.
+    let grows = (1.0 - smoothstep(0.2, 0.5, wetness))
         * smoothstep(0.8, 0.9, upright)
         * (1.0 - smoothstep(field::ROCK_HEIGHT[0], field::ROCK_HEIGHT[1], at(1)))
         * (1.0 - smoothstep(FOREST_SHADE[0], FOREST_SHADE[1], shade));
-    [ground, smoothstep(EDGE_SHADE[0], EDGE_SHADE[1], shade)]
+    // Tended ground is mown (#255): nothing wild blooms on a lawn, and its edge blooms as it
+    // fades; what people grow there blooms all the same (#268).
+    let ground = biome * (1.0 - source.tended_at(vertex)) * grows;
+    [
+        ground,
+        smoothstep(EDGE_SHADE[0], EDGE_SHADE[1], shade),
+        source.flowers_at(vertex) * grows,
+    ]
 }
 
-/// How much world `(x, z)` blooms on ground `[ground, edge]`
+/// Over how many metres the clumps of flowers people grow come and go (#268).
+const GROWN_CLUMPS: f32 = 2.5;
+
+/// How much world `(x, z)` blooms on ground `[ground, edge, grown]`
 /// ([`bloom_ground`]): the patches' noise is read at the point itself, so a
 /// patch's flowers are the same at every level of detail of its chunk.
-fn bloom_at(source: &Source, x: f32, z: f32, [ground, edge]: [f32; 2]) -> f32 {
-    if ground <= 0.0 || source.cleared(x, z) {
+fn bloom_at(source: &Source, x: f32, z: f32, [ground, edge, grown]: [f32; 3]) -> f32 {
+    if source.cleared(x, z) {
         return 0.0;
+    }
+    // Flowers people grow, in clumps.
+    let grown = grown * smoothstep(0.3, 0.55, value_noise(x, z, GROWN_CLUMPS, 17));
+    if ground <= 0.0 {
+        return grown;
     }
     let open = smoothstep(0.55, 0.78, value_noise(x, z, 13.0, 12));
     let edge = edge * smoothstep(0.3, 0.55, value_noise(x, z, 6.0, 15));
@@ -438,7 +462,7 @@ fn bloom_at(source: &Source, x: f32, z: f32, [ground, edge]: [f32; 2]) -> f32 {
     } else {
         0.0
     };
-    open.max(0.9 * edge).max(garden) * ground
+    (open.max(0.9 * edge).max(garden) * ground).max(grown)
 }
 
 /// What a point inside lattice cell `(column, row)` at fractions `(u, v)`
@@ -454,12 +478,12 @@ struct Ground {
     biome: u8,
     /// What its ground lets bloom ([`bloom_ground`]), interpolated across
     /// the cell.
-    bloom: [f32; 2],
+    bloom: [f32; 3],
 }
 
 fn ground(
     source: &Source,
-    blooms: &[[f32; 2]],
+    blooms: &[[f32; 3]],
     column: usize,
     row: usize,
     u: f32,
@@ -488,12 +512,16 @@ fn ground(
     let corners = [a, b, c, d];
     let mut coverage = 0.0;
     let mut wet = 0.0;
-    let mut bloom = [0.0f32; 2];
+    let mut bloom = [0.0f32; 3];
     let mut nearest = (0usize, -1.0f32);
     for (corner, weight) in corners.into_iter().zip(weights) {
         coverage += vertex_coverage(source, corner) * weight;
-        let [g, e] = blooms.get(corner).copied().unwrap_or_default();
-        bloom = [bloom[0] + g * weight, bloom[1] + e * weight];
+        let [g, e, f] = blooms.get(corner).copied().unwrap_or_default();
+        bloom = [
+            bloom[0] + g * weight,
+            bloom[1] + e * weight,
+            bloom[2] + f * weight,
+        ];
         if source.water_depths.get(corner).copied().unwrap_or(0.0) > 0.0 {
             wet += weight;
         }
@@ -573,7 +601,7 @@ pub fn place(source: &Source) -> Vec<Patch> {
         source.coord[1] as f32 * size - size * 0.5,
     ];
     let base = [source.coord[0] * cells, source.coord[1] * cells];
-    let blooms: Vec<[f32; 2]> = (0..(resolution + 1) * (resolution + 1))
+    let blooms: Vec<[f32; 3]> = (0..(resolution + 1) * (resolution + 1))
         .map(|vertex| bloom_ground(source, vertex))
         .collect();
     let mut patches = Vec::new();

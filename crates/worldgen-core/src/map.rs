@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::{
     Biome, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant, SettlementPlan,
     TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, chunk_plan, lattice_plant, mix,
-    settlements::{PlotUse, WaySurface},
+    settlements::{Boundary, PartUse, Piece, PlotUse, WaySurface},
     shore_color,
     surface::WaterMemo,
     vertex_world_coordinate,
@@ -35,12 +35,35 @@ const SLATE_ROOF: [f32; 3] = [0.30, 0.33, 0.40];
 /// The settlements' plan (#259): the ways by surface (#266), and the plots
 /// by use.
 const ROAD: [f32; 3] = [0.71, 0.63, 0.47];
-const HOUSE_PLOT: [f32; 3] = [0.72, 0.66, 0.44];
-const GARDEN_PLOT: [f32; 3] = [0.52, 0.72, 0.34];
-const GREEN_PLOT: [f32; 3] = [0.36, 0.80, 0.36];
-const MEADOW_PLOT: [f32; 3] = [0.46, 0.62, 0.30];
 /// The grass between and beside a grass track's ruts (#266).
 const TRACK_GRASS: [f32; 3] = [0.56, 0.62, 0.36];
+/// A fruit tree's crown (#268): lighter than the woods'.
+const FRUIT_CROWN: [f32; 3] = [0.30, 0.48, 0.16];
+/// A garden kit piece (#268).
+const PIECE: [f32; 3] = [0.45, 0.33, 0.22];
+
+/// A plot's part on the map by its use (#268).
+pub fn part_color(part: PartUse) -> [f32; 3] {
+    match part {
+        PartUse::FrontGarden => [0.70, 0.66, 0.42],
+        PartUse::KitchenGarden => [0.55, 0.68, 0.36],
+        PartUse::Orchard => [0.48, 0.70, 0.40],
+        PartUse::Yard => [0.70, 0.60, 0.44],
+        PartUse::Pasture => [0.62, 0.70, 0.36],
+        PartUse::Green => [0.36, 0.80, 0.36],
+    }
+}
+
+/// A boundary's colour on the map (#268).
+pub fn boundary_color(boundary: Boundary) -> [f32; 3] {
+    match boundary {
+        Boundary::Hedge => [0.12, 0.34, 0.12],
+        Boundary::Wattle => [0.50, 0.36, 0.20],
+        Boundary::PostAndRail => [0.42, 0.28, 0.16],
+        Boundary::Picket => [0.92, 0.90, 0.84],
+        Boundary::DryStoneWall => [0.60, 0.58, 0.55],
+    }
+}
 
 /// A way's colour on the map by its surface (#266).
 pub fn way_color(surface: WaySurface) -> [f32; 3] {
@@ -218,11 +241,58 @@ impl TerrainSurface {
             return (TRACK_GRASS.map(|channel| channel * shade), MapCover::Road);
         }
         if let Some((_, plot)) = plan.plot_at([x, z]) {
-            let color = match plot.use_ {
-                PlotUse::House => HOUSE_PLOT,
-                PlotUse::Garden => GARDEN_PLOT,
-                PlotUse::Green => GREEN_PLOT,
-                PlotUse::Meadow => MEADOW_PLOT,
+            let line = (pixel * 0.6).max(0.2);
+            // Its trees and the garden kit's pieces.
+            for content in &plot.contents {
+                let [cx, cz] = content.position;
+                let (radius, color) = match content.piece {
+                    Piece::FruitTree => (1.8, FRUIT_CROWN),
+                    Piece::GardenTree(_) => (2.6, BROADLEAF_CROWN),
+                    Piece::Prop(_) => (content.size[0].max(content.size[1]) * 0.5, PIECE),
+                    Piece::Bed { .. } => continue,
+                };
+                if (x - cx).powi(2) + (z - cz).powi(2) <= radius.max(pixel * 0.75).powi(2) {
+                    let cover = match content.piece {
+                        Piece::Prop(_) => MapCover::Plot,
+                        _ => MapCover::Forest,
+                    };
+                    return (color.map(|c| c * shade), cover);
+                }
+            }
+            // Its boundaries (#268), each along its edge, gates open.
+            let boundaries = plan.rules().map(|rules| rules.plots.boundaries);
+            if let Some(inset) = boundaries.map(|b| b.inset.max(b.hedge_inset * 0.5)) {
+                for boundary in &plot.boundaries {
+                    let start = boundary.point(&plot.rect, 0.0, inset);
+                    let local = plot.rect.local([x, z]);
+                    let at = plot.rect.local(start);
+                    let (across, along) = match boundary.edge {
+                        crate::settlements::Edge::Front | crate::settlements::Edge::Back => {
+                            (local[1] - at[1], local[0])
+                        }
+                        _ => (local[0] - at[0], local[1]),
+                    };
+                    if across.abs() <= line
+                        && boundary
+                            .runs
+                            .iter()
+                            .any(|run| (run[0]..=run[1]).contains(&along))
+                    {
+                        return (
+                            boundary_color(boundary.boundary).map(|c| c * shade),
+                            MapCover::Plot,
+                        );
+                    }
+                }
+            }
+            let color = plot
+                .parts
+                .iter()
+                .find(|part| part.rect.contains([x, z]))
+                .map_or(part_color(PartUse::Pasture), |part| part_color(part.use_));
+            let color = match plot.green {
+                Some(_) => part_color(PartUse::Green),
+                None => color,
             };
             // A plot's edge, within a pixel of it, darker: the plots read
             // apart where they meet.

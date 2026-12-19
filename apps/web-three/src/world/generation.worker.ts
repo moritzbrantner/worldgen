@@ -165,6 +165,8 @@ function processNext() {
         chunk.config.resolution,
         chunk.buildings,
         chunk.tended ?? new Uint8Array(),
+        // The front gardens' flowers bloom on their lawn (#268).
+        chunk.flowers ?? new Uint8Array(),
         // No grass or patch on the roads, streets and houses' clearings (#259).
         chunk.bare ?? new Uint8Array(),
       );
@@ -187,6 +189,8 @@ function processNext() {
         chunk.buildings,
         // The gardens grow a mown lawn (#255).
         chunk.tended ?? new Uint8Array(),
+        // The front gardens' flowers bloom on their lawn (#268).
+        chunk.flowers ?? new Uint8Array(),
         chunk.bare ?? new Uint8Array(),
       );
       chunk.grassCover = grass.cover;

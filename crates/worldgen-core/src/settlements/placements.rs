@@ -1,13 +1,13 @@
-//! Level 5, placements by context (#259): the hedge rules. Bushes beyond the
-//! scenery lattice's shrubs stand where a [`PlacementRule`] placing hedges
-//! finds its context: in lines along the edges of garden and house plots
-//! (open to the street, and at a farm's gate), along the borders of the open
-//! country's fields and where woodland meets open ground. This was
+//! Level 5, placements by context (#259): the hedges. Bushes beyond the
+//! scenery lattice's shrubs stand along the plots' hedged boundaries (the
+//! boundary rule's, #268, [`super::plots`]), along the borders of the open
+//! country's fields and where woodland meets open ground, where a
+//! [`PlacementRule`] placing hedges finds its context. This was
 //! `hedges.rs`'s three fixed cases (#253); the band round a lone farm's house
 //! it laid is now the edge of the farm's plot.
 //!
-//! A plot's hedge is a line: places every `spacing` metres along each of its
-//! edges the rule names, `inset` inside the plot, kept by a hash of their
+//! A plot's hedge is a line: places every `spacing` metres along each run of
+//! its hedged boundaries, `inset` inside the plot, kept by a hash of their
 //! world position and owned by the chunk they fall in. The open country's
 //! candidates sit on a world-space grid of [`HEDGE_STEP`]-metre cells, each
 //! jittered within its cell and owned by the chunk its jittered point falls
@@ -22,7 +22,7 @@
 //! [`PlacementRule`]: super::PlacementRule
 
 use super::SettlementPlan;
-use super::rules::{Context, Edge, Placement, PlotUse, SettlementRules};
+use super::rules::{Boundary, Context, Edge, Placement, PlotUse, SettlementRules};
 use crate::{
     Biome, ChunkCoord, PlantLattice, SHRUB_CLEARANCE, WorldInstance, biome_at, cell_units,
     chunk_origin, climate_at, seeds::Layer, smoothstep, surface::WaterMemo,
@@ -109,46 +109,31 @@ pub(crate) fn hedge_shrubs(
             });
         };
 
-    // The plots' hedges: lines along their edges.
+    // The plots' hedges (#268): the boundary rule's hedged runs, a line of
+    // bushes along each.
+    let boundaries = rules.plots.boundaries;
     for (_, plot) in plan.plots() {
-        for rule in rules.placements {
-            let (
-                Placement::Hedge { grown },
-                Context::AlongPlotEdges {
-                    uses,
-                    opening,
-                    edges,
-                    inset,
-                    spacing,
-                },
-            ) = (rule.placement, rule.context)
-            else {
-                continue;
-            };
-            if !uses.contains(&plot.use_) || !opening.admits(plot.gate) {
+        for &[x, z] in &hedge_line(plot, boundaries.hedge_inset, boundaries.spacing) {
+            if !inside(x, z) {
                 continue;
             }
-            for &[x, z] in &edge_line(plot, edges, inset, spacing, rules.farm.gate) {
-                if !inside(x, z) {
-                    continue;
-                }
-                // One draw per place, by its world position to the centimetre.
-                let [keep, size, turn, _] = cell_units(
-                    (x * 100.0).round() as i32,
-                    (z * 100.0).round() as i32,
-                    ecology,
-                    0x6865_6469,
+            // One draw per place, by its world position to the centimetre.
+            let [keep, size, turn, _] = cell_units(
+                (x * 100.0).round() as i32,
+                (z * 100.0).round() as i32,
+                ecology,
+                0x6865_6469,
+            );
+            if keep < boundaries.share {
+                let grown = boundaries.grown;
+                grow(
+                    x,
+                    z,
+                    grown[0] + (grown[1] - grown[0]) * size,
+                    turn,
+                    EDGE_CLEAR,
+                    lattice,
                 );
-                if keep < rule.share {
-                    grow(
-                        x,
-                        z,
-                        grown[0] + (grown[1] - grown[0]) * size,
-                        turn,
-                        EDGE_CLEAR,
-                        lattice,
-                    );
-                }
             }
         }
     }
@@ -176,55 +161,44 @@ pub(crate) fn hedge_shrubs(
     bushes
 }
 
-/// The places of a plot's hedge (world x, z): every `spacing` metres along
-/// each of `edges`, `inset` inside the plot, the corners once. A front on a
-/// street stays open; a front without one is open within `gate` of its gate.
-pub(crate) fn edge_line(
-    plot: &super::Plot,
-    edges: &[Edge],
-    inset: f32,
-    spacing: f32,
-    gate: f32,
-) -> Vec<[f32; 2]> {
+/// The places of a plot's hedges (world x, z, #268): every `spacing` metres
+/// along each run of its hedged boundaries, `inset` inside the plot, the
+/// corners once; its gates and the rest stay open.
+pub(crate) fn hedge_line(plot: &super::Plot, inset: f32, spacing: f32) -> Vec<[f32; 2]> {
     let [hx, hz] = plot.rect.half;
-    let (x0, x1, z0, z1) = (-hx + inset, hx - inset, -hz + inset, hz - inset);
-    if x0 >= x1 || z0 >= z1 {
+    if hx <= inset || hz <= inset {
         return Vec::new();
     }
     let mut places: Vec<[f32; 2]> = Vec::new();
-    // Back first, then the sides from back to front, then the front.
-    for edge in [Edge::Back, Edge::Left, Edge::Right, Edge::Front] {
-        if !edges.contains(&edge) || (edge == Edge::Front && plot.gate.is_none()) {
+    for boundary in &plot.boundaries {
+        if boundary.boundary != Boundary::Hedge {
             continue;
         }
-        let (a, b) = match edge {
-            Edge::Back => ([x0, z0], [x1, z0]),
-            Edge::Left => ([x0, z0], [x0, z1]),
-            Edge::Right => ([x1, z0], [x1, z1]),
-            Edge::Front => ([x0, z1], [x1, z1]),
+        let limit = match boundary.edge {
+            Edge::Front | Edge::Back => hx - inset,
+            Edge::Left | Edge::Right => hz - inset,
         };
-        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let steps = (length / spacing).round().max(1.0) as usize;
-        for k in 0..=steps {
-            let t = k as f32 / steps as f32;
-            let local = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            if edge == Edge::Front && plot.gate.is_some_and(|g| (local[0] - g).abs() <= gate) {
+        for &[a, b] in &boundary.runs {
+            let (a, b) = (a.max(-limit), b.min(limit));
+            if b <= a {
                 continue;
             }
-            // The corners once: a place too near one already laid is skipped.
-            if places
-                .iter()
-                .any(|p| (p[0] - local[0]).hypot(p[1] - local[1]) < spacing * 0.5)
-            {
-                continue;
+            let steps = ((b - a) / spacing).round().max(1.0) as usize;
+            for k in 0..=steps {
+                let along = a + (b - a) * k as f32 / steps as f32;
+                let place = boundary.point(&plot.rect, along, inset);
+                // The corners once: a place too near one already laid is skipped.
+                if places
+                    .iter()
+                    .any(|p| (p[0] - place[0]).hypot(p[1] - place[1]) < spacing * 0.5)
+                {
+                    continue;
+                }
+                places.push(place);
             }
-            places.push(local);
         }
     }
     places
-        .into_iter()
-        .map(|local| plot.rect.world(local))
-        .collect()
 }
 
 /// The open country's hedge at a grid candidate at `point`, if any: what the
@@ -267,7 +241,7 @@ pub(crate) fn hedge_at(
                 hedged,
                 band,
             } => biome(x, z) == Biome::Plains && field_edge(x, z, key, field, hedged, band),
-            Context::OnPlot(_) | Context::AlongPlotEdges { .. } => continue,
+            Context::OnPlot(_) | Context::InPart(_) => continue,
         };
         if within {
             return (keep < rule.share).then_some(grown);

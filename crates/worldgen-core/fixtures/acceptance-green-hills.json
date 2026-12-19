@@ -66,8 +66,8 @@
       "name": "house",
       "nearby": {
         "rocks": 3,
-        "shrubs": 20,
-        "trees": 10
+        "shrubs": 64,
+        "trees": 12
       },
       "pitch": 0.071,
       "position": [

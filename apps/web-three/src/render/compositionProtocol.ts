@@ -24,6 +24,9 @@ export type ChunkArrays = {
   plants: Float32Array;
   grass: Uint8Array;
   surfaceMask: Uint8Array;
+  /** The ways' own surfaces (#266), packed, and their triangles. */
+  ways: Float32Array;
+  wayIndices: Uint32Array;
   x: number;
   z: number;
   size: number;
@@ -51,6 +54,8 @@ export function payloadOf(module: RenderModule, a: ChunkArrays): Payload {
     a.plants,
     a.grass,
     a.surfaceMask,
+    a.ways,
+    a.wayIndices,
     a.x,
     a.z,
     a.size,

@@ -2,9 +2,11 @@
 
 Owner direction from the grill of 2026-12-18/19 (step 4 of the grass plan:
 [grass lab](grass-lab.md), worldgen#254, #255). The first milestone is
-implemented ([First look (#259)](#first-look-259)) and its villages grow with
-the land ([#263](#villages-that-grow-with-the-land-263)); the rest is
-direction, and the issues below track the work.
+implemented ([First look (#259)](#first-look-259)), its villages grow with
+the land ([#263](#villages-that-grow-with-the-land-263)), and their ways have
+kinds and smooth surfaces of their own over denser cores
+([#266](#way-kinds-smooth-roads-and-denser-cores-266)); the rest is direction,
+and the issues below track the work.
 
 ## What the visitor experiences
 
@@ -307,6 +309,10 @@ refines levels 2 to 4 on the same rule system: every change is
 `SettlementRules` data and the levels that read it, and each level still only
 refines its parent.
 
+This section records #263 as merged. Its back lanes, plot mix and plot uses,
+and the roads' and streets' look on the ground, were refined by
+[#266](#way-kinds-smooth-roads-and-denser-cores-266).
+
 ### What each level does now
 
 1. **Region.** Unchanged, but for the gates: a road's gate is the point of
@@ -529,30 +535,358 @@ on WebGPU and 1.5 ms of wall time on WebGL 2, `house` dearer by 0.3 and
 0.7 ms (a denser village round the house), the rest within WebGL 2's spread
 between rounds.
 
+## Way kinds, smooth roads and denser cores (#266)
+
+#265's stills showed four things. Every way was the same gravel. The lanes
+round the green read as rings. Hedged, empty gardens ruled the 3D view, about
+half of them on steep ground. And the roads were painted onto the 2 m ground
+lattice: lumpy in the walk-in, jagged at the edges from above. #266 tackles
+them on the same rule system. Way kinds are `SettlementRules` data chosen by
+level and era. Each way draws its own smooth surface over levelled ground.
+Lanes run only where a block is too deep to reach. Village cores are denser.
+
+### Way kinds as rule data
+
+A way's kind follows from its level in the hierarchy (`WayLevel`: road,
+street, lane), the settlement's size (for a road, the lesser of its two ends')
+and the era. `SettlementRules::ways` lists `WayKindRule`s, and
+`SettlementRules::way_style` draws between the rules that match by their
+shares. There is no module per kind. A `WayStyle` holds the kind's width,
+its surface by how far out it runs (`surfaces`), its profile across it (its
+whole width, or a grass track's two ruts), and how far its edge blends into
+the ground.
+
+| Level | Settlement | Kind | Width | Surface | Profile |
+| --- | --- | --- | ---: | --- | --- |
+| Road | both villages | gravel road | 4.0 m | gravel | whole width |
+| Road | to or between hamlets | dirt road | 3.4 m | trodden earth | whole width |
+| Street (and the green's lane) | village | main street | 5.0 m | cobbles within 42 % of the outline, gravel beyond | whole width |
+| Street | hamlet | main street | 4.0 m | trodden earth | whole width |
+| Lane | village | grass track (65 %) or footpath (35 %) | 3.0 / 1.8 m | trodden earth | two 0.55 m ruts 1.5 m apart / whole width |
+| Lane | hamlet | grass track | 3.0 m | trodden earth | two ruts |
+
+Each way records its surfaces along it (`Way::surfaces`), sampled every metre
+by how far out it runs. A village street "cobbled through the core, falling
+back to gravel towards the edge" is `COBBLED_CORE`: cobble within 42 % of the
+outline's radius, then gravel. The ribbon cross-fades one surface into the next
+over 5 m. The cobbles are the terrain set's `cobble` layer (asset-tooling#1184,
+Poly Haven's `cobblestone_floor_05`, a structured layer laid as a Voronoi bond,
+untiled by hex as the set declares). The layer was published while this change
+was under way; the village streets switched to it in one line of rule data. A
+surface the rules draw without its layer in the set is an error (#194), never a
+stand-in. The set's `setts` layer is there for towns' streets, a further
+`WayKindRule` of a later era, like asphalt with kerbs.
+
+### Smooth roads
+
+**A surface of its own.** Each way is drawn as a ribbon along its centre line,
+as Unreal's landscape splines, EasyRoads3D and Cities: Skylines' road segments
+draw roads (`settlements::ribbons`, per chunk):
+
+- one strip for a whole-width way, two for a grass track's ruts;
+- a row every lattice step along it (1–2 m), four columns across: its edge
+  fades from full to none over its `edge` either side;
+- its ends fade over 1.2 m, and one surface fades into the next;
+- UVs in metres, u across and v along it, with tangents along u.
+
+The ribbon is cut along the chunk's drawn triangles: cell by cell, each cell
+split on its b–c diagonal as the chunk's indices are. Every piece therefore lies
+in one ground triangle's plane, its normals blended from the ground's, at every
+level of detail. It is cut at the chunk's border, so neighbours never draw it
+twice. It floats `ribbon_lift` above the ground (0.04 m on the 2 m lattice,
+0.12 m on the 8 m one), fades out onto wet banks, and is not drawn under water,
+where a ford stays the bed's gravel (#263).
+
+`ChunkSnapshot::ways` holds one `WayMesh` per surface. The native viewer turns
+them into meshes with `worldgen_scene::ways::way_meshes`. The browser's
+generation worker hands them over packed (`pack_ways`, 14 floats a vertex) to
+`Payload::with_ways`, which unpacks them the same way. Both browser lanes and
+the native viewer draw them from one composition: `worldgen-scene`'s ways layer
+(`WayLayer`). It has one material per surface: a layered surface of the terrain
+set's layer for it (gravel, `path` for trodden earth, mud), from the textured
+ground's own texture arrays, blended over the ground by the vertex coverage,
+casting no shadow. The page's TypeScript only passes the arrays on.
+
+**What render-engine draws.** It blends a layered surface over the ground by
+vertex alpha, natively, on WebGPU and through three-lighting's mirror on
+WebGL 2, so the edge blend needed nothing new. Conforming to the ground is
+worldgen's cut. Two things are missing, each with a marked bridge:
+
+- layered surfaces read at the mesh's UVs (render-engine#597): until then the
+  layers are mapped in the world;
+- a depth bias for decals (render-engine#598): until then the ribbon is
+  lifted.
+
+**Levelled ground.** As Galin et al. (2010) level the terrain under their
+roads, each way is levelled across its profile:
+
+- `Way::heights`: every metre, the land's height along its middle on the final
+  surface, averaged twice over 5 m either side, within 0.8 m of the land;
+- `Way::falls`: the land's crossfall between its edges, smoothed the same way
+  and kept up to 10 %, so a track on a gentle side slope leans with it rather
+  than cutting banks;
+- across its width the ground takes that height, and eases back into the land
+  over a 1 m shoulder, inside the plots' verge, so a plot's ground and its
+  house's footing are the land's;
+- where ways meet, their heights are averaged by weight;
+- nothing is levelled under water or within a metre above a bank.
+
+`SettlementPlan::levelled` gives the height. The chunk's lattice
+(`levelled_ground`, normals by differences) and the far terrain's seams take it.
+The collision heightfield is built from the chunk's positions
+(`terrainHeightfield.ts`, the physics probe), so collision stays the
+terrain's and takes the levelled ground with it; nothing snaps to a height.
+
+**The ground under them.** On dry ground the ribbon draws the way's surface.
+The ground under it is bare in full only well inside the edge (0.6 m, less on
+a narrow strip; `way_verge`), and the grass grows from 0.5 m beyond it, under
+the ribbon's fading fringe. The wide pale verges of #265 are gone. A grass
+track keeps its grass between the ruts. Hedges and scenery still keep the
+whole width and 1.2 m clear (`way_share`).
+
+**The map and the far terrain.** The map colours each way by its surface
+(`map::way_color`), and a grass track's middle as track grass. The far terrain
+tints its vertices within 480 m of the eye (`FAR_WAYS`) by how much of the
+ground round each vertex a way covers; its seams are the chunks' own levelled,
+worn vertices. A way is drawn as a ribbon at every level of detail, so the
+coarse ring's dashes are gone.
+
+### Fewer, narrower lanes
+
+`LaneRules` is a room, a share, a most and a wander now. In each gap between
+two neighbouring main streets the rule lays the fewest lanes, at most the
+rules' most (one in a village, one in a hamlet). That is as many as leave no
+land between the streets' frontage plots deeper than the room (24 m in a
+village, 30 m in a hamlet) out to the outline. Each lane runs along a line
+splitting the gap evenly:
+
+- it starts on the green's lane where the land beside the line opens within
+  12 m of it, else it forks off the nearer street where it opens;
+- it runs out to the outline through waypoints every 40 m or so, wandering
+  ±4 m, and ends short of a pond;
+- it is laid only where most of its line is dry and rises across a plot's depth
+  no more than a plot may; otherwise the land stays meadow, which needs no lane.
+
+So lanes never ring the green. 65 % of a village's lanes are grass tracks.
+
+### Denser cores
+
+- **Narrow frontages by the green.** A plot size's share varies with how far
+  out the plot lies (`PlotSize::share`, by the green and at the outline).
+  Cottages of 9.5–12.5 m make up 65 % of the plots by the green and 30 % at
+  the outline; farmsteads 5 % and 32 %.
+- **Houses at the street.** The house rule's setback runs from 0.4 m by the
+  green to 1.5 m at the outline (`Placement::House { setback }`). The share of
+  plots with a house runs from 0.97 to 0.75 in a village.
+- **Meadow, not hedged empty gardens.** A plot without a house is a tended,
+  hedged garden by the rules' `garden_share` (half by the green, a tenth at
+  the outline). Otherwise it is meadow (`PlotUse::Meadow`): neither hedged nor
+  mown. So is every plot too steep for a house. Orchards and pastures take
+  meadow plots later (milestone 4).
+- **Hedges by how a plot opens** (`Opening`). Gardens are hedged all round.
+  Lone farms are hedged all round, open at their gate. A village house's plot
+  is hedged at its back only, so a street's houses read as a row, not as
+  allotments.
+
+In the 3.2 km round the spawn, the 14 villages hold 731 plots and 473 houses
+(1 000 and 463 before), the six hamlets 76 and 34 (74 and 26). The villages'
+plots without a house, the greens aside, drop from 523 to 244, and 220 of those
+are meadow.
+
+**How to extend.** A new kind of way is a `WayKindRule`: a level, an era, a
+settlement size and a `WayStyle`. A new surface is a `WaySurface`
+(`WaySurface::layer` names its terrain set layer), and the ways layer draws
+it once the set has it. A new use of a plot is a `PlotUse` and the placement
+rules that name it.
+
+### Streaming
+
+Unchanged in kind. The levelled heights and the ribbons are pure functions of
+the chunk and its plan. They agree across chunk borders and between levels
+of detail, the heights and normals now included
+(`roads_plots_and_gardens_agree_across_chunk_borders_at_every_level_of_detail`,
+`a_vertex_the_levels_share_is_alike_at_each`). A way's levelled heights read
+the final surface within 10 m along it, so an edit to an area's seeds reaches
+the scenery no farther than before (`SETTLEMENT_REACH`).
+
+### Tests
+
+New invariants (`settlements/tests.rs`, `far/tests.rs`):
+
+- `way_kinds_follow_the_hierarchy`: gravel roads between villages and dirt
+  roads to hamlets; the streets' width and surface from the rules; lanes
+  narrower than streets, more grass tracks than footpaths; every village
+  street's surface by how far out it runs, cobbles in the core and gravel
+  beyond, the green's lane cobbled whole.
+- `lanes_reach_into_deep_land_and_never_ring_the_green`: each lane starts on
+  a street or the green's lane, runs outwards by most of its length, and
+  turns no more than a quarter turn about the green.
+- `village_cores_are_denser_than_their_edges`: narrower plots, more houses
+  and houses nearer the street within 40 % of the outline than beyond 70 %;
+  fewer than 40 % of the plots without a house, most of those meadow; meadow
+  neither hedged nor mown.
+- `the_ground_is_levelled_under_the_ways_and_collides_so`: every lattice
+  vertex on a way takes the levelled height at every level of detail, and the
+  streets' levelled heights bend less than a third as much as the land.
+- `way_surfaces_lie_on_the_drawn_ground_within_their_chunk`: every ribbon
+  vertex `ribbon_lift` above the drawn triangles and inside its chunk, facing
+  up, the same ground covered at each level of detail (within 2 %), and the
+  same chunk the same ribbons.
+- `way_meshes_pack_and_unpack_for_the_browser`,
+  `the_map_and_the_far_terrain_show_the_ways`,
+  `far_vertices_on_the_ways_take_their_colour`, and in `worldgen-scene`
+  `a_chunk_draws_its_ways_with_their_surfaces_materials`.
+
+Changed by design: lanes front at least one plot each, and plots or ways cover
+more than 40 % of a village's dry, gentle ground (45–63 %; was more than half
+with the ring lanes); fewer deep plots; two in three houses on a foundation
+under a metre (was seven in ten: more of the outer plots have houses).
+
+### Stills
+
+The region round the spawn, 3.2 km across, north up, `main` and after
+(`settlement_map OUT.png --extent 1600 --metres-per-pixel 4`): gravel roads
+between villages, brown dirt roads to the hamlets, and fewer, outward lanes.
+
+![The region, main and after](images/settlements-266-region.jpg)
+
+The village at (289, −464): the map at 1 m a pixel (`--centre 289,-464
+--extent 180 --metres-per-pixel 1`) and natively from 50 m up (`--view
+289,-405,-90,-50,50`), `main` and after: gravel streets and the green's lane
+with soft edges, a footpath and grass tracks out into the blocks, houses
+closer by the green, fewer hedges.
+
+![The village from above, main and after](images/settlements-266-village-above.jpg)
+
+Walking in along the west street (`--view 176.8,-414.1,1.3,-4`), `main` and
+after: native, WebGPU and WebGL 2. The street is levelled and smooth, its
+gravel its own surface with a soft edge.
+
+![Walking in, main and after](images/settlements-266-walk-in.jpg)
+
+The back lanes up close, natively: a grass track's two ruts
+(`--view 298.9,-500.6,-3.2,-6`) and a footpath (`--view 326.3,-447.7,105.7,-6`).
+`settlement_map` prints a view along every lane.
+
+![A grass track and a footpath](images/settlements-266-lanes.jpg)
+
+A cobbled street by the green (`--view 318,-457,175,-8`): native, WebGPU and
+WebGL 2. The cobbles give way to the gravel farther out along the street.
+
+![A cobbled street: native, WebGPU and WebGL 2](images/settlements-266-cobbles.jpg)
+
+### Digests and counts
+
+The same-seed digests change by design: the ground is levelled under the
+ways, lanes, plots, houses and hedges move. River route, `main` → after
+(`main`'s are #265's):
+
+| | `main` | After |
+| --- | --- | --- |
+| Snapshot digest | `40ffa9a55dbc2a68` | `e6c8cd6a78c8b412` |
+| Collision digest | `2423a62b7d7a1d04` | `e0260fad07593a4f` |
+| Trees / shrubs / rocks along the route | 10 193 / 8 945 / 4 353 | 10 262 / 6 673 / 4 373 |
+| Building collision triangles (near field, 85 chunks) | 8 004 | 6 456 |
+
+Fewer hedges (2 300 fewer shrubs) and fewer, narrower lanes. The near field
+round the route holds fewer houses, the region more. The scene acceptance
+fixture's `house` view moved to a village house at (−272.3, −165.9)
+(`crates/worldgen-core/fixtures/acceptance-green-hills.json`); its other views
+are unchanged.
+
+### Cost
+
+**Generation.** `chunk_stages` (49 chunks, one thread, three repeats, warm,
+fastest of two rounds): round the origin, resolution 32 / 16 / 8 stay at
+8.7 / 4.2 / 3.0 ms a chunk. Round the village at (289, −464) they go from
+12.7 / 5.0 / 3.0 to 12.6 / 4.5 / 3.0 ms. The ribbons and the levelling cost
+about what the fewer plots save. A village's plan, paid once, goes from
+133–160 ms to 127–138 ms (three villages, `settlement_map`): fewer lanes to
+route. Along the river route the native pool's median generation went from
+3.8 to 3.6 ms a chunk.
+
+The frames below were timed before the cobble layer was published, with the
+villages' cores in gravel. Cobbles are one more layered material of the same
+kind, one layer and untiled, so they were not timed again. The digests and
+stills are the cobbled ones; the surfaces are presentation and outside the
+digests.
+
+**Frames, native.** High, 1280 × 720, RTX 3060 Ti (NVIDIA 595.112.07),
+2026-12-19. `main` and after alternated twice under the GPU timing lease.
+Each figure is the fastest GPU median (120 frames a view) of its side, ± half
+the spread over the rounds. **Contaminated**: Brave's GPU process, Nautilus
+and Resources held GPU contexts before, during and after the runs.
+
+| View | `main` GPU (ms) | After GPU (ms) |
+| --- | ---: | ---: |
+| `water` | 3.94 ± 0.01 | 3.97 ± 0.03 |
+| `grass` | 3.86 ± 0.00 | 3.71 ± 0.00 |
+| `rock` | 4.20 ± 0.01 | 4.19 ± 0.02 |
+| `house` | 3.92 ± 0.04 | 3.54 ± 0.01 |
+| `landscape` | 3.69 ± 0.00 | 3.68 ± 0.00 |
+| The village walk-in (`view`) | 3.73 ± 0.00 | 2.94 ± 0.00 |
+| Route median | 5.37 ± 0.08 | 5.50 ± 0.02 |
+
+At the walk-in, 3 786 instances are in view after against 4 292 (fewer
+hedges). The lit pass goes from 1.71 to 1.36 ms and the grass pass from 0.52
+to 0.39 ms. The ways' ribbons cost 0.11 ms in the transparent pass. The
+`house` view, among fewer hedges, is 0.4 ms cheaper; the route's median is
+0.13 ms dearer, within twice its spread. The far terrain's first build lays
+out the plans within 480 m and goes from 8 to 138 ms, once.
+
+**Frames, browser.** Chromium 160 (`river-route.py --view
+176.8,-414.1,1.3,-4`, 1920 × 1080, quality medium, the page's defaults).
+`main` and after alternated twice under the lease. The figures are WebGPU's
+GPU time and WebGL 2's wall time per frame (medians of 120 frames), fastest of
+each side ± half the spread. **Contaminated** as above, and a `video-to-3d`
+process held the GPU before the first run. No page errors in any run.
+
+| View | WebGPU `main` → after (ms) | WebGL 2 `main` → after (ms) |
+| --- | ---: | ---: |
+| `water` | 6.99 ± 0.02 → 6.94 ± 0.02 | 11.5 ± 0.9 → 11.6 ± 0.0 |
+| `grass` | 6.49 ± 0.02 → 6.39 ± 0.01 | 10.4 ± 0.5 → 10.3 ± 0.2 |
+| `rock` | 6.65 ± 0.00 → 6.73 ± 0.02 | 12.0 ± 1.1 → 12.0 ± 0.0 |
+| `house` | 6.33 ± 0.01 → 5.43 ± 0.15 | 12.1 ± 1.5 → 10.6 ± 0.1 |
+| `landscape` | 6.05 ± 0.01 → 6.04 ± 0.07 | 12.4 ± 1.1 → 12.1 ± 0.0 |
+| The village walk-in (`view`) | 5.48 ± 0.00 → 4.92 ± 0.01 | 10.8 ± 0.2 → 9.4 ± 0.0 |
+| Flight interval p50 | 5.00 ± 0.00 → 4.70 ± 0.20 | 6.5 ± 2.1 → 6.5 ± 5.5 |
+
+The browser lanes follow the native viewer. The walk-in is cheaper by 0.56 ms
+on WebGPU and 1.4 ms of wall time on WebGL 2, and `house` by 0.9 and 1.5 ms,
+among fewer hedges. The rest is within the spread between rounds. The far
+terrain's first build goes from 7–13 to 74–115 ms, once.
+
 ## Known weaknesses
 
-- **Outlines on the ground lattice.** The plan's green, lanes and paths are
-  smooth, but the ground's layers (colour, gravel, bare, tended) are per
-  lattice vertex, 2 m apart near the eye: from above, the green's lane and the
-  streets' edges show the lattice's steps.
-- **A faint ring round houses.** The grass's coverage is per lattice vertex
-  too: the lawn thins within about a metre of the walls, a little lighter than
-  the lawn beyond. No pale apron remains.
+- **Clearings and paths on the ground lattice.** The ways are their own
+  smooth surfaces now (#266), but the bare ground round each house and its
+  door path, the green's edge and the grass's coverage are per lattice vertex,
+  2 m apart near the eye. From above, small pale patches show where the grass
+  thins round houses and paths onto the ground's own colour.
+- **A faint ring round houses.** The lawn thins within about a metre of the
+  walls, a little lighter than the lawn beyond.
 - **Bridges.** Four road crossings of the river are deeper than a ford and
   drawn as fords until asset-tooling#1181's bridge kit exists.
-- **Lanes about the green.** The lanes run round the green, so where every gap
-  takes one at a similar distance the village shows rings; the drawn spacing,
-  the wander and the gaps without a lane break them up, not always.
+- **Way layers mapped in the world.** render-engine's layered surfaces read
+  world or object positions, not the ribbons' UVs (render-engine#597). Gravel,
+  earth and the set's cobbles (a Voronoi bond) look the same either way; setts
+  laid in courses across a curving town street will need the UVs, which the
+  ribbons carry.
+- **A lift instead of a depth bias.** Each ribbon floats 0.02 m + 0.012 × the
+  lattice step above the drawn ground (0.04 m near the eye, 0.12 m on the 8 m
+  ring) until render-engine has a depth bias for decals (render-engine#598).
+- **Tight bends.** Where a lane bends more tightly than it is wide, the
+  ribbon's inner edge folds over; the folded triangles face down and are
+  dropped, so the bend's inside is drawn by its neighbours only.
+- **Ruts near the eye.** A grass track's ruts are 0.55 m wide and the bare
+  ground under them is per lattice vertex, so within a few metres of the eye
+  the grass between them thins as well.
 - **Plots are rectangles.** Each plot is its oriented bounding box: on the
   outside of a bend, wedges of lawn are left between neighbours.
-- **Houses on steep plots.** Where the kit's four treads and a 1.3 m
-  foundation cannot reach the ground, a plot stays a garden; about half the
-  plots have a house.
-- **Plan cost.** A village's plan costs 115–160 ms the first time a chunk near
-  it asks (was 24–33 ms): its streets' and lanes' routes, twice the plots and
-  houses. It is paid once, on a worker, and kept.
-- **Roads beyond the ring.** The far terrain carries no roads, and on the
-  coarsest ring (8 m lattice) a 4–5 m road can break into dashes.
+- **The far terrain's ways** are a vertex tint within 480 m of the eye, where
+  the far lattice is 32–64 m: a faint smeared line, no more. The first far
+  build lays the plans out there (natively 8 → 138 ms, in the browser 7–13 →
+  74–115 ms, once).
 - **Houses are the kit's compositions**, three plans; façades split from
   massing come with asset-tooling#1179 (milestone 2).
 - **Seed areas.** The coarse plan ignores area-scoped seeds, so a plot can sit

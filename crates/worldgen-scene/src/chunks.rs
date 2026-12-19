@@ -29,9 +29,10 @@ use render_engine::{
     quality::ResolvedQuality,
     renderer::{Renderer, ViewSettings, Warmup},
     wind::Wind,
-    world::{GrassTileId, Instance, InstanceId, MeshId, World},
+    world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, World},
 };
 use render_engine_kits::{Files, Kit, Loader};
+use worldgen_core::settlements::WaySurface;
 use worldgen_forest::Plant;
 use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality};
 use worldgen_outpost::{BuildingPlacement, Tier};
@@ -47,6 +48,7 @@ use crate::{
     },
     outpost::{BuildingLayer, LodView, ShownBuildings},
     rocks::{RockKit, RockLayer, RockWork, ShownRocks},
+    ways::WayLayer,
 };
 
 /// One generated chunk as the scene draws it, from either consumer's payload.
@@ -79,6 +81,9 @@ pub struct Chunk {
     /// Its buildings (#126), drawn from the outpost kit. Their collision massing stays with
     /// the consumer's collision; it is not drawn.
     pub buildings: Vec<BuildingPlacement>,
+    /// The ways' own surfaces over its ground (#266, [`crate::ways::way_meshes`]), one mesh a
+    /// surface; drawn once the textured ground is here.
+    pub ways: Vec<(WaySurface, MeshData)>,
 }
 
 impl Chunk {
@@ -91,6 +96,7 @@ impl Chunk {
             && self.meadow.is_none()
             && self.grass.is_none()
             && self.buildings.is_empty()
+            && self.ways.is_empty()
     }
 
     /// Its own meshes by layer.
@@ -101,6 +107,7 @@ impl Chunk {
         ]
         .into_iter()
         .filter_map(|(layer, mesh)| mesh.map(|mesh| (layer, mesh)))
+        .chain(self.ways.iter().map(|(_, mesh)| (Layer::Ways, mesh)))
     }
 
     /// Its own meshes' triangles.
@@ -275,6 +282,9 @@ pub struct ChunkScene<K> {
     /// The textured ground's layers (#127), once the terrain kit is here; until then the ground
     /// keeps its vertex colours.
     ground: Option<GroundLayers>,
+    /// The ways' surfaces (#266), with the textured ground; until then the ways are the ground's
+    /// worn colour alone.
+    ways: Option<WayLayer>,
     /// The far terrain (#150), per part (#152).
     far: Vec<Option<FarPart>>,
     /// Whether [`Self::warmup`] declares the forests' materials before their kits arrive.
@@ -320,6 +330,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             dressing: Dressing::default(),
             loader: Loader::default(),
             ground: None,
+            ways: None,
             far: Vec::new(),
             warm_forest: false,
             keep_borders: false,
@@ -354,6 +365,9 @@ impl<K: Ord + Copy> ChunkScene<K> {
             self.layers.materials[&Layer::Terrain],
             &terrain_material(self.dressing.terrain, Some(&ground)),
         );
+        if self.ways.is_none() {
+            self.ways = Some(WayLayer::new(&mut self.world, &ground));
+        }
         self.ground = Some(ground);
     }
 
@@ -839,19 +853,30 @@ impl<K: Ord + Copy> ChunkScene<K> {
         if let Some(water) = &chunk.water {
             meshes.push((Layer::Water, self.world.add_mesh(water)));
         }
-        let instance = |layers: &Layers, layer: Layer, mesh: MeshId| Instance {
+        let instance = |material: MaterialId, layer: Layer, mesh: MeshId| Instance {
             mesh,
-            material: layers.materials[&layer],
+            material,
             world_from_local: Mat4::IDENTITY,
             previous_world_from_local: None,
             skin: None,
             shadow: casting(layer),
             appearance: Default::default(),
         };
-        let instances: Vec<(Layer, Instance)> = meshes
+        let mut instances: Vec<(Layer, Instance)> = meshes
             .iter()
-            .map(|&(layer, mesh)| (layer, instance(&self.layers, layer, mesh)))
+            .map(|&(layer, mesh)| (layer, instance(self.layers.materials[&layer], layer, mesh)))
             .collect();
+        // The ways' surfaces over the ground (#266), each with its surface's material.
+        if let Some(ways) = &self.ways {
+            for (surface, mesh) in &chunk.ways {
+                let Some(material) = ways.material(*surface) else {
+                    continue;
+                };
+                let mesh = self.world.add_mesh(mesh);
+                meshes.push((Layer::Ways, mesh));
+                instances.push((Layer::Ways, instance(material, Layer::Ways, mesh)));
+            }
+        }
         // The plants and rocks whose kits are here, which follow the camera
         // ([`Self::update_forest`], [`Self::update_rocks`]), as the buildings' modules do
         // ([`Self::update_buildings`], #146).
@@ -1192,6 +1217,72 @@ mod tests {
         assert!(scene.evict(1));
         let evicted = scene.world_mut().mirror_changes(&[]);
         assert!(evicted.commands.contains(r#""op":"dropMesh""#));
+    }
+
+    /// The ways' surfaces (#266): drawn once the textured ground is here, each with its
+    /// surface's material, kept from acceptance to eviction like the chunk's other meshes; a
+    /// surface the terrain set lacks draws nothing.
+    #[test]
+    fn a_chunk_draws_its_ways_with_their_surfaces_materials() {
+        use render_engine::{
+            layered::{LayerLibrary, SurfaceLayer},
+            material::TextureData,
+            wgpu,
+        };
+        let mut scene = ChunkScene::<u32>::mirrored();
+        let texel = TextureData {
+            width: 1,
+            height: 1,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            levels: vec![vec![200; 4]],
+            sampler: Default::default(),
+        };
+        let library = LayerLibrary {
+            colors: scene.world_mut().add_texture_array(&[texel.clone(), texel]),
+            normals: None,
+        };
+        let layer = SurfaceLayer::new(0, 2.0);
+        let mut ground = GroundLayers::new(library, [layer; 4], [Vec3::splat(0.5); 4]);
+        ground.ways[usize::from(WaySurface::Gravel.index())] = Some(SurfaceLayer::new(1, 2.0));
+        ground.ways[usize::from(WaySurface::Earth.index())] = Some(layer);
+        let piece = |surface| {
+            (
+                surface,
+                MeshData {
+                    positions: vec![Vec3::ZERO, Vec3::X, Vec3::Z],
+                    normals: vec![Vec3::Y; 3],
+                    colors: vec![Vec4::ONE; 3],
+                    indices: vec![0, 2, 1],
+                    ..MeshData::default()
+                },
+            )
+        };
+        let chunk = Chunk {
+            ways: vec![
+                piece(WaySurface::Gravel),
+                piece(WaySurface::Earth),
+                piece(WaySurface::Cobble),
+            ],
+            ..tree_chunk()
+        };
+        let ways = |scene: &ChunkScene<u32>| {
+            scene
+                .handles(1)
+                .unwrap()
+                .meshes
+                .iter()
+                .filter(|(layer, _)| *layer == Layer::Ways)
+                .count()
+        };
+        // Before the textured ground, the ways are its worn colour alone.
+        scene.accept(1, &chunk);
+        assert_eq!(ways(&scene), 0);
+        scene.set_ground(ground);
+        scene.accept(1, &chunk);
+        assert_eq!(ways(&scene), 2);
+        scene.set_shown(1, true);
+        assert_eq!(scene.shown_instances()[&Layer::Ways], 2);
+        assert!(scene.evict(1));
     }
 
     /// The frame's bodies reach the `World` once, while the field is on (#254): on a mirrored

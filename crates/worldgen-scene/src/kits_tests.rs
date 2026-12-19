@@ -384,6 +384,21 @@ fn the_fetched_ground_detail_and_buildings_load() {
             })
             .collect();
         assert_eq!(seeds, crate::layers::GROUND_HEX_SEEDS);
+        // The ways' surfaces (#266): each the rules draw, in the same arrays; a hex-tiled one
+        // with its own seed, the cobbles (a structured layer) plain as the set declares.
+        for surface in crate::ways::way_surfaces() {
+            let layer = ground.way(surface).expect("a way layer the rules draw");
+            match layer.stochastic {
+                render_engine::material::Stochastic::Hex(hex) => assert_eq!(
+                    hex.seed,
+                    crate::layers::WAY_HEX_SEEDS[usize::from(surface.index())]
+                ),
+                render_engine::material::Stochastic::None => {
+                    assert_eq!(surface, worldgen_core::settlements::WaySurface::Cobble)
+                }
+                other => panic!("unexpected sampling: {other:?}"),
+            }
+        }
     }
     if let Some(kits) = kits(KitLayer::SurfaceDetail) {
         let dressing = Dressing::load(&mut world, &mut loader, kits.get(SURFACE_DETAIL).unwrap())

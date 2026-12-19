@@ -70,6 +70,13 @@ export type ChunkSnapshot = {
    * where none is, absent from snapshots made before it.
    */
   bare?: Uint8Array;
+  /**
+   * The ways' own surfaces over the ground (#266, `ChunkSnapshot::ways` packed by
+   * `worldgen_core::settlements::pack_ways`, 14 floats a vertex) and their triangles. Empty where
+   * no way crosses the chunk; absent from snapshots made before it.
+   */
+  ways?: Float32Array;
+  wayIndices?: Uint32Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];

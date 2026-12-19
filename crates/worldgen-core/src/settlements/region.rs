@@ -12,8 +12,9 @@ use std::sync::Arc;
 use graph_kernels::astar;
 
 use super::geometry::{Bounds, along, chaikin, direction, simplify};
-use super::layout::{Way, WayKind};
+use super::rules::WayLevel;
 use super::rules::{PathRules, SettlementRules, SuitabilityRules};
+use super::ways::{Way, WayKind};
 use super::{Memo, Site};
 use crate::{TerrainSurface, cell_units, smoothstep};
 
@@ -180,25 +181,21 @@ pub(crate) fn linked(memo: &Memo, a: [i32; 2], b: [i32; 2]) -> bool {
 pub struct Road {
     /// The region cells of the two settlements, the lesser first.
     pub ends: [[i32; 2]; 2],
-    /// The route, from the first settlement's gate to the second's.
-    pub points: Vec<[f32; 2]>,
-    /// Its width, metres.
-    pub width: f32,
-    /// Where it fords water ([`fords`]).
-    pub fords: Vec<[f32; 2]>,
-    /// Its bounds, the width included.
-    pub bounds: Bounds,
+    /// The road: its route from the first settlement's gate to the
+    /// second's, its kind (#266, by the lesser of the two settlements), its
+    /// fords ([`fords`]) and its levelled ground.
+    pub way: Way,
 }
 
 impl Road {
-    /// The road as a [`Way`].
-    pub fn way(&self) -> Way {
-        Way::new(
-            self.points.clone(),
-            self.width,
-            WayKind::Road,
-            self.fords.clone(),
-        )
+    /// Its route.
+    pub fn points(&self) -> &[[f32; 2]] {
+        &self.way.points
+    }
+
+    /// Its bounds, the width and shoulder included.
+    pub fn bounds(&self) -> Bounds {
+        self.way.bounds
     }
 }
 
@@ -236,13 +233,20 @@ pub(crate) fn road(memo: &Memo, a: [i32; 2], b: [i32; 2]) -> Option<Road> {
     let rules = &memo.rules.roads;
     let (from, to) = (gate(memo, &first, &second), gate(memo, &second, &first));
     let points = route(&memo.coarse, &rules.path, &[from, to]);
-    let bounds = Bounds::around(points.iter().copied()).grow(rules.width * 0.5);
+    // A road's kind is the lesser settlement's: a gravel road between
+    // villages, a dirt road to a hamlet (#266).
+    let lesser = first.kind.min(second.kind);
+    let [draw, _, _, _] = cell_units(
+        a[0] ^ b[0].wrapping_mul(7919),
+        a[1] ^ b[1].wrapping_mul(104_729),
+        memo.key,
+        0x40ad_0001,
+    );
+    let style = memo.rules.way_style(WayLevel::Road, lesser, draw);
+    let fords = fords(&memo.coarse, &points);
     Some(Road {
         ends: [a, b],
-        fords: fords(&memo.coarse, &points),
-        points,
-        width: rules.width,
-        bounds,
+        way: Way::new(points, style, WayKind::Road, fords).levelled(&memo.surface),
     })
 }
 
@@ -488,7 +492,7 @@ pub(crate) fn roads_near(memo: &Memo, area: Bounds) -> Vec<Arc<Road>> {
                         continue;
                     }
                     if let Some(road) = memo.road(a, b)
-                        && road.bounds.intersects(&area)
+                        && road.way.bounds.intersects(&area)
                     {
                         roads.push(road);
                     }

@@ -30,10 +30,81 @@ use std::{
 use hash_kernels::stream_key;
 use serde::Serialize;
 
+use std::sync::Arc;
+
 use crate::{
-    Biome, ChunkCoord, TerrainSurface, fbm, shore_color, smoothstep, surface::WaterMemo,
-    terrain_color, tree_threshold,
+    Biome, ChunkCoord, SettlementPlan, TerrainSurface, chunk_plan, fbm, ground_vertex,
+    map::way_color, settlements::Bounds, smoothstep, surface::WaterMemo, terrain_color,
+    tree_threshold,
 };
+
+/// How far (m) from the centre chunk the far terrain draws the ways (#266):
+/// over its finest levels, past the streamed ring. Beyond, a road is under a
+/// tenth of the lattice's step wide, and laying out the settlements there
+/// would cost the first build more than it shows.
+pub const FAR_WAYS: f32 = 480.0;
+
+/// The most a way tints a far vertex: it covers less than the vertex's
+/// ground, which the tint stands for.
+const FAR_WAY_TINT: f32 = 0.55;
+
+/// The middle of chunk `center`, world x and z (chunks are centred on
+/// their address times their size).
+fn middle_of(center: ChunkCoord, size: f32) -> [f32; 2] {
+    [center.x as f32 * size, center.z as f32 * size]
+}
+
+/// The way colour and share a far vertex at `key` takes (#266): its nearest
+/// way's surface by how much of the ground round it (the level's step) the
+/// way covers, within [`FAR_WAYS`] of `middle`, fading out towards there.
+fn far_way(
+    plan: &SettlementPlan,
+    middle: [f32; 2],
+    key: (i32, i32),
+    ring: FarRing,
+) -> Option<([f32; 3], f32)> {
+    let point = [key.0 as f32, key.1 as f32];
+    let from = (point[0] - middle[0])
+        .abs()
+        .max((point[1] - middle[1]).abs());
+    if from > FAR_WAYS {
+        return None;
+    }
+    // The vertex's level: its step stands for the ground round it.
+    let mut step = ring.base_step as f32;
+    let mut half = ring.base_half as f32;
+    while from > half {
+        step *= 2.0;
+        half *= 2.0;
+    }
+    let mut best: Option<([f32; 3], f32)> = None;
+    for way in plan.ways() {
+        if !way.bounds.grow(step).contains(point) {
+            continue;
+        }
+        let p = way.project(point);
+        let width = way.width.min(
+            way.style
+                .strips()
+                .iter()
+                .map(|s| s[1] * 2.0)
+                .sum::<f32>()
+                .max(1.0),
+        );
+        let near = 1.0
+            - smoothstep(
+                way.width * 0.5,
+                way.width * 0.5 + step,
+                p.distance + p.beyond,
+            );
+        let share = (width / step * 4.0).min(1.0) * near * FAR_WAY_TINT;
+        if share > best.map_or(0.0, |(_, s)| s) {
+            best = Some((way_color(way.surface_along(p.along)), share));
+        }
+    }
+    let fade = 1.0 - smoothstep(FAR_WAYS * 0.7, FAR_WAYS, from);
+    best.map(|(color, share)| (color, share * fade))
+}
 
 /// The layout of the far ring: `levels` nested squares around the centre
 /// chunk. Level `k`'s lattice step is `base_step · 2^k` metres and its square
@@ -276,6 +347,9 @@ pub struct FarTerrain {
     chunk_size: i64,
     samples: HashMap<(i32, i32), Sample>,
     seams: HashMap<(i32, i32), Seam>,
+    /// The settlement plan of each chunk a seam lies on (#266): the seams
+    /// take the chunks' levelled ground and worn colours.
+    plans: HashMap<(i32, i32), Arc<SettlementPlan>>,
 }
 
 /// Which hole a level's cell may border.
@@ -318,6 +392,7 @@ impl FarTerrain {
             chunk_size: chunk_size as i64,
             samples: HashMap::new(),
             seams: HashMap::new(),
+            plans: HashMap::new(),
         }
     }
 
@@ -500,18 +575,33 @@ impl FarTerrain {
                     Some(value) => *value,
                     None => {
                         sampled += 1;
-                        let sample = self.surface.sample_with(fx, fz, &mut memo);
-                        let gradient = self.surface.gradient_with(fx, fz, &mut memo);
-                        let shore = self.surface.shore_with(fx, fz, &mut memo);
+                        // The chunk's own vertex: levelled under its ways and
+                        // worn where they and its houses keep it bare (#266).
+                        let chunk = self.chunk_of(i64::from(x), i64::from(z));
+                        let surface = &self.surface;
+                        let size = self.chunk_size as f32;
+                        let plan = self
+                            .plans
+                            .entry(chunk)
+                            .or_insert_with(|| {
+                                Arc::new(chunk_plan(
+                                    surface,
+                                    ChunkCoord::new(chunk.0, chunk.1),
+                                    size,
+                                ))
+                            })
+                            .clone();
+                        let settled = !plan.settlements.is_empty() || !plan.roads.is_empty();
+                        let vertex = ground_vertex(
+                            &self.surface,
+                            settled.then_some(&*plan),
+                            [fx, fz],
+                            &mut memo,
+                        );
                         Seam {
-                            height: sample.height,
-                            normal: gradient.normal,
-                            color: shore_color(
-                                terrain_color(sample.height, gradient.slope, sample.biome),
-                                sample.height,
-                                sample.water_depth(),
-                                &shore,
-                            ),
+                            height: vertex.height,
+                            normal: vertex.normal,
+                            color: vertex.color,
                         }
                     }
                 };
@@ -555,6 +645,20 @@ impl FarTerrain {
             positions.extend_from_slice(&[fx, height, fz]);
             heights.push(height);
         }
+        // The settlements' ways within [`FAR_WAYS`] of the centre (#266).
+        let ways = {
+            let middle = middle_of(center, self.chunk_size as f32);
+            let reach =
+                FAR_WAYS + f32::from(u16::try_from(self.ring.base_step).unwrap_or(64)) * 4.0;
+            SettlementPlan::of_area(
+                &self.surface,
+                &crate::SettlementRules::MEDIEVAL,
+                Bounds {
+                    min: [middle[0] - reach, middle[1] - reach],
+                    max: [middle[0] + reach, middle[1] + reach],
+                },
+            )
+        };
         // Area-weighted face normals: the coarse mesh's own shading.
         let mut accumulated = vec![[0.0f32; 3]; keys.len()];
         for triangle in indices.as_chunks::<3>().0 {
@@ -597,7 +701,20 @@ impl FarTerrain {
                 let slope = (1.0 - normal[1] * normal[1]).max(0.0).sqrt() / normal[1];
                 let ground = terrain_color(heights[index], slope, value.biome);
                 // Crowns over the ground where trees stand (#152).
-                std::array::from_fn(|i| ground[i] + (CANOPY_COLOR[i] - ground[i]) * value.cover)
+                let ground: [f32; 3] = std::array::from_fn(|i| {
+                    ground[i] + (CANOPY_COLOR[i] - ground[i]) * value.cover
+                });
+                // The ways near the eye (#266), as much as they cover round
+                // the vertex.
+                match far_way(
+                    &ways,
+                    middle_of(center, self.chunk_size as f32),
+                    *key,
+                    self.ring,
+                ) {
+                    Some((color, share)) => crate::mix(ground, color, share),
+                    None => ground,
+                }
             };
             normals.extend_from_slice(&normal);
             colors.extend_from_slice(&color);

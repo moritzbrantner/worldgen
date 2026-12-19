@@ -261,6 +261,10 @@ pub struct ChunkSnapshot {
     /// [`SettlementPlan::bare_at`]): the roads and streets, and the houses' clearings, whichever
     /// chunk owns the house. No grass grows there. Empty where none is. Presentation only.
     pub bare: Vec<u8>,
+    /// The ways' own surfaces over the ground (#266, [`settlements::ribbons`]): one mesh per
+    /// surface, on this chunk's drawn triangles and cut at its border. Empty where no way
+    /// crosses it. Presentation only: collision is the levelled ground's.
+    pub ways: Vec<settlements::WayMesh>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
     /// The houses whose centre lies in the chunk (#126, #259): the renderers
@@ -440,31 +444,22 @@ fn generate_surface_chunk(
         let z = vertex_world_coordinate(coord.z, row, config.resolution, step, config.size);
         for column in 0..vertices_per_side {
             let x = vertex_world_coordinate(coord.x, column, config.resolution, step, config.size);
-            let sample = surface.sample_with(x, z, &mut water);
-            let gradient = surface.gradient_with(x, z, &mut water);
-            let shore = surface.shore_with(x, z, &mut water);
+            let GroundVertex {
+                sample,
+                gradient,
+                shore,
+                height,
+                normal,
+                color,
+                way,
+                ford,
+                bare: kept_bare,
+            } = ground_vertex(surface, settled.then_some(&plan), [x, z], &mut water);
             let depth = sample.water_depth();
-            // Under water a way is a ford (#263): its gravel on the bed.
-            let way = if settled { plan.way_share([x, z]) } else { 0.0 };
-            let kept_bare = if settled {
-                plan.house_bare([x, z]).max(way)
-            } else {
-                0.0
-            };
             bare.push((kept_bare * 255.0).round() as u8);
-
-            positions.extend_from_slice(&sample.position());
-            normals.extend_from_slice(&gradient.normal);
-            colors.extend_from_slice(&mix(
-                shore_color(
-                    terrain_color(sample.height, gradient.slope, sample.biome),
-                    sample.height,
-                    depth,
-                    &shore,
-                ),
-                ROAD,
-                worn(kept_bare),
-            ));
+            positions.extend_from_slice(&[x, height, z]);
+            normals.extend_from_slice(&normal);
+            colors.extend_from_slice(&color);
             biomes.push(sample.biome as u8);
             temperatures.push(sample.climate.temperature);
             moistures.push(sample.climate.moisture);
@@ -476,16 +471,17 @@ fn generate_surface_chunk(
             let level = if sample.water.is_wet() {
                 sample.water.surface
             } else {
-                shore.level.min(sample.height - SHORE_DIP)
+                shore.level.min(height - SHORE_DIP)
             };
             water_positions.extend_from_slice(&[x, level, z]);
             water_depths.push(depth);
             shores.push(shore);
             wetness.push(bank_wetness(sample.height, depth, &shore));
             let [rock, gravel] = ground_layers(sample.height, gradient.slope, depth, &shore);
-            // A road is gravel, whatever the rock or bank under it (#259).
+            // A ford is gravel on the bed, whatever the rock or bank under it
+            // (#259, #263); no rock shows through a way.
             ground.extend(
-                [rock * (1.0 - way), gravel.max(way * ROAD_GRAVEL)]
+                [rock * (1.0 - way), gravel.max(ford * ROAD_GRAVEL)]
                     .map(|share| (share * 255.0).round() as u8),
             );
         }
@@ -539,6 +535,25 @@ fn generate_surface_chunk(
     let buildings = plan.owned_buildings(coord, config.size);
     let (cave_positions, cave_indices) = massing(&buildings);
     let tended = tended_layer(&positions, &plan.tended_areas());
+    // The ways' own surfaces (#266), on the drawn ground.
+    let ways = if settled {
+        settlements::ribbons(
+            plan.ways(),
+            &settlements::Ground {
+                origin: [
+                    vertex_world_coordinate(coord.x, 0, config.resolution, step, config.size),
+                    vertex_world_coordinate(coord.z, 0, config.resolution, step, config.size),
+                ],
+                step,
+                resolution: config.resolution,
+                positions: &positions,
+                normals: &normals,
+                wetness: &wetness,
+            },
+        )
+    } else {
+        Vec::new()
+    };
     let mut lattice = PlantLattice::new(surface, config);
     lattice.plans.insert(coord, std::sync::Arc::new(plan));
     let (trees, shrubs, rocks) = scenery(coord, &mut lattice);
@@ -562,6 +577,7 @@ fn generate_surface_chunk(
         ground,
         tended,
         bare,
+        ways,
         cave_positions,
         cave_indices,
         buildings,
@@ -594,6 +610,111 @@ fn massing(buildings: &[BuildingPlacement]) -> (Vec<f32>, Vec<u32>) {
         indices.extend(i.into_iter().map(|index| index + first));
     }
     (positions, indices)
+}
+
+/// How far (m) apart the samples measuring the levelled ground's slope stand.
+const LEVEL_PROBE: f32 = 0.5;
+
+/// One vertex of the drawn ground: what a chunk's lattice and the far
+/// terrain's seams along it both draw there (#266), so the two meshes meet.
+pub(crate) struct GroundVertex {
+    pub sample: SurfaceSample,
+    pub gradient: SurfaceGradient,
+    pub shore: ShoreSample,
+    /// The ground's height and normal, levelled under the ways.
+    pub height: f32,
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    /// How much of it a way's surface covers ([`SettlementPlan::surface_at`]).
+    pub way: f32,
+    /// The same under water: a ford, its gravel on the bed (#263).
+    pub ford: f32,
+    /// How much of it people keep bare ([`SettlementPlan::bare_at`]).
+    pub bare: f32,
+}
+
+/// The drawn ground at `point` with the settlements' `plan` reaching it, if
+/// any: the land's sample, levelled under the ways, its colour worn where
+/// people keep it bare. On dry ground a way draws its own surface over it
+/// (#266, `ChunkSnapshot::ways`).
+pub(crate) fn ground_vertex(
+    surface: &TerrainSurface,
+    plan: Option<&SettlementPlan>,
+    point: [f32; 2],
+    memo: &mut WaterMemo,
+) -> GroundVertex {
+    let [x, z] = point;
+    let sample = surface.sample_with(x, z, memo);
+    let gradient = surface.gradient_with(x, z, memo);
+    let shore = surface.shore_with(x, z, memo);
+    let way = plan
+        .and_then(|plan| plan.surface_at(point))
+        .map_or(0.0, |(_, share)| share);
+    let ford = if sample.water.is_wet() { way } else { 0.0 };
+    let bare = plan.map_or(0.0, |plan| plan.house_bare(point).max(way));
+    let (height, normal) = match plan {
+        Some(plan) => levelled_ground(surface, plan, point, &sample, &gradient, &shore, memo),
+        None => (sample.height, gradient.normal),
+    };
+    let color = mix(
+        shore_color(
+            terrain_color(sample.height, gradient.slope, sample.biome),
+            sample.height,
+            sample.water_depth(),
+            &shore,
+        ),
+        ROAD,
+        worn(bare),
+    );
+    GroundVertex {
+        sample,
+        gradient,
+        shore,
+        height,
+        normal,
+        color,
+        way,
+        ford,
+        bare,
+    }
+}
+
+/// The ground at lattice vertex `point` where the settlements' ways level it
+/// (#266, [`SettlementPlan::levelled`]): its height and normal. Not under
+/// water nor on a bank within a metre of it, so fords and shores keep their
+/// beds; elsewhere the land's (`sample`, `gradient`) where no way levels it.
+/// The chunks and the far terrain's seams share it, so their vertices agree.
+pub(crate) fn levelled_ground(
+    surface: &TerrainSurface,
+    plan: &SettlementPlan,
+    point: [f32; 2],
+    sample: &SurfaceSample,
+    gradient: &SurfaceGradient,
+    shore: &ShoreSample,
+    memo: &mut WaterMemo,
+) -> (f32, [f32; 3]) {
+    let natural = (sample.height, gradient.normal);
+    if sample.water.is_wet() {
+        return natural;
+    }
+    let dry = smoothstep(0.3, 1.2, shore.bank_height(sample.height));
+    if dry <= 0.0 {
+        return natural;
+    }
+    let level = |p: [f32; 2], land: f32| land + (plan.levelled(p, land) - land) * dry;
+    let height = level(point, sample.height);
+    if height == sample.height {
+        return natural;
+    }
+    let [x, z] = point;
+    let mut at = |dx: f32, dz: f32| {
+        let p = [x + dx, z + dz];
+        level(p, surface.sample_with(p[0], p[1], memo).height)
+    };
+    let gx = (at(LEVEL_PROBE, 0.0) - at(-LEVEL_PROBE, 0.0)) / (2.0 * LEVEL_PROBE);
+    let gz = (at(0.0, LEVEL_PROBE) - at(0.0, -LEVEL_PROBE)) / (2.0 * LEVEL_PROBE);
+    let length = (gx * gx + 1.0 + gz * gz).sqrt();
+    (height, [-gx / length, 1.0 / length, -gz / length])
 }
 
 /// The road's colour on the ground (#259): trodden earth and gravel.

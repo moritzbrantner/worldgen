@@ -76,6 +76,21 @@ fn main() {
                     a[0], a[1], b[0], b[1], eye[0], eye[1]
                 );
             }
+            // The back lanes (#266), their kind and surface, each with a view
+            // along it from 10 m in.
+            for lane in settlement
+                .streets
+                .iter()
+                .filter(|s| s.kind == worldgen_core::settlements::WayKind::Lane)
+            {
+                let (a, length) = (lane.points[0], lane.length());
+                let (eye, ahead) = (lane.at(10.0), lane.at(35.0));
+                let yaw = (ahead[1] - eye[1]).atan2(ahead[0] - eye[0]).to_degrees();
+                eprintln!(
+                    "  lane from ({:.0}, {:.0}), {length:.0} m, {:?} {:.1} m wide: --view {:.1},{:.1},{yaw:.1},-6",
+                    a[0], a[1], lane.style.profile, lane.width, eye[0], eye[1]
+                );
+            }
         }
     }
     let farms = plan

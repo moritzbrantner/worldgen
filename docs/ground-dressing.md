@@ -163,6 +163,15 @@ purpose. The Pages build fetches it.
   until render-engine#554). Each layer has its own seed
   (`GROUND_HEX_SEEDS`): grass and gravel share the 2 m tile, and layers
   sharing a seed and a tile share the lattice.
+- **The ways' layers** (#266, [settlements](settlements.md#way-kinds-smooth-roads-and-denser-cores-266)).
+  `GroundLayers::load` also puts the set's layers for the way surfaces
+  (`WaySurface::layer`: gravel, `path` for trodden earth, mud and cobble,
+  asset-tooling#1184) into the same texture arrays, each hex-tiled one with a
+  seed of its own (`WAY_HEX_SEEDS`); the cobbles are untiled, as the set
+  declares. Gravel shares the ground's
+  maps. `worldgen-scene`'s ways layer draws each road, street and lane
+  ribbon with one material per surface over the ground. A surface the rules
+  draw that the set lacks is an error naming the fetch script.
 - **Masks.** Each terrain vertex carries four mask bytes (`_SURFACE_MASK`). Red
   is the litter under the kits' crowns (`worldgen_forest::floor_canopy`, only
   where the forest kits draw). Green and blue come from `worldgen-core`:
@@ -265,6 +274,8 @@ before and after
 
 ### Not covered
 
-- **More layers.** render-engine blends a base and three overlays, so the
-  set's path, mud and sand layers are unused. Mud and sand are covered by the
-  gravel layer with the shore's colours, and the wetness sheen stays on top.
+- **More layers.** render-engine blends a base and three overlays on the
+  ground, so the set's path, mud and sand layers are unused there; path and
+  mud draw the ways' own surfaces (#266). On the ground, mud and sand are
+  covered by the gravel layer with the shore's colours, and the wetness sheen
+  stays on top.

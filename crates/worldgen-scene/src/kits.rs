@@ -392,7 +392,14 @@ pub fn reads<F: Files>(layer: KitLayer, release: &str, kit: &Kit<F>) -> Vec<(Str
         KitLayer::Ground if release == TERRAIN => kit
             .descriptor()
             .map(|d| {
-                TERRAIN_LAYERS
+                // The ground's layers, then the ways' (#266) the set has.
+                let mut names: Vec<&str> = TERRAIN_LAYERS.to_vec();
+                for surface in worldgen_core::settlements::WaySurface::ALL {
+                    if !names.contains(&surface.layer()) {
+                        names.push(surface.layer());
+                    }
+                }
+                names
                     .iter()
                     .filter_map(|name| terrain_entry(d, name)?["key"].as_str())
                     .map(|key| (key.to_owned(), "default".to_owned()))

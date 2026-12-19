@@ -27,10 +27,13 @@ use render_engine_kits::{
     texture::{self, Encoding},
 };
 
+use worldgen_core::settlements::WaySurface;
+
 use crate::{
     forest::Bark,
     kits::{TERRAIN_LAYERS, terrain_entry},
     rocks::Detail as RockDetail,
+    ways::way_surfaces,
 };
 
 /// The mean of channel `channel` of a texture's RGBA8 `levels`, from its smallest mip.
@@ -64,6 +67,9 @@ pub enum Layer {
     Rocks,
     /// The simplified far terrain beyond the shown chunks (#150).
     Far,
+    /// The ways' own surfaces over the ground (#266): one material per surface, so not in
+    /// [`Layer::ALL`].
+    Ways,
 }
 
 impl Layer {
@@ -78,6 +84,7 @@ impl Layer {
             Self::Far => "far",
             Self::Forest => "forest",
             Self::Rocks => "rocks",
+            Self::Ways => "ways",
         }
     }
 }
@@ -338,6 +345,10 @@ pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -
 /// gets its own.
 pub const GROUND_HEX_SEEDS: [u32; 4] = [0x9e37_79b9, 0x85eb_ca6b, 0xc2b2_ae35, 0x27d4_eb2f];
 
+/// The ways' layers' hex-tiling seeds ([`WaySurface::ALL`]' order, #266): their own, so a road
+/// does not repeat the ground's lattice beside it.
+pub const WAY_HEX_SEEDS: [u32; 4] = [0x1656_67b1, 0xd3a2_646c, 0xfd70_46c5, 0xb55a_4f09];
+
 /// A terrain layer's stochastic sampling from its descriptor entry's `sampling` (asset-tooling's
 /// `docs/material-sampling.md`: `stochastic`, `rotation`, `weight`, `latticeScaleRepeats`), with
 /// `seed`; render-engine's defaults for the rest. A layer the kit does not declare `hex` tiles
@@ -382,11 +393,14 @@ pub struct GroundLayers {
     pub surface: LayeredSurface,
     /// Each layer's mean colour (linear), in the blend's order.
     pub means: [Vec3; 4],
+    /// The layer each way surface draws with (#266, [`WaySurface::ALL`]' order), in the same
+    /// library; `None` where the set has none.
+    pub ways: [Option<SurfaceLayer>; 4],
 }
 
 impl GroundLayers {
     /// Grass, forest litter, gravel and rock ([`TERRAIN_LAYERS`]' order), their textures layers
-    /// of `library`.
+    /// of `library`; no way layers.
     pub fn new(library: LayerLibrary, layers: [SurfaceLayer; 4], means: [Vec3; 4]) -> Self {
         let [grass, forest, gravel, rock] = layers;
         let overlay = |layer, channel| Overlay {
@@ -402,7 +416,13 @@ impl GroundLayers {
                     .with(overlay(rock, Channel::G))
             },
             means,
+            ways: [None; 4],
         }
+    }
+
+    /// The layer way surface `surface` draws with (#266), if the set has it.
+    pub fn way(&self, surface: WaySurface) -> Option<SurfaceLayer> {
+        self.ways[usize::from(surface.index())]
     }
 
     /// asset-tooling's greyhaven-terrain set (#127) through render-engine's kit reader: each
@@ -414,15 +434,23 @@ impl GroundLayers {
     /// A bridge until render-engine's kit reader reads the terrain set's layers itself
     /// (render-engine#554): the descriptor's `layers` entries are read here, and the maps put
     /// into the arrays render-engine#552's layered surfaces read.
+    ///
+    /// The ways' layers (#266, [`WaySurface::layer`]) go into the same arrays: each the set has,
+    /// with a hex seed of its own ([`WAY_HEX_SEEDS`]); gravel shares the ground's maps. A way
+    /// surface the settlement rules draw ([`way_surfaces`]) that the set lacks is an error.
     pub fn load<F: Files>(world: &mut World, kit: &Kit<F>) -> Result<Self, String> {
         let descriptor = kit.descriptor().ok_or("the set has no descriptor")?;
-        let mut layers = Vec::with_capacity(TERRAIN_LAYERS.len());
-        let mut means = Vec::with_capacity(TERRAIN_LAYERS.len());
-        let mut colors = Vec::with_capacity(TERRAIN_LAYERS.len());
-        let mut normals = Vec::with_capacity(TERRAIN_LAYERS.len());
-        for name in TERRAIN_LAYERS {
-            let entry =
-                terrain_entry(descriptor, name).ok_or_else(|| format!("no {name} layer"))?;
+        let mut colors: Vec<TextureData> = Vec::new();
+        let mut normals: Vec<TextureData> = Vec::new();
+        // Each named layer's maps once, in the arrays' order.
+        let mut read: Vec<(&str, SurfaceLayer, Vec3)> = Vec::new();
+        let mut layer = |name: &'static str| -> Result<Option<(SurfaceLayer, Vec3)>, String> {
+            if let Some((_, layer, mean)) = read.iter().find(|(n, _, _)| *n == name) {
+                return Ok(Some((*layer, *mean)));
+            }
+            let Some(entry) = terrain_entry(descriptor, name) else {
+                return Ok(None);
+            };
             let key = entry["key"].as_str().ok_or("a layer without a key")?;
             let path = kit
                 .scene_path(key, "default")
@@ -463,18 +491,45 @@ impl GroundLayers {
                 .as_array()
                 .filter(|mean| mean.len() == 3)
                 .ok_or_else(|| format!("{key}: no meanColor"))?;
-            let seed = GROUND_HEX_SEEDS[layers.len()];
+            // Hex tiling as the set declares it; each user sets its seed.
             let stochastic =
-                ground_stochastic(&entry["sampling"], seed).map_err(|e| format!("{key}: {e}"))?;
-            layers.push(SurfaceLayer {
+                ground_stochastic(&entry["sampling"], 0).map_err(|e| format!("{key}: {e}"))?;
+            let layer = SurfaceLayer {
                 normal,
                 perceptual_roughness: roughness,
                 stochastic,
                 ..SurfaceLayer::new(color, tile_metres)
-            });
-            means.push(Vec3::from_array(std::array::from_fn(|i| {
+            };
+            let mean = Vec3::from_array(std::array::from_fn(|i| {
                 mean[i].as_f64().unwrap_or(0.0) as f32
-            })));
+            }));
+            read.push((name, layer, mean));
+            Ok(Some((layer, mean)))
+        };
+        let seeded = |mut layer: SurfaceLayer, seed: u32| {
+            if let Stochastic::Hex(hex) = &mut layer.stochastic {
+                hex.seed = seed;
+            }
+            layer
+        };
+        let mut layers = Vec::with_capacity(TERRAIN_LAYERS.len());
+        let mut means = Vec::with_capacity(TERRAIN_LAYERS.len());
+        for (k, name) in TERRAIN_LAYERS.into_iter().enumerate() {
+            let (found, mean) = layer(name)?.ok_or_else(|| format!("no {name} layer"))?;
+            layers.push(seeded(found, GROUND_HEX_SEEDS[k]));
+            means.push(mean);
+        }
+        let mut ways = [None; 4];
+        for surface in WaySurface::ALL {
+            let found = layer(surface.layer())?;
+            if found.is_none() && way_surfaces().contains(&surface) {
+                return Err(format!(
+                    "no {} layer, which the settlements' {surface:?} ways draw with",
+                    surface.layer()
+                ));
+            }
+            ways[usize::from(surface.index())] =
+                found.map(|(found, _)| seeded(found, WAY_HEX_SEEDS[usize::from(surface.index())]));
         }
         let array = |maps: &[TextureData], what: &str| -> Result<(), String> {
             let first = &maps[0];
@@ -499,7 +554,10 @@ impl GroundLayers {
         };
         let layers = layers.try_into().expect("four layers");
         let means = means.try_into().expect("four layers");
-        Ok(Self::new(library, layers, means))
+        Ok(Self {
+            ways,
+            ..Self::new(library, layers, means)
+        })
     }
 
     /// A vertex's masks: the litter under the crowns (`worldgen_forest::canopy`) as red, then its
@@ -561,7 +619,7 @@ impl GroundLayers {
 pub fn casting(layer: Layer) -> ShadowCasting {
     match layer {
         // The far terrain lies beyond the sun's shadow distance.
-        Layer::Water | Layer::Far => ShadowCasting::NONE,
+        Layer::Water | Layer::Far | Layer::Ways => ShadowCasting::NONE,
         _ => ShadowCasting::ALL,
     }
 }

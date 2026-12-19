@@ -172,12 +172,12 @@ fn neighbours_are_linked_by_roads_that_follow_the_terrain() {
             region::gate(&memo, &first, &second),
             region::gate(&memo, &second, &first),
         );
-        assert_eq!(road.points.first(), Some(&from));
-        assert_eq!(road.points.last(), Some(&to));
+        assert_eq!(road.points().first(), Some(&from));
+        assert_eq!(road.points().last(), Some(&to));
         // Neither end of a road comes nearer another settlement's centre than
         // its own neighbours.
         // The route climbs less than the straight line would.
-        along += steepness(&surface, &road.points);
+        along += steepness(&surface, road.points());
         straight += steepness(&surface, &[from, to]);
     }
     assert!(along < straight, "{along} {straight}");
@@ -224,6 +224,7 @@ fn a_village_is_laid_out_top_down_into_streets_blocks_and_plots() {
     let roads: Vec<Way> = plan_of(village.bounds.min, village.bounds.max)
         .ways()
         .filter(|way| way.kind == WayKind::Road)
+        .cloned()
         .collect();
     let plots: Vec<&Plot> = village
         .plots
@@ -263,7 +264,9 @@ fn a_village_is_laid_out_top_down_into_streets_blocks_and_plots() {
         // towards the plot.
         let front = plot.rect.world([0.0, plot.rect.half[1]]);
         let street = village.streets[block.way].outside(front);
-        assert!((0.0..4.0).contains(&street), "{plot:?} {street}");
+        // Its verge, as far back as the way bends towards it, and the
+        // chord's sagitta where the way bends away.
+        assert!((0.0..4.5).contains(&street), "{plot:?} {street}");
         // A house plot's house stands on it, its door to the front.
         match plot.use_ {
             PlotUse::House => {
@@ -283,7 +286,7 @@ fn a_village_is_laid_out_top_down_into_streets_blocks_and_plots() {
                 let [_, lz] = plot.rect.local([door[0], door[2]]);
                 assert!(lz > 0.0, "the door faces the street: {plot:?}");
             }
-            PlotUse::Garden => assert!(plot.house.is_none()),
+            PlotUse::Garden | PlotUse::Meadow => assert!(plot.house.is_none()),
             PlotUse::Green => unreachable!(),
         }
     }
@@ -383,6 +386,12 @@ fn roads_plots_and_gardens_agree_across_chunk_borders_at_every_level_of_detail()
                 for (a, b) in shared_border(chunk, other) {
                     assert_eq!(chunk.positions[a * 3], other.positions[b * 3]);
                     assert_eq!(chunk.positions[a * 3 + 2], other.positions[b * 3 + 2]);
+                    // The levelled ground too (#266).
+                    assert_eq!(chunk.positions[a * 3 + 1], other.positions[b * 3 + 1]);
+                    assert_eq!(
+                        chunk.normals[a * 3..a * 3 + 3],
+                        other.normals[b * 3..b * 3 + 3]
+                    );
                     assert_eq!(value(&chunk.bare, a), value(&other.bare, b));
                     assert_eq!(value(&chunk.tended, a), value(&other.tended, b));
                     assert_eq!(
@@ -431,6 +440,11 @@ fn a_vertex_the_levels_share_is_alike_at_each() {
                 let coarse = row * side + column;
                 let at_fine = row * ratio * 33 + column * ratio;
                 assert_eq!(chunk.bare[coarse], fine.bare[at_fine]);
+                // The ground levelled under the ways alike (#266).
+                assert_eq!(
+                    chunk.positions[coarse * 3..coarse * 3 + 3],
+                    fine.positions[at_fine * 3..at_fine * 3 + 3]
+                );
                 assert_eq!(
                     chunk.ground[coarse * 2..coarse * 2 + 2],
                     fine.ground[at_fine * 2..at_fine * 2 + 2]
@@ -441,7 +455,7 @@ fn a_vertex_the_levels_share_is_alike_at_each() {
 }
 
 #[test]
-fn roads_are_bare_gravel_and_scenery_keeps_off_the_plan() {
+fn ways_are_bare_under_their_surfaces_and_scenery_keeps_off_the_plan() {
     let village = village();
     let surface = surface();
     let config = ChunkConfig::new(SIZE, 32).unwrap();
@@ -454,10 +468,15 @@ fn roads_are_bare_gravel_and_scenery_keeps_off_the_plan() {
             if chunk.water_depths[vertex] > 0.0 {
                 continue;
             }
-            if plan.way_share([x, z]) >= 1.0 {
+            // On a way's surface the ground is bare and shows no rock; the
+            // way draws its surface over it (#266).
+            if plan
+                .surface_at([x, z])
+                .is_some_and(|(_, share)| share >= 1.0)
+            {
                 on_road += 1;
                 assert_eq!(chunk.bare[vertex], 255);
-                assert!(chunk.ground[vertex * 2 + 1] >= 200);
+                assert_eq!(chunk.ground[vertex * 2], 0);
             }
         }
         for instance in chunk.trees.iter().chain(&chunk.rocks) {
@@ -488,7 +507,13 @@ fn the_lawn_rule_tends_gardens_house_plots_and_the_green() {
     );
     for plot in &village.plots {
         let [x, z] = plot.rect.centre;
-        assert_eq!(crate::tended_at(&areas, x, z), 1.0, "{plot:?}");
+        // Meadow is not mown (#266).
+        let tended = if plot.use_ == PlotUse::Meadow {
+            0.0
+        } else {
+            1.0
+        };
+        assert_eq!(crate::tended_at(&areas, x, z), tended, "{plot:?}");
     }
 }
 
@@ -609,7 +634,7 @@ fn a_lone_farm_is_a_settlement_of_one_plot() {
         assert_eq!(plot.gate, Some(0.0));
         // Away from the roads and the larger settlements.
         for road in &plan.roads {
-            assert!(polyline_distance(farm.site.centre, &road.points) > rules.farm.keep);
+            assert!(polyline_distance(farm.site.centre, road.points()) > rules.farm.keep);
         }
         assert!(!plan.within_settlement(farm.site.centre, rules.farm.keep));
     }
@@ -703,7 +728,7 @@ fn the_blocks_between_the_streets_hold_plots() {
         // How much of the dry, gentle ground within the outline, beyond the
         // green's lane, is a plot or a way.
         let [cx, cz] = settlement.site.centre;
-        let inner = kind.green.radius + kind.street_width + 2.0;
+        let inner = kind.green.radius + 5.0 + 2.0;
         let (mut ground, mut covered) = (0, 0);
         for ring in 0..12 {
             let r = inner + (kind.radius - 10.0 - inner) * (ring as f32 + 0.5) / 12.0;
@@ -728,8 +753,17 @@ fn the_blocks_between_the_streets_hold_plots() {
             settlement.site.centre,
             settlement.plots.len()
         );
-        assert!(back >= 6, "{back} back plots");
-        assert!(share > 0.5, "{share}");
+        // Lanes run only into land too deep to reach (#266); each that does
+        // fronts plots.
+        let lanes = settlement
+            .streets
+            .iter()
+            .filter(|w| w.kind == WayKind::Lane)
+            .count();
+        assert!(back >= lanes, "{back} back plots on {lanes} lanes");
+        // Lanes only where a block is too deep to reach (#266): beyond the
+        // last plots the land stays meadow.
+        assert!(share > 0.4, "{share}");
     }
 }
 
@@ -774,8 +808,10 @@ fn plot_sizes_vary_within_blocks() {
         varied * 5 >= blocks * 4,
         "{varied} of {blocks} blocks varied"
     );
+    // Fewer deep farmsteads than before #266: the core's cottages crowd the
+    // green.
     for count in [narrow, wide, shallow, deep] {
-        assert!(count >= 40, "{narrow} {wide} {shallow} {deep}");
+        assert!(count >= 30, "{narrow} {wide} {shallow} {deep}");
     }
 }
 
@@ -846,16 +882,28 @@ fn fords_are_drawn_on_the_bed() {
     let plan = region();
     let config = ChunkConfig::new(SIZE, 32).unwrap();
     let mut drawn = 0;
-    for road in plan.roads.iter().filter(|r| !r.fords.is_empty()).take(3) {
-        let at = road.way().at((road.fords[0][0] + road.fords[0][1]) * 0.5);
+    for road in plan
+        .roads
+        .iter()
+        .filter(|r| !r.way.fords.is_empty())
+        .take(3)
+    {
+        let at = road
+            .way
+            .at((road.way.fords[0][0] + road.way.fords[0][1]) * 0.5);
         let coord = ChunkCoord::new(chunk_of(at[0]), chunk_of(at[1]));
         let chunk = generate_chunk(world(), coord, config).unwrap();
         let chunk_plan = chunk_plan(&surface, coord, SIZE);
         for vertex in 0..chunk.positions.len() / 3 {
             let [x, z] = [chunk.positions[vertex * 3], chunk.positions[vertex * 3 + 2]];
-            if chunk.water_depths[vertex] > 0.0 && chunk_plan.way_share([x, z]) >= 1.0 {
+            if chunk.water_depths[vertex] > 0.0
+                && chunk_plan
+                    .surface_at([x, z])
+                    .is_some_and(|(_, share)| share >= 1.0)
+            {
                 drawn += 1;
                 assert_eq!(chunk.bare[vertex], 255);
+                assert!(chunk.ground[vertex * 2 + 1] >= 200);
             }
         }
     }
@@ -934,4 +982,440 @@ fn house_clearings_blend_into_the_lawn() {
         assert_eq!(plan.house_bare([px, pz]), 1.0);
     }
     assert!(houses >= 15);
+}
+
+/// Way kinds follow the hierarchy and the era (#266): gravel roads between
+/// villages and dirt roads to hamlets, village streets of the rules' surface
+/// (cobbled through the core), narrower grass tracks
+/// and footpaths behind.
+#[test]
+fn way_kinds_follow_the_hierarchy() {
+    let plan = region();
+    let rules = SettlementRules::MEDIEVAL;
+    let kind_of = |cell: [i32; 2]| {
+        plan.settlements
+            .iter()
+            .find(|s| s.site.cell == cell && s.site.kind != SettlementKind::Farm)
+            .map(|s| s.site.kind)
+    };
+    let (mut gravel, mut dirt) = (0, 0);
+    for road in &plan.roads {
+        let (Some(a), Some(b)) = (kind_of(road.ends[0]), kind_of(road.ends[1])) else {
+            continue;
+        };
+        let surface = road.way.surface_along(0.0);
+        assert_eq!(road.way.surfaces.len(), 1);
+        match a.min(b) {
+            SettlementKind::Village => {
+                gravel += 1;
+                assert_eq!(surface, WaySurface::Gravel);
+            }
+            _ => {
+                dirt += 1;
+                assert_eq!(surface, WaySurface::Earth);
+            }
+        }
+    }
+    assert!(
+        gravel >= 3 && dirt >= 2,
+        "{gravel} gravel, {dirt} dirt roads"
+    );
+    let (mut tracks, mut paths) = (0, 0);
+    for settlement in larger(&plan) {
+        let street = rules
+            .way_style(WayLevel::Street, settlement.site.kind, 0.0)
+            .width;
+        for way in &settlement.streets {
+            match way.kind {
+                WayKind::Street | WayKind::Ring => {
+                    assert_eq!(way.width, street);
+                    assert!(
+                        way.surfaces
+                            .iter()
+                            .all(|(_, s)| match settlement.site.kind {
+                                // Cobbled and gravel, by how far out, below.
+                                SettlementKind::Village => *s != WaySurface::Earth,
+                                _ => *s == WaySurface::Earth,
+                            })
+                    );
+                }
+                WayKind::Lane => {
+                    assert!(way.width < street);
+                    match way.style.profile {
+                        Profile::Ruts { .. } => tracks += 1,
+                        Profile::Full => paths += 1,
+                    }
+                }
+                WayKind::Road => unreachable!(),
+            }
+        }
+    }
+    assert!(
+        tracks > paths && paths > 0,
+        "{tracks} tracks, {paths} paths"
+    );
+
+    // A village's streets are cobbled through the core and gravel towards
+    // the edge, the one giving way to the other along them.
+    let mut changes = 0;
+    for settlement in plan
+        .settlements
+        .iter()
+        .filter(|s| s.site.kind == SettlementKind::Village)
+    {
+        for way in settlement
+            .streets
+            .iter()
+            .filter(|w| matches!(w.kind, WayKind::Street | WayKind::Ring))
+        {
+            for ([from, to], surface) in &way.surfaces {
+                let middle = way.at((from + to) * 0.5);
+                let out = (middle[0] - settlement.site.centre[0])
+                    .hypot(middle[1] - settlement.site.centre[1])
+                    / settlement.site.radius;
+                let expected = if out <= COBBLED_CORE[0].0 {
+                    WaySurface::Cobble
+                } else {
+                    WaySurface::Gravel
+                };
+                assert_eq!(*surface, expected, "{out}");
+            }
+            changes += way.surfaces.len() - 1;
+            // The ring round the green is cobbled whole.
+            if way.kind == WayKind::Ring {
+                assert_eq!(way.surfaces.len(), 1);
+                assert_eq!(way.surfaces[0].1, WaySurface::Cobble);
+            }
+        }
+    }
+    assert!(changes >= 10, "{changes} changes of surface");
+}
+
+/// Lanes run only out into the land between the main streets (#266): each
+/// leaves the green's lane or a street and runs outwards, never round the
+/// green, and no gap holds more than the rules allow.
+#[test]
+fn lanes_reach_into_deep_land_and_never_ring_the_green() {
+    let plan = region();
+    let mut lanes = 0;
+    for settlement in larger(&plan) {
+        let rules = SettlementRules::MEDIEVAL;
+        let kind = rules.kind(settlement.site.kind).unwrap();
+        let centre = settlement.site.centre;
+        let angle = |p: [f32; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]);
+        let main = settlement
+            .streets
+            .iter()
+            .filter(|w| w.kind == WayKind::Street)
+            .count();
+        let mut count = 0;
+        for lane in settlement
+            .streets
+            .iter()
+            .filter(|w| w.kind == WayKind::Lane)
+        {
+            count += 1;
+            let (first, last) = (lane.points[0], *lane.points.last().unwrap());
+            let distance = |p: [f32; 2]| (p[0] - centre[0]).hypot(p[1] - centre[1]);
+            // Out from where it starts, by most of its length.
+            assert!(
+                distance(last) - distance(first) > lane.length() * 0.4,
+                "{lane:?}"
+            );
+            // Its turn about the centre stays within half a gap, about a
+            // quarter turn at most: a ring round the green turns a whole gap.
+            let sweep = lane
+                .points
+                .windows(2)
+                .map(|p| {
+                    let d = angle(p[1]) - angle(p[0]);
+                    (d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                        - std::f32::consts::PI
+                })
+                .sum::<f32>()
+                .abs();
+            assert!(sweep < 1.75, "{sweep} rad about the green");
+            // It starts on a way: the green's lane or a street.
+            assert!(
+                settlement
+                    .streets
+                    .iter()
+                    .filter(|w| w.kind != WayKind::Lane)
+                    .any(|w| w.outside(first) < 1.0),
+                "{first:?}"
+            );
+        }
+        assert!(count <= main * kind.lanes.most as usize);
+        lanes += count;
+    }
+    assert!(lanes >= 10, "{lanes} lanes");
+}
+
+/// The core is denser than the edge (#266): narrower plots, houses nearer
+/// the street and more of the plots with a house by the green; plots
+/// without a house are few, and those too steep for one are meadow,
+/// neither hedged nor mown.
+#[test]
+fn village_cores_are_denser_than_their_edges() {
+    let plan = region();
+    let (mut core, mut edge) = ([0.0f32; 3], [0.0f32; 3]);
+    let (mut core_plots, mut edge_plots) = (0, 0);
+    let (mut empty, mut all, mut meadow) = (0, 0, 0);
+    for settlement in larger(&plan)
+        .into_iter()
+        .filter(|s| s.site.kind == SettlementKind::Village)
+    {
+        let centre = settlement.site.centre;
+        for plot in settlement.plots.iter().filter(|p| p.block.is_some()) {
+            all += 1;
+            empty += usize::from(plot.house.is_none());
+            meadow += usize::from(plot.use_ == PlotUse::Meadow);
+            let out = (plot.rect.centre[0] - centre[0]).hypot(plot.rect.centre[1] - centre[1])
+                / settlement.site.radius;
+            let (sums, count) = if out < 0.4 {
+                (&mut core, &mut core_plots)
+            } else if out > 0.7 {
+                (&mut edge, &mut edge_plots)
+            } else {
+                continue;
+            };
+            *count += 1;
+            sums[0] += plot.rect.half[0] * 2.0;
+            if let Some(house) = plot.house {
+                sums[1] += 1.0;
+                // How far the house stands back from the plot's front.
+                let [_, lz] = plot.rect.local([house.position[0], house.position[2]]);
+                sums[2] += plot.rect.half[1] - lz;
+            }
+        }
+    }
+    let mean = |sums: [f32; 3], count: usize| {
+        [
+            sums[0] / count as f32,
+            sums[1] / count as f32,
+            sums[2] / sums[1].max(1.0),
+        ]
+    };
+    let (core, edge) = (mean(core, core_plots), mean(edge, edge_plots));
+    eprintln!(
+        "core {core:?} of {core_plots}, edge {edge:?} of {edge_plots}; {empty} of {all} without a house, {meadow} meadow"
+    );
+    assert!(core[0] + 1.5 < edge[0], "frontage {core:?} {edge:?}");
+    assert!(core[1] > edge[1] + 0.1, "houses {core:?} {edge:?}");
+    assert!(core[2] + 0.5 < edge[2], "setback {core:?} {edge:?}");
+    assert!(
+        empty * 5 < all * 2,
+        "{empty} of {all} plots without a house"
+    );
+    assert!(meadow * 2 > empty, "{meadow} of {empty} empty plots meadow");
+    // Meadow is neither hedged nor mown.
+    let rules = SettlementRules::MEDIEVAL;
+    assert!(rules.placements.iter().all(|rule| match rule.context {
+        Context::OnPlot(uses) | Context::AlongPlotEdges { uses, .. } =>
+            !uses.contains(&PlotUse::Meadow),
+        _ => true,
+    }));
+}
+
+/// The drawn height of `chunk`'s ground at world `(x, z)`: on its triangles,
+/// each cell split on its b–c diagonal.
+fn drawn_height(chunk: &ChunkSnapshot, x: f32, z: f32) -> f32 {
+    let resolution = chunk.config.resolution as usize;
+    let side = resolution + 1;
+    let step = chunk.config.size / resolution as f32;
+    let (x0, z0) = (chunk.positions[0], chunk.positions[2]);
+    let (fu, fv) = ((x - x0) / step, (z - z0) / step);
+    let column = (fu.floor() as usize).min(resolution - 1);
+    let row = (fv.floor() as usize).min(resolution - 1);
+    let (u, v) = (fu - column as f32, fv - row as f32);
+    let y = |r: usize, c: usize| chunk.positions[(r * side + c) * 3 + 1];
+    let (a, b, c, d) = (
+        y(row, column),
+        y(row, column + 1),
+        y(row + 1, column),
+        y(row + 1, column + 1),
+    );
+    if u + v <= 1.0 {
+        a * (1.0 - u - v) + b * u + c * v
+    } else {
+        b * (1.0 - v) + c * (1.0 - u) + d * (u + v - 1.0)
+    }
+}
+
+/// The ways are levelled (#266): the drawn ground, which the collision
+/// heightfield is built from, takes the levelled height on every way at
+/// every level of detail, and along the streets it is smoother than the
+/// land beside them.
+#[test]
+fn the_ground_is_levelled_under_the_ways_and_collides_so() {
+    let village = village();
+    let surface = surface();
+    let mut levelled = 0;
+    for coord in chunks_round(&village).into_iter().step_by(3) {
+        let plan = chunk_plan(&surface, coord, SIZE);
+        for resolution in [8, 32] {
+            let chunk = generate_chunk(world(), coord, ChunkConfig::new(SIZE, resolution).unwrap())
+                .unwrap();
+            for vertex in 0..chunk.positions.len() / 3 {
+                let [x, y, z] = [0, 1, 2].map(|k| chunk.positions[vertex * 3 + k]);
+                let sample = surface.sample(x, z);
+                if sample.water.is_wet() || plan.way_share([x, z]) < 1.0 {
+                    continue;
+                }
+                let shore = surface.shore(x, z);
+                if shore.bank_height(sample.height) < 1.2 {
+                    continue;
+                }
+                assert!((y - plan.levelled([x, z], sample.height)).abs() < 1e-4);
+                levelled += usize::from((y - sample.height).abs() > 0.01);
+            }
+        }
+    }
+    assert!(levelled > 50, "{levelled} vertices levelled");
+    // Along the streets, the levelled height is smoother than the land.
+    let (mut land, mut road) = (0.0f32, 0.0f32);
+    for street in village.streets.iter().filter(|w| w.kind == WayKind::Street) {
+        let heights: Vec<f32> = (0..street.heights.len())
+            .map(|k| {
+                let [x, z] = street.at(k as f32 * STATION);
+                surface.height(x, z)
+            })
+            .collect();
+        let bend = |values: &[f32]| {
+            values
+                .windows(3)
+                .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+                .sum::<f32>()
+        };
+        land += bend(&heights);
+        road += bend(&street.heights);
+    }
+    assert!(road * 3.0 < land, "{road} against the land's {land}");
+}
+
+/// The ways' own surfaces (#266) lie on each chunk's drawn ground, a little
+/// above it, at every level of detail; they stay within their chunk, so
+/// neighbours never draw them twice, and cover the same ground at each
+/// level; they are a pure function of the chunk.
+#[test]
+fn way_surfaces_lie_on_the_drawn_ground_within_their_chunk() {
+    let village = village();
+    let coords = chunks_round(&village);
+    let mut areas = Vec::new();
+    for resolution in [8, 16, 32] {
+        let config = ChunkConfig::new(SIZE, resolution).unwrap();
+        let step = SIZE / resolution as f32;
+        let mut area = 0.0f32;
+        for &coord in &coords {
+            let chunk = generate_chunk(world(), coord, config).unwrap();
+            let [x0, z0] = [chunk.positions[0], chunk.positions[2]];
+            for mesh in &chunk.ways {
+                assert_eq!(mesh.positions.len() / 3, mesh.coverage.len());
+                assert_eq!(mesh.uvs.len() / 2, mesh.coverage.len());
+                for k in 0..mesh.vertices() {
+                    let [x, y, z] = [0, 1, 2].map(|a| mesh.positions[k * 3 + a]);
+                    assert!((x0 - 1e-3..=x0 + SIZE + 1e-3).contains(&x));
+                    assert!((z0 - 1e-3..=z0 + SIZE + 1e-3).contains(&z));
+                    let lift = y - drawn_height(&chunk, x, z);
+                    assert!(
+                        (lift - ribbon_lift(step)).abs() < 2e-3,
+                        "{lift} at ({x}, {z}) of {coord:?}, step {step}, drawn {}",
+                        drawn_height(&chunk, x, z)
+                    );
+                    assert!((0.0..=1.0).contains(&mesh.coverage[k]));
+                }
+                for t in mesh.indices.chunks_exact(3) {
+                    let p = |i: u32| {
+                        [
+                            mesh.positions[i as usize * 3],
+                            mesh.positions[i as usize * 3 + 2],
+                        ]
+                    };
+                    let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                    // Counter-clockwise from above, as the ground: facing up.
+                    let twice = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                    assert!(twice <= 1e-4, "{twice}");
+                    area += twice.abs() * 0.5;
+                }
+            }
+            assert_eq!(
+                chunk.ways,
+                generate_chunk(world(), coord, config).unwrap().ways
+            );
+        }
+        areas.push(area);
+    }
+    eprintln!("ribbon areas by level: {areas:?}");
+    assert!(areas[2] > 2000.0);
+    for area in &areas[..2] {
+        assert!((area / areas[2] - 1.0).abs() < 0.02, "{areas:?}");
+    }
+}
+
+#[test]
+fn way_meshes_pack_and_unpack_for_the_browser() {
+    let village = village();
+    let coord = ChunkCoord::new(
+        chunk_of(village.site.centre[0]),
+        chunk_of(village.site.centre[1]),
+    );
+    let chunk = generate_chunk(world(), coord, ChunkConfig::new(SIZE, 32).unwrap()).unwrap();
+    assert!(!chunk.ways.is_empty());
+    let (vertices, indices) = pack_ways(&chunk.ways);
+    let unpacked = unpack_ways(&vertices, &indices);
+    assert_eq!(unpacked.len(), chunk.ways.len());
+    for mesh in &chunk.ways {
+        let other = unpacked.iter().find(|m| m.surface == mesh.surface).unwrap();
+        assert_eq!(other.indices.len(), mesh.indices.len());
+        // The same triangles, vertex for vertex.
+        for (a, b) in mesh.indices.iter().zip(&other.indices) {
+            let (a, b) = (*a as usize, *b as usize);
+            assert_eq!(
+                mesh.positions[a * 3..a * 3 + 3],
+                other.positions[b * 3..b * 3 + 3]
+            );
+            assert_eq!(mesh.coverage[a], other.coverage[b]);
+        }
+    }
+    assert!(unpack_ways(&vertices[1..], &indices).is_empty());
+}
+
+/// The map draws the ways by kind (#266) and the far terrain shows them near
+/// the eye.
+#[test]
+fn the_map_and_the_far_terrain_show_the_ways() {
+    let village = village();
+    let surface = surface();
+    let plan = plan_of(village.bounds.min, village.bounds.max);
+    let street = village
+        .streets
+        .iter()
+        .find(|w| w.kind == WayKind::Street)
+        .unwrap();
+    let at = street.at(street.length() * 0.5);
+    let coord = ChunkCoord::new(chunk_of(at[0]), chunk_of(at[1]));
+    let tile = surface.map_tile(coord, SIZE, 64);
+    let drawn = tile
+        .cover
+        .iter()
+        .filter(|c| **c == crate::map::MapCover::Road)
+        .count();
+    assert!(drawn > 40, "{drawn} way pixels");
+    // In the way's colour where its surface covers the pixel.
+    let gravel = crate::map::way_color(WaySurface::Gravel);
+    let coloured = (0..tile.cover.len())
+        .filter(|&k| {
+            let [x, z] =
+                crate::map::MapTile::pixel_centre(coord, SIZE, 64, [k as u32 % 64, k as u32 / 64]);
+            plan.surface_at([x, z])
+                .is_some_and(|(s, share)| s == WaySurface::Gravel && share >= 0.5)
+        })
+        .filter(|&k| {
+            let rgb = &tile.rgba[k * 4..k * 4 + 3];
+            // The hillshade scales the colour; its hue stays the gravel's.
+            let ratio = |i: usize| f32::from(rgb[i]) / (gravel[i] * 255.0).max(1.0);
+            (ratio(0) - ratio(2)).abs() < 0.15
+        })
+        .count();
+    assert!(coloured > 20, "{coloured} gravel pixels");
 }

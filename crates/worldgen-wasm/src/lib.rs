@@ -461,6 +461,19 @@ fn chunk_to_js(
         "bare",
         &js_sys::Uint8Array::from(chunk.bare.as_slice()),
     )?;
+    // The ways' own surfaces over the ground (#266), packed for both lanes' composition
+    // (`worldgen_core::settlements::pack_ways`); empty where no way crosses the chunk.
+    let (ways, way_indices) = worldgen_core::settlements::pack_ways(&chunk.ways);
+    set(
+        &object,
+        "ways",
+        &js_sys::Float32Array::from(ways.as_slice()),
+    )?;
+    set(
+        &object,
+        "wayIndices",
+        &js_sys::Uint32Array::from(way_indices.as_slice()),
+    )?;
     // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
     // trees and under the understory's pieces, where the grass gives way, and the forests'
     // plants: the kits' trees, bushes and understory, planted here for both lanes by the fit

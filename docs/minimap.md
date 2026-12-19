@@ -15,15 +15,20 @@ canvas and draws nothing in the 3D frame. The native viewer has no map.
   - hillshade from the surface normal, lit from the north-west;
   - water, shallow to deep, wherever the snapshot has water;
   - tree crowns, broadleaf or conifer, for every tree the snapshot places;
-  - the building's footprint, in its roof's colour.
+  - the settlements' plan (#259): roads and streets in trodden earth, and the plots by use,
+    house plots sand, gardens light green, the village green bright green, each plot's edge a
+    shade darker;
+  - every house's footprint, in its roof's colour, whichever chunk owns the house.
 
   A tile is a pure function of the world, the chunk and the tile size. It does not depend on the
   chunk's level of detail, so the map is the same at every distance it was streamed at.
   `worldgen-wasm` exposes it as `map_tile` (text seeds) and `SeededChunkGenerator.map_tile`
   (seed specs). Tests check that tiles are deterministic and do not depend on order, that a
   pixel is water exactly where the snapshot's vertex at its centre is, that every tree and
-  building of the snapshot appears on the tile, and that neighbouring tiles meet without a
-  seam.
+  building of the snapshot appears on the tile and a roof only where a house stands, that a
+  village's roads, plots and houses appear, and that neighbouring tiles meet without a seam.
+  `cargo run --release -p worldgen-core --example settlement_map -- OUT.png` stitches the tiles
+  of a region into one picture ([settlements](settlements.md#first-look-259)).
 - **Explored chunks in the page.** The chunks within two chunks (Chebyshev) of the camera's
   chunk count as explored. That is the 5 × 5 square streamed at resolution 16 or better. The
   page keeps them per world key (`seed:<text>` or `spec:<id>`) in `localStorage`

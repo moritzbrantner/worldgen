@@ -23,7 +23,10 @@ fn main() {
         match flag.as_str() {
             "--seed" => seed = value,
             "--centre" => {
-                let v: Vec<f32> = value.split(',').map(|s| s.parse().unwrap()).collect();
+                let v: Vec<f32> = value
+                    .split(',')
+                    .map(|s| s.trim().parse().unwrap())
+                    .collect();
                 centre = [v[0], v[1]];
             }
             "--extent" => extent = value.parse().unwrap(),
@@ -56,6 +59,14 @@ fn main() {
                     .filter(|p| p.house.is_some())
                     .count()
             );
+            // The main streets, from the green out to the gates.
+            for street in settlement.streets.iter().filter(|s| s.points.len() == 2) {
+                let [a, b] = [street.points[0], street.points[1]];
+                eprintln!(
+                    "  street ({:.0}, {:.0}) to ({:.0}, {:.0})",
+                    a[0], a[1], b[0], b[1]
+                );
+            }
         }
     }
     let farms = plan

@@ -490,12 +490,16 @@ fn hedges_stand_along_garden_edges_field_borders_and_forest_edges() {
             match plan.plot_at([x, z]) {
                 Some((settlement, plot)) => {
                     assert!(matches!(plot.use_, PlotUse::House | PlotUse::Garden));
-                    // On an edge band, never on a street front.
                     let [lx, lz] = plot.rect.local([x, z]);
                     let [hx, hz] = plot.rect.half;
-                    let inside = (hx - lx.abs()).min(hz + lz);
-                    let front = hz - lz;
-                    assert!(inside <= 2.0 || (front <= 2.0 && plot.gate.is_some()));
+                    // On the line 0.8 m inside an edge, never on a street front.
+                    let front = if plot.gate.is_some() {
+                        hz - lz
+                    } else {
+                        f32::INFINITY
+                    };
+                    let inside = (hx - lx.abs()).min(hz + lz).min(front);
+                    assert!((inside - 0.8).abs() < 0.05, "{inside} {plot:?}");
                     if settlement.site.kind == SettlementKind::Farm {
                         farm += 1;
                     } else {

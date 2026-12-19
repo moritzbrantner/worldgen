@@ -178,13 +178,16 @@ pub enum Placement {
 pub enum Context {
     /// On plots of these uses.
     OnPlot(&'static [PlotUse]),
-    /// Along these edges of plots of these uses, within `band` metres inside
-    /// the plot. A front on a street stays open; a front without one is open
-    /// at its gate.
+    /// In a line along these edges of plots of these uses, `inset` metres
+    /// inside the plot, a place every `spacing` metres. A front on a street
+    /// stays open; a front without one is open at its gate.
     AlongPlotEdges {
         uses: &'static [PlotUse],
         edges: &'static [Edge],
-        band: f32,
+        /// How far inside the plot's edge the line runs, metres.
+        inset: f32,
+        /// How far apart the places along it are, metres.
+        spacing: f32,
     },
     /// Along the borders between the open country's fields: the cells of a
     /// jittered grid `field` metres wide (a Voronoi pattern), `hedged` of the
@@ -299,9 +302,10 @@ impl SettlementRules {
                 context: Context::AlongPlotEdges {
                     uses: GARDENS,
                     edges: &[Edge::Front, Edge::Back, Edge::Left, Edge::Right],
-                    band: 2.0,
+                    inset: 0.8,
+                    spacing: 1.7,
                 },
-                share: 0.7,
+                share: 0.85,
             },
             // A forest's edge before a field's border, as `hedges.rs` had it.
             PlacementRule {

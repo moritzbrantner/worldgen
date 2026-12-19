@@ -19,7 +19,9 @@ fn chunk(x: i32, z: i32) -> ChunkSnapshot {
 }
 
 fn coords() -> impl Iterator<Item = (i32, i32)> {
-    (-3..=3).flat_map(|z| (-3..=3).map(move |x| (x, z)))
+    // Round the origin, and the village south-west of it (#259), whose houses
+    // stand every way round.
+    (-5..=3).flat_map(|z| (-5..=3).map(move |x| (x, z)))
 }
 
 fn chunks() -> Vec<ChunkSnapshot> {
@@ -369,7 +371,7 @@ fn house_ivy_and_moss_keep_to_plain_walls() {
             for seed in 0..40 {
                 let building = BuildingPlacement {
                     position: [seed as f32 * 0.37, 10.0, quarter as f32 * 0.11],
-                    quarter,
+                    yaw: f32::from(quarter) * std::f32::consts::FRAC_PI_2,
                     plan,
                     roof: worldgen_core::RoofVariant::Shingle,
                     ground_rise: 0.0,

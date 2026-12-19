@@ -6,34 +6,24 @@
 //! GDC 2017, `docs/techniques.md`): every source of tended ground is a [`TendedArea`], an oriented
 //! rectangle tended in full a set distance beyond its edge and fading out over a further one; a
 //! point takes the most any area tends it ([`tended_at`]), and the snapshot carries the value at
-//! each lattice vertex ([`tended_layer`], `ChunkSnapshot::tended`). The first source is the garden
-//! round each house ([`BuildingPlacement::garden`]), inside the hedges' band that `hedges.rs` lays
-//! round it; parks, squares and yards from a settlements layer join [`tended_areas`], and every
-//! consumer reads the same layer.
+//! each lattice vertex ([`tended_layer`], `ChunkSnapshot::tended`). The sources are the
+//! settlements' plots the lawn rule names (#259): the gardens, house plots and the village green
+//! (`SettlementPlan::tended_areas`); a lone farm's plot is the garden round its house that this
+//! module laid before.
 //!
 //! Tile independence: the value is a pure function of the world position and the areas, so a
 //! vertex two chunks share gets the same value from both, at every level of detail, as long as
-//! every area that reaches a point is among its chunk's areas. A garden lies within its house's
-//! chunk (`gardens_stay_in_their_chunk`); a source that crosses chunk borders must be gathered by
-//! world position for each chunk it reaches.
+//! every area that reaches a point is among its chunk's areas: a chunk gathers the plots of its
+//! ground and a margin by world position (`settlements::chunk_plan`).
 
-use crate::{BuildingPlacement, smoothstep};
-
-/// The band round a house's clearing its garden hedge stands in, from this far beyond the
-/// clearing to that far (m); the hedge is open in front of the door (`hedges.rs`).
-pub const GARDEN_HEDGE: [f32; 2] = [1.8, 3.8];
-/// How far beyond a house's clearing its garden is tended in full (m): out to the hedge's outer
-/// side.
-pub const GARDEN_LAWN: f32 = GARDEN_HEDGE[1];
-/// Over how many metres beyond [`GARDEN_LAWN`] the garden fades into the wild meadow.
-pub const GARDEN_FADE: f32 = 2.5;
+use crate::smoothstep;
 
 /// One source of tended ground: an oriented rectangle, tended in full out to [`Self::full`]
 /// beyond its edge and fading out over a further [`Self::fade`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TendedArea {
     /// Centre x and z, half extents along its own x and z, and yaw, as
-    /// [`BuildingPlacement::clearing`] gives them.
+    /// [`crate::BuildingPlacement::clearing`] gives them.
     pub area: [f32; 5],
     /// How far beyond the rectangle it is tended in full, metres.
     pub full: f32,
@@ -62,28 +52,9 @@ impl TendedArea {
     }
 }
 
-impl BuildingPlacement {
-    /// The garden round the building: its clearing, tended in full out to the hedge's outer side
-    /// ([`GARDEN_LAWN`]), fading into the wild over [`GARDEN_FADE`]. It is open at the door as the
-    /// hedge is not: the lawn runs on in front of it.
-    pub fn garden(&self) -> TendedArea {
-        TendedArea {
-            area: self.clearing(0.0),
-            full: GARDEN_LAWN,
-            fade: GARDEN_FADE,
-        }
-    }
-}
-
 /// How far world `(x, z)` is tended, `0` to `1`: the most any of `areas` tends it.
 pub fn tended_at(areas: &[TendedArea], x: f32, z: f32) -> f32 {
     areas.iter().map(|area| area.at(x, z)).fold(0.0, f32::max)
-}
-
-/// Every tended area of a chunk whose `buildings` are these: the one place the sources of tended
-/// ground are gathered, so every consumer sees the same land use. Today the houses' gardens.
-pub fn tended_areas(buildings: &[BuildingPlacement]) -> Vec<TendedArea> {
-    buildings.iter().map(BuildingPlacement::garden).collect()
 }
 
 /// The tended value at each vertex of `positions` (x, y, z), a byte `0..=255` a vertex; empty
@@ -107,22 +78,7 @@ pub fn tended_layer(positions: &[f32], areas: &[TendedArea]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, chunk_origin};
-
-    fn houses(radius: i32) -> Vec<(ChunkCoord, BuildingPlacement)> {
-        let surface = TerrainSurface::new(WorldConfig::from_seed_text("green hills"));
-        let config = ChunkConfig::new(64.0, 16).unwrap();
-        let mut found = Vec::new();
-        for cz in -radius..=radius {
-            for cx in -radius..=radius {
-                let coord = ChunkCoord::new(cx, cz);
-                if let Some(building) = crate::generate_building(coord, config, &surface) {
-                    found.push((coord, building));
-                }
-            }
-        }
-        found
-    }
+    use crate::{ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, settlements::chunk_plan};
 
     #[test]
     fn a_garden_is_tended_in_full_then_fades_into_the_wild() {
@@ -158,33 +114,17 @@ mod tests {
         assert_eq!(tended_at(&[area, area], 10.0, -4.0), 1.0);
     }
 
-    /// Tile independence: a garden never reaches beyond its house's chunk, so a chunk's own areas
-    /// are all that tend its ground.
-    #[test]
-    fn gardens_stay_in_their_chunk() {
-        let found = houses(12);
-        assert!(found.len() > 50, "{}", found.len());
-        for (coord, building) in found {
-            let garden = building.garden();
-            let [cx, cz, hx, hz, yaw] = garden.area;
-            let (sin, cos) = yaw.sin_cos();
-            let [origin_x, origin_z] = chunk_origin(coord, 64.0);
-            let (hx, hz) = (hx + garden.reach(), hz + garden.reach());
-            for [lx, lz] in [[hx, hz], [hx, -hz], [-hx, hz], [-hx, -hz]] {
-                let (x, z) = (cx + lx * cos + lz * sin, cz - lx * sin + lz * cos);
-                assert!(
-                    (origin_x..origin_x + 64.0).contains(&x)
-                        && (origin_z..origin_z + 64.0).contains(&z),
-                    "{coord:?}'s garden reaches ({x}, {z})"
-                );
-            }
-        }
-    }
-
     #[test]
     fn the_snapshot_carries_the_layer_alike_at_every_level_of_detail() {
         let world = WorldConfig::from_seed_text("green hills");
-        let (coord, building) = houses(4)[0];
+        let surface = TerrainSurface::new(world);
+        let coord = (-6..=6)
+            .flat_map(|z| (-6..=6).map(move |x| ChunkCoord::new(x, z)))
+            .find(|&coord| {
+                !crate::chunk_buildings(coord, ChunkConfig::new(64.0, 8).unwrap(), &surface)
+                    .is_empty()
+            })
+            .expect("a house near the origin");
         let chunks: Vec<_> = [8, 16, 32]
             .map(|resolution| {
                 let config = ChunkConfig::new(64.0, resolution).unwrap();
@@ -192,18 +132,11 @@ mod tests {
             })
             .into_iter()
             .collect();
+        let areas = chunk_plan(&surface, coord, 64.0).tended_areas();
         for chunk in &chunks {
-            assert_eq!(chunk.buildings, vec![building]);
             assert_eq!(chunk.tended.len(), chunk.positions.len() / 3);
-            assert_eq!(
-                chunk.tended,
-                tended_layer(&chunk.positions, &tended_areas(&chunk.buildings))
-            );
-            // The clearing is tended in full; the chunk's border not at all.
-            let side = chunk.config.resolution as usize + 1;
-            let border =
-                (0..side).flat_map(|i| [i, (side - 1) * side + i, i * side, i * side + side - 1]);
-            assert!(border.into_iter().all(|vertex| chunk.tended[vertex] == 0));
+            assert_eq!(chunk.tended, tended_layer(&chunk.positions, &areas));
+            // A house's garden is tended in full.
             assert!(chunk.tended.contains(&255));
         }
         // A vertex the levels share has the same value at each.
@@ -218,11 +151,13 @@ mod tests {
                 }
             }
         }
-        // A chunk without a house has no layer.
+        // A chunk nothing tends has no layer.
         let empty = (-6..=6)
             .flat_map(|z| (-6..=6).map(move |x| ChunkCoord::new(x, z)))
-            .map(|coord| crate::generate_chunk(world, coord, ChunkConfig::new(64.0, 8).unwrap()))
-            .find_map(|chunk| chunk.ok().filter(|chunk| chunk.buildings.is_empty()))
+            .find(|&coord| chunk_plan(&surface, coord, 64.0).tended_areas().is_empty())
+            .map(|coord| {
+                crate::generate_chunk(world, coord, ChunkConfig::new(64.0, 8).unwrap()).unwrap()
+            })
             .unwrap();
         assert!(empty.tended.is_empty());
     }

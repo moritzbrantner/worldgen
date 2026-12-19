@@ -42,7 +42,7 @@ export function packBuildings(buildings: ChunkSnapshot["buildings"]): Float32Arr
     packed.set(
       [
         ...building.position,
-        building.quarter,
+        building.yaw,
         plan,
         building.roof === "slate" ? 1 : 0,
         building.foundation,

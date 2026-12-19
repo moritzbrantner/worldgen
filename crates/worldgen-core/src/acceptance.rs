@@ -7,7 +7,7 @@
 //! The river route ([`crate::river_route`]) flies along the river; these
 //! views stand still at eye height after it: a shoreline, a meadow, a rock,
 //! a house and an eye-level vista down the valley. The house view looks at
-//! the building nearest the river ([`crate::generate_building`], #126; an
+//! the building nearest the river ([`crate::chunk_buildings`], #126; an
 //! overhang arch before). Each is a pure function of the
 //! seed and the streaming chunk size. A view also counts the scenery around
 //! its camera, so a generation change that moves or empties a view shows up
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, generate_building,
+    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, chunk_buildings,
     generate_instances,
     route::{RoutePose, river_axis},
 };
@@ -112,7 +112,7 @@ pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<A
     let config = ChunkConfig::new(chunk_size, 16).expect("a chunk size");
     let buildings: Vec<_> = (-radius..=radius)
         .flat_map(|z| (-radius..=radius).map(move |x| ChunkCoord::new(x, z)))
-        .filter_map(|coord| generate_building(coord, config, &surface))
+        .flat_map(|coord| chunk_buildings(coord, config, &surface))
         .collect();
     let Some(steep) = buildings
         .iter()
@@ -281,17 +281,49 @@ impl Obstacle {
     }
 }
 
+/// What may block a view of `house`: the trees, shrubs and rocks round it.
+fn blockers_round(scenery: &mut Scenery, house: crate::BuildingPlacement) -> Vec<Obstacle> {
+    let [x, _, z] = house.position;
+    let [trees, shrubs, rocks] = scenery.around(x, z, ACCEPTANCE_NEARBY_RADIUS);
+    let mut blockers = Vec::new();
+    for tree in trees {
+        blockers.push(Obstacle {
+            base: tree.position,
+            radius: crate::TREE_CLEARANCE,
+            height: f32::INFINITY,
+        });
+    }
+    for shrub in shrubs {
+        blockers.push(Obstacle {
+            base: shrub.position,
+            radius: crate::SHRUB_CLEARANCE,
+            height: crate::SHRUB_CLEARANCE,
+        });
+    }
+    for rock in rocks {
+        let (radius, height) = crate::rock_extent(&rock).unwrap_or((rock.scale, rock.scale));
+        blockers.push(Obstacle {
+            base: rock.position,
+            radius,
+            height,
+        });
+    }
+    blockers
+}
+
 fn house_eye(
     surface: &TerrainSurface,
     building: crate::BuildingPlacement,
     obstacles: &[Obstacle],
 ) -> Option<[f32; 3]> {
-    let [width, depth] = building.extent();
+    let [width, depth] = building.plan.footprint();
+    let (sin, cos) = building.yaw.sin_cos();
     // Try the door side first, then each adjacent face and finally the rear.
     for turn in [0, 1, 3, 2] {
-        let side = (building.quarter + turn) % 4;
-        let (nx, nz) = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][side as usize];
-        let (span, depth) = if side % 2 == 0 {
+        // The face's outward normal in the plan, then in the world.
+        let (lx, lz) = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][turn];
+        let (nx, nz) = (lx * cos + lz * sin, -lx * sin + lz * cos);
+        let (span, depth) = if turn % 2 == 0 {
             (width, depth)
         } else {
             (depth, width)
@@ -477,54 +509,39 @@ pub fn acceptance_views(
     };
     push("rock", rock_subject, rock_pose, &mut scenery);
 
-    // Keep the nearest building fixed even if it is difficult to see.
+    // The building nearest the river that a clear eye sees: hedges may
+    // enclose a house (#259), so the next one is taken.
     let mut buildings = BTreeMap::new();
     for &(z, centre, _) in &in_span {
         let (cz, cx) = (scenery.coord(z), scenery.coord(centre));
         for cx in cx - 2..=cx + 2 {
             buildings.entry((cz, cx)).or_insert_with(|| {
-                generate_building(ChunkCoord::new(cx, cz), scenery.config, &surface)
+                chunk_buildings(ChunkCoord::new(cx, cz), scenery.config, &surface)
             });
         }
     }
-    let house = buildings
+    let mut houses: Vec<_> = buildings
         .into_values()
         .flatten()
         .filter(|b| (SPAN.0..=SPAN.1).contains(&b.position[2]))
-        .min_by(|a, b| {
-            let off = |p: [f32; 3]| (p[0] - centre_at(p[2]).0).abs();
-            off(a.position)
-                .total_cmp(&off(b.position))
-                .then(a.position[2].total_cmp(&b.position[2]))
+        .collect();
+    if houses.is_empty() {
+        return Err("house view unavailable: no building along the river");
+    }
+    houses.sort_by(|a, b| {
+        let off = |p: [f32; 3]| (p[0] - centre_at(p[2]).0).abs();
+        off(a.position)
+            .total_cmp(&off(b.position))
+            .then(a.position[2].total_cmp(&b.position[2]))
+    });
+    let (house, eye) = houses
+        .into_iter()
+        .find_map(|house| {
+            let eye = house_eye(&surface, house, &blockers_round(&mut scenery, house))?;
+            Some((house, eye))
         })
-        .ok_or("house view unavailable: no building along the river")?;
-    let [x, y, z] = house.position;
-    let [trees, shrubs, rocks] = scenery.around(x, z, ACCEPTANCE_NEARBY_RADIUS);
-    let mut blockers = Vec::new();
-    for tree in trees {
-        blockers.push(Obstacle {
-            base: tree.position,
-            radius: crate::TREE_CLEARANCE,
-            height: f32::INFINITY,
-        });
-    }
-    for shrub in shrubs {
-        blockers.push(Obstacle {
-            base: shrub.position,
-            radius: crate::SHRUB_CLEARANCE,
-            height: crate::SHRUB_CLEARANCE,
-        });
-    }
-    for rock in rocks {
-        let (radius, height) = extent(&rock);
-        blockers.push(Obstacle {
-            base: rock.position,
-            radius,
-            height,
-        });
-    }
-    let eye = house_eye(&surface, house, &blockers)
         .ok_or("house view unavailable: no clear facade and foundation")?;
+    let [x, y, z] = house.position;
     let subject = [x, y + 3., z];
     push("house", subject, look(eye, subject), &mut scenery);
 
@@ -731,7 +748,7 @@ mod tests {
         let views = acceptance_views(world, CHUNK_SIZE).unwrap();
         let house = views.iter().find(|v| v.name == "house").unwrap();
         let [x, _, z] = house.subject;
-        assert!((x - 63.35).abs() < 0.01 && (z - 66.13).abs() < 0.01);
+        assert!((x + 267.77).abs() < 0.01 && (z + 172.28).abs() < 0.01);
         let [trees, _, _] = Scenery::new(&surface, CHUNK_SIZE).around(x, z, 24.0);
         let [ex, _, ez] = house.pose.position;
         // A two-metre corridor to the middle must be free of tree centres.
@@ -750,13 +767,12 @@ mod tests {
     #[test]
     fn a_direct_aim_cannot_see_through_a_tree_or_an_enclosed_site() {
         let surface = TerrainSurface::new(WorldConfig::from_seed_text("green hills"));
-        let house = generate_building(
-            ChunkCoord::new(1, 1),
-            ChunkConfig::new(CHUNK_SIZE, 1).unwrap(),
-            &surface,
-        )
-        .unwrap();
-        let eye = house_eye(&surface, house, &[]).unwrap();
+        let config = ChunkConfig::new(CHUNK_SIZE, 1).unwrap();
+        let (house, eye) = (-4..=4)
+            .flat_map(|z| (-4..=4).map(move |x| ChunkCoord::new(x, z)))
+            .flat_map(|coord| chunk_buildings(coord, config, &surface))
+            .find_map(|house| Some((house, house_eye(&surface, house, &[])?)))
+            .expect("a house in clear view near the origin");
         let [x, y, z] = house.position;
         let target = [x, y + 3., z];
         let pose = look(eye, target);

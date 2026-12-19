@@ -206,6 +206,7 @@ pub fn meadow_patches(
     resolution: u32,
     buildings: JsValue,
     tended: &[u8],
+    bare: &[u8],
 ) -> Vec<f32> {
     let clearings = clearings(buildings);
     let source = worldgen_meadow::Source {
@@ -223,6 +224,8 @@ pub fn meadow_patches(
         clearings: &clearings,
         // The flowers keep off the gardens' lawns (#255).
         tended,
+        // No grass on the roads, streets and houses' clearings (#259).
+        bare,
     };
     worldgen_meadow::pack(&worldgen_meadow::place(&source))
 }
@@ -270,6 +273,7 @@ pub fn meadow_grass(
     resolution: u32,
     buildings: JsValue,
     tended: &[u8],
+    bare: &[u8],
 ) -> Result<MeadowGrass, JsValue> {
     let fit = fit_of(plant_fit)?;
     // The buildings' clearings, and the forest floor's pieces, to which the grass gives way.
@@ -298,6 +302,8 @@ pub fn meadow_grass(
         clearings: &clearings,
         // The gardens grow a mown lawn (#255).
         tended,
+        // No grass on the roads, streets and houses' clearings (#259).
+        bare,
     };
     let cover = worldgen_meadow::field::grass_cover(&source);
     Ok(MeadowGrass {
@@ -447,6 +453,13 @@ fn chunk_to_js(
         &object,
         "tended",
         &js_sys::Uint8Array::from(chunk.tended.as_slice()),
+    )?;
+    // How much of the ground people keep bare (#259): roads, streets and the houses' clearings,
+    // where no grass grows. Empty where none is.
+    set(
+        &object,
+        "bare",
+        &js_sys::Uint8Array::from(chunk.bare.as_slice()),
     )?;
     // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
     // trees and under the understory's pieces, where the grass gives way, and the forests'

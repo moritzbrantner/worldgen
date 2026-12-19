@@ -845,17 +845,12 @@ fn settle(
         return None;
     }
     let radius = member.radius();
-    // No rock in a building's clearing, the owner's or a neighbour's.
+    // No rock in a house's clearing, on a plot, the green, a road or a street
+    // (#259): the plan of the chunk owning the rock reaches its neighbours'.
     let reach = radius + ROCK_CLEARANCE;
-    for cz in lattice.chunk_of(z - reach)..=lattice.chunk_of(z + reach) {
-        for cx in lattice.chunk_of(x - reach)..=lattice.chunk_of(x + reach) {
-            if lattice
-                .building(ChunkCoord::new(cx, cz))
-                .is_some_and(|b| b.clears(x, z, reach))
-            {
-                return None;
-            }
-        }
+    let owner = ChunkCoord::new(lattice.chunk_of(x), lattice.chunk_of(z));
+    if lattice.plan(owner).clears([x, z], reach, reach) {
+        return None;
     }
     // Solid rocks keep clear of the trunks, and those over 0.6 m tall of the
     // bushes too, which would grow out of them.

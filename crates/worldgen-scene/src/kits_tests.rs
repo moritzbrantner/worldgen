@@ -414,7 +414,7 @@ fn outpost_cross_fades_only_the_levels_allowed_on_each_tier() {
     .unwrap();
     let house = BuildingPlacement {
         position: [0.; 3],
-        quarter: 0,
+        yaw: 0.0,
         plan: BuildingPlan::Farmhouse,
         roof: RoofVariant::Slate,
         ground_rise: 1.7,

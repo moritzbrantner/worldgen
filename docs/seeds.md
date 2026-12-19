@@ -221,6 +221,11 @@ so a consumer regenerates only chunks touching them:
 - A changed erosion seed changes the lakes of the cells whose centre the area
   holds, which may be none.
 - Ecology and scatter change in the area grown by their 4-unit reach.
+- A changed surface (terrain, erosion) also reaches the scenery up to 48 units
+  round it (`SETTLEMENT_REACH`, #259): a house is fitted to the final surface
+  there and the scenery keeps clear of it. The settlements' plan itself (sites,
+  roads, streets and plots) reads the world's own seeds only
+  (`TerrainSurface::world_level`), so no area edit moves it.
 - A changed terrain seed also changes the valley surface in the area and, when
   the area crosses the valley axis strip, along its rows across the world. Only
   the world's valley seed is read, so an area's valley pin changes nothing.
@@ -228,7 +233,9 @@ so a consumer regenerates only chunks touching them:
   old and new bounds.
 
 Surface regions are grown by the gradient's 1-unit reach, instance regions by
-the ecology reach. Fingerprints stay conservative over what an artifact reads,
+the ecology reach, or by the settlement reach where the surface changed; an
+ecology or scatter artifact's fingerprint reads the terrain that far round its
+area. Fingerprints stay conservative over what an artifact reads,
 so the impact can list artifacts whose regions are empty (an erosion pin on an
 area holding no lake centre changes no chunk).
 

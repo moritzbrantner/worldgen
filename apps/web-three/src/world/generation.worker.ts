@@ -165,6 +165,8 @@ function processNext() {
         chunk.config.resolution,
         chunk.buildings,
         chunk.tended ?? new Uint8Array(),
+        // No grass or patch on the roads, streets and houses' clearings (#259).
+        chunk.bare ?? new Uint8Array(),
       );
       // The grass field (#156): its cover, which tints the ground under it at
       // every level of detail, and whether the chunk grows one. It thins on
@@ -185,6 +187,7 @@ function processNext() {
         chunk.buildings,
         // The gardens grow a mown lawn (#255).
         chunk.tended ?? new Uint8Array(),
+        chunk.bare ?? new Uint8Array(),
       );
       chunk.grassCover = grass.cover;
       chunk.grassField = grass.field;

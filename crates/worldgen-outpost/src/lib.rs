@@ -456,7 +456,7 @@ pub fn steps_key(treads: u8) -> String {
     format!("outpost.kit.steps-{treads}")
 }
 
-/// The plan's frame in the world: turned by its quarter, on its base.
+/// The plan's frame in the world: turned by its yaw, on its base.
 pub fn building_transform(building: &BuildingPlacement) -> Mat4 {
     Mat4::from_rotation_translation(
         Quat::from_rotation_y(building.yaw()),
@@ -464,7 +464,7 @@ pub fn building_transform(building: &BuildingPlacement) -> Mat4 {
     )
 }
 
-/// Floats per building of [`pack`]: x, y, z, quarter, plan, roof,
+/// Floats per building of [`pack`]: x, y, z, yaw, plan, roof,
 /// foundation, ground rise, door drop.
 pub const BUILDING_FLOATS: usize = 9;
 
@@ -484,7 +484,7 @@ pub fn pack(buildings: &[BuildingPlacement]) -> Vec<f32> {
                 x,
                 y,
                 z,
-                f32::from(b.quarter),
+                b.yaw,
                 plan as f32,
                 roof as f32,
                 b.foundation,
@@ -503,7 +503,7 @@ pub fn unpack(packed: &[f32]) -> Vec<BuildingPlacement> {
         .iter()
         .map(|f| BuildingPlacement {
             position: [f[0], f[1], f[2]],
-            quarter: f[3] as u8 % 4,
+            yaw: f[3],
             plan: BuildingPlan::ALL[(f[4] as usize).min(BuildingPlan::ALL.len() - 1)],
             roof: if f[5] >= 0.5 {
                 RoofVariant::Slate
@@ -524,7 +524,7 @@ mod tests {
     fn building(quarter: u8, foundation: f32) -> BuildingPlacement {
         BuildingPlacement {
             position: [10.0, 2.0, -4.0],
-            quarter,
+            yaw: f32::from(quarter) * std::f32::consts::FRAC_PI_2,
             plan: BuildingPlan::Farmhouse,
             roof: RoofVariant::Slate,
             ground_rise: foundation + 0.4,

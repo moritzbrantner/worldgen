@@ -11,9 +11,9 @@
 use serde::Serialize;
 
 use crate::{
-    Biome, BuildingPlacement, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant,
-    TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, generate_building,
-    lattice_plant, mix, shore_color, surface::WaterMemo, vertex_world_coordinate,
+    Biome, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant, SettlementPlan,
+    TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, chunk_plan, lattice_plant, mix,
+    settlements::PlotUse, shore_color, surface::WaterMemo, vertex_world_coordinate,
 };
 
 /// Pixels along each side of the page's map tiles: 2 m a pixel on its 64 m
@@ -29,6 +29,13 @@ const BROADLEAF_CROWN: [f32; 3] = [0.10, 0.27, 0.10];
 const CONIFER_CROWN: [f32; 3] = [0.05, 0.19, 0.12];
 const SHINGLE_ROOF: [f32; 3] = [0.62, 0.32, 0.22];
 const SLATE_ROOF: [f32; 3] = [0.30, 0.33, 0.40];
+/// The settlements' plan (#259): roads and streets, and the plots by use.
+const ROAD: [f32; 3] = [0.71, 0.63, 0.47];
+const HOUSE_PLOT: [f32; 3] = [0.72, 0.66, 0.44];
+const GARDEN_PLOT: [f32; 3] = [0.52, 0.72, 0.34];
+const GREEN_PLOT: [f32; 3] = [0.36, 0.80, 0.36];
+/// How dark a plot's edge is drawn, within a pixel of it.
+const PLOT_EDGE: f32 = 0.72;
 
 /// The map's ground colour of a biome where its ground is not bare: the
 /// grass the world grows over it, as it reads from above, where the mesh's
@@ -48,13 +55,17 @@ fn map_biome_color(biome: Biome) -> [f32; 3] {
 const CROWN_PER_SCALE: f32 = 1.4;
 
 /// What the map shows at one pixel, besides its colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[repr(u8)]
 pub enum MapCover {
     Ground = 0,
     Water = 1,
     Forest = 2,
     Building = 3,
+    /// A road or street (#259).
+    Road = 4,
+    /// A settlement's plot (#259): a house plot, garden or green.
+    Plot = 5,
 }
 
 /// One chunk's map tile: `pixels × pixels` RGBA bytes, row-major from the
@@ -101,8 +112,10 @@ impl TerrainSurface {
     /// (at least one): the ground by the rules the chunk's mesh colours it by
     /// (rock and snow from height and slope, the shore's gravel, the
     /// biome elsewhere, in the map's grass colours), shaded by its slope;
-    /// water where the snapshot has water; the crowns of the chunk's trees
-    /// and its building's roof.
+    /// water where the snapshot has water; the settlements' plan (#259): the
+    /// roads and streets, the plots coloured by use with their edges, and the
+    /// houses' roofs, whichever chunk owns them; the crowns of the chunk's
+    /// trees.
     pub fn map_tile(&self, coord: ChunkCoord, size: f32, pixels: u32) -> MapTile {
         let pixels = pixels.max(1);
         let config = ChunkConfig {
@@ -113,15 +126,14 @@ impl TerrainSurface {
         let mut rgba = Vec::with_capacity(count * 4);
         let mut cover = Vec::with_capacity(count);
         let mut memo = WaterMemo::default();
-        let building = generate_building(coord, config, self);
-        let trees = chunk_trees(self, coord, config, building.as_ref(), &mut memo);
-        // Every tree covers at least its own pixel: half the pixel's diagonal.
-        let least_crown = size / pixels as f32 * 0.75;
+        let plan = chunk_plan(self, coord, size);
+        let trees = chunk_trees(self, coord, config, &plan, &mut memo);
+        // The side of a pixel, metres.
+        let pixel = size / pixels as f32;
         for row in 0..pixels {
             for column in 0..pixels {
                 let [x, z] = MapTile::pixel_centre(coord, size, pixels, [column, row]);
-                let (color, what) =
-                    self.map_pixel(x, z, building.as_ref(), &trees, least_crown, &mut memo);
+                let (color, what) = self.map_pixel(x, z, &plan, &trees, pixel, &mut memo);
                 rgba.extend(color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8));
                 rgba.push(255);
                 cover.push(what);
@@ -139,12 +151,12 @@ impl TerrainSurface {
         &self,
         x: f32,
         z: f32,
-        building: Option<&BuildingPlacement>,
+        plan: &SettlementPlan,
         trees: &[WorldInstance],
-        least_crown: f32,
+        pixel: f32,
         memo: &mut WaterMemo,
     ) -> ([f32; 3], MapCover) {
-        if let Some(building) = building.filter(|building| building.clears(x, z, 0.0)) {
+        if let Some(building) = plan.buildings().find(|building| building.clears(x, z, 0.0)) {
             let roof = match building.roof {
                 RoofVariant::Shingle => SHINGLE_ROOF,
                 RoofVariant::Slate => SLATE_ROOF,
@@ -171,7 +183,31 @@ impl TerrainSurface {
         // Flat ground keeps its colour; slopes facing the sun lighten, the
         // others darken.
         let shade = 0.55 + 0.45 * light / SUN[1];
+        if plan.way_share([x, z]) >= 0.5 {
+            return (ROAD.map(|channel| channel * shade), MapCover::Road);
+        }
+        if let Some((_, plot)) = plan.plot_at([x, z]) {
+            let color = match plot.use_ {
+                PlotUse::House => HOUSE_PLOT,
+                PlotUse::Garden => GARDEN_PLOT,
+                PlotUse::Green => GREEN_PLOT,
+            };
+            // A plot's edge, within a pixel of it, darker: the plots read
+            // apart where they meet.
+            let [lx, lz] = plot.rect.local([x, z]);
+            let [hx, hz] = plot.rect.half;
+            let edge =
+                plot.use_ != PlotUse::Green && (hx - lx.abs()).min(hz - lz.abs()) < pixel * 0.75;
+            let color = if edge {
+                color.map(|c| c * PLOT_EDGE)
+            } else {
+                color
+            };
+            return (color.map(|channel| channel * shade), MapCover::Plot);
+        }
         let ground = ground.map(|channel| channel * shade);
+        // Every tree covers at least its own pixel: half the pixel's diagonal.
+        let least_crown = pixel * 0.75;
         let crown = trees.iter().find(|tree| {
             let [tx, _, tz] = tree.position;
             let radius = (CROWN_PER_SCALE * tree.scale).max(least_crown);
@@ -197,12 +233,12 @@ impl TerrainSurface {
 
 /// The trees of chunk `coord`: the trees of its snapshot, from the same
 /// scenery lattice ([`crate::generate_instances`] without its shrubs and
-/// rocks).
+/// rocks), clear of the plan as there.
 fn chunk_trees(
     surface: &TerrainSurface,
     coord: ChunkCoord,
     config: ChunkConfig,
-    building: Option<&BuildingPlacement>,
+    plan: &SettlementPlan,
     memo: &mut WaterMemo,
 ) -> Vec<WorldInstance> {
     let cells = PlantLattice::cells(config);
@@ -210,7 +246,7 @@ fn chunk_trees(
     for row in 0..cells {
         for column in 0..cells {
             if let Some(LatticePlant::Tree(tree)) =
-                lattice_plant(coord, config, surface, building, [column, row], memo)
+                lattice_plant(coord, config, surface, Some(plan), [column, row], memo)
             {
                 trees.push(tree);
             }
@@ -347,8 +383,16 @@ mod tests {
                 assert_eq!(tile.cover_at(pixel_of(coord, [x, z])), MapCover::Building);
                 buildings += 1;
             }
-            if chunk.buildings.is_empty() {
-                assert!(!tile.cover.contains(&MapCover::Building), "{coord:?}");
+            // A roof only where a house stands, whichever chunk owns it (#259).
+            let plan = chunk_plan(&TerrainSurface::new(world()), coord, SIZE);
+            for row in 0..MAP_TILE_PIXELS {
+                for column in 0..MAP_TILE_PIXELS {
+                    if tile.cover_at([column, row]) == MapCover::Building {
+                        let [x, z] =
+                            MapTile::pixel_centre(coord, SIZE, MAP_TILE_PIXELS, [column, row]);
+                        assert!(plan.buildings().any(|b| b.clears(x, z, 0.0)), "{coord:?}");
+                    }
+                }
             }
             if chunk.trees.is_empty() {
                 assert!(!tile.cover.contains(&MapCover::Forest), "{coord:?}");

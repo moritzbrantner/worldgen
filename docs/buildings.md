@@ -16,12 +16,17 @@ The renderers own the kit and fit its compositions to the placement.
 
 ## Placement (`worldgen-core`, `buildings.rs`)
 
-- **Same spots.** A building takes the arch's cell hash and the same share
-  of chunks: the `present ≥ 0.78` test and the spot's position in the middle
-  36 % of the chunk. It may move up to 8 m in 4 m steps, and be turned in
-  quarter turns, to find the flattest footing. Ties go to the spot itself,
-  then to the hashed turn. A footing that would stand in water is never
-  taken. A chunk where every footing would has no building.
+- **From plots** (#259). Houses come from the settlement rules
+  ([settlements](settlements.md#first-look-259)): a village or hamlet house
+  stands at the front of its house plot, its door to the street
+  (`BuildingPlacement::yaw`, any angle), and may move up to 2 m along the
+  frontage to flatter ground. A lone farm is a settlement of one plot: its
+  house takes a spot in its 112 m farm cell where the land suits building,
+  may move up to 8 m in 4 m steps and is turned in quarter turns from a drawn
+  angle to the flattest footing, as the houses at the overhang arches' spots
+  did before (#126). A footing that would stand in water is never taken.
+  `fit_building` settles both on the ground; `chunk_buildings` lists the
+  houses whose centre lies in a chunk.
 - **Plans.** The kit's compositions:
 
   | Plan | Footprint | Ridge | Share |
@@ -37,26 +42,30 @@ The renderers own the kit and fit its compositions to the placement.
 - **On the ground.** The site search checks the approach and rejects wet or
   steep entrances. A 9 × 9 grid under the chosen plan sets the finished floor
   45 mm above the highest sample. Sites requiring a foundation over 1 m or
-  a door drop over 60 cm are omitted.
+  a door drop over 60 cm are omitted. A street house facing rising ground
+  lifts its floor to the ground before its door instead, up to a 1.3 m
+  foundation and the kit's four treads (1 m) down; past that its plot is a
+  garden.
 - **Clearings** (#146). No tree, shrub, rock or meadow patch stands in a
   building: scenery keeps clear of its footprint, chimney and steps
   (`BuildingPlacement::clearing`) by 3 m for trees, 1.5 m for shrubs and
   1.2 m for rocks, and the meadow's patches and grass field by the clearing
-  itself. A building's clearing lies within its own chunk.
-- **Garden** (#255). The ground round a house is tended: in full out to its
-  hedge's outer side (`GARDEN_LAWN`, 3.8 m beyond the clearing), fading into
-  the wild over 2.5 m more (`BuildingPlacement::garden`, `worldgen-core`'s
-  `land_use`). The snapshot carries the value per vertex
+  itself, whichever chunk owns the house: a chunk gathers the settlement
+  plan of its ground and a 24 m margin (#259), and the snapshot's `bare`
+  layer keeps the grass off the clearing in every chunk it reaches.
+- **Garden** (#255, #259). A house's plot is its garden: the lawn rule tends
+  it in full, fading into the wild over 2.5 m beyond (`worldgen-core`'s
+  `land_use`); a lone farm's plot reaches 3.8 m beyond the clearing, where
+  its hedge stood before. The snapshot carries the value per vertex
   (`ChunkSnapshot::tended`); the grass grows a mown lawn there
-  ([grass lab](grass-lab.md#mown-lawns-in-house-gardens-255)). A garden lies
-  within its own chunk too.
+  ([grass lab](grass-lab.md#mown-lawns-in-house-gardens-255)).
 - **Collision.** Rapier receives closed solids in the existing `cave_*`
   trimesh for the floor, walls, lintel, gable, chimney, open door leaf,
   farmhouse partition and furniture. The 1.2 × 2.2 m entrance has a smooth
   ramp across the visible steps. Furniture uses conservative boxes, so the
   player cannot walk under a table. Hinged doors stay open.
-- **Snapshot.** `ChunkSnapshot.buildings` lists the chunk's placement (zero
-  or one). It crosses to the browser with the trees in the chunk's header.
+- **Snapshot.** `ChunkSnapshot.buildings` lists the houses whose centre lies
+  in the chunk (#259); `cave_*` holds their massings. It crosses to the browser with the trees in the chunk's header.
 
 ## Rooms and verification
 

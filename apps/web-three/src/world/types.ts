@@ -13,7 +13,8 @@ export type WorldInstance = {
 
 export type BuildingPlacement = {
   position: [number, number, number];
-  quarter: number;
+  /** Turn about +y in radians: the door (plan +z) faces `[sin, cos]` of it (#259). */
+  yaw: number;
   plan: "house" | "farmhouse" | "smithy";
   roof: "shingle" | "slate";
   groundRise: number;
@@ -63,6 +64,12 @@ export type ChunkSnapshot = {
    * the chunk, absent from snapshots made before it.
    */
   tended?: Uint8Array;
+  /**
+   * Per lattice vertex, how much of the ground people keep bare, 0–255 (#259,
+   * `ChunkSnapshot::bare`): the roads, streets and houses' clearings, where no grass grows. Empty
+   * where none is, absent from snapshots made before it.
+   */
+  bare?: Uint8Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];

@@ -12,7 +12,7 @@
 //! steep slopes, on the wet margin at the water's edge and on rock (the high
 //! ground worldgen-core colours as rock), and is bare under water, on the wet
 //! margin, on the pale rock above 12 m, on steep ground and in the buildings'
-//! clearings. Slow stands of
+//! clearings and on the bare ground of roads, streets and houses (#259). Slow stands of
 //! noise open the marginal ground into clumps and clearings but never the
 //! full sward. The four species split it by biome (plains grass, the forest
 //! floor's and alpine short grass, the drylands' dry grass), and the dry
@@ -317,6 +317,13 @@ pub fn grass_cover(source: &Source) -> Vec<Cover> {
                     *share *= 1.0 - tended;
                 }
                 shares[FieldSpecies::Lawn as usize] = tended * lawn(source, vertex);
+            }
+            // Roads and streets are bare, easing into the grass at their edges (#259).
+            let kept = 1.0 - source.bare_at(vertex);
+            if kept < 1.0 {
+                for share in &mut shares {
+                    *share *= kept;
+                }
             }
             coverage.push(shares.map(|share| (share.clamp(0.0, 1.0) * 255.0).round() as u8));
         }

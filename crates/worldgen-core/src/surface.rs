@@ -178,6 +178,18 @@ impl TerrainSurface {
         }
     }
 
+    /// The same surface read with the world's own seeds only, no area's
+    /// override ([`crate::seeds::SeedField::world_level`]): what the
+    /// settlements' coarse plan reads (#259). Equal to `self` for a world
+    /// without areas, such as every text seed's.
+    pub(crate) fn world_level(&self) -> Self {
+        Self {
+            field: self.field.world_level(),
+            relief: self.relief,
+            landform: self.landform.clone(),
+        }
+    }
+
     /// Whether it is the geological valley's surface ([`Self::geological_valley`]).
     pub(crate) fn is_geological_valley(&self) -> bool {
         self.relief == Relief::GeologicalValley

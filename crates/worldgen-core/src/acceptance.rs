@@ -7,7 +7,7 @@
 //! The river route ([`crate::river_route`]) flies along the river; these
 //! views stand still at eye height after it: a shoreline, a meadow, a rock,
 //! a house and an eye-level vista down the valley. The house view looks at
-//! the building nearest the river ([`crate::generate_building`], #126; an
+//! the building nearest the river ([`crate::chunk_buildings`], #126; an
 //! overhang arch before). Each is a pure function of the
 //! seed and the streaming chunk size. A view also counts the scenery around
 //! its camera, so a generation change that moves or empties a view shows up
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, generate_building,
+    Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, chunk_buildings,
     generate_instances,
     route::{RoutePose, river_axis},
 };
@@ -112,7 +112,7 @@ pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<A
     let config = ChunkConfig::new(chunk_size, 16).expect("a chunk size");
     let buildings: Vec<_> = (-radius..=radius)
         .flat_map(|z| (-radius..=radius).map(move |x| ChunkCoord::new(x, z)))
-        .filter_map(|coord| generate_building(coord, config, &surface))
+        .flat_map(|coord| chunk_buildings(coord, config, &surface))
         .collect();
     let Some(steep) = buildings
         .iter()
@@ -286,12 +286,14 @@ fn house_eye(
     building: crate::BuildingPlacement,
     obstacles: &[Obstacle],
 ) -> Option<[f32; 3]> {
-    let [width, depth] = building.extent();
+    let [width, depth] = building.plan.footprint();
+    let (sin, cos) = building.yaw.sin_cos();
     // Try the door side first, then each adjacent face and finally the rear.
     for turn in [0, 1, 3, 2] {
-        let side = (building.quarter + turn) % 4;
-        let (nx, nz) = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][side as usize];
-        let (span, depth) = if side % 2 == 0 {
+        // The face's outward normal in the plan, then in the world.
+        let (lx, lz) = [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)][turn];
+        let (nx, nz) = (lx * cos + lz * sin, -lx * sin + lz * cos);
+        let (span, depth) = if turn % 2 == 0 {
             (width, depth)
         } else {
             (depth, width)
@@ -483,7 +485,7 @@ pub fn acceptance_views(
         let (cz, cx) = (scenery.coord(z), scenery.coord(centre));
         for cx in cx - 2..=cx + 2 {
             buildings.entry((cz, cx)).or_insert_with(|| {
-                generate_building(ChunkCoord::new(cx, cz), scenery.config, &surface)
+                chunk_buildings(ChunkCoord::new(cx, cz), scenery.config, &surface)
             });
         }
     }
@@ -731,7 +733,7 @@ mod tests {
         let views = acceptance_views(world, CHUNK_SIZE).unwrap();
         let house = views.iter().find(|v| v.name == "house").unwrap();
         let [x, _, z] = house.subject;
-        assert!((x - 63.35).abs() < 0.01 && (z - 66.13).abs() < 0.01);
+        assert!((x + 267.77).abs() < 0.01 && (z + 172.28).abs() < 0.01);
         let [trees, _, _] = Scenery::new(&surface, CHUNK_SIZE).around(x, z, 24.0);
         let [ex, _, ez] = house.pose.position;
         // A two-metre corridor to the middle must be free of tree centres.
@@ -750,13 +752,12 @@ mod tests {
     #[test]
     fn a_direct_aim_cannot_see_through_a_tree_or_an_enclosed_site() {
         let surface = TerrainSurface::new(WorldConfig::from_seed_text("green hills"));
-        let house = generate_building(
-            ChunkCoord::new(1, 1),
-            ChunkConfig::new(CHUNK_SIZE, 1).unwrap(),
-            &surface,
-        )
-        .unwrap();
-        let eye = house_eye(&surface, house, &[]).unwrap();
+        let config = ChunkConfig::new(CHUNK_SIZE, 1).unwrap();
+        let (house, eye) = (-4..=4)
+            .flat_map(|z| (-4..=4).map(move |x| ChunkCoord::new(x, z)))
+            .flat_map(|coord| chunk_buildings(coord, config, &surface))
+            .find_map(|house| Some((house, house_eye(&surface, house, &[])?)))
+            .expect("a house in clear view near the origin");
         let [x, y, z] = house.position;
         let target = [x, y + 3., z];
         let pose = look(eye, target);

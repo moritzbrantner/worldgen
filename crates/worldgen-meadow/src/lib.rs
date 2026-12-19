@@ -166,21 +166,47 @@ pub struct Source<'a> {
     /// `ChunkSnapshot::tended`, #255): the grass field grows a mown lawn there instead of the
     /// wild meadow, and nothing blooms. Empty: wild ground everywhere.
     pub tended: &'a [u8],
+    /// How much of the ground people keep bare at each vertex, `0..=255` (`worldgen_core`'s
+    /// `ChunkSnapshot::bare`, #259): the roads, streets and houses' clearings, whichever chunk owns
+    /// the house. No grass grows there and no patch stands there. Empty: none.
+    pub bare: &'a [u8],
 }
 
 impl Source<'_> {
+    /// How much of the ground at a vertex people keep bare, 0 to 1 ([`Self::bare`]).
+    pub fn bare_at(&self, vertex: usize) -> f32 {
+        f32::from(self.bare.get(vertex).copied().unwrap_or(0)) / 255.0
+    }
+
+    /// [`Self::bare_at`] at the lattice vertex nearest world `(x, z)`.
+    pub fn bare_near(&self, x: f32, z: f32) -> f32 {
+        if self.bare.is_empty() || self.resolution == 0 {
+            return 0.0;
+        }
+        let step = self.size / self.resolution as f32;
+        let last = self.resolution as f32;
+        let index = |value: f32, coord: i32| {
+            let origin = coord as f32 * self.size - self.size * 0.5;
+            ((value - origin) / step).round().clamp(0.0, last) as usize
+        };
+        let side = self.resolution as usize + 1;
+        self.bare_at(index(z, self.coord[1]) * side + index(x, self.coord[0]))
+    }
+
     /// How far people tend the ground at a vertex, 0 wild to 1 kept ([`Self::tended`]).
     pub fn tended_at(&self, vertex: usize) -> f32 {
         f32::from(self.tended.get(vertex).copied().unwrap_or(0)) / 255.0
     }
 
-    /// Whether world `(x, z)` is in one of the buildings' clearings.
+    /// Whether world `(x, z)` is in one of the buildings' clearings, or on ground people keep
+    /// bare ([`Self::bare_near`] at least a half).
     pub fn cleared(&self, x: f32, z: f32) -> bool {
-        self.clearings.iter().any(|&[cx, cz, hx, hz, yaw]| {
-            let (sin, cos) = yaw.sin_cos();
-            let (dx, dz) = (x - cx, z - cz);
-            (dx * cos - dz * sin).abs() <= hx && (dx * sin + dz * cos).abs() <= hz
-        })
+        self.bare_near(x, z) >= 0.5
+            || self.clearings.iter().any(|&[cx, cz, hx, hz, yaw]| {
+                let (sin, cos) = yaw.sin_cos();
+                let (dx, dz) = (x - cx, z - cz);
+                (dx * cos - dz * sin).abs() <= hx && (dx * sin + dz * cos).abs() <= hz
+            })
     }
 
     /// Whether this chunk's lattice is fine enough to carry a meadow.

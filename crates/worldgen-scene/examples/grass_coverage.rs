@@ -78,6 +78,7 @@ fn main() {
                 shade: &shade,
                 clearings: &clearings,
                 tended: &chunk.tended,
+                bare: &chunk.bare,
             };
             for (vertex, cover) in grass_cover(&source).iter().enumerate() {
                 if chunk.water_depths[vertex] > 0.0 {

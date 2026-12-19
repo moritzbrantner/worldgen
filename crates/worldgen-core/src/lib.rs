@@ -12,7 +12,6 @@ pub use interiors::{Fixture, Furnishing};
 mod ecology;
 mod erosion;
 mod far;
-mod hedges;
 mod imported;
 mod land_use;
 mod landform;
@@ -22,6 +21,7 @@ mod rocks;
 mod route;
 mod scatter;
 mod seeds;
+pub mod settlements;
 mod spawn;
 mod surface;
 #[cfg(feature = "synthetic")]
@@ -44,7 +44,7 @@ pub use amplify::{
 pub use buildings::{
     ATTACHED_REACH, BuildingPlacement, BuildingPlan, CHIMNEY_DEPTH, CHIMNEY_HALF_WIDTH,
     CHIMNEY_TOP, MAX_TREADS, RoofVariant, SOCLE_MIN, STEP_GOING, STEP_LANDING, STEP_RISE,
-    STEP_WIDTH, WALL_TOP, generate_building, in_clearing,
+    STEP_WIDTH, WALL_TOP, chunk_buildings, in_clearing,
 };
 pub use erosion::{
     CatchmentStage, D8, ERODED_FORMAT, ERODED_VERSION, EROSION_BOUNDARY, EROSION_CHANGED,
@@ -62,9 +62,7 @@ pub use imported::{
     GEOGRAPHY_FIXTURE_FORMAT, GEOGRAPHY_FIXTURE_VERSION, GeographyFixture, ImportError,
     ImportedGeography, Protection,
 };
-pub use land_use::{
-    GARDEN_FADE, GARDEN_HEDGE, GARDEN_LAWN, TendedArea, tended_areas, tended_at, tended_layer,
-};
+pub use land_use::{TendedArea, tended_at, tended_layer};
 pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
 pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, EditReview, ImpactChange, ImpactEntry, PlanEntry,
@@ -91,6 +89,7 @@ pub use seeds::{
     ResolvedSeed, SEED_BLEND_BAND, SEED_SPEC_VERSION, Scale, SeedNode, SeedOrigin, SeedSpec,
     SeedSpecError, SeedTree, SeedValue, SeededWorld, changed_regions, derive_seed,
 };
+pub use settlements::{SettlementPlan, SettlementRules, chunk_plan};
 pub use spawn::{SPAWN_CLEARANCE, SPAWN_FOOTPRINT, spawn_point};
 pub use surface::{
     FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, ShoreSample, SurfaceGradient, SurfaceSample,
@@ -114,6 +113,10 @@ const TREE_SPACING: f32 = 9.0;
 /// and rocks keep clear of it (#146): a crown's reach, a bush's, a stone's.
 const TREE_CLEARANCE: f32 = 3.0;
 const SHRUB_CLEARANCE: f32 = 1.5;
+/// How far beyond a plot, the green, a road or a street the lattice's trees
+/// and shrubs keep (#259): a crown's reach over the edge, a bush's.
+const TREE_GROUND: f32 = 1.5;
+const SHRUB_GROUND: f32 = 0.3;
 
 /// An integer address for one terrain chunk in the world grid.
 ///
@@ -246,17 +249,22 @@ pub struct ChunkSnapshot {
     pub wetness: Vec<f32>,
     /// Per lattice vertex, two bytes in `0..=255` (#127): how much of the
     /// ground is exposed rock, then how much is bank gravel, from the slope,
-    /// height and shore its colour comes from ([`ground_layers`]). The
-    /// renderers blend the terrain's textures by them. Presentation only.
+    /// height and shore its colour comes from ([`ground_layers`]); a road or
+    /// street is gravel (#259). The renderers blend the terrain's textures by
+    /// them. Presentation only.
     pub ground: Vec<u8>,
     /// Per lattice vertex, how far people tend the ground in `0..=255` (#255, [`tended_layer`]):
-    /// the gardens round the houses, where the grass is a mown lawn. Empty where nothing tends the
-    /// chunk. Presentation only.
+    /// the gardens, house plots and village greens the settlements' lawn rule names, where the
+    /// grass is a mown lawn. Empty where nothing tends the chunk. Presentation only.
     pub tended: Vec<u8>,
+    /// Per lattice vertex, how much of the ground people keep bare in `0..=255` (#259,
+    /// [`SettlementPlan::bare_at`]): the roads and streets, and the houses' clearings, whichever
+    /// chunk owns the house. No grass grows there. Empty where none is. Presentation only.
+    pub bare: Vec<u8>,
     pub cave_positions: Vec<f32>,
     pub cave_indices: Vec<u32>,
-    /// The chunk's building, if it has one (#126): the renderers assemble
-    /// the kit's composition there; `cave_*` is its collision.
+    /// The houses whose centre lies in the chunk (#126, #259): the renderers
+    /// assemble the kit's composition there; `cave_*` is their collision.
     pub buildings: Vec<BuildingPlacement>,
     /// Neighbouring trunks whose crowns can reach this chunk. Never draw them twice.
     #[serde(skip)]
@@ -420,6 +428,11 @@ fn generate_surface_chunk(
     let mut shores = Vec::with_capacity(vertex_count);
     let mut wetness = Vec::with_capacity(vertex_count);
     let mut ground = Vec::with_capacity(vertex_count * 2);
+    let mut bare = Vec::with_capacity(vertex_count);
+    // The settlements reaching the chunk (#259): its roads and streets are
+    // bare gravel on the ground, its houses' clearings bare.
+    let plan = settlements::chunk_plan(surface, coord, config.size);
+    let settled = !plan.settlements.is_empty() || !plan.roads.is_empty();
     // The mesh is a consumer of the final surface: every vertex, normal,
     // colour and water depth comes from the same sample.
     let mut water = WaterMemo::default();
@@ -431,14 +444,29 @@ fn generate_surface_chunk(
             let gradient = surface.gradient_with(x, z, &mut water);
             let shore = surface.shore_with(x, z, &mut water);
             let depth = sample.water_depth();
+            let way = if settled && depth <= 0.0 {
+                plan.way_share([x, z])
+            } else {
+                0.0
+            };
+            let kept_bare = if settled && plan.buildings().any(|b| b.clears(x, z, 0.0)) {
+                1.0
+            } else {
+                way
+            };
+            bare.push((kept_bare * 255.0).round() as u8);
 
             positions.extend_from_slice(&sample.position());
             normals.extend_from_slice(&gradient.normal);
-            colors.extend_from_slice(&shore_color(
-                terrain_color(sample.height, gradient.slope, sample.biome),
-                sample.height,
-                depth,
-                &shore,
+            colors.extend_from_slice(&mix(
+                shore_color(
+                    terrain_color(sample.height, gradient.slope, sample.biome),
+                    sample.height,
+                    depth,
+                    &shore,
+                ),
+                ROAD,
+                way * ROAD_TINT,
             ));
             biomes.push(sample.biome as u8);
             temperatures.push(sample.climate.temperature);
@@ -457,11 +485,16 @@ fn generate_surface_chunk(
             water_depths.push(depth);
             shores.push(shore);
             wetness.push(bank_wetness(sample.height, depth, &shore));
+            let [rock, gravel] = ground_layers(sample.height, gradient.slope, depth, &shore);
+            // A road is gravel, whatever the rock or bank under it (#259).
             ground.extend(
-                ground_layers(sample.height, gradient.slope, depth, &shore)
+                [rock * (1.0 - way), gravel.max(way * ROAD_GRAVEL)]
                     .map(|share| (share * 255.0).round() as u8),
             );
         }
+    }
+    if bare.iter().all(|&value| value == 0) {
+        bare = Vec::new();
     }
 
     let mut water_indices = Vec::new();
@@ -506,11 +539,12 @@ fn generate_surface_chunk(
         }
     }
 
+    let buildings = plan.owned_buildings(coord, config.size);
+    let (cave_positions, cave_indices) = massing(&buildings);
+    let tended = tended_layer(&positions, &plan.tended_areas());
     let mut lattice = PlantLattice::new(surface, config);
+    lattice.plans.insert(coord, std::sync::Arc::new(plan));
     let (trees, shrubs, rocks) = scenery(coord, &mut lattice);
-    let (cave_positions, cave_indices) = generate_overhang_mesh(coord, config, surface);
-    let buildings: Vec<BuildingPlacement> = lattice.building(coord).into_iter().collect();
-    let tended = tended_layer(&positions, &tended_areas(&buildings));
 
     Ok(ChunkSnapshot {
         coord,
@@ -530,6 +564,7 @@ fn generate_surface_chunk(
         wetness,
         ground,
         tended,
+        bare,
         cave_positions,
         cave_indices,
         buildings,
@@ -541,18 +576,35 @@ fn generate_surface_chunk(
 }
 
 /// The collision trimesh stage of [`generate_chunk`]: its `cave_positions` and
-/// `cave_indices`, the massing of the chunk's building ([`generate_building`],
-/// #126; overhang arches before). Public so consumers and benchmarks can
+/// `cave_indices`, the massing of the houses the chunk owns ([`chunk_buildings`],
+/// #126, #259; overhang arches before). Public so consumers and benchmarks can
 /// measure or stage it (#38); `generate_chunk` composes the same functions.
 pub fn generate_overhang_mesh(
     coord: ChunkCoord,
     config: ChunkConfig,
     surface: &TerrainSurface,
 ) -> (Vec<f32>, Vec<u32>) {
-    generate_building(coord, config, surface)
-        .map(|building| building_massing(&building))
-        .unwrap_or_default()
+    massing(&chunk_buildings(coord, config, surface))
 }
+
+/// The closed massings of `buildings` in one trimesh, in their order.
+fn massing(buildings: &[BuildingPlacement]) -> (Vec<f32>, Vec<u32>) {
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    for building in buildings {
+        let (p, i) = building_massing(building);
+        let first = (positions.len() / 3) as u32;
+        positions.extend(p);
+        indices.extend(i.into_iter().map(|index| index + first));
+    }
+    (positions, indices)
+}
+
+/// The road's colour on the ground (#259): trodden earth and gravel.
+const ROAD: [f32; 3] = [0.43, 0.38, 0.30];
+/// How far a road's ground takes [`ROAD`]'s colour.
+const ROAD_TINT: f32 = 0.85;
+/// How much of a road's ground is gravel in the ground's layers.
+const ROAD_GRAVEL: f32 = 0.9;
 
 /// Compatibility path for the original finite demo. It renders the origin
 /// chunk using the original dimensions and spawn point.
@@ -620,9 +672,10 @@ fn scenery(
     let mut trees = Vec::new();
     let mut shrubs = Vec::new();
     let mut water_memo = WaterMemo::default();
-    // The chunk's building keeps its ground clear (#146): no tree, shrub or
-    // rock stands in its walls, chimney or steps.
-    let building = lattice.building(coord);
+    // The settlements keep their ground clear (#146, #259): no tree, shrub or
+    // rock stands in a house's walls, chimney or steps, on a plot, the green,
+    // a road or a street.
+    let plan = lattice.plan(coord);
     let cells = PlantLattice::cells(config);
     for row in 0..cells {
         for column in 0..cells {
@@ -630,7 +683,7 @@ fn scenery(
                 coord,
                 config,
                 surface,
-                building.as_ref(),
+                Some(&plan),
                 [column, row],
                 &mut water_memo,
             );
@@ -643,11 +696,11 @@ fn scenery(
         }
     }
     let rocks = rocks::rocks_of(coord, lattice, &mut water_memo);
-    // Then the bushes of the forests' edges, the fields' hedgerows and the
-    // houses' gardens, after the lattice's shrubs (`hedges`).
-    shrubs.extend(hedges::hedge_shrubs(
+    // Then the hedges the settlement rules place: along the gardens' edges,
+    // the fields' borders and the forests' edges, after the lattice's shrubs.
+    shrubs.extend(settlements::hedge_shrubs(
         coord,
-        building.as_ref(),
+        &plan,
         &rocks,
         lattice,
         &mut water_memo,
@@ -691,8 +744,8 @@ fn adjacent_trees(coord: ChunkCoord, lattice: &mut PlantLattice<'_>) -> Vec<Worl
                 if (x - x.clamp(ox, ox + config.size)).abs() <= CROWN_REACH
                     && (z - z.clamp(oz, oz + config.size)).abs() <= CROWN_REACH
                     && !lattice
-                        .building(owner)
-                        .is_some_and(|b| b.clears(x, z, TREE_CLEARANCE))
+                        .plan(owner)
+                        .clears([x, z], TREE_CLEARANCE, TREE_GROUND)
                 {
                     trees.push(tree);
                 }
@@ -716,7 +769,7 @@ pub(crate) fn lattice_plant(
     coord: ChunkCoord,
     config: ChunkConfig,
     surface: &TerrainSurface,
-    building: Option<&BuildingPlacement>,
+    plan: Option<&SettlementPlan>,
     [column, row]: [i32; 2],
     water_memo: &mut WaterMemo,
 ) -> Option<LatticePlant> {
@@ -738,7 +791,7 @@ pub(crate) fn lattice_plant(
     let jitter_z = (jitter_z - 0.5) * pitch * 0.78;
     let x = base_x + jitter_x;
     let z = base_z + jitter_z;
-    let clear = |margin: f32| building.is_some_and(|b| b.clears(x, z, margin));
+    let clear = |house: f32, ground: f32| plan.is_some_and(|p| p.clears([x, z], house, ground));
     // Instances are rooted on the final, carved surface.
     let sample = surface.sample_with(x, z, water_memo);
     let y = sample.height;
@@ -755,7 +808,7 @@ pub(crate) fn lattice_plant(
     let threshold = (tree_threshold(biome) - 0.65 * stand).clamp(0.05, 0.98);
     let riverside = bank && above > 0.42 && slope < 0.42 && kind < 0.35;
     if (riverside || !near_water) && slope < 0.95 && choice > threshold {
-        if clear(TREE_CLEARANCE) || shore.outside < 1.5 {
+        if clear(TREE_CLEARANCE, TREE_GROUND) || shore.outside < 1.5 {
             return None;
         }
         return Some(LatticePlant::Tree(WorldInstance {
@@ -774,7 +827,7 @@ pub(crate) fn lattice_plant(
         && slope < 1.25
         && choice > if bank { 0.08 } else { 0.34 - stand * 0.32 }
     {
-        if clear(SHRUB_CLEARANCE) {
+        if clear(SHRUB_CLEARANCE, SHRUB_GROUND) {
             return None;
         }
         return Some(LatticePlant::Shrub(WorldInstance {
@@ -794,7 +847,7 @@ pub(crate) fn lattice_plant(
 pub(crate) struct PlantLattice<'a> {
     pub(crate) surface: &'a TerrainSurface,
     pub(crate) config: ChunkConfig,
-    buildings: std::collections::HashMap<ChunkCoord, Option<BuildingPlacement>>,
+    plans: std::collections::HashMap<ChunkCoord, std::sync::Arc<SettlementPlan>>,
     cells: std::collections::HashMap<(ChunkCoord, [i32; 2]), Option<LatticePlant>>,
 }
 
@@ -803,7 +856,7 @@ impl<'a> PlantLattice<'a> {
         Self {
             surface,
             config,
-            buildings: Default::default(),
+            plans: Default::default(),
             cells: Default::default(),
         }
     }
@@ -821,13 +874,14 @@ impl<'a> PlantLattice<'a> {
         ((value + self.config.size * 0.5) / self.config.size).floor() as i32
     }
 
-    /// Chunk `coord`'s building (#126), remembered.
-    pub(crate) fn building(&mut self, coord: ChunkCoord) -> Option<BuildingPlacement> {
+    /// The settlement plan of chunk `coord` and its margin (#259), remembered:
+    /// everything its cells keep clear of.
+    pub(crate) fn plan(&mut self, coord: ChunkCoord) -> std::sync::Arc<SettlementPlan> {
         let (surface, config) = (self.surface, self.config);
-        *self
-            .buildings
+        self.plans
             .entry(coord)
-            .or_insert_with(|| generate_building(coord, config, surface))
+            .or_insert_with(|| std::sync::Arc::new(chunk_plan(surface, coord, config.size)))
+            .clone()
     }
 
     /// Whether any tree of any chunk stands within `radius` of `(x, z)`, or
@@ -860,12 +914,12 @@ impl<'a> PlantLattice<'a> {
                         let plant = match self.cells.get(&key) {
                             Some(plant) => *plant,
                             None => {
-                                let building = self.building(coord);
+                                let plan = self.plan(coord);
                                 let plant = lattice_plant(
                                     coord,
                                     config,
                                     self.surface,
-                                    building.as_ref(),
+                                    Some(&plan),
                                     [column, row],
                                     memo,
                                 );

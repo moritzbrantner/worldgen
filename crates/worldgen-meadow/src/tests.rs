@@ -69,6 +69,7 @@ impl Lattice {
             shade: &self.shade,
             clearings: &[],
             tended: &[],
+            bare: &[],
         }
     }
 }
@@ -650,10 +651,12 @@ fn tended_ground_grows_a_mown_lawn_fading_into_the_meadow() {
     let (ta, tb) = (layer(&a), layer(&b));
     let sa = Source {
         tended: &ta,
+        bare: &[],
         ..a.source()
     };
     let sb = Source {
         tended: &tb,
+        bare: &[],
         ..b.source()
     };
     let (ca, cb) = (grass_cover(&sa), grass_cover(&sb));

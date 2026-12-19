@@ -43,6 +43,13 @@ const ECOLOGY_REACH: i32 = 4;
 /// differences ([`crate::GRADIENT_EPSILON`]), which set normals and slopes.
 const SURFACE_REACH: i32 = 1;
 
+/// How far round a house the final surface decides it and what it clears
+/// (#259): a lone farm's house looks 8 m round its spot and its plot, the
+/// hedges and the scenery's clearance reach some 20 m beyond the house;
+/// rounded up. The settlements' coarse plan (sites, roads, streets, plots)
+/// reads the world's own seeds only, so no area edit moves it.
+pub(crate) const SETTLEMENT_REACH: i32 = 48;
+
 const DERIVATION_TAG: &str = "worldgen.seed.v2";
 const FINGERPRINT_TAG: &str = "worldgen.artifact.v1";
 
@@ -709,17 +716,23 @@ impl SeedTree {
             Layer::Terrain | Layer::Erosion | Layer::Valley => area,
             Layer::Ecology | Layer::Scatter => area.map(|area| area.expanded(ECOLOGY_REACH)),
         };
-        reads.push((reach, Layer::Terrain));
+        // Instances keep clear of the houses, fitted to the final surface up to
+        // `SETTLEMENT_REACH` round them (#259).
+        let surface_reach = match layer {
+            Layer::Ecology | Layer::Scatter => area.map(|area| area.expanded(SETTLEMENT_REACH)),
+            _ => reach,
+        };
+        reads.push((surface_reach, Layer::Terrain));
         if layer == Layer::Valley {
             // The valley floor on a row is the natural height at its axis.
             reads.push((reach.map(Bounds::valley_rows), Layer::Terrain));
         } else if layer >= Layer::Erosion {
             // Lakes belong to their cell; levels are read at lake centres and
             // on the river's centre line.
-            let cells = reach.map(Bounds::lake_cells);
+            let cells = surface_reach.map(Bounds::lake_cells);
             reads.push((cells, Layer::Erosion));
             reads.push((cells, Layer::Terrain));
-            reads.push((reach.map(Bounds::river_rows), Layer::Terrain));
+            reads.push((surface_reach.map(Bounds::river_rows), Layer::Terrain));
         }
         if matches!(layer, Layer::Ecology | Layer::Scatter) {
             reads.push((reach, Layer::Ecology));
@@ -919,13 +932,15 @@ pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion
         }
         // Instances stand on the final surface, and the area owning an
         // instance's cell chooses it; they read up to `ECOLOGY_REACH` round
-        // themselves.
-        let instances = match layer {
-            Layer::Terrain | Layer::Erosion | Layer::Valley => surface,
-            Layer::Ecology | Layer::Scatter => vec![area],
+        // themselves. A house is fitted to the final surface and the
+        // instances keep clear of it: a surface change reaches them up to
+        // `SETTLEMENT_REACH` away.
+        let (instances, by) = match layer {
+            Layer::Terrain | Layer::Erosion | Layer::Valley => (surface, SETTLEMENT_REACH),
+            Layer::Ecology | Layer::Scatter => (vec![area], ECOLOGY_REACH),
         };
         for area in instances {
-            let reach = grow(area, ECOLOGY_REACH);
+            let reach = grow(area, by);
             if layer != Layer::Scatter {
                 regions.push(ChangedRegion {
                     layer: Layer::Ecology,
@@ -1072,6 +1087,26 @@ pub(crate) enum SeedField {
 }
 
 impl SeedField {
+    /// The world's own seeds with no area's override: the field a coarse,
+    /// world-scale plan reads (the settlements' region, #259), so an edit to
+    /// an area's seeds reaches it only where it places something locally.
+    /// Equal to the field itself when it has no areas.
+    pub(crate) fn world_level(&self) -> Self {
+        match self {
+            Self::Uniform(seed) => Self::Uniform(*seed),
+            Self::Tree(tree) if tree.nodes.len() == 1 => Self::Tree(Arc::clone(tree)),
+            Self::Tree(tree) => {
+                let mut root = tree.nodes[0].clone();
+                root.children.clear();
+                let index = BTreeMap::from([(root.id.clone(), 0)]);
+                Self::Tree(Arc::new(SeedTree {
+                    nodes: vec![root],
+                    index,
+                }))
+            }
+        }
+    }
+
     /// The world's seed of `layer`: shared context no area can override.
     pub(crate) fn shared(&self, layer: Layer) -> u64 {
         match self {

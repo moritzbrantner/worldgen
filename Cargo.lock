@@ -3132,6 +3132,7 @@ dependencies = [
  "graph-kernels",
  "hash-kernels",
  "noise-kernels",
+ "png",
  "point-process-kernels",
  "serde",
  "serde_json",

@@ -14,9 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    ChunkConfig, ChunkCoord, FinalSurface, TerrainSurface, cell_units, chunk_origin, seeds::Layer,
-};
+use crate::{ChunkConfig, ChunkCoord, TerrainSurface};
 
 /// Height of the kit's walls above the placement's base, metres.
 pub const WALL_TOP: f32 = 3.6;
@@ -129,9 +127,11 @@ impl RoofVariant {
 pub struct BuildingPlacement {
     /// The floor centre, just above the highest sampled ground.
     pub position: [f32; 3],
-    /// Quarter turns about +y (0–3), counter-clockwise seen from above:
-    /// the plan's +z (its door side) faces `[sin, cos]` of `quarter × 90°`.
-    pub quarter: u8,
+    /// The turn about +y in radians, counter-clockwise seen from above: the
+    /// plan's +z (its door side) faces world `[sin, cos]` of it. A house on a
+    /// village plot faces its street (#259); only quarter turns were made
+    /// before.
+    pub yaw: f32,
     pub plan: BuildingPlan,
     pub roof: RoofVariant,
     /// How far the ground under the footprint rises from its lowest to its
@@ -149,20 +149,18 @@ pub struct BuildingPlacement {
 }
 
 impl BuildingPlacement {
-    /// The plan's footprint turned by `quarter`: its extent along world x
-    /// and z.
+    /// The plan's footprint turned by its yaw: the extent of its bounds along
+    /// world x and z.
     pub fn extent(&self) -> [f32; 2] {
         let [width, depth] = self.plan.footprint();
-        if self.quarter.is_multiple_of(2) {
-            [width, depth]
-        } else {
-            [depth, width]
-        }
+        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = (sin.abs(), cos.abs());
+        [width * cos + depth * sin, width * sin + depth * cos]
     }
 
-    /// The yaw in radians (`quarter` × 90°).
+    /// The yaw in radians.
     pub fn yaw(&self) -> f32 {
-        f32::from(self.quarter) * std::f32::consts::FRAC_PI_2
+        self.yaw
     }
 
     /// How many of the kit's treads go down from the door: the door drop in
@@ -229,80 +227,70 @@ pub fn in_clearing(&[cx, cz, hx, hz, yaw]: &[f32; 5], x: f32, z: f32) -> bool {
     local_x.abs() <= hx && local_z.abs() <= hz
 }
 
-/// How much of a chunk a building's spot may wander from the chunk's centre.
-const SPOT_RANGE: f32 = 0.36;
+/// With `lift` ([`fit_building`]), how far the ground before the door may fall
+/// below and rise above the footing's highest point, metres: the kit's four
+/// treads go down, the floor goes up.
+const LIFTED_DROP: (f32, f32) = (0.9, f32::MIN);
+/// With `lift`, the deepest foundation, metres.
+const LIFTED_FOUNDATION: f32 = 1.3;
 
-/// The building of a chunk, if it has one: at the spot the overhang arch
-/// stood on (the same cell hash and the same share of chunks), turned so the
-/// ground under it is the flattest, and none where its footprint would
-/// stand in water.
-pub fn generate_building(
-    coord: ChunkCoord,
-    config: ChunkConfig,
+/// Fits a building of `plan` and `roof` to the ground (#126, #259): at each of
+/// `spots` (world x, z; the first is where it is meant to stand) and each of
+/// `yaws`, the footing with the least rise of the ground over its base wins,
+/// then the one nearest the first spot, then the earliest turn. None where
+/// every footing stands in water, needs a foundation over a metre or a door
+/// drop past the kit's steps. Where it stands and how it faces come from its
+/// plot (`settlements`); this only settles it on the ground. With `lift`, a
+/// door facing rising ground (a street uphill) lifts the floor to the ground
+/// before it instead of ruling the footing out.
+pub(crate) fn fit_building(
     surface: &TerrainSurface,
+    plan: BuildingPlan,
+    roof: RoofVariant,
+    spots: &[[f32; 2]],
+    yaws: &[f32],
+    lift: bool,
 ) -> Option<BuildingPlacement> {
-    if surface.source() == crate::SurfaceSource::GeologicalValley {
-        return None;
-    }
-    let seed = surface.field.shared(Layer::Terrain);
-    let [present, u, v, choice] = cell_units(coord.x, coord.z, seed, 0xca7e_0001);
-    if present < 0.78 {
-        return None;
-    }
-    let [roof, turn, _, _] = cell_units(coord.x, coord.z, seed, 0xb17d_0002);
-    let [origin_x, origin_z] = chunk_origin(coord, config.size);
-    let x = origin_x + config.size * (0.5 - SPOT_RANGE * 0.5 + u * SPOT_RANGE);
-    let z = origin_z + config.size * (0.5 - SPOT_RANGE * 0.5 + v * SPOT_RANGE);
-    let plan = if choice < 0.45 {
-        BuildingPlan::House
-    } else if choice < 0.75 {
-        BuildingPlan::Farmhouse
-    } else {
-        BuildingPlan::Smithy
-    };
-    let roof = if roof < 0.6 {
-        RoofVariant::Shingle
-    } else {
-        RoofVariant::Slate
-    };
-    // Around the spot, every 4 m up to 8 m away, every quarter turn: the
-    // footing with the least rise of the ground over its base wins, then the
-    // one nearest the spot, then the first turn from the hashed one.
-    let first = (turn * 4.0) as u8 % 4;
+    let [first_x, first_z] = *spots.first()?;
     let mut best: Option<(f32, f32, BuildingPlacement)> = None;
-    for dz in -2..=2 {
-        for dx in -2..=2 {
-            let offset = [dx as f32 * SEARCH_STEP, dz as f32 * SEARCH_STEP];
-            let distance = offset[0].hypot(offset[1]);
-            for step in 0..4 {
-                let placement = BuildingPlacement {
-                    position: [x + offset[0], 0.0, z + offset[1]],
-                    quarter: (first + step) % 4,
-                    plan,
-                    roof,
-                    ground_rise: 0.0,
-                    foundation: 0.0,
-                    door_drop: 0.0,
-                };
-                let Some((low, rise)) = footing(&placement, surface, 2) else {
-                    continue;
-                };
-                let [_, front] = plan.door();
-                let [px, _, pz] = placement.to_world([0.0, 0.0, front + 0.85]);
-                let drop = low + rise - surface.height(px, pz);
-                if drop > 0.47 || drop < -0.18 || surface.water(px, pz).is_wet() {
-                    continue;
-                }
-                if best.is_none_or(|(r, d, _)| (rise, distance) < (r, d)) {
-                    best = Some((rise, distance, placement));
-                }
+    for &[x, z] in spots {
+        let distance = (x - first_x).hypot(z - first_z);
+        for &yaw in yaws {
+            let placement = BuildingPlacement {
+                position: [x, 0.0, z],
+                yaw,
+                plan,
+                roof,
+                ground_rise: 0.0,
+                foundation: 0.0,
+                door_drop: 0.0,
+            };
+            let Some((low, rise)) = footing(&placement, surface, 2) else {
+                continue;
+            };
+            let [_, front] = plan.door();
+            let [px, _, pz] = placement.to_world([0.0, 0.0, front + 0.85]);
+            let drop = low + rise - surface.height(px, pz);
+            let (most, least) = if lift { LIFTED_DROP } else { (0.47, -0.18) };
+            if drop > most || drop < least || surface.water(px, pz).is_wet() {
+                continue;
+            }
+            if best.is_none_or(|(r, d, _)| (rise, distance) < (r, d)) {
+                best = Some((rise, distance, placement));
             }
         }
     }
     let (_, _, mut placement) = best?;
     let (low, rise) = footing(&placement, surface, 8)?;
-    let base = low + rise + 0.045;
-    if base - low > 1.0 {
+    let [_, front] = plan.door();
+    let [px, _, pz] = placement.to_world([0.0, 0.0, front + 0.85]);
+    let door_ground = if lift {
+        surface.height(px, pz)
+    } else {
+        f32::MIN
+    };
+    let base = (low + rise).max(door_ground) + 0.045;
+    if base - low > if lift { LIFTED_FOUNDATION } else { 1.0 } {
         return None;
     }
     placement.position[1] = base;
@@ -312,12 +300,25 @@ pub fn generate_building(
     let [door_x, door_z] = plan.door();
     let [x, _, z] = placement.to_world([door_x, 0.0, door_z + STEP_LANDING + STEP_GOING * 0.5]);
     placement.door_drop = (base - surface.height(x, z)).max(0.0);
-    (placement.door_drop <= 0.60).then_some(placement)
+    (placement.door_drop
+        <= if lift {
+            STEP_RISE * MAX_TREADS as f32
+        } else {
+            0.60
+        })
+    .then_some(placement)
 }
 
-/// How far around its spot a building may move to find flatter ground,
-/// per step (two steps each way), metres.
-const SEARCH_STEP: f32 = 4.0;
+/// The buildings chunk `coord` owns (#259): those of the settlement plan
+/// whose centre lies in it, so each is in exactly one chunk's snapshot and
+/// collision whatever borders its walls cross. Empty in the geological valley.
+pub fn chunk_buildings(
+    coord: ChunkCoord,
+    config: ChunkConfig,
+    surface: &TerrainSurface,
+) -> Vec<BuildingPlacement> {
+    crate::settlements::chunk_plan(surface, coord, config.size).owned_buildings(coord, config.size)
+}
 
 /// The lowest ground under `placement`'s footprint and how far the ground
 /// rises over it, sampled on a `(cells + 1)²` grid; `None` where any sample
@@ -363,7 +364,7 @@ mod tests {
         let surface = surface();
         (-8..8)
             .flat_map(|z| (-8..8).map(move |x| ChunkCoord::new(x, z)))
-            .filter_map(|coord| generate_building(coord, config, &surface))
+            .flat_map(|coord| chunk_buildings(coord, config, &surface))
             .collect()
     }
 
@@ -388,10 +389,16 @@ mod tests {
                 assert!(!surface.water(x, z).is_wet());
             }
         }
-        // The flattest footing around the spot keeps foundations low: most
-        // need none or under a metre.
+        // The flattest footing keeps foundations low: most need none or under a
+        // metre, and a house facing its street uphill lifts its floor at most
+        // [`LIFTED_FOUNDATION`] (#259).
         let low = placed.iter().filter(|b| b.foundation < 1.0).count();
-        assert!(low * 10 >= placed.len() * 9, "{low} of {}", placed.len());
+        assert!(low * 10 >= placed.len() * 7, "{low} of {}", placed.len());
+        assert!(
+            placed
+                .iter()
+                .all(|b| b.foundation <= LIFTED_FOUNDATION + 1e-4)
+        );
     }
 
     #[test]
@@ -399,8 +406,19 @@ mod tests {
         assert_eq!(buildings(), buildings());
         let building = buildings()[0];
         let [width, depth] = building.plan.footprint();
-        let extent = building.extent();
-        assert_eq!(extent[0] * extent[1], width * depth);
+        // The extent bounds the turned footprint's corners.
+        let [ex, ez] = building.extent();
+        for (i, j) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+            let [x, _, z] = building.to_world([width * i, 0.0, depth * j]);
+            assert!((x - building.position[0]).abs() <= ex * 0.5 + 1e-4);
+            assert!((z - building.position[2]).abs() <= ez * 0.5 + 1e-4);
+        }
+        let square = BuildingPlacement {
+            yaw: std::f32::consts::FRAC_PI_2,
+            ..building
+        };
+        let [sx, sz] = square.extent();
+        assert!((sx - depth).abs() < 1e-4 && (sz - width).abs() < 1e-4);
         // The plan's +z edge lies half its depth from the centre.
         let door = building.to_world([0.0, 0.0, depth * 0.5]);
         let distance = ((door[0] - building.position[0]).powi(2)
@@ -412,10 +430,10 @@ mod tests {
     #[test]
     fn massing_is_closed_and_covers_the_footprint_to_the_ridge() {
         for plan in BuildingPlan::ALL {
-            for quarter in 0..4 {
+            for quarter in 0..4u8 {
                 let placement = BuildingPlacement {
                     position: [10.0, 2.0, -5.0],
-                    quarter,
+                    yaw: f32::from(quarter) * std::f32::consts::FRAC_PI_2,
                     plan,
                     roof: RoofVariant::Shingle,
                     ground_rise: 0.0,
@@ -571,34 +589,25 @@ mod tests {
         for z in -8..8 {
             for x in -8..8 {
                 let coord = ChunkCoord::new(x, z);
-                let Some(building) = generate_building(coord, config, &surface) else {
-                    continue;
-                };
-                let treads = building.treads();
-                with_steps += usize::from(treads > 0);
-                // The treads end within half a rise of the ground, unless the
-                // drop is past the kit's four.
-                let reach = f32::from(treads) * STEP_RISE;
-                if treads < MAX_TREADS {
-                    assert!((reach - building.door_drop).abs() <= STEP_RISE * 0.5 + 1e-4);
-                }
-                // The whole clearing is in the building's own chunk, so a chunk
-                // clears its scenery alone.
-                let [cx, cz, hx, hz, _] = building.clearing(3.0);
-                let reach = hx.hypot(hz);
-                let [ox, oz] = crate::chunk_origin(coord, config.size);
-                assert!(
-                    cx - reach >= ox && cx + reach <= ox + config.size,
-                    "{building:?}"
-                );
-                assert!(
-                    cz - reach >= oz && cz + reach <= oz + config.size,
-                    "{building:?}"
-                );
                 let (trees, shrubs, rocks) = crate::generate_instances(coord, config, &surface);
+                for building in chunk_buildings(coord, config, &surface) {
+                    let treads = building.treads();
+                    with_steps += usize::from(treads > 0);
+                    // The treads end within half a rise of the ground, unless the
+                    // drop is past the kit's four.
+                    let reach = f32::from(treads) * STEP_RISE;
+                    if treads < MAX_TREADS {
+                        assert!((reach - building.door_drop).abs() <= STEP_RISE * 0.5 + 1e-4);
+                    }
+                }
+                // No scenery in any house's clearing, whichever chunk owns the
+                // house (#259).
+                let plan = crate::chunk_plan(&surface, coord, config.size);
                 for instance in trees.iter().chain(&shrubs).chain(&rocks) {
                     let [x, _, z] = instance.position;
-                    assert!(!building.clears(x, z, 0.0), "{building:?} {instance:?}");
+                    for building in plan.buildings() {
+                        assert!(!building.clears(x, z, 0.0), "{building:?} {instance:?}");
+                    }
                 }
             }
         }

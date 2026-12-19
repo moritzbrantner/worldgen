@@ -26,8 +26,8 @@ if (process.argv.includes("--house-view")) {
         for (const b of chunk.buildings) {
           if (b.plan !== "house") continue;
           const [cx, cy, cz] = b.position;
-          const dx = [0, 1, 0, -1][b.quarter],
-            dz = [1, 0, -1, 0][b.quarter];
+          const dx = Math.sin(b.yaw),
+            dz = Math.cos(b.yaw);
           console.log(
             JSON.stringify({
               cx,
@@ -35,7 +35,7 @@ if (process.argv.includes("--house-view")) {
               dx,
               dz,
               standing: cy + CENTRE_ABOVE_FEET,
-              view: [cx + 5 * dx, cz + 5 * dz, (270 - 90 * b.quarter) % 360, 0].join(","),
+              view: [cx + 5 * dx, cz + 5 * dz, (((270 - (b.yaw * 180) / Math.PI) % 360) + 360) % 360, 0].join(","),
             }),
           );
           process.exit(0);
@@ -51,7 +51,7 @@ for (let z = -5; z <= 5; z++)
     const c = generate_chunk("green hills", { x, z }, { size: 64, resolution: 32 }, []);
     for (const b of c.buildings) {
       const [cx, cy, cz] = b.position;
-      const angle = (b.quarter * Math.PI) / 2,
+      const angle = b.yaw,
         sin = Math.sin(angle),
         cos = Math.cos(angle);
       const front = b.plan === "house" ? 3 : 3.5;
@@ -112,7 +112,7 @@ for (let z = -5; z <= 5; z++)
       assert(Math.abs(table.x - expected) < 0.05, JSON.stringify({ b, table }));
       plans.add(b.plan);
       walked++;
-      console.log(b.plan, b.position, b.quarter, inside);
+      console.log(b.plan, b.position, b.yaw, inside);
       world.free();
     }
   }

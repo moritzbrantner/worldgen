@@ -421,7 +421,7 @@ fn far_vertices_on_the_ways_take_their_colour() {
         }
         let (color, share) = far_way(&plan, middle, key, RING).expect("on the road");
         assert!(share > 0.1 && share <= FAR_WAY_TINT, "{share}");
-        assert_eq!(color, way_color(road.surface_along(0.0)));
+        assert_eq!(color, road.surface_along(0.0).color());
         on += 1;
     }
     for x in -20..20 {

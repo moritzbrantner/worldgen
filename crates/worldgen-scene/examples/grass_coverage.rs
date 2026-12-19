@@ -78,6 +78,7 @@ fn main() {
                 shade: &shade,
                 clearings: &clearings,
                 tended: &chunk.tended,
+                flowers: &chunk.flowers,
                 bare: &chunk.bare,
             };
             for (vertex, cover) in grass_cover(&source).iter().enumerate() {

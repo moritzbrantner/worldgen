@@ -286,7 +286,7 @@ fn a_village_is_laid_out_top_down_into_streets_blocks_and_plots() {
                 let [_, lz] = plot.rect.local([door[0], door[2]]);
                 assert!(lz > 0.0, "the door faces the street: {plot:?}");
             }
-            PlotUse::Garden | PlotUse::Meadow => assert!(plot.house.is_none()),
+            PlotUse::Garden | PlotUse::Orchard | PlotUse::Pasture => assert!(plot.house.is_none()),
             PlotUse::Green => unreachable!(),
         }
     }
@@ -394,6 +394,7 @@ fn roads_plots_and_gardens_agree_across_chunk_borders_at_every_level_of_detail()
                     );
                     assert_eq!(value(&chunk.bare, a), value(&other.bare, b));
                     assert_eq!(value(&chunk.tended, a), value(&other.tended, b));
+                    assert_eq!(value(&chunk.flowers, a), value(&other.flowers, b));
                     assert_eq!(
                         chunk.colors[a * 3..a * 3 + 3],
                         other.colors[b * 3..b * 3 + 3]
@@ -479,8 +480,25 @@ fn ways_are_bare_under_their_surfaces_and_scenery_keeps_off_the_plan() {
                 assert_eq!(chunk.ground[vertex * 2], 0);
             }
         }
+        // The plots' own garden trees (#268) stand in their parts, clear of the houses and
+        // the ways; the scenery's keep off the plan.
+        let garden = |x: f32, z: f32| {
+            plan.plots().any(|(_, plot)| {
+                plot.contents
+                    .iter()
+                    .any(|c| matches!(c.piece, Piece::GardenTree(_)) && c.position == [x, z])
+            })
+        };
         for instance in chunk.trees.iter().chain(&chunk.rocks) {
             let [x, _, z] = instance.position;
+            if instance.rock.is_none() && garden(x, z) {
+                assert!(
+                    plan.buildings().all(|b| !b.clears(x, z, 0.0)),
+                    "{instance:?}"
+                );
+                assert!(plan.way_share([x, z]) == 0.0, "{instance:?}");
+                continue;
+            }
             assert!(!plan.clears([x, z], 0.0, 0.0), "{instance:?}");
         }
         for shrub in &chunk.shrubs {
@@ -505,15 +523,18 @@ fn the_lawn_rule_tends_gardens_house_plots_and_the_green() {
         crate::tended_at(&areas, green.centre[0], green.centre[1]),
         1.0
     );
+    // Each part the lawn rule names is mown in full; a pasture is not (#268).
+    let (_, mown) = SettlementRules::MEDIEVAL.lawn().unwrap();
     for plot in &village.plots {
-        let [x, z] = plot.rect.centre;
-        // Meadow is not mown (#266).
-        let tended = if plot.use_ == PlotUse::Meadow {
-            0.0
-        } else {
-            1.0
-        };
-        assert_eq!(crate::tended_at(&areas, x, z), tended, "{plot:?}");
+        for part in &plot.parts {
+            let [x, z] = part.rect.centre;
+            if mown.contains(&part.use_) {
+                assert_eq!(crate::tended_at(&areas, x, z), 1.0, "{part:?}");
+            }
+            if part.use_ == PartUse::Pasture && part.rect.half[0].min(part.rect.half[1]) > 3.0 {
+                assert!(crate::tended_at(&areas, x, z) < 1.0, "{part:?}");
+            }
+        }
     }
 }
 
@@ -546,17 +567,30 @@ fn hedges_stand_along_garden_edges_field_borders_and_forest_edges() {
             assert!(plan.way_share([x, z]) == 0.0);
             match plan.plot_at([x, z]) {
                 Some((settlement, plot)) => {
-                    assert!(matches!(plot.use_, PlotUse::House | PlotUse::Garden));
+                    assert_ne!(plot.use_, PlotUse::Green);
+                    // On a hedged boundary's line 0.8 m inside its edge (#268), on one of its
+                    // runs, never in a gate.
+                    let inset = rules.plots.boundaries.hedge_inset;
                     let [lx, lz] = plot.rect.local([x, z]);
                     let [hx, hz] = plot.rect.half;
-                    // On the line 0.8 m inside an edge, never on a street front.
-                    let front = if plot.gate.is_some() {
-                        hz - lz
-                    } else {
-                        f32::INFINITY
-                    };
-                    let inside = (hx - lx.abs()).min(hz + lz).min(front);
-                    assert!((inside - 0.8).abs() < 0.05, "{inside} {plot:?}");
+                    let on = plot.boundaries.iter().any(|b| {
+                        let (off, along) = match b.edge {
+                            Edge::Front => (hz - inset - lz, lx),
+                            Edge::Back => (lz + hz - inset, lx),
+                            Edge::Left => (lx + hx - inset, lz),
+                            Edge::Right => (hx - inset - lx, lz),
+                        };
+                        b.boundary == Boundary::Hedge
+                            && off.abs() < 0.05
+                            && b.runs
+                                .iter()
+                                .any(|r| (r[0] - 0.05..=r[1] + 0.05).contains(&along))
+                            && !b
+                                .gates
+                                .iter()
+                                .any(|g| (g[0] + 0.05..g[1] - 0.05).contains(&along))
+                    });
+                    assert!(on, "{x} {z} {plot:?}");
                     if settlement.site.kind == SettlementKind::Farm {
                         farm += 1;
                     } else {
@@ -627,7 +661,7 @@ fn a_lone_farm_is_a_settlement_of_one_plot() {
     let rules = SettlementRules::MEDIEVAL;
     for farm in farms {
         assert_eq!(farm.plots.len(), 1);
-        let plot = farm.plots[0];
+        let plot = &farm.plots[0];
         let house = plot.house.unwrap();
         assert_eq!(plot.use_, PlotUse::House);
         assert_eq!(plot.rect.as_clearing(), house.clearing(rules.farm.garden));
@@ -974,12 +1008,24 @@ fn house_clearings_blend_into_the_lawn() {
                 continue;
             }
             assert_eq!(plan.house_bare([px, pz]), 0.0, "{local:?}");
-            assert_eq!(crate::tended_at(&areas, px, pz), 1.0);
+            // Lawn where its part is mown: a yard behind a farmstead is earth (#268).
+            let mown = plot
+                .parts
+                .iter()
+                .any(|p| p.mown && p.rect.contains([px, pz]));
+            if mown {
+                assert_eq!(crate::tended_at(&areas, px, pz), 1.0);
+            }
         }
-        // The path from the door to the street: bare.
+        // The path from the door to the street: its own ribbon of trodden earth (#268), bare
+        // under its middle.
         let [door_x, door_z] = house.plan.door();
         let [px, _, pz] = house.to_world([door_x, 0.0, door_z + 2.5]);
-        assert_eq!(plan.house_bare([px, pz]), 1.0);
+        assert_eq!(plan.bare_at([px, pz]), 1.0);
+        assert_eq!(
+            plan.surface_at([px, pz]).map(|(s, _)| s),
+            Some(PATH_SURFACE)
+        );
     }
     assert!(houses >= 15);
 }
@@ -1046,7 +1092,7 @@ fn way_kinds_follow_the_hierarchy() {
                         Profile::Full => paths += 1,
                     }
                 }
-                WayKind::Road => unreachable!(),
+                WayKind::Road | WayKind::Path | WayKind::Patch => unreachable!(),
             }
         }
     }
@@ -1153,8 +1199,7 @@ fn lanes_reach_into_deep_land_and_never_ring_the_green() {
 
 /// The core is denser than the edge (#266): narrower plots, houses nearer
 /// the street and more of the plots with a house by the green; plots
-/// without a house are few, and those too steep for one are meadow,
-/// neither hedged nor mown.
+/// without a house are few, most of them orchards and pastures (#268).
 #[test]
 fn village_cores_are_denser_than_their_edges() {
     let plan = region();
@@ -1169,7 +1214,7 @@ fn village_cores_are_denser_than_their_edges() {
         for plot in settlement.plots.iter().filter(|p| p.block.is_some()) {
             all += 1;
             empty += usize::from(plot.house.is_none());
-            meadow += usize::from(plot.use_ == PlotUse::Meadow);
+            meadow += usize::from(matches!(plot.use_, PlotUse::Orchard | PlotUse::Pasture));
             let out = (plot.rect.centre[0] - centre[0]).hypot(plot.rect.centre[1] - centre[1])
                 / settlement.site.radius;
             let (sums, count) = if out < 0.4 {
@@ -1198,7 +1243,7 @@ fn village_cores_are_denser_than_their_edges() {
     };
     let (core, edge) = (mean(core, core_plots), mean(edge, edge_plots));
     eprintln!(
-        "core {core:?} of {core_plots}, edge {edge:?} of {edge_plots}; {empty} of {all} without a house, {meadow} meadow"
+        "core {core:?} of {core_plots}, edge {edge:?} of {edge_plots}; {empty} of {all} without a house, {meadow} orchards and pastures"
     );
     assert!(core[0] + 1.5 < edge[0], "frontage {core:?} {edge:?}");
     assert!(core[1] > edge[1] + 0.1, "houses {core:?} {edge:?}");
@@ -1207,14 +1252,10 @@ fn village_cores_are_denser_than_their_edges() {
         empty * 5 < all * 2,
         "{empty} of {all} plots without a house"
     );
-    assert!(meadow * 2 > empty, "{meadow} of {empty} empty plots meadow");
-    // Meadow is neither hedged nor mown.
-    let rules = SettlementRules::MEDIEVAL;
-    assert!(rules.placements.iter().all(|rule| match rule.context {
-        Context::OnPlot(uses) | Context::AlongPlotEdges { uses, .. } =>
-            !uses.contains(&PlotUse::Meadow),
-        _ => true,
-    }));
+    assert!(
+        meadow * 2 > empty,
+        "{meadow} of {empty} plots without a house grazed"
+    );
 }
 
 /// The drawn height of `chunk`'s ground at world `(x, z)`: on its triangles,
@@ -1418,4 +1459,389 @@ fn the_map_and_the_far_terrain_show_the_ways() {
         })
         .count();
     assert!(coloured > 20, "{coloured} gravel pixels");
+}
+
+/// What a part's use is filled with (#268): every part holds what its use
+/// stands for, by the rules.
+fn part_holds_its_contents(settlement: &Settlement, plot: &Plot, p: usize) -> bool {
+    let part = &plot.parts[p];
+    let pieces = || plot.contents.iter().filter(|c| c.part == p);
+    let ground = |kind: WayKind| {
+        settlement
+            .grounds
+            .iter()
+            .any(|g| g.kind == kind && g.points.iter().any(|&q| part.rect.outside(q) < 1.1))
+    };
+    match part.use_ {
+        PartUse::FrontGarden => part.mown && part.blooms,
+        PartUse::KitchenGarden => part.mown && ground(WayKind::Path),
+        PartUse::Orchard => {
+            part.mown && pieces().any(|c| matches!(c.piece, Piece::FruitTree { .. }))
+        }
+        PartUse::Yard => {
+            ground(WayKind::Patch) && pieces().any(|c| c.piece == Piece::Prop(Prop::Woodpile))
+        }
+        PartUse::Pasture => !part.mown && pieces().any(|c| c.piece == Piece::Prop(Prop::Trough)),
+        PartUse::Green => part.mown,
+    }
+}
+
+/// Every plot has a use with contents (#268): it is divided front to back
+/// into parts that tile its depth, in its own frame, and each part holds what
+/// its use stands for: a front garden's lawn and flowers, a kitchen garden's
+/// path and beds, an orchard's fruit trees, a yard's earth and woodpile, a
+/// pasture's trough, the green's lawn. Every content stands in its part.
+#[test]
+fn every_plot_has_a_use_with_contents() {
+    let plan = region();
+    let mut uses = std::collections::BTreeMap::<PartUse, usize>::new();
+    let (mut beds, mut fruit, mut garden_trees) = (0, 0, 0);
+    for settlement in &plan.settlements {
+        for plot in &settlement.plots {
+            assert!(!plot.parts.is_empty(), "{plot:?}");
+            // The parts tile the plot's depth, front to back.
+            let [hx, hz] = plot.rect.half;
+            let mut front = hz;
+            for part in &plot.parts {
+                assert_eq!(part.rect.yaw, plot.rect.yaw);
+                assert!((part.rect.half[0] - hx).abs() < 1e-3);
+                let [_, lz] = plot.rect.local(part.rect.centre);
+                assert!((lz + part.rect.half[1] - front).abs() < 1e-2, "{plot:?}");
+                front -= part.rect.half[1] * 2.0;
+                if plot.green.is_none() {
+                    assert!(
+                        part.rect.half[1] * 2.0
+                            >= SettlementRules::MEDIEVAL.plots.least_part - 1e-3
+                            || plot.parts.len() == 1,
+                        "{plot:?}"
+                    );
+                }
+            }
+            assert!((front + hz).abs() < 1e-2, "{plot:?}");
+            for p in 0..plot.parts.len() {
+                assert!(
+                    part_holds_its_contents(settlement, plot, p),
+                    "{:?} of {plot:?}",
+                    plot.parts[p]
+                );
+                *uses.entry(plot.parts[p].use_).or_default() += 1;
+            }
+            for content in &plot.contents {
+                let part = &plot.parts[content.part];
+                assert!(part.rect.outside(content.position) < 1e-3, "{content:?}");
+                beds += usize::from(matches!(content.piece, Piece::Bed { .. }));
+                fruit += usize::from(matches!(content.piece, Piece::FruitTree { .. }));
+                garden_trees += usize::from(matches!(content.piece, Piece::GardenTree(_)));
+                // Nothing stands in the house.
+                if let Some(house) = plot.house {
+                    let [x, z] = content.position;
+                    assert!(!house.clears(x, z, 0.0), "{content:?}");
+                }
+            }
+        }
+    }
+    eprintln!("{uses:?}; {beds} beds, {fruit} fruit trees, {garden_trees} garden trees");
+    for part in PartUse::ALL {
+        assert!(
+            uses.get(&part).copied().unwrap_or(0) > 4,
+            "{part:?}: {uses:?}"
+        );
+    }
+    assert!(beds > 500 && fruit > 100 && garden_trees > 30);
+}
+
+/// The steep plots are not left empty (#268): a plot too steep for a house,
+/// or whose ground rises more than a kitchen garden takes, is an orchard or
+/// a pasture, with its contents.
+#[test]
+fn no_steep_plot_is_left_empty() {
+    let plan = region();
+    let surface = surface().world_level();
+    let rules = SettlementRules::MEDIEVAL;
+    let mut steep = 0;
+    for settlement in larger(&plan) {
+        for plot in settlement.plots.iter().filter(|p| p.block.is_some()) {
+            let heights: Vec<f32> = plot
+                .rect
+                .corners()
+                .into_iter()
+                .chain([plot.rect.centre])
+                .map(|[x, z]| surface.height(x, z))
+                .collect();
+            let rise = heights.iter().copied().fold(f32::MIN, f32::max)
+                - heights.iter().copied().fold(f32::MAX, f32::min);
+            if plot.house.is_none() && rise > rules.plots.steep_rise {
+                steep += 1;
+                assert!(
+                    matches!(plot.use_, PlotUse::Orchard | PlotUse::Pasture),
+                    "{plot:?}"
+                );
+            }
+            assert!(!plot.parts.is_empty());
+            assert!(
+                !plot.contents.is_empty() || plot.parts.iter().all(|p| p.mown),
+                "{plot:?}"
+            );
+        }
+    }
+    assert!(steep >= 5, "{steep} steep plots");
+}
+
+/// Boundaries follow the plots' edges, with gates where paths cross (#268):
+/// every boundary lies along one edge of its plot, within it; a shared edge
+/// is built once; every path that leaves a plot through a bounded edge does
+/// so through a gate or an opening. The rule draws every kind of the era.
+#[test]
+fn boundaries_follow_plot_edges_with_gates_where_paths_cross() {
+    let plan = region();
+    let mut kinds = std::collections::BTreeMap::<Boundary, usize>::new();
+    let (mut gates, mut crossings) = (0, 0);
+    for settlement in &plan.settlements {
+        for plot in &settlement.plots {
+            let [hx, hz] = plot.rect.half;
+            for b in &plot.boundaries {
+                let limit = match b.edge {
+                    Edge::Front | Edge::Back => hx,
+                    Edge::Left | Edge::Right => hz,
+                };
+                for run in b.runs.iter().chain(&b.gates) {
+                    assert!(run[0] < run[1]);
+                    assert!(
+                        run[0] >= -limit - 1.0 && run[1] <= limit + 1.0,
+                        "{b:?} {plot:?}"
+                    );
+                }
+                // Runs and gates never overlap.
+                for run in &b.runs {
+                    for gate in &b.gates {
+                        assert!(
+                            run[1] <= gate[0] + 1e-3 || run[0] >= gate[1] - 1e-3,
+                            "{b:?}"
+                        );
+                    }
+                }
+                // On its edge, inside the plot.
+                for run in &b.runs {
+                    let p = b.point(&plot.rect, (run[0] + run[1]) * 0.5, 0.3);
+                    assert!(plot.rect.contains(p), "{b:?}");
+                }
+                *kinds.entry(b.boundary).or_default() += 1;
+                gates += b.gates.len();
+            }
+            // Each edge is bounded once.
+            let mut edges: Vec<_> = plot.boundaries.iter().map(|b| b.edge as u8).collect();
+            edges.sort_unstable();
+            edges.dedup();
+            assert_eq!(edges.len(), plot.boundaries.len());
+            // The paths that start in the plot leave it through gates or openings.
+            for path in settlement
+                .grounds
+                .iter()
+                .filter(|g| g.kind == WayKind::Path)
+            {
+                let [a, b] = [path.points[0], *path.points.last().unwrap()];
+                if plot.rect.outside(a) > 0.0 {
+                    continue;
+                }
+                let (la, lb) = (plot.rect.local(a), plot.rect.local(b));
+                for boundary in &plot.boundaries {
+                    let inset = 0.3;
+                    // Where the path crosses the boundary's line, along it.
+                    let (line, axis, across) = match boundary.edge {
+                        Edge::Front => (hz - inset, 1, 0),
+                        Edge::Back => (-hz + inset, 1, 0),
+                        Edge::Left => (-hx + inset, 0, 1),
+                        Edge::Right => (hx - inset, 0, 1),
+                    };
+                    let (u, v) = (la[axis] - line, lb[axis] - line);
+                    if u * v >= 0.0 {
+                        continue;
+                    }
+                    let t = u / (u - v);
+                    let along = la[across] + (lb[across] - la[across]) * t;
+                    crossings += 1;
+                    assert!(
+                        !boundary
+                            .runs
+                            .iter()
+                            .any(|r| (r[0] + 0.05..r[1] - 0.05).contains(&along)),
+                        "a path through a {:?} without a gate: {along} {boundary:?} {plot:?}",
+                        boundary.boundary
+                    );
+                }
+            }
+        }
+    }
+    eprintln!("{kinds:?}; {gates} gates, {crossings} paths through boundaries");
+    for kind in [
+        Boundary::Hedge,
+        Boundary::Wattle,
+        Boundary::PostAndRail,
+        Boundary::DryStoneWall,
+    ] {
+        assert!(
+            kinds.get(&kind).copied().unwrap_or(0) > 10,
+            "{kind:?}: {kinds:?}"
+        );
+    }
+    assert!(
+        gates > 100 && crossings > 100,
+        "{gates} gates, {crossings} crossings"
+    );
+}
+
+/// A shared edge between two plots is built once (#268): no two boundaries
+/// of neighbouring plots run along the same line.
+#[test]
+fn a_shared_edge_is_bounded_once() {
+    let village = village();
+    let rules = SettlementRules::MEDIEVAL.plots.boundaries;
+    let mut lines = Vec::new();
+    for (k, plot) in village.plots.iter().enumerate() {
+        for b in &plot.boundaries {
+            for run in &b.runs {
+                let a = b.point(&plot.rect, run[0], rules.inset);
+                let c = b.point(&plot.rect, run[1], rules.inset);
+                lines.push((k, a, c));
+            }
+        }
+    }
+    let mut doubled = 0;
+    for (i, &(k, a, b)) in lines.iter().enumerate() {
+        let middle = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        for &(j, c, d) in &lines[i + 1..] {
+            if j == k {
+                continue;
+            }
+            let near = geometry::segment_distance(middle, c, d) < 0.8;
+            let parallel = {
+                let (u, v) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+                let cross = u[0] * v[1] - u[1] * v[0];
+                cross.abs() < 0.2 * u[0].hypot(u[1]) * v[0].hypot(v[1])
+            };
+            doubled += usize::from(near && parallel);
+        }
+    }
+    assert!(
+        doubled * 20 < lines.len(),
+        "{doubled} of {} runs doubled",
+        lines.len()
+    );
+}
+
+/// The garden trees stand in exactly one chunk, the same at every level of
+/// detail, and the neighbours whose ground their crowns reach list them
+/// (#268).
+#[test]
+fn garden_trees_are_in_exactly_one_chunk_at_every_level_of_detail() {
+    let village = village();
+    let gardens: Vec<[f32; 2]> = village
+        .plots
+        .iter()
+        .flat_map(|p| p.contents.iter())
+        .filter(|c| matches!(c.piece, Piece::GardenTree(_)))
+        .map(|c| c.position)
+        .collect();
+    assert!(gardens.len() > 3);
+    let is_garden = |t: &crate::WorldInstance| {
+        gardens
+            .iter()
+            .any(|g| (g[0] - t.position[0]).abs() < 1e-4 && (g[1] - t.position[2]).abs() < 1e-4)
+    };
+    let mut seen = vec![0; gardens.len()];
+    let mut counts = Vec::new();
+    for resolution in [8, 32] {
+        let config = ChunkConfig::new(SIZE, resolution).unwrap();
+        let mut found = Vec::new();
+        for coord in chunks_round(&village) {
+            let chunk = generate_chunk(world(), coord, config).unwrap();
+            for tree in chunk.trees.iter().filter(|t| is_garden(t)) {
+                assert_eq!(chunk_of(tree.position[0]), coord.x);
+                assert_eq!(chunk_of(tree.position[2]), coord.z);
+                found.push(*tree);
+                if resolution == 32
+                    && let Some(k) = gardens.iter().position(|g| {
+                        (g[0] - tree.position[0]).abs() < 1e-4
+                            && (g[1] - tree.position[2]).abs() < 1e-4
+                    })
+                {
+                    seen[k] += 1;
+                }
+            }
+            for tree in chunk.adjacent_trees.iter().filter(|t| is_garden(t)) {
+                assert!(
+                    chunk_of(tree.position[0]) != coord.x || chunk_of(tree.position[2]) != coord.z
+                );
+            }
+        }
+        counts.push(found);
+    }
+    assert_eq!(counts[0], counts[1]);
+    assert!(seen.iter().filter(|&&n| n > 0).all(|&n| n == 1), "{seen:?}");
+}
+
+/// The boundaries string with the garden kit's segments by its contract (#268,
+/// asset-tooling#1187's `fitRunEdge`): every run is covered end to end by whole segments, each
+/// pivot on the run's line and stretched within the kit's 0.7 to 1.4 wherever the run is at
+/// least 0.7 segments long; and every fenced or walled boundary names its kit family.
+#[test]
+fn boundaries_string_with_the_kits_segments() {
+    assert_eq!(fit_run(5.0, 2.4, 1.4), Some((2, 5.0 / 4.8)));
+    assert_eq!(fit_run(1.0, 2.0, 1.4), Some((1, 0.5)));
+    assert_eq!(fit_run(0.0, 2.0, 1.4), None);
+    // The kit's segment lengths: rail, hurdle, paling and wall.
+    let length = |b: Boundary| match b {
+        Boundary::PostAndRail => 2.4,
+        Boundary::Wattle => 1.8,
+        Boundary::Picket | Boundary::DryStoneWall => 2.0,
+        Boundary::Hedge => 1.7,
+    };
+    let inset = SettlementRules::MEDIEVAL.plots.boundaries.inset;
+    let (mut segments, mut runs) = (0, 0);
+    for (_, plot) in village_plan().plots() {
+        for b in &plot.boundaries {
+            assert_eq!(
+                b.boundary.kit_family().is_some(),
+                b.boundary != Boundary::Hedge
+            );
+            let pieces = b.segments(&plot.rect, inset, length(b.boundary), 1.4);
+            let mut k = 0;
+            for run in &b.runs {
+                let edge = run[1] - run[0];
+                let (count, scale) = fit_run(edge, length(b.boundary), 1.4).unwrap();
+                if edge >= 0.7 * length(b.boundary) {
+                    assert!((0.7 - 1e-4..=1.4 + 1e-4).contains(&scale), "{scale}");
+                }
+                assert!((count as f32 * length(b.boundary) * scale - edge).abs() < 1e-3);
+                let start = b.point(&plot.rect, run[0], inset);
+                for (n, piece) in pieces[k..k + count].iter().enumerate() {
+                    let expected =
+                        b.point(&plot.rect, run[0] + n as f32 * edge / count as f32, inset);
+                    assert!(
+                        (piece.pivot[0] - expected[0]).hypot(piece.pivot[1] - expected[1]) < 1e-3
+                    );
+                    // Its +x runs along the run, away from the start.
+                    let (sin, cos) = piece.yaw.sin_cos();
+                    let towards = b.point(&plot.rect, run[1], inset);
+                    let dir = [towards[0] - start[0], towards[1] - start[1]];
+                    assert!((cos * dir[0] - sin * dir[1]) > 0.0);
+                    assert!((sin * dir[0] + cos * dir[1]).abs() < 1e-2 * edge.max(1.0));
+                }
+                k += count;
+                runs += 1;
+            }
+            assert_eq!(k, pieces.len());
+            segments += pieces.len();
+        }
+    }
+    assert!(
+        runs > 50 && segments > runs,
+        "{runs} runs, {segments} segments"
+    );
+}
+
+/// The plan of the first village and its surroundings.
+fn village_plan() -> SettlementPlan {
+    let village = village();
+    plan_of(village.bounds.min, village.bounds.max)
 }

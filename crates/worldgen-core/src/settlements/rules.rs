@@ -30,16 +30,226 @@ pub enum SettlementKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlotUse {
-    /// A house at the front, its garden round and behind it.
+    /// A house at the front, its front garden by the street and its kitchen
+    /// garden, orchard, yard or pasture behind it, by the rules' division
+    /// ([`DivisionRule`], #268).
     House,
-    /// A garden without a house.
+    /// A kitchen garden without a house (#268): beds and paths.
     Garden,
     /// The village green at the centre, the first park.
     Green,
-    /// Open ground in the village (#266): a plot too steep for a house, or
-    /// too far out for a tended garden, left as meadow, without hedges or
-    /// mowing. Orchards and pastures take it later (milestone 4).
-    Meadow,
+    /// Fruit trees in rows (#268): a plot without a house, or too steep for
+    /// one.
+    Orchard,
+    /// Fenced meadow (#268): on the village's edge and on plots too steep
+    /// for a house.
+    Pasture,
+}
+
+impl PlotUse {
+    pub const ALL: [Self; 5] = [
+        Self::House,
+        Self::Garden,
+        Self::Green,
+        Self::Orchard,
+        Self::Pasture,
+    ];
+}
+
+/// What a part of a plot holds (level 4, #268). A plot is divided along its
+/// depth into parts, front to back, by the rules' [`DivisionRule`]s, as a
+/// shape grammar's split divides a lot (Müller et al. 2006, CGA's
+/// `Subdiv`), and each part is filled by the placement rules naming it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PartUse {
+    /// By the street, round the house: a lawn with flowers.
+    FrontGarden,
+    /// Beds laid across it with paths between them.
+    KitchenGarden,
+    /// Fruit trees in rows aligned with the plot, mown under them.
+    Orchard,
+    /// Packed earth behind a farmstead with its woodpile, cart and trough.
+    Yard,
+    /// Meadow for grazing, with a trough and a tree for shade.
+    Pasture,
+    /// The village green's lawn.
+    Green,
+}
+
+impl PartUse {
+    pub const ALL: [Self; 6] = [
+        Self::FrontGarden,
+        Self::KitchenGarden,
+        Self::Orchard,
+        Self::Yard,
+        Self::Pasture,
+        Self::Green,
+    ];
+}
+
+/// How deep one band of a plot's division reaches (#268), front to back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Depth {
+    /// From the plot's front to this far behind its house's back wall; on a
+    /// plot without a house, nothing.
+    House(f32),
+    /// This many metres.
+    Metres(f32),
+    /// This share of what the bands before it leave.
+    Share(f32),
+    /// All that is left.
+    Rest,
+}
+
+/// One band of a plot's division (#268).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    pub part: PartUse,
+    pub depth: Depth,
+}
+
+/// How plots of one use and frontage are divided (level 4, #268): its bands
+/// front to back, `share` of the plots it matches. A band shallower than
+/// [`PlotRules::least_part`] joins the one before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DivisionRule {
+    pub plot: PlotUse,
+    /// The plot's frontage (m) this division suits, from and below.
+    pub width: [f32; 2],
+    pub share: f32,
+    pub bands: &'static [Band],
+}
+
+/// What a plot without a house is used for (#268), by how far out it lies:
+/// `share` of them by the green and at the outline. The `steep` uses also
+/// take the plots too steep for a house, so no plot is left empty.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VacantUse {
+    pub use_: PlotUse,
+    pub share: [f32; 2],
+    pub steep: bool,
+}
+
+/// What a plot's boundary is (#268). Each is built from asset-tooling's
+/// village garden kit (asset-tooling#1187) but the hedge, which is the
+/// shrubs' (`woodland-bushes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Boundary {
+    Hedge,
+    Wattle,
+    PostAndRail,
+    Picket,
+    DryStoneWall,
+}
+
+impl Boundary {
+    pub const ALL: [Self; 5] = [
+        Self::Hedge,
+        Self::Wattle,
+        Self::PostAndRail,
+        Self::Picket,
+        Self::DryStoneWall,
+    ];
+
+    /// Its family in asset-tooling's `village-garden` kit (asset-tooling#1187's contract: the
+    /// pieces `village-garden.kit.<family>.<role>`, `segment`, `post`, `gate`, a wall's `end`
+    /// and `corner`); none for a hedge, which is the shrubs'.
+    pub fn kit_family(self) -> Option<&'static str> {
+        match self {
+            Self::Hedge => None,
+            Self::Wattle => Some("fence-wattle"),
+            Self::PostAndRail => Some("fence-rail"),
+            Self::Picket => Some("fence-picket"),
+            Self::DryStoneWall => Some("wall-dry"),
+        }
+    }
+}
+
+/// A fruit tree's kind (#268), of asset-tooling's `village-garden` kit
+/// (`village-garden.kit.apple`, `-young`, and so on).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fruit {
+    Apple,
+    Pear,
+    Plum,
+}
+
+impl Fruit {
+    /// Its key in the kit, young or grown.
+    pub fn kit_key(self, young: bool) -> &'static str {
+        match (self, young) {
+            (Self::Apple, false) => "village-garden.kit.apple",
+            (Self::Apple, true) => "village-garden.kit.apple-young",
+            (Self::Pear, false) => "village-garden.kit.pear",
+            (Self::Pear, true) => "village-garden.kit.pear-young",
+            (Self::Plum, false) => "village-garden.kit.plum",
+            (Self::Plum, true) => "village-garden.kit.plum-young",
+        }
+    }
+}
+
+/// What lies beyond one edge of a plot (#268), which decides its boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EdgeKind {
+    /// A street, lane or road: the plot's front, or a side along a way.
+    Street,
+    /// The side of a neighbouring plot.
+    Neighbour,
+    /// The back of the plot behind it.
+    Back,
+    /// Open land: nothing of the settlement beyond.
+    Field,
+}
+
+/// One rule of the boundaries (#268): along edges of kind `edge` of plots
+/// of `uses`, in `era`, with a wealth within `wealth`, the boundary is drawn
+/// from `kinds` by their shares; what their shares leave of 1 stays open.
+/// The first rule matching an edge decides it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoundaryRule {
+    pub edge: EdgeKind,
+    pub era: Era,
+    pub uses: &'static [PlotUse],
+    pub wealth: [f32; 2],
+    pub kinds: &'static [(Boundary, f32)],
+}
+
+/// What kind of tree a [`Placement::Trees`] rule plants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TreeKind {
+    /// Apple, pear and plum from the garden kit (asset-tooling#1187).
+    Fruit,
+    /// A broadleaf garden tree: a young oak, beech or birch of the forests'
+    /// kits, not a fruit tree.
+    Broadleaf,
+}
+
+/// A yard's or pasture's piece from the garden kit (asset-tooling#1187).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Prop {
+    Woodpile,
+    ChoppingBlock,
+    Barrel,
+    Trough,
+    Handcart,
+    Haystack,
+}
+
+/// Where in its part a [`Placement::Props`] rule stands a piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spot {
+    /// Against the house's back wall, else the part's front.
+    ByHouse,
+    /// By the plot's gate, else the part's front.
+    ByGate,
+    /// In a back corner.
+    Corner,
 }
 
 /// A way's level in the settlements' hierarchy (#266): its kind follows
@@ -82,6 +292,23 @@ impl WaySurface {
             Self::Earth => "path",
             Self::Mud => "mud",
             Self::Cobble => "cobble",
+        }
+    }
+
+    /// The colour it reads at on average (#268), on the ground's vertex
+    /// colour scale: the ground under it and round its edge takes it, the far
+    /// terrain draws it, and the scene tints its layer to it on average as
+    /// the textured ground's layers are tinted to the vertex colours
+    /// (`worldgen-scene`'s `GroundLayers::tint`, #127), so a ribbon's fading
+    /// edge meets ground of its own colour. The set's mean colours
+    /// (`greyhaven-terrain`'s `meanColor`) brightened as the ground's are;
+    /// the cobbles a grey stone, apart from the brown of gravel and earth.
+    pub fn color(self) -> [f32; 3] {
+        match self {
+            Self::Gravel => [0.23, 0.18, 0.12],
+            Self::Earth => [0.34, 0.26, 0.18],
+            Self::Mud => [0.12, 0.09, 0.06],
+            Self::Cobble => [0.31, 0.30, 0.28],
         }
     }
 
@@ -338,10 +565,9 @@ pub struct KindRules {
     pub min_depth: f32,
     /// The share of plots with a house, at the centre and at the outline.
     pub house_share: [f32; 2],
-    /// The share of plots without a house that are tended, hedged gardens,
-    /// at the centre and at the outline (#266); the rest, and every plot
-    /// too steep for a house, are meadow.
-    pub garden_share: [f32; 2],
+    /// What the plots without a house are used for (#268), by how far out
+    /// they lie; the plots too steep for a house take the steep uses.
+    pub vacant: &'static [VacantUse],
     /// The steepest rise (m) of the ground across a plot it is kept on.
     pub plot_rise: f32,
 }
@@ -391,26 +617,38 @@ pub enum Placement {
     /// A mown lawn: the ground tended in full, fading over this many metres
     /// beyond (#255).
     Lawn { fade: f32 },
-}
-
-/// How a plot opens (#266): its front on a street, or a gate in a hedge (a
-/// lone farm).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Opening {
-    Any,
-    Street,
-    Gate,
-}
-
-impl Opening {
-    /// Whether a plot whose gate is `gate` (none on a street) opens so.
-    pub fn admits(self, gate: Option<f32>) -> bool {
-        match self {
-            Self::Any => true,
-            Self::Street => gate.is_none(),
-            Self::Gate => gate.is_some(),
-        }
-    }
+    /// A kitchen garden's beds (#268), as cottage gardens are dug: a path
+    /// `path` metres wide down the part's middle from front to back, and
+    /// either side of it beds across the plot, each `bed` metres deep,
+    /// `walk` apart, `margin` inside the part; dug soil drawn with
+    /// `surface`'s layer, crops every `crop` metres along them from the
+    /// garden kit (asset-tooling#1187).
+    Beds {
+        bed: f32,
+        walk: f32,
+        path: f32,
+        margin: f32,
+        surface: WaySurface,
+        crop: f32,
+    },
+    /// Trees of `kind` (#268) in rows aligned with the plot, `spacing`
+    /// metres apart across it and along it, `margin` inside the part, at
+    /// most `most` of them; offset by half a step every other row, as
+    /// orchards are planted in a quincunx.
+    Trees {
+        kind: TreeKind,
+        spacing: [f32; 2],
+        margin: f32,
+        most: u32,
+    },
+    /// The part's ground as `surface` (#268), `margin` inside it: a yard's
+    /// packed earth.
+    Ground { surface: WaySurface, margin: f32 },
+    /// A piece of the garden kit at `spot` in the part (#268).
+    Props { prop: Prop, spot: Spot },
+    /// The meadow's flowers grown in the part (#268): `ChunkSnapshot::flowers`, where the
+    /// meadow blooms whether or not the part is mown (`worldgen-meadow`'s bloom).
+    Flowers,
 }
 
 /// Where a placement rule places: the context it looks for in the plan.
@@ -418,19 +656,8 @@ impl Opening {
 pub enum Context {
     /// On plots of these uses.
     OnPlot(&'static [PlotUse]),
-    /// In a line along these edges of plots of these uses, `inset` metres
-    /// inside the plot, a place every `spacing` metres. A front on a street
-    /// stays open; a front without one is open at its gate.
-    AlongPlotEdges {
-        uses: &'static [PlotUse],
-        /// Whether the plot opens on a street, at a gate, or either (#266).
-        opening: Opening,
-        edges: &'static [Edge],
-        /// How far inside the plot's edge the line runs, metres.
-        inset: f32,
-        /// How far apart the places along it are, metres.
-        spacing: f32,
-    },
+    /// In parts of plots of these uses (#268).
+    InPart(&'static [PartUse]),
     /// Along the borders between the open country's fields: the cells of a
     /// jittered grid `field` metres wide (a Voronoi pattern), `hedged` of the
     /// borders, within `band` metres of them, outside settlements.
@@ -448,6 +675,39 @@ pub struct PlacementRule {
     pub share: f32,
 }
 
+/// How the boundaries run (#268): `inset` metres inside the plot's edge; a
+/// gate `gate` metres wide where a path meets one, `field_gate` wide into an
+/// orchard or pasture; a hedge's bushes every `spacing` metres, `share` of
+/// them kept, grown between `grown` of the shrubs' scale range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoundaryRules {
+    pub inset: f32,
+    pub hedge_inset: f32,
+    pub gate: f32,
+    pub field_gate: f32,
+    pub spacing: f32,
+    pub share: f32,
+    pub grown: [f32; 2],
+    /// A plot's wealth (`0` to `1`): this much by the green falling to none
+    /// at the outline, and the rest of 1 drawn per plot.
+    pub core_wealth: f32,
+    pub rules: &'static [BoundaryRule],
+}
+
+/// Level 4 within the plots (#268): how plots are divided into parts and
+/// bounded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlotRules {
+    pub divisions: &'static [DivisionRule],
+    /// The shallowest part (m): a shallower band joins the one before it.
+    pub least_part: f32,
+    /// A plot whose ground rises more than this (m) across it is steep: it
+    /// takes only the steep vacant uses, as a plot too steep for a house
+    /// does (#268).
+    pub steep_rise: f32,
+    pub boundaries: BoundaryRules,
+}
+
 /// A complete rule set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettlementRules {
@@ -461,6 +721,8 @@ pub struct SettlementRules {
     /// The way kinds (#266), by level, era and settlement size.
     pub ways: &'static [WayKindRule],
     pub farm: FarmRules,
+    /// The plots' division and boundaries (#268).
+    pub plots: PlotRules,
     pub placements: &'static [PlacementRule],
 }
 
@@ -507,6 +769,10 @@ const VILLAGE_PLOTS: &[PlotSize] = &[
 /// tracks, some footpaths.
 const GRAVEL: &[(f32, WaySurface)] = &[(1.0, WaySurface::Gravel)];
 const EARTH: &[(f32, WaySurface)] = &[(1.0, WaySurface::Earth)];
+
+/// The surface of the trodden paths the house rule lays from the doors and
+/// the kitchen gardens' middles (#268).
+pub const PATH_SURFACE: WaySurface = WaySurface::Earth;
 
 /// A village street cobbled through its core, within 42 % of the outline's
 /// radius, and gravel beyond (#266; the terrain set's `cobble` layer,
@@ -606,6 +872,190 @@ const MEDIEVAL_WAYS: &[WayKindRule] = &[
     },
 ];
 
+/// How a medieval village's plots are divided (#268), front to back: the
+/// toft and croft of the excavated villages (Beresford and Hurst, *Deserted
+/// Medieval Villages*, 1971): the house and its front garden on the street,
+/// a kitchen garden behind it, and on the wider plots an orchard or a
+/// farmstead's yard and its paddock.
+const MEDIEVAL_DIVISIONS: &[DivisionRule] = {
+    const FRONT: Band = Band {
+        part: PartUse::FrontGarden,
+        depth: Depth::House(1.0),
+    };
+    const fn band(part: PartUse, depth: Depth) -> Band {
+        Band { part, depth }
+    }
+    use Depth::{Metres, Rest, Share};
+    use PartUse::{KitchenGarden, Orchard, Pasture, Yard};
+    &[
+        // Cottages: a kitchen garden behind the house.
+        DivisionRule {
+            plot: PlotUse::House,
+            width: [0.0, 12.5],
+            share: 1.0,
+            bands: &[FRONT, band(KitchenGarden, Rest)],
+        },
+        // Houses: a kitchen garden, often an orchard behind it.
+        DivisionRule {
+            plot: PlotUse::House,
+            width: [12.5, 19.0],
+            share: 0.55,
+            bands: &[FRONT, band(KitchenGarden, Share(0.55)), band(Orchard, Rest)],
+        },
+        DivisionRule {
+            plot: PlotUse::House,
+            width: [12.5, 19.0],
+            share: 0.45,
+            bands: &[FRONT, band(KitchenGarden, Rest)],
+        },
+        // Farmsteads: a yard behind the house, then a kitchen garden and an
+        // orchard, or a paddock.
+        DivisionRule {
+            plot: PlotUse::House,
+            width: [19.0, f32::INFINITY],
+            share: 0.55,
+            bands: &[
+                FRONT,
+                band(Yard, Metres(9.0)),
+                band(KitchenGarden, Share(0.45)),
+                band(Orchard, Rest),
+            ],
+        },
+        DivisionRule {
+            plot: PlotUse::House,
+            width: [19.0, f32::INFINITY],
+            share: 0.45,
+            bands: &[FRONT, band(Yard, Metres(10.0)), band(Pasture, Rest)],
+        },
+        DivisionRule {
+            plot: PlotUse::Garden,
+            width: [0.0, f32::INFINITY],
+            share: 1.0,
+            bands: &[band(KitchenGarden, Rest)],
+        },
+        DivisionRule {
+            plot: PlotUse::Orchard,
+            width: [0.0, f32::INFINITY],
+            share: 1.0,
+            bands: &[band(Orchard, Rest)],
+        },
+        DivisionRule {
+            plot: PlotUse::Pasture,
+            width: [0.0, f32::INFINITY],
+            share: 1.0,
+            bands: &[band(Pasture, Rest)],
+        },
+        DivisionRule {
+            plot: PlotUse::Green,
+            width: [0.0, f32::INFINITY],
+            share: 1.0,
+            bands: &[band(PartUse::Green, Rest)],
+        },
+    ]
+};
+
+/// The medieval boundaries (#268), by what lies beyond a plot's edge and its
+/// wealth: wattle hurdles between neighbours and along the street, a dry
+/// stone wall before the better houses, hedges at the back and onto the
+/// fields, post and rail round orchards and paddocks. The hedges are the
+/// shrubs'; the rest wait for the garden kit (asset-tooling#1187). Picket
+/// fences are a later era's.
+const MEDIEVAL_BOUNDARIES: &[BoundaryRule] = {
+    use Boundary::{DryStoneWall, Hedge, PostAndRail, Wattle};
+    use EdgeKind::{Back, Field, Neighbour, Street};
+    const DWELLING: &[PlotUse] = &[PlotUse::House, PlotUse::Garden];
+    const GRAZING: &[PlotUse] = &[PlotUse::Orchard, PlotUse::Pasture];
+    const fn rule(
+        edge: EdgeKind,
+        uses: &'static [PlotUse],
+        wealth: [f32; 2],
+        kinds: &'static [(Boundary, f32)],
+    ) -> BoundaryRule {
+        BoundaryRule {
+            edge,
+            era: Era::Medieval,
+            uses,
+            wealth,
+            kinds,
+        }
+    }
+    &[
+        rule(
+            Street,
+            DWELLING,
+            [0.65, 1.0],
+            &[(DryStoneWall, 0.6), (Wattle, 0.3)],
+        ),
+        rule(
+            Street,
+            DWELLING,
+            [0.0, 0.65],
+            &[(Wattle, 0.55), (Hedge, 0.15)],
+        ),
+        rule(
+            Street,
+            GRAZING,
+            [0.0, 1.0],
+            &[(PostAndRail, 0.6), (Hedge, 0.3)],
+        ),
+        // Houses along a street read as a row: their sides are low wattle
+        // or open, never hedged (#266); so are the orchards and paddocks
+        // between them, fenced, not boxed in hedges.
+        rule(Neighbour, DWELLING, [0.0, 1.0], &[(Wattle, 0.6)]),
+        rule(
+            Neighbour,
+            GRAZING,
+            [0.0, 1.0],
+            &[(PostAndRail, 0.65), (Hedge, 0.15)],
+        ),
+        rule(
+            Back,
+            &PlotUse::ALL,
+            [0.7, 1.0],
+            &[(DryStoneWall, 0.3), (Hedge, 0.5)],
+        ),
+        rule(
+            Back,
+            &PlotUse::ALL,
+            [0.0, 0.7],
+            &[(Hedge, 0.7), (Wattle, 0.15)],
+        ),
+        rule(
+            Field,
+            GRAZING,
+            [0.0, 1.0],
+            &[(PostAndRail, 0.55), (Hedge, 0.35)],
+        ),
+        rule(
+            Field,
+            &PlotUse::ALL,
+            [0.0, 1.0],
+            &[(Hedge, 0.5), (Wattle, 0.35)],
+        ),
+    ]
+};
+
+/// What a village's plots without a house hold (#268): kitchen gardens by
+/// the green, orchards between, pastures at the edge; the plots too steep
+/// for a house are orchards or pastures.
+const VILLAGE_VACANT: &[VacantUse] = &[
+    VacantUse {
+        use_: PlotUse::Garden,
+        share: [0.55, 0.15],
+        steep: false,
+    },
+    VacantUse {
+        use_: PlotUse::Orchard,
+        share: [0.35, 0.35],
+        steep: true,
+    },
+    VacantUse {
+        use_: PlotUse::Pasture,
+        share: [0.1, 0.5],
+        steep: true,
+    },
+];
+
 impl SettlementRules {
     /// The medieval villages of the first look (#259).
     pub const MEDIEVAL: Self = Self {
@@ -659,7 +1109,7 @@ impl SettlementRules {
                 plots: VILLAGE_PLOTS,
                 min_depth: 16.0,
                 house_share: [0.97, 0.75],
-                garden_share: [0.5, 0.1],
+                vacant: VILLAGE_VACANT,
                 plot_rise: 3.5,
             },
             KindRules {
@@ -683,7 +1133,7 @@ impl SettlementRules {
                 plots: VILLAGE_PLOTS,
                 min_depth: 16.0,
                 house_share: [0.9, 0.6],
-                garden_share: [0.45, 0.1],
+                vacant: VILLAGE_VACANT,
                 plot_rise: 3.5,
             },
         ],
@@ -697,6 +1147,22 @@ impl SettlementRules {
             garden: 3.8,
             gate: 2.5,
         },
+        plots: PlotRules {
+            divisions: MEDIEVAL_DIVISIONS,
+            least_part: 4.0,
+            steep_rise: 2.2,
+            boundaries: BoundaryRules {
+                inset: 0.3,
+                hedge_inset: 0.8,
+                gate: 1.2,
+                field_gate: 3.0,
+                spacing: 1.7,
+                share: 0.85,
+                grown: [0.45, 1.0],
+                core_wealth: 0.6,
+                rules: MEDIEVAL_BOUNDARIES,
+            },
+        },
         placements: &[
             PlacementRule {
                 placement: Placement::House {
@@ -706,47 +1172,133 @@ impl SettlementRules {
                 context: Context::OnPlot(&[PlotUse::House]),
                 share: 1.0,
             },
+            // The plots' contents (#268), part by part. Mown where people
+            // live, walk and pick: the front gardens, the kitchen gardens'
+            // walks, the orchards and the green; the pastures are grazed
+            // meadow. The front gardens' flowers grow on their lawn.
             PlacementRule {
                 placement: Placement::Lawn { fade: 2.5 },
-                context: Context::OnPlot(&[PlotUse::House, PlotUse::Garden, PlotUse::Green]),
+                context: Context::InPart(&[
+                    PartUse::FrontGarden,
+                    PartUse::KitchenGarden,
+                    PartUse::Orchard,
+                    PartUse::Green,
+                ]),
                 share: 1.0,
             },
             PlacementRule {
-                placement: Placement::Hedge { grown: [0.45, 1.0] },
-                // Gardens and lone farms hedged all round, a farm open at its
-                // gate (#259).
-                context: Context::AlongPlotEdges {
-                    uses: &[PlotUse::Garden],
-                    opening: Opening::Any,
-                    edges: &[Edge::Front, Edge::Back, Edge::Left, Edge::Right],
-                    inset: 0.8,
-                    spacing: 1.7,
-                },
-                share: 0.85,
+                placement: Placement::Flowers,
+                context: Context::InPart(&[PartUse::FrontGarden]),
+                share: 1.0,
             },
             PlacementRule {
-                placement: Placement::Hedge { grown: [0.45, 1.0] },
-                context: Context::AlongPlotEdges {
-                    uses: &[PlotUse::House],
-                    opening: Opening::Gate,
-                    edges: &[Edge::Front, Edge::Back, Edge::Left, Edge::Right],
-                    inset: 0.8,
-                    spacing: 1.7,
+                placement: Placement::Beds {
+                    bed: 1.3,
+                    walk: 0.6,
+                    path: 0.9,
+                    margin: 1.0,
+                    surface: WaySurface::Mud,
+                    crop: 0.45,
                 },
-                share: 0.85,
+                context: Context::InPart(&[PartUse::KitchenGarden]),
+                share: 1.0,
             },
-            // A village house's plot at its back only (#266): the houses along
-            // a street read as a row, not as hedged allotments.
             PlacementRule {
-                placement: Placement::Hedge { grown: [0.45, 1.0] },
-                context: Context::AlongPlotEdges {
-                    uses: &[PlotUse::House],
-                    opening: Opening::Street,
-                    edges: &[Edge::Back],
-                    inset: 0.8,
-                    spacing: 1.7,
+                placement: Placement::Trees {
+                    kind: TreeKind::Fruit,
+                    spacing: [6.0, 6.5],
+                    margin: 2.5,
+                    most: 32,
                 },
-                share: 0.85,
+                context: Context::InPart(&[PartUse::Orchard]),
+                share: 1.0,
+            },
+            // A broadleaf tree in a back corner of some kitchen gardens and
+            // yards, one or two for shade in a pasture.
+            PlacementRule {
+                placement: Placement::Trees {
+                    kind: TreeKind::Broadleaf,
+                    spacing: [f32::INFINITY; 2],
+                    margin: 2.2,
+                    most: 1,
+                },
+                context: Context::InPart(&[PartUse::KitchenGarden, PartUse::Yard]),
+                share: 0.35,
+            },
+            PlacementRule {
+                placement: Placement::Trees {
+                    kind: TreeKind::Broadleaf,
+                    spacing: [16.0, 18.0],
+                    margin: 3.5,
+                    most: 2,
+                },
+                context: Context::InPart(&[PartUse::Pasture]),
+                share: 0.7,
+            },
+            PlacementRule {
+                placement: Placement::Ground {
+                    surface: WaySurface::Earth,
+                    margin: 0.8,
+                },
+                context: Context::InPart(&[PartUse::Yard]),
+                share: 1.0,
+            },
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::Woodpile,
+                    spot: Spot::ByHouse,
+                },
+                context: Context::InPart(&[PartUse::Yard]),
+                share: 1.0,
+            },
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::ChoppingBlock,
+                    spot: Spot::ByHouse,
+                },
+                context: Context::InPart(&[PartUse::Yard]),
+                share: 0.7,
+            },
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::Handcart,
+                    spot: Spot::Corner,
+                },
+                context: Context::InPart(&[PartUse::Yard]),
+                share: 0.6,
+            },
+            // A trough by every pasture's gate, by some yards'.
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::Trough,
+                    spot: Spot::ByGate,
+                },
+                context: Context::InPart(&[PartUse::Pasture]),
+                share: 1.0,
+            },
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::Trough,
+                    spot: Spot::ByGate,
+                },
+                context: Context::InPart(&[PartUse::Yard]),
+                share: 0.5,
+            },
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::Haystack,
+                    spot: Spot::Corner,
+                },
+                context: Context::InPart(&[PartUse::Pasture]),
+                share: 0.4,
+            },
+            PlacementRule {
+                placement: Placement::Props {
+                    prop: Prop::Barrel,
+                    spot: Spot::ByHouse,
+                },
+                context: Context::InPart(&[PartUse::KitchenGarden]),
+                share: 0.3,
             },
             // A forest's edge before a field's border, as `hedges.rs` had it.
             PlacementRule {
@@ -783,14 +1335,103 @@ impl SettlementRules {
         self.kinds.iter().map(|k| k.radius).fold(0.0, f32::max)
     }
 
-    /// The first placement rule placing a lawn: its fade and context.
-    pub(crate) fn lawn(&self) -> Option<(f32, &'static [PlotUse])> {
+    /// The first placement rule placing a lawn: its fade and the parts it
+    /// mows (#268).
+    pub(crate) fn lawn(&self) -> Option<(f32, &'static [PartUse])> {
         self.placements
             .iter()
             .find_map(|rule| match (rule.placement, rule.context) {
-                (Placement::Lawn { fade }, Context::OnPlot(uses)) => Some((fade, uses)),
+                (Placement::Lawn { fade }, Context::InPart(parts)) => Some((fade, parts)),
                 _ => None,
             })
+    }
+
+    /// The division of a plot of `use_` and frontage `width` (#268), drawn by
+    /// `draw` (`0..1`) between the rules that match it by their shares.
+    pub fn division(&self, use_: PlotUse, width: f32, draw: f32) -> Option<&DivisionRule> {
+        let matching = || {
+            self.plots
+                .divisions
+                .iter()
+                .filter(move |rule| rule.plot == use_)
+                .filter(move |rule| (rule.width[0]..rule.width[1]).contains(&width))
+        };
+        let total: f32 = matching().map(|rule| rule.share).sum();
+        let mut left = draw * total;
+        matching()
+            .find(|rule| {
+                left -= rule.share;
+                left < 0.0
+            })
+            .or_else(|| matching().last())
+    }
+
+    /// The use of a plot without a house `out` from the green (`0`) to the
+    /// outline (`1`) under `kind`'s rules, drawn by `draw` (`0..1`) by the
+    /// uses' shares there; of the steep uses only, for a plot too steep for
+    /// a house (#268). A pasture where none matches.
+    pub fn vacant_use(&self, kind: &KindRules, out: f32, steep: bool, draw: f32) -> PlotUse {
+        let share = |v: &VacantUse| v.share[0] + (v.share[1] - v.share[0]) * out.clamp(0.0, 1.0);
+        let matching = || kind.vacant.iter().filter(move |v| v.steep || !steep);
+        let total: f32 = matching().map(share).sum();
+        let mut left = draw * total;
+        matching()
+            .find(|v| {
+                left -= share(v);
+                left < 0.0
+            })
+            .or_else(|| matching().last())
+            .map_or(PlotUse::Pasture, |v| v.use_)
+    }
+
+    /// The boundary along an edge of kind `edge` of a plot of `use_` with
+    /// `wealth` (#268), drawn by `draw` (`0..1`) from the first rule that
+    /// matches; `None` where it stays open.
+    pub fn boundary(
+        &self,
+        edge: EdgeKind,
+        use_: PlotUse,
+        wealth: f32,
+        draw: f32,
+    ) -> Option<Boundary> {
+        let rule = self.plots.boundaries.rules.iter().find(|rule| {
+            rule.edge == edge
+                && rule.era == self.era
+                && rule.uses.contains(&use_)
+                && (rule.wealth[0]..=rule.wealth[1]).contains(&wealth)
+        })?;
+        let mut left = draw;
+        rule.kinds
+            .iter()
+            .find(|(_, share)| {
+                left -= share;
+                left < 0.0
+            })
+            .map(|(boundary, _)| *boundary)
+    }
+
+    /// Every surface the rules lay on the ground: the ways' and the plots'
+    /// (beds, yards, paths; #268).
+    pub fn ground_surfaces(&self) -> Vec<WaySurface> {
+        let mut surfaces: Vec<WaySurface> = self
+            .ways
+            .iter()
+            .flat_map(|rule| rule.style.surfaces.iter().map(|(_, surface)| *surface))
+            .chain(
+                self.placements
+                    .iter()
+                    .filter_map(|rule| match rule.placement {
+                        Placement::Beds { surface, .. } | Placement::Ground { surface, .. } => {
+                            Some(surface)
+                        }
+                        Placement::House { path, .. } if path > 0.0 => Some(PATH_SURFACE),
+                        _ => None,
+                    }),
+            )
+            .collect();
+        surfaces.sort();
+        surfaces.dedup();
+        surfaces
     }
 
     /// The kind of a way of `level` in a settlement of `kind` (for a road,

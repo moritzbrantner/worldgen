@@ -206,6 +206,7 @@ pub fn meadow_patches(
     resolution: u32,
     buildings: JsValue,
     tended: &[u8],
+    flowers: &[u8],
     bare: &[u8],
 ) -> Vec<f32> {
     let clearings = clearings(buildings);
@@ -224,6 +225,8 @@ pub fn meadow_patches(
         clearings: &clearings,
         // The flowers keep off the gardens' lawns (#255).
         tended,
+        // The front gardens' flowers bloom on their lawn (#268).
+        flowers,
         // No grass on the roads, streets and houses' clearings (#259).
         bare,
     };
@@ -273,6 +276,7 @@ pub fn meadow_grass(
     resolution: u32,
     buildings: JsValue,
     tended: &[u8],
+    flowers: &[u8],
     bare: &[u8],
 ) -> Result<MeadowGrass, JsValue> {
     let fit = fit_of(plant_fit)?;
@@ -302,6 +306,8 @@ pub fn meadow_grass(
         clearings: &clearings,
         // The gardens grow a mown lawn (#255).
         tended,
+        // The front gardens' flowers bloom on their lawn (#268).
+        flowers,
         // No grass on the roads, streets and houses' clearings (#259).
         bare,
     };
@@ -453,6 +459,13 @@ fn chunk_to_js(
         &object,
         "tended",
         &js_sys::Uint8Array::from(chunk.tended.as_slice()),
+    )?;
+    // How far people grow flowers (#268): the front gardens, where the meadow blooms on the
+    // lawn. Empty where none grow.
+    set(
+        &object,
+        "flowers",
+        &js_sys::Uint8Array::from(chunk.flowers.as_slice()),
     )?;
     // How much of the ground people keep bare (#259): roads, streets and the houses' clearings,
     // where no grass grows. Empty where none is.

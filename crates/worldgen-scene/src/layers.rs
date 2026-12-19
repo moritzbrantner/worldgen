@@ -396,6 +396,9 @@ pub struct GroundLayers {
     /// The layer each way surface draws with (#266, [`WaySurface::ALL`]' order), in the same
     /// library; `None` where the set has none.
     pub ways: [Option<SurfaceLayer>; 4],
+    /// Each way layer's mean colour (linear), as [`Self::ways`] (#268): the ribbons are tinted
+    /// by it as the ground's layers are by [`Self::means`].
+    pub way_means: [Vec3; 4],
 }
 
 impl GroundLayers {
@@ -417,6 +420,7 @@ impl GroundLayers {
             },
             means,
             ways: [None; 4],
+            way_means: [Vec3::ONE; 4],
         }
     }
 
@@ -520,6 +524,7 @@ impl GroundLayers {
             means.push(mean);
         }
         let mut ways = [None; 4];
+        let mut way_means = [Vec3::ONE; 4];
         for surface in WaySurface::ALL {
             let found = layer(surface.layer())?;
             if found.is_none() && way_surfaces().contains(&surface) {
@@ -527,6 +532,9 @@ impl GroundLayers {
                     "no {} layer, which the settlements' {surface:?} ways draw with",
                     surface.layer()
                 ));
+            }
+            if let Some((_, mean)) = found {
+                way_means[usize::from(surface.index())] = mean;
             }
             ways[usize::from(surface.index())] =
                 found.map(|(found, _)| seeded(found, WAY_HEX_SEEDS[usize::from(surface.index())]));
@@ -556,6 +564,7 @@ impl GroundLayers {
         let means = means.try_into().expect("four layers");
         Ok(Self {
             ways,
+            way_means,
             ..Self::new(library, layers, means)
         })
     }

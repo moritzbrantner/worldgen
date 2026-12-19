@@ -15,8 +15,9 @@ canvas and draws nothing in the 3D frame. The native viewer has no map.
   - hillshade from the surface normal, lit from the north-west;
   - water, shallow to deep, wherever the snapshot has water;
   - tree crowns, broadleaf or conifer, for every tree the snapshot places;
-  - the settlements' plan (#259): roads and streets in trodden earth, and the plots by use,
-    house plots sand, gardens light green, the village green bright green, each plot's edge a
+  - the settlements' plan (#259): the ways by surface (#266: gravel light grey-beige, trodden
+    earth brown, a grass track's middle track green), and the plots by use, house plots sand,
+    gardens light green, meadow mid green, the village green bright green, each plot's edge a
     shade darker;
   - every house's footprint, in its roof's colour, whichever chunk owns the house.
 

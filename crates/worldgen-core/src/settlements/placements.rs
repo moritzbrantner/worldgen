@@ -116,6 +116,7 @@ pub(crate) fn hedge_shrubs(
                 Placement::Hedge { grown },
                 Context::AlongPlotEdges {
                     uses,
+                    opening,
                     edges,
                     inset,
                     spacing,
@@ -124,7 +125,7 @@ pub(crate) fn hedge_shrubs(
             else {
                 continue;
             };
-            if !uses.contains(&plot.use_) {
+            if !uses.contains(&plot.use_) || !opening.admits(plot.gate) {
                 continue;
             }
             for &[x, z] in &edge_line(plot, edges, inset, spacing, rules.farm.gate) {

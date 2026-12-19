@@ -385,3 +385,54 @@ fn woods_cover_about_the_share_of_land_trees_grow_on() {
         assert!(drylands < 0.35, "drylands {drylands}");
     }
 }
+
+/// The far terrain shows the settlements' ways near the eye (#266): a vertex
+/// on a road takes its colour, one far from every way none, and nothing is
+/// tinted beyond `FAR_WAYS`.
+#[test]
+fn far_vertices_on_the_ways_take_their_colour() {
+    let surface = TerrainSurface::new(world());
+    // The village at (289, -464) and its roads.
+    let middle = [289.0, -464.0];
+    let plan = SettlementPlan::of_area(
+        &surface,
+        &crate::SettlementRules::MEDIEVAL,
+        Bounds {
+            min: [middle[0] - FAR_WAYS, middle[1] - FAR_WAYS],
+            max: [middle[0] + FAR_WAYS, middle[1] + FAR_WAYS],
+        },
+    );
+    // The road nearest the village.
+    let road = &plan
+        .roads
+        .iter()
+        .min_by(|a, b| {
+            let d = |r: &crate::settlements::Road| r.way.project(middle).distance;
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap()
+        .way;
+    let (mut on, mut off) = (0, 0);
+    for k in 0..40 {
+        let p = road.at(road.length() * k as f32 / 40.0);
+        let key = (p[0].round() as i32, p[1].round() as i32);
+        if (p[0] - middle[0]).abs().max((p[1] - middle[1]).abs()) > FAR_WAYS * 0.6 {
+            continue;
+        }
+        let (color, share) = far_way(&plan, middle, key, RING).expect("on the road");
+        assert!(share > 0.1 && share <= FAR_WAY_TINT, "{share}");
+        assert_eq!(color, way_color(road.surface_along(0.0)));
+        on += 1;
+    }
+    for x in -20..20 {
+        let key = (middle[0] as i32 + x * 13, middle[1] as i32 + 700);
+        let point = [key.0 as f32, key.1 as f32];
+        if plan.ways().all(|way| way.project(point).distance > 200.0) {
+            assert!(far_way(&plan, middle, key, RING).is_none_or(|(_, s)| s == 0.0));
+            off += 1;
+        }
+    }
+    let beyond = (middle[0] as i32 + FAR_WAYS as i32 + 10, middle[1] as i32);
+    assert!(far_way(&plan, middle, beyond, RING).is_none());
+    assert!(on >= 5 && off >= 1, "{on} on, {off} off");
+}

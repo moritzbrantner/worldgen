@@ -88,6 +88,8 @@ pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload 
     let vertices = chunk.positions.len() / 3;
     let surface_mask = GroundLayers::masks(vertices, &canopy, &chunk.ground);
     ChunkPayload {
+        // The ways' own surfaces (#266), as both browser lanes draw them.
+        ways: worldgen_scene::ways::way_meshes(&chunk.ways),
         meadow,
         grass,
         grass_cover,

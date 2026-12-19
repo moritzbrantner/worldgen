@@ -28,106 +28,15 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use super::geometry::{Bounds, Rect, along, direction, polyline_distance};
+use super::geometry::{Bounds, Rect, along, direction};
 use super::region::{dry_edge, fords, gate, roads_near, route};
-use super::rules::{GreenRules, KindRules, PlotUse, SettlementKind};
+use super::rules::{GreenRules, KindRules, PlotUse, SettlementKind, WayLevel, WayStyle};
+use super::ways::{Way, WayKind};
 use super::{Memo, Site};
 use crate::buildings::fit_building;
 use crate::{
     ATTACHED_REACH, BuildingPlacement, BuildingPlan, RoofVariant, cell_units, lobed, smoothstep,
 };
-
-/// What a way is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WayKind {
-    /// A road between two settlements.
-    Road,
-    /// A main street, from the green out to a gate.
-    Street,
-    /// The lane round the green.
-    Ring,
-    /// A back lane across the land between two main streets.
-    Lane,
-}
-
-/// A street or road: a polyline with a width.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Way {
-    pub points: Vec<[f32; 2]>,
-    pub width: f32,
-    pub kind: WayKind,
-    /// The spans of its length (m from its start) where it fords water.
-    pub fords: Vec<[f32; 2]>,
-    /// Its bounds, the width included.
-    pub bounds: Bounds,
-}
-
-impl Way {
-    pub fn new(points: Vec<[f32; 2]>, width: f32, kind: WayKind, fords: Vec<[f32; 2]>) -> Self {
-        Self {
-            bounds: Bounds::around(points.iter().copied()).grow(width * 0.5),
-            points,
-            width,
-            kind,
-            fords,
-        }
-    }
-
-    /// How far outside the way's edge `point` lies, metres; negative on it.
-    pub fn outside(&self, point: [f32; 2]) -> f32 {
-        polyline_distance(point, &self.points) - self.width * 0.5
-    }
-
-    /// Whether the way, `margin` metres wider each side, crosses `rect`.
-    pub fn crosses(&self, rect: &Rect, margin: f32) -> bool {
-        let grown = rect.grow(self.width * 0.5 + margin);
-        self.points
-            .windows(2)
-            .any(|pair| grown.crosses(pair[0], pair[1]))
-    }
-
-    /// Its length along its points, metres.
-    pub fn length(&self) -> f32 {
-        self.points
-            .windows(2)
-            .map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]))
-            .sum()
-    }
-
-    /// The point `s` metres along it, clamped to its ends.
-    pub fn at(&self, s: f32) -> [f32; 2] {
-        let mut rest = s.max(0.0);
-        for pair in self.points.windows(2) {
-            let [a, b] = [pair[0], pair[1]];
-            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-            if rest <= length && length > 0.0 {
-                let t = rest / length;
-                return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            }
-            rest -= length;
-        }
-        *self.points.last().unwrap_or(&[0.0, 0.0])
-    }
-
-    /// The first point along it `radius` from `centre`, and how far along it
-    /// lies, if it reaches that far out.
-    fn reaching(&self, centre: [f32; 2], radius: f32) -> Option<[f32; 2]> {
-        let distance = |p: [f32; 2]| (p[0] - centre[0]).hypot(p[1] - centre[1]);
-        for pair in self.points.windows(2) {
-            let [a, b] = [pair[0], pair[1]];
-            let (da, db) = (distance(a), distance(b));
-            if da <= radius && db >= radius {
-                let t = if db > da {
-                    (radius - da) / (db - da)
-                } else {
-                    0.0
-                };
-                return Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            }
-        }
-        None
-    }
-}
 
 /// The village green: a lawn at the centre that follows the ground, its
 /// radius at each direction `radius` times [`lobed`] of its lobes.
@@ -312,7 +221,12 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     let rules = *memo.rules.kind(site.kind)?;
     let centre = site.centre;
     let green = green_of(memo, cell, &rules.green, centre);
-    let half_street = rules.street_width * 0.5;
+    // The main streets' kind (#266), by the settlement's size and era.
+    let [street_draw, _, _, _] = units(memo, cell, 0, 0x5e77_0008);
+    let street = memo
+        .rules
+        .way_style(WayLevel::Street, site.kind, street_draw);
+    let half_street = street.width * 0.5;
     // Where a main street leaves the green's lane.
     let ring = |angle: f32| green.map_or(0.0, |g| g.radius_at(angle) + half_street);
     let angle_of = |p: [f32; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]).rem_euclid(TAU);
@@ -354,18 +268,13 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         .map(|&end| {
             let angle = angle_of(end);
             let start = along(centre, [angle.cos(), angle.sin()], ring(angle));
-            way(
-                memo,
-                &rules.path,
-                &[start, end],
-                rules.street_width,
-                WayKind::Street,
-            )
+            way(memo, &rules.path, &[start, end], street, WayKind::Street)
         })
         .collect();
     let main = streets.len();
     if green.is_some() {
-        // The lane round the green, counter-clockwise.
+        // The lane round the green, counter-clockwise: a main street, the
+        // core's.
         let sides = 64;
         let points = (0..=sides)
             .map(|k| {
@@ -374,9 +283,23 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
             })
             .collect::<Vec<_>>();
         let fords = fords(&memo.coarse, &points);
-        streets.push(Way::new(points, rules.street_width, WayKind::Ring, fords));
+        streets.push(Way::new(points, street, WayKind::Ring, fords));
     }
-    streets.extend(lanes(memo, cell, &rules, centre, &streets[..main], green));
+    streets.extend(lanes(
+        memo,
+        cell,
+        &site,
+        &rules,
+        street,
+        &streets[..main],
+        green,
+    ));
+    // Each way's surface by how far out it runs, and its levelled ground
+    // (#266).
+    let streets: Vec<Way> = streets
+        .into_iter()
+        .map(|way| way.surfaced(centre, site.radius).levelled(&memo.surface))
+        .collect();
 
     // Level 3: the blocks, along the green's lane first (its outer side),
     // then each side of each main street, then of each lane.
@@ -408,7 +331,7 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         Bounds::around([centre]).grow(site.radius + rules.deepest() * 2.0),
     )
     .iter()
-    .map(|road| road.way())
+    .map(|road| road.way.clone())
     .collect();
     let mut plots: Vec<Plot> = Vec::new();
     let mut index = 0;
@@ -428,30 +351,33 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         }
     }
 
-    // Level 4: each plot's use, and a house plot's house.
-    // Houses go where the rules place them on house plots.
+    // Level 4: each plot's use, and a house plot's house. Houses go where
+    // the rules place them on house plots, nearer the street by the green
+    // (#266); a plot without one is a tended garden or, farther out or too
+    // steep for a house, meadow.
     let setback = memo
         .rules
         .house()
         .filter(|(_, _, uses)| uses.contains(&PlotUse::House))
         .map(|(setback, _, _)| setback);
-    let green_radius = rules.green.radius;
+    let between = |range: [f32; 2], out: f32| range[0] + (range[1] - range[0]) * out;
     for (k, plot) in plots.iter_mut().enumerate() {
-        let Some(setback) = setback else {
-            break;
-        };
-        let [draw, _, _, _] = units(memo, cell, k, 0x5e77_0004);
-        let [x, z] = plot.rect.centre;
-        let out = (((x - centre[0]).hypot(z - centre[1]) - green_radius)
-            / (site.radius - green_radius).max(1.0))
-        .clamp(0.0, 1.0);
-        let share = rules.house_share[0] + (rules.house_share[1] - rules.house_share[0]) * out;
-        if draw < share {
-            plot.house = plot_house(memo, cell, k, &plot.rect, setback);
-            if plot.house.is_some() {
-                plot.use_ = PlotUse::House;
-            }
+        let [draw, garden, _, _] = units(memo, cell, k, 0x5e77_0004);
+        let out = outward(&site, &rules, plot.rect.centre);
+        let mut steep = false;
+        if let Some(setback) = setback
+            && draw < between(rules.house_share, out)
+        {
+            plot.house = plot_house(memo, cell, k, &plot.rect, between(setback, out));
+            steep = plot.house.is_none();
         }
+        plot.use_ = if plot.house.is_some() {
+            PlotUse::House
+        } else if !steep && garden < between(rules.garden_share, out) {
+            PlotUse::Garden
+        } else {
+            PlotUse::Meadow
+        };
     }
     if let Some(green) = green {
         let reach = green.radius * lobed_most(green.lobes);
@@ -473,7 +399,7 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         .flat_map(|street| street.points.iter().copied())
         .chain(plots.iter().flat_map(|plot| plot.rect.corners()))
         .fold(Bounds::around([centre]), Bounds::with)
-        .grow(rules.street_width);
+        .grow(street.width + super::ways::SHOULDER);
     Some(Settlement {
         site,
         green,
@@ -489,17 +415,25 @@ fn lobed_most(lobes: [f32; 4]) -> f32 {
     1.0 + lobes[0].hypot(lobes[1]) + lobes[2].hypot(lobes[3])
 }
 
-/// A way of `kind` along `guide`, routed over the terrain by `path`.
+/// How far out `point` lies, `0` at the green's edge to `1` at the outline.
+fn outward(site: &Site, rules: &KindRules, point: [f32; 2]) -> f32 {
+    let [x, z] = point;
+    let green = rules.green.radius;
+    (((x - site.centre[0]).hypot(z - site.centre[1]) - green) / (site.radius - green).max(1.0))
+        .clamp(0.0, 1.0)
+}
+
+/// A way of `style` along `guide`, routed over the terrain by `path`.
 fn way(
     memo: &Memo,
     path: &super::rules::PathRules,
     guide: &[[f32; 2]],
-    width: f32,
+    style: WayStyle,
     kind: WayKind,
 ) -> Way {
     let points = route(&memo.coarse, path, guide);
     let fords = fords(&memo.coarse, &points);
-    Way::new(points, width, kind, fords)
+    Way::new(points, style, kind, fords)
 }
 
 /// The deepest water (m) along `way`'s fords, every half metre.
@@ -514,16 +448,26 @@ fn deepest_ford(memo: &Memo, way: &Way) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// The back lanes of a settlement (level 2): in each gap between two
-/// neighbouring main streets, out from the green, a lane every drawn
-/// spacing where the land between the two streets' frontage plots is deep
-/// enough, from a point of one street round the green to the other's,
-/// through waypoints that wander a little, routed over the terrain.
+/// The share of plots of `size` at `out` (`0` by the green to `1` at the
+/// outline).
+fn size_share(size: &super::rules::PlotSize, out: f32) -> f32 {
+    size.share[0] + (size.share[1] - size.share[0]) * out
+}
+
+/// The back lanes of a settlement (level 2, #266). In each gap between two
+/// neighbouring main streets, the fewest lanes (up to the rules' most) that
+/// leave no land between the streets' frontage plots deeper than the rules'
+/// room unreached, each out along a line splitting the gap evenly: from the
+/// green's lane where the gap opens by the green, else forking off the
+/// nearer street where it opens, out to the outline through waypoints that
+/// wander a little, routed over the terrain. A gap that needs none has none,
+/// so lanes never ring the green; many are grass tracks.
 fn lanes(
     memo: &Memo,
     cell: [i32; 2],
+    site: &Site,
     rules: &KindRules,
-    centre: [f32; 2],
+    style: WayStyle,
     main: &[Way],
     green: Option<Green>,
 ) -> Vec<Way> {
@@ -531,69 +475,127 @@ fn lanes(
     if main.len() < 2 || lane.most == 0 {
         return Vec::new();
     }
-    // The frontage plots' mean depth.
-    let total: f32 = rules.plots.iter().map(|size| size.share).sum();
+    let centre = site.centre;
+    // The frontage plots' mean depth, both sides of a street.
     let frontage = rules
         .plots
         .iter()
-        .map(|size| size.share * (size.depth[0] + size.depth[1]) * 0.5)
+        .map(|size| size_share(size, 0.5) * (size.depth[0] + size.depth[1]) * 0.5)
         .sum::<f32>()
-        / total.max(1e-6);
-    let used = 2.0 * (rules.street_width * 0.5 + VERGE + frontage);
-    let first = green.map_or(0.0, |g| g.radius + rules.street_width);
+        / rules
+            .plots
+            .iter()
+            .map(|size| size_share(size, 0.5))
+            .sum::<f32>()
+            .max(1e-6);
+    let reach = style.width * 0.5 + VERGE + frontage;
+    let ring = |angle: f32| green.map_or(0.0, |g| g.radius_at(angle) + style.width * 0.5);
+    let end = rules.radius - rules.min_depth * 0.5;
+    let angle_of = |p: [f32; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]);
+    let point = |angle: f32, radius: f32| along(centre, [angle.cos(), angle.sin()], radius);
+    let dry = |p: [f32; 2]| {
+        !memo.coarse.sample(p[0], p[1]).water.is_wet()
+            && memo.coarse.shore(p[0], p[1]).outside >= 4.0
+    };
+    // How much the ground rises across a plot-sized square round `p`.
+    let half = frontage * 0.5;
+    let buildable = |p: [f32; 2]| {
+        let heights = [
+            [0.0, 0.0],
+            [half, 0.0],
+            [-half, 0.0],
+            [0.0, half],
+            [0.0, -half],
+        ]
+        .map(|[dx, dz]| memo.coarse.height(p[0] + dx, p[1] + dz));
+        let (low, high) = heights
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+        high - low <= rules.plot_rise
+    };
     let mut lanes = Vec::new();
     for (k, street) in main.iter().enumerate() {
         let next = &main[(k + 1) % main.len()];
-        let mut radius = first;
-        for j in 0..lane.most as usize {
-            let [space, keep, wander_a, wander_b] = units(memo, cell, k * 8 + j, 0x5e77_0006);
-            radius += lane.spacing[0] + (lane.spacing[1] - lane.spacing[0]) * space;
-            if radius > rules.radius - rules.min_depth * 0.5 {
-                break;
-            }
-            let (Some(from), Some(to)) = (
-                street.reaching(centre, radius),
-                next.reaching(centre, radius),
-            ) else {
-                break;
+        let [keep, _, _, _] = units(memo, cell, k * 8, 0x5e77_0006);
+        if keep >= lane.share {
+            continue;
+        }
+        let (Some(a), Some(b)) = (street.reaching(centre, end), next.reaching(centre, end)) else {
+            continue;
+        };
+        let start = angle_of(a);
+        let turn = (angle_of(b) - start).rem_euclid(TAU);
+        // The fewest lanes leaving each wedge, at the outline, no deeper than
+        // its two frontages and the room.
+        let wanted = ((end * turn) / (2.0 * reach + lane.room)).ceil() as i64 - 1;
+        let count = wanted.clamp(0, i64::from(lane.most)) as usize;
+        let wedge = turn / (count + 1) as f32;
+        for j in 1..=count {
+            let [pick, wander_a, wander_b, _] = units(memo, cell, k * 8 + j, 0x5e77_0006);
+            let kind = memo.rules.way_style(WayLevel::Lane, site.kind, pick);
+            let theta = start + wedge * j as f32;
+            // Where the land beside the lane's line is first out of the
+            // frontages' reach.
+            let opens = (reach + lane.room * 0.5) / wedge.sin().max(0.2);
+            let mut guide = if opens <= ring(theta) + 12.0 {
+                vec![point(theta, ring(theta))]
+            } else {
+                // Forking off the nearer street, a little short of there.
+                let from = if j * 2 <= count + 1 { street } else { next };
+                let Some(fork) = from.reaching(centre, opens - 6.0) else {
+                    continue;
+                };
+                vec![fork, point(theta, opens + 20.0)]
             };
-            let angle = |p: [f32; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]);
-            let (a, b) = (angle(from), angle(to));
-            let turn = (b - a).rem_euclid(TAU);
-            if radius * turn - used < lane.room || keep >= lane.share {
+            let begin = (opens + 20.0).max(ring(theta));
+            // The land opens too near the outline for a lane to reach anything.
+            if begin > end - rules.min_depth {
                 continue;
             }
-            // Waypoints round the green, no more than `turn` apart.
-            let legs = (turn / lane.turn).ceil().max(1.0) as usize;
-            let mut guide = vec![from];
-            for m in 1..legs {
-                let t = m as f32 / legs as f32;
+            // Waypoints out along the line every 40 m or so, wandering.
+            let legs = ((end - begin) / 40.0).ceil().max(1.0) as usize;
+            let mut wet = false;
+            for m in 1..=legs {
+                let r = begin + (end - begin) * m as f32 / legs as f32;
                 let wander = if m % 2 == 1 { wander_a } else { wander_b };
-                let r = radius + lane.wander * (2.0 * wander - 1.0);
-                let theta = a + turn * t;
-                let d = [theta.cos(), theta.sin()];
-                // On dry ground: out or in from a pond.
-                let dry = [0.0, 6.0, -6.0, 12.0, -12.0, 18.0, -18.0, 24.0, -24.0]
+                let shift = lane.wander * (2.0 * wander - 1.0) / r.max(1.0);
+                let target = point(theta + shift, r);
+                // A pond on the line ends the lane short of it.
+                match [0.0, -6.0, -12.0, -18.0]
                     .into_iter()
-                    .find_map(|shift| {
-                        let point = along(centre, d, r + shift);
-                        let wet = memo.coarse.sample(point[0], point[1]).water.is_wet()
-                            || memo.coarse.shore(point[0], point[1]).outside < 4.0;
-                        (!wet).then_some(point)
-                    });
-                match dry {
-                    Some(point) => guide.push(point),
-                    None => break,
+                    .map(|back| point(theta + shift, r + back))
+                    .find(|&p| dry(p))
+                {
+                    Some(p) if p == target => guide.push(p),
+                    Some(p) => {
+                        guide.push(p);
+                        wet = true;
+                    }
+                    None => wet = true,
+                }
+                if wet {
+                    break;
                 }
             }
-            if guide.len() < legs {
+            if guide.len() < 2 {
                 continue;
             }
-            guide.push(to);
+            // Only into land plots can stand on: dry, and rising no more
+            // across a plot's depth than a plot may, along most of the lane's
+            // line; else the land stays meadow and needs no lane.
+            let samples = ((end - begin) / 8.0).ceil().max(1.0) as usize;
+            let gentle = (0..=samples)
+                .map(|m| point(theta, begin + (end - begin) * m as f32 / samples as f32))
+                .filter(|&p| dry(p) && buildable(p))
+                .count();
+            if (gentle as f32) < (samples + 1) as f32 * 0.6 {
+                continue;
+            }
+            let lane = way(memo, &rules.path, &guide, kind, WayKind::Lane);
             // A lane is not needed to reach anywhere: where it could only
             // cross water deeper than a ford, there is none.
-            let lane = way(memo, &rules.path, &guide, lane.width, WayKind::Lane);
-            if deepest_ford(memo, &lane) <= rules.path.ford_depth {
+            if deepest_ford(memo, &lane) <= rules.path.ford_depth && lane.length() > rules.min_depth
+            {
                 lanes.push(lane);
             }
         }
@@ -602,8 +604,9 @@ fn lanes(
 }
 
 /// The plots one block is cut into (level 3): along its way's frontage, each
-/// of a size drawn from the rules' mix, its front edge the chord of the way
-/// it spans, as deep as its size draws or as fits, down to the rules' least.
+/// of a size drawn from the rules' mix where it lies (cottages by the green,
+/// farmsteads at the edge), its front edge the chord of the way it spans, as
+/// deep as its size draws or as fits, down to the rules' least.
 #[allow(clippy::too_many_arguments)]
 fn cut(
     memo: &Memo,
@@ -617,7 +620,6 @@ fn cut(
     kept: &[Plot],
     index: &mut usize,
 ) -> Vec<Rect> {
-    let total: f32 = rules.plots.iter().map(|size| size.share).sum();
     let length = way.length();
     let [offset, _, _, _] = units(memo, cell, *index, 0x5e77_0007);
     let mut s = VERGE + offset * 4.0;
@@ -625,12 +627,14 @@ fn cut(
     loop {
         let [pick, w, d, _] = units(memo, cell, *index, 0x5e77_0003);
         *index += 1;
+        let out = outward(site, rules, way.at(s));
+        let total: f32 = rules.plots.iter().map(|size| size_share(size, out)).sum();
         let mut left = pick * total;
         let size = rules
             .plots
             .iter()
             .find(|size| {
-                left -= size.share;
+                left -= size_share(size, out);
                 left < 0.0
             })
             .or(rules.plots.last());
@@ -789,7 +793,7 @@ pub(crate) fn farm(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     let near = Bounds::around([spot]).grow(farm.keep + 30.0);
     if roads_near(memo, near)
         .iter()
-        .any(|road| polyline_distance(spot, &road.points) < road.width * 0.5 + farm.keep + 12.0)
+        .any(|road| road.way.outside(spot) < farm.keep + 12.0)
     {
         return None;
     }

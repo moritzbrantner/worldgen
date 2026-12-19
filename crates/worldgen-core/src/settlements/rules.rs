@@ -36,6 +36,135 @@ pub enum PlotUse {
     Garden,
     /// The village green at the centre, the first park.
     Green,
+    /// Open ground in the village (#266): a plot too steep for a house, or
+    /// too far out for a tended garden, left as meadow, without hedges or
+    /// mowing. Orchards and pastures take it later (milestone 4).
+    Meadow,
+}
+
+/// A way's level in the settlements' hierarchy (#266): its kind follows
+/// from its level, the settlement's size and the era
+/// ([`SettlementRules::way_style`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WayLevel {
+    /// A road between two settlements, of the lesser one's size.
+    Road,
+    /// A main street, or the lane round the green.
+    Street,
+    /// A back lane, into land too deep to reach from the streets.
+    Lane,
+}
+
+/// What a way's ground is made of (#266). Each surface draws with one ground
+/// layer of asset-tooling's `greyhaven-terrain` set ([`Self::layer`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaySurface {
+    /// A gravel road or street.
+    #[default]
+    Gravel,
+    /// Trodden earth: a dirt road, a footpath, a grass track's ruts.
+    Earth,
+    /// Wet, churned earth.
+    Mud,
+    /// Cobbles (asset-tooling#1184).
+    Cobble,
+}
+
+impl WaySurface {
+    pub const ALL: [Self; 4] = [Self::Gravel, Self::Earth, Self::Mud, Self::Cobble];
+
+    /// The terrain set's layer it draws with.
+    pub fn layer(self) -> &'static str {
+        match self {
+            Self::Gravel => "gravel",
+            Self::Earth => "path",
+            Self::Mud => "mud",
+            Self::Cobble => "cobble",
+        }
+    }
+
+    /// Its index in [`Self::ALL`].
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    /// The surface of index `index` ([`Self::index`]).
+    pub fn of_index(index: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(index)).copied()
+    }
+}
+
+/// How a way's surface lies across it (#266).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Profile {
+    /// Its whole width.
+    Full,
+    /// Two wheel ruts, each `width` metres wide, their middles `apart`
+    /// metres apart: a grass track, grass between and beside them.
+    Ruts { width: f32, apart: f32 },
+}
+
+/// One kind of way (#266): its width, surface, profile and edge, as rule
+/// data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WayStyle {
+    /// Its width, metres: what it keeps clear of plots and scenery, and
+    /// levels.
+    pub width: f32,
+    /// Its surface by how far out it lies: up to each share of the
+    /// settlement's outline radius from its centre, the first entry that
+    /// reaches; the last beyond it, and along roads.
+    pub surfaces: &'static [(f32, WaySurface)],
+    pub profile: Profile,
+    /// How far (m) its surface blends into the ground on each side of its
+    /// edge.
+    pub edge: f32,
+}
+
+impl WayStyle {
+    /// The surface `out` (a share of the outline's radius) from the centre.
+    pub fn surface_at(&self, out: f32) -> WaySurface {
+        self.surfaces
+            .iter()
+            .find(|(reach, _)| out <= *reach)
+            .or(self.surfaces.last())
+            .map_or(WaySurface::Earth, |(_, surface)| *surface)
+    }
+
+    /// The strips of surface across it: each one's offset from its middle
+    /// and half width, metres.
+    pub fn strips(&self) -> Vec<[f32; 2]> {
+        match self.profile {
+            Profile::Full => vec![[0.0, self.width * 0.5]],
+            Profile::Ruts { width, apart } => {
+                vec![[-apart * 0.5, width * 0.5], [apart * 0.5, width * 0.5]]
+            }
+        }
+    }
+
+    /// How far outside its surface a point `across` metres from its middle
+    /// (signed, to its left) lies, metres; negative on it.
+    pub fn off_surface(&self, across: f32) -> f32 {
+        match self.profile {
+            Profile::Full => across.abs() - self.width * 0.5,
+            Profile::Ruts { width, apart } => (across.abs() - apart * 0.5).abs() - width * 0.5,
+        }
+    }
+}
+
+/// One rule of the way kinds (#266): ways of `level` in settlements of
+/// `settlement`'s size and of `era` are of `style`, `share` of them; a way
+/// draws between the rules that match it by their shares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WayKindRule {
+    pub level: WayLevel,
+    pub era: Era,
+    /// The settlement's size; for a road, the lesser of its two ends'.
+    pub settlement: SettlementKind,
+    pub share: f32,
+    pub style: WayStyle,
 }
 
 /// One edge of a plot, in its own frame: the front (+z) faces its street, or
@@ -131,8 +260,6 @@ pub struct PathRules {
 /// Level 1: the roads between neighbouring settlements.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadRules {
-    /// The road's width, metres.
-    pub width: f32,
     /// The longest road between two neighbours, metres; farther apart, they
     /// stay unlinked.
     pub max_link: f32,
@@ -156,35 +283,30 @@ pub struct GreenRules {
     pub wobble: f32,
 }
 
-/// Level 2: the back lanes. Where the land between two neighbouring main
-/// streets is deeper than their frontage plots, a lane runs across it from
-/// one street to the other, about the green, and splits it into blocks.
+/// Level 2: the back lanes (#266). Only where the land between two
+/// neighbouring main streets is deeper than their frontage plots reach does
+/// a lane run out into it, from the green's lane or forking off the nearer
+/// street, and split it into blocks; so lanes never ring the green.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LaneRules {
-    /// The lane's width, metres.
-    pub width: f32,
-    /// How far out (m) a lane runs beyond the green's lane or the lane
-    /// before it, drawn between these.
-    pub spacing: [f32; 2],
-    /// The least deep land (m) left between the two streets' frontage
-    /// plots, at the lane's distance, for a lane to run there.
+    /// The least depth (m) of land the two streets' frontage plots leave
+    /// unreached between them for a lane to run into it.
     pub room: f32,
-    /// The chance a gap with room takes its lane.
+    /// The chance a gap with room takes its lanes.
     pub share: f32,
-    /// The most lanes out from the green in one gap.
+    /// The most lanes in one gap.
     pub most: u32,
-    /// How far (m) a lane's waypoints wander out or in.
+    /// How far (m) a lane's waypoints wander to either side.
     pub wander: f32,
-    /// The widest turn about the green (radians) between two waypoints.
-    pub turn: f32,
 }
 
 /// One size of plot a block is cut into (level 3): a mix of narrow cottages
 /// and wide farmsteads in every block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlotSize {
-    /// The share of plots this size.
-    pub share: f32,
+    /// The share of plots this size by the green and at the outline (#266):
+    /// narrow cottages crowd the core, farmsteads the edge.
+    pub share: [f32; 2],
     /// Its frontage along the street, metres, drawn between these.
     pub width: [f32; 2],
     /// How deep it reaches back from the street, metres, drawn between
@@ -205,8 +327,6 @@ pub struct KindRules {
     /// At least this many main streets leave the centre: the roads to the
     /// neighbours, and spurs where there are fewer.
     pub streets: u32,
-    /// The streets' width, metres.
-    pub street_width: f32,
     /// The main streets' and lanes' route over the terrain.
     pub path: PathRules,
     pub lanes: LaneRules,
@@ -218,6 +338,10 @@ pub struct KindRules {
     pub min_depth: f32,
     /// The share of plots with a house, at the centre and at the outline.
     pub house_share: [f32; 2],
+    /// The share of plots without a house that are tended, hedged gardens,
+    /// at the centre and at the outline (#266); the rest, and every plot
+    /// too steep for a house, are meadow.
+    pub garden_share: [f32; 2],
     /// The steepest rise (m) of the ground across a plot it is kept on.
     pub plot_rise: f32,
 }
@@ -257,13 +381,36 @@ pub struct FarmRules {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Placement {
     /// A house from the kit's plans, its door to the plot's front, and a
-    /// trodden path `path` metres wide from its steps to the street.
-    House { setback: f32, path: f32 },
+    /// trodden path `path` metres wide from its steps to the street. Its
+    /// door steps keep `setback` metres back from the plot's front by the
+    /// green and at the outline (#266): the core's houses stand at the
+    /// street.
+    House { setback: [f32; 2], path: f32 },
     /// Hedge bushes, scaled between these in the shrubs' scale range.
     Hedge { grown: [f32; 2] },
     /// A mown lawn: the ground tended in full, fading over this many metres
     /// beyond (#255).
     Lawn { fade: f32 },
+}
+
+/// How a plot opens (#266): its front on a street, or a gate in a hedge (a
+/// lone farm).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Opening {
+    Any,
+    Street,
+    Gate,
+}
+
+impl Opening {
+    /// Whether a plot whose gate is `gate` (none on a street) opens so.
+    pub fn admits(self, gate: Option<f32>) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Street => gate.is_none(),
+            Self::Gate => gate.is_some(),
+        }
+    }
 }
 
 /// Where a placement rule places: the context it looks for in the plan.
@@ -276,6 +423,8 @@ pub enum Context {
     /// stays open; a front without one is open at its gate.
     AlongPlotEdges {
         uses: &'static [PlotUse],
+        /// Whether the plot opens on a street, at a gate, or either (#266).
+        opening: Opening,
         edges: &'static [Edge],
         /// How far inside the plot's edge the line runs, metres.
         inset: f32,
@@ -309,11 +458,11 @@ pub struct SettlementRules {
     /// From the largest size down: a site takes the first whose
     /// [`KindRules::min_score`] it reaches.
     pub kinds: &'static [KindRules],
+    /// The way kinds (#266), by level, era and settlement size.
+    pub ways: &'static [WayKindRule],
     pub farm: FarmRules,
     pub placements: &'static [PlacementRule],
 }
-
-const GARDENS: &[PlotUse] = &[PlotUse::House, PlotUse::Garden];
 
 /// The route of a village's main streets and lanes: Galin et al. 2010's
 /// cost, as the roads', on a finer lattice in a narrower corridor.
@@ -332,22 +481,128 @@ const STREET_PATH: PathRules = PathRules {
 };
 
 /// A village's plots: narrow cottages, houses, and wide, deep farmsteads, in
-/// every block.
+/// every block; the cottages crowd the core and the farmsteads the edge
+/// (#266).
 const VILLAGE_PLOTS: &[PlotSize] = &[
     PlotSize {
-        share: 0.4,
-        width: [10.0, 13.0],
+        share: [0.65, 0.3],
+        width: [9.5, 12.5],
         depth: [18.0, 26.0],
     },
     PlotSize {
-        share: 0.35,
-        width: [13.0, 18.0],
+        share: [0.3, 0.38],
+        width: [12.5, 17.0],
         depth: [22.0, 30.0],
     },
     PlotSize {
-        share: 0.25,
+        share: [0.05, 0.32],
         width: [19.0, 26.0],
         depth: [28.0, 38.0],
+    },
+];
+
+/// The way kinds (#266). A road between villages is gravel, one to a hamlet
+/// a dirt road; a village's main streets are cobbled through the core and
+/// gravel beyond ([`COBBLED_CORE`]), a hamlet's earth; back lanes are grass
+/// tracks, some footpaths.
+const GRAVEL: &[(f32, WaySurface)] = &[(1.0, WaySurface::Gravel)];
+const EARTH: &[(f32, WaySurface)] = &[(1.0, WaySurface::Earth)];
+
+/// A village street cobbled through its core, within 42 % of the outline's
+/// radius, and gravel beyond (#266; the terrain set's `cobble` layer,
+/// asset-tooling#1184).
+pub const COBBLED_CORE: &[(f32, WaySurface)] =
+    &[(0.42, WaySurface::Cobble), (1.0, WaySurface::Gravel)];
+
+const GRAVEL_ROAD: WayStyle = WayStyle {
+    width: 4.0,
+    surfaces: GRAVEL,
+    profile: Profile::Full,
+    edge: 0.45,
+};
+const DIRT_ROAD: WayStyle = WayStyle {
+    width: 3.4,
+    surfaces: EARTH,
+    profile: Profile::Full,
+    edge: 0.55,
+};
+const VILLAGE_STREET: WayStyle = WayStyle {
+    width: 5.0,
+    surfaces: COBBLED_CORE,
+    profile: Profile::Full,
+    edge: 0.4,
+};
+const HAMLET_STREET: WayStyle = WayStyle {
+    width: 4.0,
+    surfaces: EARTH,
+    ..VILLAGE_STREET
+};
+const GRASS_TRACK: WayStyle = WayStyle {
+    width: 3.0,
+    surfaces: EARTH,
+    profile: Profile::Ruts {
+        width: 0.55,
+        apart: 1.5,
+    },
+    edge: 0.22,
+};
+const FOOTPATH: WayStyle = WayStyle {
+    width: 1.8,
+    surfaces: EARTH,
+    profile: Profile::Full,
+    edge: 0.35,
+};
+
+/// The way kinds of [`SettlementRules::MEDIEVAL`].
+const MEDIEVAL_WAYS: &[WayKindRule] = &[
+    WayKindRule {
+        level: WayLevel::Road,
+        era: Era::Medieval,
+        settlement: SettlementKind::Village,
+        share: 1.0,
+        style: GRAVEL_ROAD,
+    },
+    WayKindRule {
+        level: WayLevel::Road,
+        era: Era::Medieval,
+        settlement: SettlementKind::Hamlet,
+        share: 1.0,
+        style: DIRT_ROAD,
+    },
+    WayKindRule {
+        level: WayLevel::Street,
+        era: Era::Medieval,
+        settlement: SettlementKind::Village,
+        share: 1.0,
+        style: VILLAGE_STREET,
+    },
+    WayKindRule {
+        level: WayLevel::Street,
+        era: Era::Medieval,
+        settlement: SettlementKind::Hamlet,
+        share: 1.0,
+        style: HAMLET_STREET,
+    },
+    WayKindRule {
+        level: WayLevel::Lane,
+        era: Era::Medieval,
+        settlement: SettlementKind::Village,
+        share: 0.65,
+        style: GRASS_TRACK,
+    },
+    WayKindRule {
+        level: WayLevel::Lane,
+        era: Era::Medieval,
+        settlement: SettlementKind::Village,
+        share: 0.35,
+        style: FOOTPATH,
+    },
+    WayKindRule {
+        level: WayLevel::Lane,
+        era: Era::Medieval,
+        settlement: SettlementKind::Hamlet,
+        share: 1.0,
+        style: GRASS_TRACK,
     },
 ];
 
@@ -371,7 +626,6 @@ impl SettlementRules {
             water_keep: [12.0, 30.0],
         },
         roads: RoadRules {
-            width: 4.0,
             max_link: 1400.0,
             path: PathRules {
                 step: 10.0,
@@ -395,20 +649,17 @@ impl SettlementRules {
                     wobble: 0.08,
                 },
                 streets: 3,
-                street_width: 5.0,
                 path: STREET_PATH,
                 lanes: LaneRules {
-                    width: 3.5,
-                    spacing: [50.0, 60.0],
-                    room: 16.0,
+                    room: 24.0,
                     share: 0.85,
-                    most: 2,
-                    wander: 5.0,
-                    turn: 0.6,
+                    most: 1,
+                    wander: 4.0,
                 },
                 plots: VILLAGE_PLOTS,
                 min_depth: 16.0,
-                house_share: [0.85, 0.5],
+                house_share: [0.97, 0.75],
+                garden_share: [0.5, 0.1],
                 plot_rise: 3.5,
             },
             KindRules {
@@ -422,23 +673,21 @@ impl SettlementRules {
                     wobble: 0.08,
                 },
                 streets: 2,
-                street_width: 4.5,
                 path: STREET_PATH,
                 lanes: LaneRules {
-                    width: 3.5,
-                    spacing: [46.0, 54.0],
-                    room: 24.0,
+                    room: 30.0,
                     share: 0.5,
                     most: 1,
-                    wander: 4.0,
-                    turn: 0.6,
+                    wander: 3.0,
                 },
                 plots: VILLAGE_PLOTS,
                 min_depth: 16.0,
-                house_share: [0.75, 0.45],
+                house_share: [0.9, 0.6],
+                garden_share: [0.45, 0.1],
                 plot_rise: 3.5,
             },
         ],
+        ways: MEDIEVAL_WAYS,
         farm: FarmRules {
             cell: 112.0,
             share: 0.55,
@@ -451,7 +700,7 @@ impl SettlementRules {
         placements: &[
             PlacementRule {
                 placement: Placement::House {
-                    setback: 1.5,
+                    setback: [0.4, 1.5],
                     path: 1.4,
                 },
                 context: Context::OnPlot(&[PlotUse::House]),
@@ -464,9 +713,36 @@ impl SettlementRules {
             },
             PlacementRule {
                 placement: Placement::Hedge { grown: [0.45, 1.0] },
+                // Gardens and lone farms hedged all round, a farm open at its
+                // gate (#259).
                 context: Context::AlongPlotEdges {
-                    uses: GARDENS,
+                    uses: &[PlotUse::Garden],
+                    opening: Opening::Any,
                     edges: &[Edge::Front, Edge::Back, Edge::Left, Edge::Right],
+                    inset: 0.8,
+                    spacing: 1.7,
+                },
+                share: 0.85,
+            },
+            PlacementRule {
+                placement: Placement::Hedge { grown: [0.45, 1.0] },
+                context: Context::AlongPlotEdges {
+                    uses: &[PlotUse::House],
+                    opening: Opening::Gate,
+                    edges: &[Edge::Front, Edge::Back, Edge::Left, Edge::Right],
+                    inset: 0.8,
+                    spacing: 1.7,
+                },
+                share: 0.85,
+            },
+            // A village house's plot at its back only (#266): the houses along
+            // a street read as a row, not as hedged allotments.
+            PlacementRule {
+                placement: Placement::Hedge { grown: [0.45, 1.0] },
+                context: Context::AlongPlotEdges {
+                    uses: &[PlotUse::House],
+                    opening: Opening::Street,
+                    edges: &[Edge::Back],
                     inset: 0.8,
                     spacing: 1.7,
                 },
@@ -517,9 +793,38 @@ impl SettlementRules {
             })
     }
 
-    /// The first placement rule placing houses: its setback, path width and
-    /// plot uses.
-    pub(crate) fn house(&self) -> Option<(f32, f32, &'static [PlotUse])> {
+    /// The kind of a way of `level` in a settlement of `kind` (for a road,
+    /// the lesser of its ends), drawn by `draw` (`0..1`) between the rules
+    /// that match it by their shares; a footpath where none does.
+    pub fn way_style(&self, level: WayLevel, kind: SettlementKind, draw: f32) -> WayStyle {
+        let matching = || {
+            self.ways
+                .iter()
+                .filter(move |rule| rule.level == level && rule.era == self.era)
+                .filter(move |rule| rule.settlement == kind)
+        };
+        let total: f32 = matching().map(|rule| rule.share).sum();
+        let mut left = draw * total;
+        matching()
+            .find(|rule| {
+                left -= rule.share;
+                left < 0.0
+            })
+            .or(matching().last())
+            .map_or(FOOTPATH, |rule| rule.style)
+    }
+
+    /// The widest way of any kind, metres.
+    pub fn widest_way(&self) -> f32 {
+        self.ways
+            .iter()
+            .map(|rule| rule.style.width + rule.style.edge * 2.0)
+            .fold(0.0, f32::max)
+    }
+
+    /// The first placement rule placing houses: its setback by the green and
+    /// at the outline, path width and plot uses.
+    pub(crate) fn house(&self) -> Option<([f32; 2], f32, &'static [PlotUse])> {
         self.placements
             .iter()
             .find_map(|rule| match (rule.placement, rule.context) {

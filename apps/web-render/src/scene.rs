@@ -65,6 +65,10 @@ pub trait PagePayload: Sized {
     /// malformed rows are left out.
     fn with_plants(self, packed: &[f32]) -> Self;
 
+    /// The ways' own surfaces (#266), packed by `worldgen_core::settlements::pack_ways` in the
+    /// generation worker; malformed data draws none.
+    fn with_ways(self, vertices: &[f32], indices: &[u32]) -> Self;
+
     /// Grows the chunk's grass field (#156): `cover` (`worldgen_meadow`'s `grass_cover`, five
     /// bytes a vertex, as the generation worker hands it over) on the lattice of the chunk at
     /// `coord`, `size` metres across at `resolution`, whose vertices are the first of
@@ -96,7 +100,7 @@ impl Payload {
     /// The page's terrain mesh, the snapshot's water (with its #124 attributes), its rocks
     /// packed by `worldgen_rocks::pack`, its meadow patches packed by `worldgen-meadow` (#125),
     /// its building packed `worldgen_outpost::BUILDING_FLOATS`
-    /// floats (#126), its plants (#155), the textured ground's masks (#127) and `grass`, the
+    /// floats (#126), its plants (#155), the textured ground's masks (#127), the ways' surfaces (#266) and `grass`, the
     /// cover of the grass field it grows (#156, `worldgen-wasm`'s `meadow_grass`, five bytes a
     /// lattice vertex; empty for none) on the lattice of the chunk at `x`, `z`, `size` metres
     /// across at `resolution`, whose vertices lead `positions`.
@@ -120,6 +124,8 @@ impl Payload {
         plants: &[f32],
         grass: &[u8],
         surface_mask: &[u8],
+        ways: &[f32],
+        way_indices: &[u32],
         x: i32,
         z: i32,
         size: f32,
@@ -141,7 +147,8 @@ impl Payload {
             )
             .with_grass(positions, grass, [x, z], size, resolution)
             .with_plants(plants)
-            .with_surface_mask(surface_mask),
+            .with_surface_mask(surface_mask)
+            .with_ways(ways, way_indices),
         )
     }
 }
@@ -185,6 +192,11 @@ impl PagePayload for ChunkPayload {
             surface_mask: mask.to_vec(),
             ..self
         }
+    }
+
+    fn with_ways(mut self, vertices: &[f32], indices: &[u32]) -> Self {
+        self.ways = worldgen_scene::ways::packed_way_meshes(vertices, indices);
+        self
     }
 
     fn with_plants(mut self, packed: &[f32]) -> Self {

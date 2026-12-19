@@ -405,9 +405,10 @@ mod tests {
         }
         // The flattest footing keeps foundations low: most need none or under a
         // metre, and a house facing its street uphill lifts its floor at most
-        // [`LIFTED_FOUNDATION`] (#259).
+        // [`LIFTED_FOUNDATION`] (#259). Two in three since #266 builds on more
+        // of the villages' outer plots.
         let low = placed.iter().filter(|b| b.foundation < 1.0).count();
-        assert!(low * 10 >= placed.len() * 7, "{low} of {}", placed.len());
+        assert!(low * 3 >= placed.len() * 2, "{low} of {}", placed.len());
         assert!(
             placed
                 .iter()

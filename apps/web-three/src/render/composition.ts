@@ -27,6 +27,7 @@ import type { SceneLight } from "./sceneLighting";
 
 const NO_FLOATS = new Float32Array();
 const NO_BYTES = new Uint8Array();
+const NO_INDICES = new Uint32Array();
 
 /** The plans and roofs in `worldgen_core::BuildingPlan` and `RoofVariant` order. */
 const PLANS = ["house", "farmhouse", "smithy"] as const;
@@ -82,6 +83,9 @@ export function chunkArrays(
     grass: (snapshot.grassField && snapshot.grassCover) || NO_BYTES,
     // The textured ground's masks (#127).
     surfaceMask: terrain.surfaceMask,
+    // The ways' own surfaces (#266).
+    ways: snapshot.ways ?? NO_FLOATS,
+    wayIndices: snapshot.wayIndices ?? NO_INDICES,
     x: snapshot.coord.x,
     z: snapshot.coord.z,
     size: snapshot.config.size,

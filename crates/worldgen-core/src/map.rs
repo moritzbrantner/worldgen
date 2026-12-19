@@ -13,7 +13,10 @@ use serde::Serialize;
 use crate::{
     Biome, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant, SettlementPlan,
     TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, chunk_plan, lattice_plant, mix,
-    settlements::PlotUse, shore_color, surface::WaterMemo, vertex_world_coordinate,
+    settlements::{PlotUse, WaySurface},
+    shore_color,
+    surface::WaterMemo,
+    vertex_world_coordinate,
 };
 
 /// Pixels along each side of the page's map tiles: 2 m a pixel on its 64 m
@@ -29,11 +32,25 @@ const BROADLEAF_CROWN: [f32; 3] = [0.10, 0.27, 0.10];
 const CONIFER_CROWN: [f32; 3] = [0.05, 0.19, 0.12];
 const SHINGLE_ROOF: [f32; 3] = [0.62, 0.32, 0.22];
 const SLATE_ROOF: [f32; 3] = [0.30, 0.33, 0.40];
-/// The settlements' plan (#259): roads and streets, and the plots by use.
+/// The settlements' plan (#259): the ways by surface (#266), and the plots
+/// by use.
 const ROAD: [f32; 3] = [0.71, 0.63, 0.47];
 const HOUSE_PLOT: [f32; 3] = [0.72, 0.66, 0.44];
 const GARDEN_PLOT: [f32; 3] = [0.52, 0.72, 0.34];
 const GREEN_PLOT: [f32; 3] = [0.36, 0.80, 0.36];
+const MEADOW_PLOT: [f32; 3] = [0.46, 0.62, 0.30];
+/// The grass between and beside a grass track's ruts (#266).
+const TRACK_GRASS: [f32; 3] = [0.56, 0.62, 0.36];
+
+/// A way's colour on the map by its surface (#266).
+pub fn way_color(surface: WaySurface) -> [f32; 3] {
+    match surface {
+        WaySurface::Gravel => [0.78, 0.74, 0.64],
+        WaySurface::Earth => [0.64, 0.50, 0.33],
+        WaySurface::Mud => [0.46, 0.37, 0.27],
+        WaySurface::Cobble => [0.58, 0.58, 0.60],
+    }
+}
 /// How dark a plot's edge is drawn, within a pixel of it.
 const PLOT_EDGE: f32 = 0.72;
 
@@ -188,14 +205,24 @@ impl TerrainSurface {
         // Flat ground keeps its colour; slopes facing the sun lighten, the
         // others darken.
         let shade = 0.55 + 0.45 * light / SUN[1];
+        if let Some((surface, share)) = plan.surface_at([x, z])
+            && share >= 0.5
+        {
+            return (
+                way_color(surface).map(|channel| channel * shade),
+                MapCover::Road,
+            );
+        }
+        // On a way but off its surface: a grass track's grass.
         if plan.way_share([x, z]) >= 0.5 {
-            return (ROAD.map(|channel| channel * shade), MapCover::Road);
+            return (TRACK_GRASS.map(|channel| channel * shade), MapCover::Road);
         }
         if let Some((_, plot)) = plan.plot_at([x, z]) {
             let color = match plot.use_ {
                 PlotUse::House => HOUSE_PLOT,
                 PlotUse::Garden => GARDEN_PLOT,
                 PlotUse::Green => GREEN_PLOT,
+                PlotUse::Meadow => MEADOW_PLOT,
             };
             // A plot's edge, within a pixel of it, darker: the plots read
             // apart where they meet.

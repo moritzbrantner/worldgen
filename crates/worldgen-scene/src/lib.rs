@@ -33,3 +33,4 @@ pub mod sites;
 pub mod studio;
 pub mod trample;
 mod transition;
+pub mod ways;

@@ -34,6 +34,7 @@ mod layout;
 mod placements;
 mod region;
 mod rules;
+mod ways;
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -42,13 +43,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde::Serialize;
 
 pub use geometry::{Bounds, Rect};
-pub use layout::{Block, Green, Plot, Settlement, Way, WayKind};
+pub use layout::{Block, Green, Plot, Settlement};
 pub(crate) use placements::hedge_shrubs;
 pub use region::{Road, suitability};
 pub use rules::{
-    Context, Edge, Era, FarmRules, GreenRules, KindRules, LaneRules, PathRules, Placement,
-    PlacementRule, PlotSize, PlotUse, RegionRules, RoadRules, SettlementKind, SettlementRules,
-    SuitabilityRules,
+    COBBLED_CORE, Context, Edge, Era, FarmRules, GreenRules, KindRules, LaneRules, Opening,
+    PathRules, Placement, PlacementRule, PlotSize, PlotUse, Profile, RegionRules, RoadRules,
+    SettlementKind, SettlementRules, SuitabilityRules, WayKindRule, WayLevel, WayStyle, WaySurface,
+};
+pub use ways::{
+    Ground, Projection, SHOULDER, STATION, TRANSITION, WAY_FLOATS, Way, WayKind, WayMesh,
+    pack_ways, ribbon_lift, ribbon_station, ribbons, unpack_ways,
 };
 
 use crate::{
@@ -80,9 +85,23 @@ pub struct Site {
 /// every plot and way its neighbour finds.
 pub const PLAN_MARGIN: f32 = 24.0;
 
-/// Over how many metres beyond a road's or street's edge its bare ground
-/// eases into the meadow.
+/// Over how many metres beyond a road's or street's edge scenery and hedges
+/// ease in ([`SettlementPlan::way_share`]).
 pub const WAY_EDGE: f32 = 1.2;
+
+/// Where the ground under `style`'s surface is bare (#266), metres from its
+/// edge (negative inside): bare in full from the first, grass from the
+/// second. The grass grows up to the edge, under its surface's fading
+/// fringe, so no pale verge shows beyond it; a narrow strip (a grass track's
+/// rut) is bare in its middle only, and keeps its grass between the ruts.
+pub fn way_verge(style: &WayStyle) -> [f32; 2] {
+    let narrowest = style
+        .strips()
+        .iter()
+        .map(|strip| strip[1])
+        .fold(f32::INFINITY, f32::min);
+    [-(narrowest * 0.8).min(0.6), 0.5]
+}
 
 /// Where under a house its bare ground eases into the lawn (#263): metres
 /// inside its walls, bare from the first, lawn from the second. Inside, so
@@ -278,13 +297,63 @@ impl SettlementPlan {
         })
     }
 
-    /// Every road and street of the plan.
-    pub fn ways(&self) -> impl Iterator<Item = Way> + '_ {
-        self.roads.iter().map(|road| road.way()).chain(
+    /// Every road, street and lane of the plan.
+    pub fn ways(&self) -> impl Iterator<Item = &Way> + '_ {
+        self.roads.iter().map(|road| &road.way).chain(
             self.settlements
                 .iter()
-                .flat_map(|settlement| settlement.streets.iter().cloned()),
+                .flat_map(|settlement| settlement.streets.iter()),
         )
+    }
+
+    /// The ways whose bounds, `reach` metres larger, hold `point`.
+    fn ways_near(&self, point: [f32; 2], reach: f32) -> impl Iterator<Item = &Way> + '_ {
+        self.roads
+            .iter()
+            .map(|road| &road.way)
+            .chain(
+                self.settlements
+                    .iter()
+                    .filter(move |settlement| settlement.bounds.grow(reach).contains(point))
+                    .flat_map(|settlement| settlement.streets.iter()),
+            )
+            .filter(move |way| way.bounds.grow(reach).contains(point))
+    }
+
+    /// The ways' surface at `point` and how much of the ground there it
+    /// covers, `0` to `1` (#266): whole on it, easing out over its verge
+    /// ([`way_verge`]); on a grass track, its ruts only. Where ways meet, the
+    /// one covering most.
+    pub fn surface_at(&self, point: [f32; 2]) -> Option<(WaySurface, f32)> {
+        let mut best: Option<(WaySurface, f32)> = None;
+        for way in self.ways_near(point, WAY_EDGE) {
+            let (off, surface) = way.off_surface(point);
+            let [bare, grass] = way_verge(&way.style);
+            let share = 1.0 - smoothstep(bare, grass, off);
+            if share > best.map_or(0.0, |(_, most)| most) {
+                best = Some((surface, share));
+            }
+        }
+        best
+    }
+
+    /// The ground's height at `point` where the ways level it (#266): the
+    /// land's, `land`, eased to the ways' levelled heights by how much of
+    /// the ground each takes there ([`Way::level`]); where ways meet, their
+    /// heights averaged by it. `land` where none does.
+    pub fn levelled(&self, point: [f32; 2], land: f32) -> f32 {
+        let (mut sum, mut weights, mut most) = (0.0f32, 0.0f32, 0.0f32);
+        for way in self.ways_near(point, 0.0) {
+            if let Some((height, weight)) = way.level(point) {
+                sum += height * weight;
+                weights += weight;
+                most = most.max(weight);
+            }
+        }
+        if weights <= 0.0 {
+            return land;
+        }
+        land + (sum / weights - land) * most
     }
 
     /// The houses whose centre lies in chunk `coord` of `size`, in plan order:
@@ -310,9 +379,11 @@ impl SettlementPlan {
     }
 
     /// How much of the ground at `point` people keep bare, `0` to `1`: the
-    /// roads and streets ([`Self::way_share`]) and the houses' clearings.
+    /// ways' surfaces ([`Self::surface_at`]; a grass track's ruts, not the
+    /// grass between them) and the houses' clearings.
     pub fn bare_at(&self, point: [f32; 2]) -> f32 {
-        self.house_bare(point).max(self.way_share(point))
+        self.house_bare(point)
+            .max(self.surface_at(point).map_or(0.0, |(_, share)| share))
     }
 
     /// How much of the ground at `point` the houses keep bare, `0` to `1`
@@ -380,20 +451,8 @@ impl SettlementPlan {
     /// `reach`: beyond it, the ways whose bounds are farther are skipped and
     /// the answer is only known to exceed `reach`.
     fn way_outside(&self, point: [f32; 2], reach: f32) -> f32 {
-        self.roads
-            .iter()
-            .filter(|road| road.bounds.grow(reach).contains(point))
-            .map(|road| geometry::polyline_distance(point, &road.points) - road.width * 0.5)
-            .chain(self.settlements.iter().flat_map(|settlement| {
-                settlement
-                    .streets
-                    .iter()
-                    .filter(move |street| {
-                        settlement.bounds.grow(reach).contains(point)
-                            && street.bounds.grow(reach).contains(point)
-                    })
-                    .map(move |street| street.outside(point))
-            }))
+        self.ways_near(point, reach)
+            .map(|way| way.outside(point))
             .fold(f32::INFINITY, f32::min)
     }
 

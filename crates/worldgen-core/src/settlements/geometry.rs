@@ -199,6 +199,39 @@ pub fn polyline_distance(p: [f32; 2], points: &[[f32; 2]]) -> f32 {
     }
 }
 
+/// `points` simplified by the Ramer–Douglas–Peucker algorithm: the fewest
+/// of them, ends kept, that leave none of the rest farther than `tolerance`
+/// from the line. A least-cost route's lattice steps zigzag where the
+/// ground is even; this keeps its bends and drops the steps.
+pub fn simplify(points: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
+    if points.len() < 3 || tolerance <= 0.0 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[points.len() - 1] = true;
+    let mut spans = vec![(0, points.len() - 1)];
+    while let Some((first, last)) = spans.pop() {
+        let (mut farthest, mut index) = (0.0f32, first);
+        for (k, &point) in points.iter().enumerate().take(last).skip(first + 1) {
+            let distance = segment_distance(point, points[first], points[last]);
+            if distance > farthest {
+                (farthest, index) = (distance, k);
+            }
+        }
+        if farthest > tolerance {
+            keep[index] = true;
+            spans.push((first, index));
+            spans.push((index, last));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(&point, keep)| keep.then_some(point))
+        .collect()
+}
+
 /// `points` rounded by `passes` of Chaikin's corner cutting, ends kept.
 pub fn chaikin(points: &[[f32; 2]], passes: u32) -> Vec<[f32; 2]> {
     let mut points = points.to_vec();

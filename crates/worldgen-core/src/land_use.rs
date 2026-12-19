@@ -29,6 +29,23 @@ pub struct TendedArea {
     pub full: f32,
     /// Over how many metres beyond that the tending fades out.
     pub fade: f32,
+    /// How [`Self::full`] varies with the direction from the centre ([`lobed`]): all zero for
+    /// the same each way. A round area with lobes (no half extents) is the village green
+    /// (#263).
+    pub lobes: [f32; 4],
+}
+
+/// A smooth closed outline's radius towards `angle` (radians from +x towards +z) as a share of
+/// its mean: `1 + a cos 2θ + b sin 2θ + c cos 3θ + d sin 3θ` for `lobes` `[a, b, c, d]`, the
+/// low terms of a Fourier series, so it is round where they are small.
+pub fn lobed(lobes: [f32; 4], angle: f32) -> f32 {
+    if lobes == [0.0; 4] {
+        return 1.0;
+    }
+    let [a, b, c, d] = lobes;
+    let (sin2, cos2) = (2.0 * angle).sin_cos();
+    let (sin3, cos3) = (3.0 * angle).sin_cos();
+    1.0 + a * cos2 + b * sin2 + c * cos3 + d * sin3
 }
 
 impl TendedArea {
@@ -36,19 +53,26 @@ impl TendedArea {
     /// [`Self::full`] beyond it, easing out over [`Self::fade`].
     pub fn at(&self, x: f32, z: f32) -> f32 {
         let [cx, cz, hx, hz, yaw] = self.area;
-        let (sin, cos) = yaw.sin_cos();
         let (dx, dz) = (x - cx, z - cz);
+        // Beyond its circumscribed circle and reach it tends nothing: cheaper than the turn.
+        let far = hx.hypot(hz) + self.reach();
+        if dx * dx + dz * dz > far * far {
+            return 0.0;
+        }
+        let (sin, cos) = yaw.sin_cos();
         // The inverse of `BuildingPlacement::to_world`'s turn, as `in_clearing`.
         let (local_x, local_z) = (dx * cos - dz * sin, dx * sin + dz * cos);
         let beyond = (local_x.abs() - hx)
             .max(0.0)
             .hypot((local_z.abs() - hz).max(0.0));
-        1.0 - smoothstep(self.full, self.full + self.fade.max(1e-3), beyond)
+        let full = self.full * lobed(self.lobes, dz.atan2(dx));
+        1.0 - smoothstep(full, full + self.fade.max(1e-3), beyond)
     }
 
     /// How far beyond the rectangle it tends anything, metres.
     pub fn reach(&self) -> f32 {
-        self.full + self.fade
+        let [a, b, c, d] = self.lobes;
+        self.full * (1.0 + a.hypot(b) + c.hypot(d)) + self.fade
     }
 }
 
@@ -86,6 +110,7 @@ mod tests {
             area: [10.0, -4.0, 4.0, 3.0, 0.4],
             full: 2.0,
             fade: 3.0,
+            lobes: [0.0; 4],
         };
         let (sin, cos) = 0.4f32.sin_cos();
         // A point `along` metres out of the rectangle's +x side, in world space.

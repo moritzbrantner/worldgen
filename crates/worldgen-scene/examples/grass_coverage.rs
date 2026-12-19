@@ -57,7 +57,7 @@ fn main() {
         for cx in -radius..=radius {
             let chunk = generate_chunk(world, ChunkCoord::new(cx, cz), config).expect("a chunk");
             let clearings: Vec<[f32; 5]> =
-                chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
+                chunk.buildings.iter().map(|b| b.grass_clearing()).collect();
             let shade = worldgen_forest::shade(
                 &chunk.positions,
                 config.size,

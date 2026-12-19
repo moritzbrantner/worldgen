@@ -200,6 +200,16 @@ impl BuildingPlacement {
         ]
     }
 
+    /// The ground no grass grows on (#146, #263): the footprint and a hand's
+    /// breadth round it, as [`Self::clearing`] gives it. The rest of the
+    /// clearing is the garden's lawn: the ground's `bare` layer eases the
+    /// grass in from the walls and keeps it off the door's steps and path
+    /// (`SettlementPlan::house_bare`), and the scenery keeps off the whole
+    /// clearing.
+    pub fn grass_clearing(&self) -> [f32; 5] {
+        self.clearing(GRASS_CLEARING - ATTACHED_REACH)
+    }
+
     /// Whether world `(x, z)` lies in [`Self::clearing`] at `margin`.
     pub fn clears(&self, x: f32, z: f32, margin: f32) -> bool {
         in_clearing(&self.clearing(margin), x, z)
@@ -213,6 +223,10 @@ impl BuildingPlacement {
         [px + x * cos + z * sin, py + y, pz - x * sin + z * cos]
     }
 }
+
+/// How far beyond its footprint (m) a building keeps grass off hard
+/// ([`BuildingPlacement::grass_clearing`]).
+pub const GRASS_CLEARING: f32 = 0.2;
 
 /// How deep a foundation must be before socles are drawn under the walls,
 /// metres: shallower, the kit's plinth meets the ground.

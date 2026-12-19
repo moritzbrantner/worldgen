@@ -748,7 +748,7 @@ mod tests {
         let views = acceptance_views(world, CHUNK_SIZE).unwrap();
         let house = views.iter().find(|v| v.name == "house").unwrap();
         let [x, _, z] = house.subject;
-        assert!((x + 267.77).abs() < 0.01 && (z + 172.28).abs() < 0.01);
+        assert!((x + 218.37).abs() < 0.01 && (z + 184.66).abs() < 0.01);
         let [trees, _, _] = Scenery::new(&surface, CHUNK_SIZE).around(x, z, 24.0);
         let [ex, _, ez] = house.pose.position;
         // A two-metre corridor to the middle must be free of tree centres.

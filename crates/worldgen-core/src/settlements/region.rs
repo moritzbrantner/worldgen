@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use graph_kernels::astar;
 
-use super::geometry::{Bounds, along, chaikin, direction};
-use super::rules::{SettlementRules, SuitabilityRules};
+use super::geometry::{Bounds, along, chaikin, direction, simplify};
+use super::layout::{Way, WayKind};
+use super::rules::{PathRules, SettlementRules, SuitabilityRules};
 use super::{Memo, Site};
 use crate::{TerrainSurface, cell_units, smoothstep};
 
@@ -183,50 +184,155 @@ pub struct Road {
     pub points: Vec<[f32; 2]>,
     /// Its width, metres.
     pub width: f32,
+    /// Where it fords water ([`fords`]).
+    pub fords: Vec<[f32; 2]>,
     /// Its bounds, the width included.
     pub bounds: Bounds,
 }
 
+impl Road {
+    /// The road as a [`Way`].
+    pub fn way(&self) -> Way {
+        Way::new(
+            self.points.clone(),
+            self.width,
+            WayKind::Road,
+            self.fords.clone(),
+        )
+    }
+}
+
 /// The gate of `site` towards `other`: where the main street towards it
-/// leaves the outline.
-pub(crate) fn gate(site: &Site, other: &Site) -> [f32; 2] {
-    along(
-        site.centre,
-        direction(site.centre, other.centre),
-        site.radius,
-    )
+/// leaves the outline. On dry ground: where the outline towards `other`
+/// lies in water, the nearest dry point of it either way, within a turn of
+/// 40°.
+pub(crate) fn gate(memo: &Memo, site: &Site, other: &Site) -> [f32; 2] {
+    let d = direction(site.centre, other.centre);
+    dry_edge(memo, site.centre, d[1].atan2(d[0]), site.radius)
+}
+
+/// The point `radius` from `centre` towards `angle`, or the nearest dry one
+/// on that circle within 40° of it, the straight one where none is.
+pub(crate) fn dry_edge(memo: &Memo, centre: [f32; 2], angle: f32, radius: f32) -> [f32; 2] {
+    let at = |angle: f32| along(centre, [angle.cos(), angle.sin()], radius);
+    for k in 0..=10 {
+        for sign in [1.0, -1.0] {
+            let point = at(angle + sign * (k as f32 * 4.0).to_radians());
+            let sample = memo.coarse.sample(point[0], point[1]);
+            if !sample.water.is_wet() && memo.coarse.shore(point[0], point[1]).outside > 2.0 {
+                return point;
+            }
+            if k == 0 {
+                break;
+            }
+        }
+    }
+    at(angle)
 }
 
 /// The road between linked region cells `a` and `b` (`a < b`).
 pub(crate) fn road(memo: &Memo, a: [i32; 2], b: [i32; 2]) -> Option<Road> {
     let (first, second) = (memo.site(a)?, memo.site(b)?);
     let rules = &memo.rules.roads;
-    let (from, to) = (gate(&first, &second), gate(&second, &first));
-    let points = chaikin(&route(&memo.coarse, rules, from, to), rules.smoothing);
+    let (from, to) = (gate(memo, &first, &second), gate(memo, &second, &first));
+    let points = route(&memo.coarse, &rules.path, &[from, to]);
     let bounds = Bounds::around(points.iter().copied()).grow(rules.width * 0.5);
     Some(Road {
         ends: [a, b],
+        fords: fords(&memo.coarse, &points),
         points,
         width: rules.width,
         bounds,
     })
 }
 
-/// The bounds a road between `a` and `b` can take: its search corridor.
-pub(crate) fn corridor(rules: &SettlementRules, from: [f32; 2], to: [f32; 2]) -> Bounds {
-    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
-    let [share, least, most] = rules.roads.corridor;
-    Bounds::around([from, to]).grow((length * share).clamp(least, most) + rules.roads.step * 2.0)
+/// Bounds that hold every route a road between sites `a` and `b` can take:
+/// its search corridor about the line between its gates, which lie on the
+/// sites' outlines. Cheap to tell from the sites alone, so a plan skips the
+/// roads far from its area without finding their gates.
+pub(crate) fn corridor(rules: &SettlementRules, a: &Site, b: &Site) -> Bounds {
+    let path = rules.roads.path;
+    let reach = a.radius.max(b.radius);
+    let length = (b.centre[0] - a.centre[0]).hypot(b.centre[1] - a.centre[1]) + 2.0 * reach;
+    let [share, least, most] = path.corridor;
+    Bounds::around([a.centre, b.centre])
+        .grow(reach + (length * share).clamp(least, most) + path.step * 2.0)
+}
+
+/// Where a way along `points` fords water: the spans of its length (m from
+/// its start) whose ground lies under water, sampled every metre and a
+/// metre beyond each end. Nothing is drawn as a bridge: a crossing deeper
+/// than its rules' `ford_depth` waits for a bridge kit
+/// (`docs/settlements.md`).
+pub(crate) fn fords(surface: &TerrainSurface, points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut fords: Vec<[f32; 2]> = Vec::new();
+    let mut start = 0.0;
+    for pair in points.windows(2) {
+        let [a, b] = [pair[0], pair[1]];
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let steps = length.ceil().max(1.0) as usize;
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let [x, z] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            if !surface.sample(x, z).water.is_wet() {
+                continue;
+            }
+            let s = start + length * t;
+            match fords.last_mut() {
+                Some(span) if s - span[1] <= 2.5 => span[1] = s + 1.0,
+                _ => fords.push([(s - 1.0).max(0.0), s + 1.0]),
+            }
+        }
+        start += length;
+    }
+    fords
+}
+
+/// The route along `guide` over the terrain, leg by leg between its points
+/// ([`route_leg`]), rounded by Chaikin's corner cutting.
+pub(crate) fn route(
+    surface: &TerrainSurface,
+    rules: &PathRules,
+    guide: &[[f32; 2]],
+) -> Vec<[f32; 2]> {
+    let mut points: Vec<[f32; 2]> = Vec::new();
+    for pair in guide.windows(2) {
+        let leg = route_leg(surface, rules, pair[0], pair[1]);
+        let skip = usize::from(!points.is_empty());
+        points.extend_from_slice(&leg[skip..]);
+    }
+    // The rounded route keeps its shape to 5 cm with far fewer points.
+    simplify(
+        &chaikin(&simplify(&points, rules.simplify), rules.smoothing),
+        0.05,
+    )
+}
+
+/// The ground's height at `(x, z)` as a route reads it, `relief` metres
+/// round: the mean of the point and four round it that far away, so a
+/// village's streets follow the land's form, not its ripples finer than
+/// their lattice; the point's own height where `relief` is 0.
+pub(crate) fn cell_height(surface: &TerrainSurface, x: f32, z: f32, relief: f32) -> f32 {
+    if relief <= 0.0 {
+        return surface.height(x, z);
+    }
+    (surface.height(x, z)
+        + surface.height(x + relief, z)
+        + surface.height(x - relief, z)
+        + surface.height(x, z + relief)
+        + surface.height(x, z - relief))
+        / 5.0
 }
 
 /// The least-cost route from `from` to `to` over the terrain (Galin et al.
 /// 2010): A* on a lattice in a corridor about the straight line, the lattice's
 /// 16-neighbourhood for smooth turns, each step costing its length weighted by
-/// the square of its grade and a ford's toll under water. Integer costs keep
-/// it deterministic; the straight line where no route is found.
-fn route(
+/// the square of its grade and a ford's toll under water, more where the
+/// water is deeper than a ford. Integer costs keep it deterministic; the
+/// straight line where no route is found.
+fn route_leg(
     surface: &TerrainSurface,
-    rules: &super::rules::RoadRules,
+    rules: &PathRules,
     from: [f32; 2],
     to: [f32; 2],
 ) -> Vec<[f32; 2]> {
@@ -247,13 +353,18 @@ fn route(
         ]
     };
     let width = (2 * across + 1) as usize;
-    let mut ground: Vec<Option<(f32, bool)>> = vec![None; (steps as usize + 1) * width];
-    let mut ground_at = |node: [i32; 2]| -> (f32, bool) {
+    let mut ground: Vec<Option<(f32, f32)>> = vec![None; (steps as usize + 1) * width];
+    let mut ground_at = |node: [i32; 2]| -> (f32, f32) {
         let index = node[0] as usize * width + (node[1] + across) as usize;
         *ground[index].get_or_insert_with(|| {
             let [x, z] = point(node);
             let sample = surface.sample(x, z);
-            (sample.height, sample.water.is_wet())
+            let depth = if sample.water.is_wet() {
+                sample.water_depth().max(0.01)
+            } else {
+                0.0
+            };
+            (cell_height(surface, x, z, rules.relief), depth)
         })
     };
     const MOVES: [[i32; 2]; 16] = [
@@ -279,30 +390,66 @@ fn route(
         let (p, q) = (point(a), point(b));
         (p[0] - q[0]).hypot(p[1] - q[1])
     };
+    // Each move's heading on the ground, for the cost of turning between
+    // two: Galin et al.'s curvature term, which keeps the route from
+    // following every ripple of the ground.
+    let heading = MOVES.map(|[i, j]| (j as f32 * rules.step).atan2(i as f32 * along_step));
+    let turning = |from: usize, to: usize| {
+        let turn = (heading[to] - heading[from]).rem_euclid(std::f32::consts::TAU);
+        let turn = turn.min(std::f32::consts::TAU - turn);
+        rules.curvature * turn * turn
+    };
+    // A state is a lattice node and the move that reached it (16 at the
+    // start).
     let path = astar(
-        [0, 0],
-        |node| *node == goal,
-        |&node| {
+        ([0, 0], MOVES.len()),
+        |&(node, _)| node == goal,
+        |&(node, last)| {
             let (height, _) = ground_at(node);
             MOVES
                 .iter()
-                .map(|m| [node[0] + m[0], node[1] + m[1]])
-                .filter(|next| (0..=steps).contains(&next[0]) && next[1].abs() <= across)
-                .map(|next| {
-                    let (next_height, wet) = ground_at(next);
+                .enumerate()
+                .map(|(k, m)| (k, [node[0] + m[0], node[1] + m[1]]))
+                .filter(|(_, next)| (0..=steps).contains(&next[0]) && next[1].abs() <= across)
+                .map(|(k, next)| {
+                    let (next_height, depth) = ground_at(next);
                     let run = metres(node, next);
                     let grade = (next_height - height).abs() / run;
                     let weight = 1.0 + rules.grade_cost * (grade / rules.max_grade).powi(2);
-                    let toll = if wet { rules.water_cost } else { 0.0 };
-                    (next, ((run * weight + toll) * 1000.0) as u64)
+                    let toll = if depth > rules.ford_depth {
+                        rules.water_cost + rules.deep_cost
+                    } else if depth > 0.0 {
+                        rules.water_cost
+                    } else {
+                        0.0
+                    };
+                    let turn = if last < MOVES.len() {
+                        turning(last, k)
+                    } else {
+                        0.0
+                    };
+                    // Without a cost to turn, how a node was reached does not matter.
+                    let heading = if rules.curvature > 0.0 {
+                        k
+                    } else {
+                        MOVES.len()
+                    };
+                    (
+                        (next, heading),
+                        ((run * weight + toll + turn) * 1000.0) as u64,
+                    )
                 })
                 .collect::<Vec<_>>()
         },
-        |&node| (metres(node, goal) * 1000.0) as u64,
+        |&(node, _)| (metres(node, goal) * 1000.0) as u64,
     );
     match path {
         Some(path) => {
-            let mut points: Vec<[f32; 2]> = path.nodes.into_iter().map(point).collect();
+            let mut points: Vec<[f32; 2]> = path
+                .nodes
+                .into_iter()
+                .map(|(node, _)| point(node))
+                .collect();
             // The ends exactly at the gates.
             points[0] = from;
             *points.last_mut().unwrap() = to;
@@ -315,7 +462,7 @@ fn route(
 /// Every road whose bounds meet `area`, each once, in the order of its ends.
 pub(crate) fn roads_near(memo: &Memo, area: Bounds) -> Vec<Arc<Road>> {
     let rules = &memo.rules;
-    let reach = rules.roads.max_link + rules.roads.corridor[2] + rules.largest_radius();
+    let reach = rules.roads.max_link + rules.roads.path.corridor[2] + rules.largest_radius();
     let [min_x, min_z] = cell_of(rules, [area.min[0] - reach, area.min[1] - reach]);
     let [max_x, max_z] = cell_of(rules, [area.max[0] + reach, area.max[1] + reach]);
     let mut roads = Vec::new();
@@ -336,8 +483,8 @@ pub(crate) fn roads_near(memo: &Memo, area: Bounds) -> Vec<Arc<Road>> {
                     let Some(second) = memo.site(b) else {
                         continue;
                     };
-                    let (from, to) = (gate(&first, &second), gate(&second, &first));
-                    if !corridor(rules, from, to).intersects(&area) || !linked(memo, a, b) {
+
+                    if !corridor(rules, &first, &second).intersects(&area) || !linked(memo, a, b) {
                         continue;
                     }
                     if let Some(road) = memo.road(a, b)

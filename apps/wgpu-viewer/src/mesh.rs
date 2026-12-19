@@ -27,7 +27,7 @@ pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload 
     };
     // The buildings keep their ground clear of grass (#146), and the grass gives way to the
     // forest floor's pieces.
-    let mut clearings: Vec<[f32; 5]> = chunk.buildings.iter().map(|b| b.clearing(0.0)).collect();
+    let mut clearings: Vec<[f32; 5]> = chunk.buildings.iter().map(|b| b.grass_clearing()).collect();
     // The grass thins under dense crowns (#168).
     let mut shade = vec![0.0; chunk.positions.len() / 3];
     let mut canopy = vec![0; chunk.positions.len() / 3];

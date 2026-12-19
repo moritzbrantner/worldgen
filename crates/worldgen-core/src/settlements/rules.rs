@@ -91,6 +91,43 @@ pub struct SuitabilityRules {
     pub water_keep: [f32; 2],
 }
 
+/// A way's route over the terrain: the weighted anisotropic shortest path of
+/// Galin et al. (*Procedural Generation of Roads*, 2010), the road model
+/// Emilien et al. (2012) lay their villages' streets with. The roads between
+/// settlements and a village's main streets and back lanes read the same
+/// cost, each on its own lattice and corridor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathRules {
+    /// The lattice step (m) of the least-cost route.
+    pub step: f32,
+    /// Half width of the route's search corridor: this share of its length,
+    /// at least and at most these metres.
+    pub corridor: [f32; 3],
+    /// The grade (rise per metre) a way climbs at the cost of
+    /// `1 + grade_cost` times its length; steeper costs as the square.
+    pub max_grade: f32,
+    pub grade_cost: f32,
+    /// How far round each lattice node (m) the route reads the ground's
+    /// height, averaging five samples; 0 reads the node's own.
+    pub relief: f32,
+    /// The cost (m) of turning a radian between two steps, as its square:
+    /// a few gentle turns cost less than one sharp one, so the route
+    /// sweeps round a rise instead of following every ripple of the ground.
+    pub curvature: f32,
+    /// Extra cost of a lattice node under water, metres: a ford.
+    pub water_cost: f32,
+    /// The deepest water (m) a way fords; a node deeper costs
+    /// [`Self::deep_cost`] more, so a way crosses where the water is
+    /// shallow. A crossing deeper than this would need a bridge.
+    pub ford_depth: f32,
+    pub deep_cost: f32,
+    /// How far (m) the route may stray from its lattice steps when they are
+    /// simplified (Ramer–Douglas–Peucker) before it is rounded.
+    pub simplify: f32,
+    /// Passes of Chaikin's corner cutting that round the route.
+    pub smoothing: u32,
+}
+
 /// Level 1: the roads between neighbouring settlements.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadRules {
@@ -99,19 +136,60 @@ pub struct RoadRules {
     /// The longest road between two neighbours, metres; farther apart, they
     /// stay unlinked.
     pub max_link: f32,
-    /// The lattice step (m) of the least-cost route over the terrain.
-    pub step: f32,
-    /// Half width of the route's search corridor: this share of the road's
-    /// length, at least and at most these metres.
-    pub corridor: [f32; 3],
-    /// The grade (rise per metre) a road climbs at the cost of
-    /// `1 + grade_cost` times its length; steeper costs as the square.
-    pub max_grade: f32,
-    pub grade_cost: f32,
-    /// Extra cost of a lattice node under water, metres: a ford.
-    pub water_cost: f32,
-    /// Passes of Chaikin's corner cutting that round the route.
-    pub smoothing: u32,
+    /// Its route over the terrain.
+    pub path: PathRules,
+}
+
+/// Level 2: the village green, a lawn at the centre that follows the
+/// ground: stretched along the slope's level line, where the ground is
+/// flattest, its outline rounded by a few smooth lobes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GreenRules {
+    /// Its mean radius, metres; 0 for none.
+    pub radius: f32,
+    /// How much longer than wide it is (a share of the radius each way), on
+    /// flat ground and from [`Self::slope`] up.
+    pub stretch: [f32; 2],
+    /// The slope (rise per metre) from which it is stretched the most.
+    pub slope: f32,
+    /// How far (a share of the radius) its outline's smaller lobes reach.
+    pub wobble: f32,
+}
+
+/// Level 2: the back lanes. Where the land between two neighbouring main
+/// streets is deeper than their frontage plots, a lane runs across it from
+/// one street to the other, about the green, and splits it into blocks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaneRules {
+    /// The lane's width, metres.
+    pub width: f32,
+    /// How far out (m) a lane runs beyond the green's lane or the lane
+    /// before it, drawn between these.
+    pub spacing: [f32; 2],
+    /// The least deep land (m) left between the two streets' frontage
+    /// plots, at the lane's distance, for a lane to run there.
+    pub room: f32,
+    /// The chance a gap with room takes its lane.
+    pub share: f32,
+    /// The most lanes out from the green in one gap.
+    pub most: u32,
+    /// How far (m) a lane's waypoints wander out or in.
+    pub wander: f32,
+    /// The widest turn about the green (radians) between two waypoints.
+    pub turn: f32,
+}
+
+/// One size of plot a block is cut into (level 3): a mix of narrow cottages
+/// and wide farmsteads in every block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlotSize {
+    /// The share of plots this size.
+    pub share: f32,
+    /// Its frontage along the street, metres, drawn between these.
+    pub width: [f32; 2],
+    /// How deep it reaches back from the street, metres, drawn between
+    /// these.
+    pub depth: [f32; 2],
 }
 
 /// Levels 2 to 4 for one size of settlement.
@@ -122,22 +200,36 @@ pub struct KindRules {
     pub min_score: f32,
     /// Radius of the outline, metres: the main streets run to it.
     pub radius: f32,
-    /// Radius of the green at the centre, metres; 0 for none.
-    pub green: f32,
+    /// The green at the centre.
+    pub green: GreenRules,
     /// At least this many main streets leave the centre: the roads to the
     /// neighbours, and spurs where there are fewer.
     pub streets: u32,
     /// The streets' width, metres.
     pub street_width: f32,
-    /// The plots' frontage along their street, metres: each is cut between
-    /// these.
-    pub plot_width: [f32; 2],
-    /// How deep a plot reaches back from its street, metres.
-    pub plot_depth: f32,
+    /// The main streets' and lanes' route over the terrain.
+    pub path: PathRules,
+    pub lanes: LaneRules,
+    /// The sizes the blocks are cut into.
+    pub plots: &'static [PlotSize],
+    /// The shallowest a plot is kept, metres: where a deeper one would
+    /// cross a street or a plot kept before it, it is made shallower, down
+    /// to this.
+    pub min_depth: f32,
     /// The share of plots with a house, at the centre and at the outline.
     pub house_share: [f32; 2],
     /// The steepest rise (m) of the ground across a plot it is kept on.
     pub plot_rise: f32,
+}
+
+impl KindRules {
+    /// The deepest plot of any size, metres.
+    pub fn deepest(&self) -> f32 {
+        self.plots
+            .iter()
+            .map(|size| size.depth[1])
+            .fold(0.0, f32::max)
+    }
 }
 
 /// Lone farms: a settlement of one plot, on a finer grid of its own.
@@ -164,8 +256,9 @@ pub struct FarmRules {
 /// What a placement rule places.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Placement {
-    /// A house from the kit's plans, its door to the plot's front.
-    House { setback: f32 },
+    /// A house from the kit's plans, its door to the plot's front, and a
+    /// trodden path `path` metres wide from its steps to the street.
+    House { setback: f32, path: f32 },
     /// Hedge bushes, scaled between these in the shrubs' scale range.
     Hedge { grown: [f32; 2] },
     /// A mown lawn: the ground tended in full, fading over this many metres
@@ -222,6 +315,42 @@ pub struct SettlementRules {
 
 const GARDENS: &[PlotUse] = &[PlotUse::House, PlotUse::Garden];
 
+/// The route of a village's main streets and lanes: Galin et al. 2010's
+/// cost, as the roads', on a finer lattice in a narrower corridor.
+const STREET_PATH: PathRules = PathRules {
+    step: 5.0,
+    corridor: [0.2, 10.0, 24.0],
+    max_grade: 0.08,
+    grade_cost: 6.0,
+    relief: 2.5,
+    curvature: 12.0,
+    water_cost: 120.0,
+    ford_depth: 0.6,
+    deep_cost: 2000.0,
+    simplify: 2.0,
+    smoothing: 3,
+};
+
+/// A village's plots: narrow cottages, houses, and wide, deep farmsteads, in
+/// every block.
+const VILLAGE_PLOTS: &[PlotSize] = &[
+    PlotSize {
+        share: 0.4,
+        width: [10.0, 13.0],
+        depth: [18.0, 26.0],
+    },
+    PlotSize {
+        share: 0.35,
+        width: [13.0, 18.0],
+        depth: [22.0, 30.0],
+    },
+    PlotSize {
+        share: 0.25,
+        width: [19.0, 26.0],
+        depth: [28.0, 38.0],
+    },
+];
+
 impl SettlementRules {
     /// The medieval villages of the first look (#259).
     pub const MEDIEVAL: Self = Self {
@@ -244,23 +373,41 @@ impl SettlementRules {
         roads: RoadRules {
             width: 4.0,
             max_link: 1400.0,
-            step: 10.0,
-            corridor: [0.25, 40.0, 160.0],
-            max_grade: 0.08,
-            grade_cost: 6.0,
-            water_cost: 120.0,
-            smoothing: 2,
+            path: PathRules {
+                step: 10.0,
+                corridor: [0.25, 40.0, 160.0],
+                simplify: 4.0,
+                relief: 0.0,
+                curvature: 0.0,
+                deep_cost: 300.0,
+                ..STREET_PATH
+            },
         },
         kinds: &[
             KindRules {
                 kind: SettlementKind::Village,
                 min_score: 0.5,
                 radius: 140.0,
-                green: 15.0,
+                green: GreenRules {
+                    radius: 15.0,
+                    stretch: [0.12, 0.3],
+                    slope: 0.08,
+                    wobble: 0.08,
+                },
                 streets: 3,
                 street_width: 5.0,
-                plot_width: [12.0, 18.0],
-                plot_depth: 24.0,
+                path: STREET_PATH,
+                lanes: LaneRules {
+                    width: 3.5,
+                    spacing: [50.0, 60.0],
+                    room: 16.0,
+                    share: 0.85,
+                    most: 2,
+                    wander: 5.0,
+                    turn: 0.6,
+                },
+                plots: VILLAGE_PLOTS,
+                min_depth: 16.0,
                 house_share: [0.85, 0.5],
                 plot_rise: 3.5,
             },
@@ -268,11 +415,26 @@ impl SettlementRules {
                 kind: SettlementKind::Hamlet,
                 min_score: 0.22,
                 radius: 70.0,
-                green: 9.0,
+                green: GreenRules {
+                    radius: 9.0,
+                    stretch: [0.12, 0.3],
+                    slope: 0.08,
+                    wobble: 0.08,
+                },
                 streets: 2,
                 street_width: 4.5,
-                plot_width: [13.0, 19.0],
-                plot_depth: 22.0,
+                path: STREET_PATH,
+                lanes: LaneRules {
+                    width: 3.5,
+                    spacing: [46.0, 54.0],
+                    room: 24.0,
+                    share: 0.5,
+                    most: 1,
+                    wander: 4.0,
+                    turn: 0.6,
+                },
+                plots: VILLAGE_PLOTS,
+                min_depth: 16.0,
                 house_share: [0.75, 0.45],
                 plot_rise: 3.5,
             },
@@ -288,7 +450,10 @@ impl SettlementRules {
         },
         placements: &[
             PlacementRule {
-                placement: Placement::House { setback: 1.5 },
+                placement: Placement::House {
+                    setback: 1.5,
+                    path: 1.4,
+                },
                 context: Context::OnPlot(&[PlotUse::House]),
                 share: 1.0,
             },
@@ -352,14 +517,25 @@ impl SettlementRules {
             })
     }
 
-    /// The first placement rule placing houses: its setback and plot uses.
-    pub(crate) fn house(&self) -> Option<(f32, &'static [PlotUse])> {
+    /// The first placement rule placing houses: its setback, path width and
+    /// plot uses.
+    pub(crate) fn house(&self) -> Option<(f32, f32, &'static [PlotUse])> {
         self.placements
             .iter()
             .find_map(|rule| match (rule.placement, rule.context) {
-                (Placement::House { setback }, Context::OnPlot(uses)) => Some((setback, uses)),
+                (Placement::House { setback, path }, Context::OnPlot(uses)) => {
+                    Some((setback, path, uses))
+                }
                 _ => None,
             })
+    }
+
+    /// The deepest plot of any size of settlement, metres.
+    pub fn deepest_plot(&self) -> f32 {
+        self.kinds
+            .iter()
+            .map(KindRules::deepest)
+            .fold(0.0, f32::max)
     }
 }
 

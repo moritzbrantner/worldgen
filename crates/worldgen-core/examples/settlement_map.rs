@@ -59,12 +59,21 @@ fn main() {
                     .filter(|p| p.house.is_some())
                     .count()
             );
-            // The main streets, from the green out to the gates.
-            for street in settlement.streets.iter().filter(|s| s.points.len() == 2) {
-                let [a, b] = [street.points[0], street.points[1]];
+            // The main streets, from the green out to the gates, each with a
+            // review view (`--view`) walking in: 20 m inside its gate, at
+            // eye height, looking 25 m on along it.
+            for street in settlement
+                .streets
+                .iter()
+                .filter(|s| s.kind == worldgen_core::settlements::WayKind::Street)
+            {
+                let (a, b) = (street.points[0], *street.points.last().unwrap());
+                let length = street.length();
+                let (eye, ahead) = (street.at(length - 20.0), street.at(length - 45.0));
+                let yaw = (ahead[1] - eye[1]).atan2(ahead[0] - eye[0]).to_degrees();
                 eprintln!(
-                    "  street ({:.0}, {:.0}) to ({:.0}, {:.0})",
-                    a[0], a[1], b[0], b[1]
+                    "  street ({:.0}, {:.0}) to ({:.0}, {:.0}), {length:.0} m: walk in --view {:.1},{:.1},{yaw:.1},-4",
+                    a[0], a[1], b[0], b[1], eye[0], eye[1]
                 );
             }
         }

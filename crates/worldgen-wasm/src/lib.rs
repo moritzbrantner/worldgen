@@ -234,7 +234,7 @@ pub fn meadow_patches(
 fn clearings(buildings: JsValue) -> Vec<[f32; 5]> {
     let buildings: Vec<worldgen_core::BuildingPlacement> =
         serde_wasm_bindgen::from_value(buildings).unwrap_or_default();
-    buildings.iter().map(|b| b.clearing(0.0)).collect()
+    buildings.iter().map(|b| b.grass_clearing()).collect()
 }
 
 /// The meadow's grass as a grass field (#142, #156) for one chunk snapshot,

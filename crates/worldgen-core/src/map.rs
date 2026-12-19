@@ -167,7 +167,12 @@ impl TerrainSurface {
         let depth = sample.water_depth();
         if depth > 0.0 {
             let deep = (depth / 3.0).clamp(0.0, 1.0);
-            return (mix(SHALLOW_WATER, DEEP_WATER, deep), MapCover::Water);
+            let water = mix(SHALLOW_WATER, DEEP_WATER, deep);
+            // A ford (#263): the way's gravel through the water.
+            if plan.way_share([x, z]) >= 0.5 {
+                return (mix(water, ROAD, 0.55), MapCover::Water);
+            }
+            return (water, MapCover::Water);
         }
         let gradient = self.gradient_with(x, z, memo);
         let shore = self.shore_with(x, z, memo);

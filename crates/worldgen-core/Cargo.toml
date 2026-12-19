@@ -20,5 +20,5 @@ point-process-kernels = { git = "https://github.com/moritzbrantner/rust-kernels"
 graph-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 
 [dev-dependencies]
-png = "0.18"
+png = "=0.18.1"
 worldgen-core = { path = ".", features = ["synthetic"] }

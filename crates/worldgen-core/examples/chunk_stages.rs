@@ -3,6 +3,7 @@
 //! ```sh
 //! cargo run --release -p worldgen-core --example chunk_stages
 //! cargo run --release -p worldgen-core --example chunk_stages -- --seed canyon --repeats 5
+//! cargo run --release -p worldgen-core --example chunk_stages -- --centre 289,-464
 //! ```
 //!
 //! For every chunk of the browser's 7 × 7 ring (`worldgen-runtime`'s world
@@ -53,6 +54,8 @@ fn timed<T>(call: impl FnOnce() -> T) -> (T, f64) {
 fn main() {
     let mut seed = String::from("green hills");
     let mut repeats = 3;
+    // The ring round the chunk holding this world point (a village, #263).
+    let mut centre = [0i32; 2];
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -62,6 +65,11 @@ fn main() {
                     .next()
                     .and_then(|value| value.parse().ok())
                     .expect("--repeats needs a number")
+            }
+            "--centre" => {
+                let text = args.next().expect("--centre needs X,Z");
+                let values: Vec<f32> = text.split(',').map(|v| v.trim().parse().unwrap()).collect();
+                centre = [0, 1].map(|k| ((values[k] + 32.0) / 64.0).floor() as i32);
             }
             other => panic!("unknown argument {other}"),
         }
@@ -78,7 +86,7 @@ fn main() {
                 .position(|(max, _)| distance <= *max)
                 .expect("last band is unbounded");
             let config = ChunkConfig::new(CHUNK_SIZE, BANDS[index].1).expect("valid config");
-            let coord = ChunkCoord::new(x, z);
+            let coord = ChunkCoord::new(centre[0] + x, centre[1] + z);
             let band = &mut bands[index];
             band.chunks += 1;
             for repeat in 0..repeats {

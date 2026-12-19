@@ -62,7 +62,7 @@ pub use imported::{
     GEOGRAPHY_FIXTURE_FORMAT, GEOGRAPHY_FIXTURE_VERSION, GeographyFixture, ImportError,
     ImportedGeography, Protection,
 };
-pub use land_use::{TendedArea, tended_at, tended_layer};
+pub use land_use::{TendedArea, lobed, tended_at, tended_layer};
 pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
 pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, EditReview, ImpactChange, ImpactEntry, PlanEntry,
@@ -444,15 +444,12 @@ fn generate_surface_chunk(
             let gradient = surface.gradient_with(x, z, &mut water);
             let shore = surface.shore_with(x, z, &mut water);
             let depth = sample.water_depth();
-            let way = if settled && depth <= 0.0 {
-                plan.way_share([x, z])
+            // Under water a way is a ford (#263): its gravel on the bed.
+            let way = if settled { plan.way_share([x, z]) } else { 0.0 };
+            let kept_bare = if settled {
+                plan.house_bare([x, z]).max(way)
             } else {
                 0.0
-            };
-            let kept_bare = if settled && plan.buildings().any(|b| b.clears(x, z, 0.0)) {
-                1.0
-            } else {
-                way
             };
             bare.push((kept_bare * 255.0).round() as u8);
 
@@ -466,7 +463,7 @@ fn generate_surface_chunk(
                     &shore,
                 ),
                 ROAD,
-                way * ROAD_TINT,
+                worn(kept_bare),
             ));
             biomes.push(sample.biome as u8);
             temperatures.push(sample.climate.temperature);
@@ -603,6 +600,17 @@ fn massing(buildings: &[BuildingPlacement]) -> (Vec<f32>, Vec<u32>) {
 const ROAD: [f32; 3] = [0.43, 0.38, 0.30];
 /// How far a road's ground takes [`ROAD`]'s colour.
 const ROAD_TINT: f32 = 0.85;
+/// The share of bare ground (`ChunkSnapshot::bare`) from which it is
+/// coloured as a road in full (#263): where the grass thins out at a road's
+/// verge, round a house's walls and on its path, the ground under it is
+/// already trodden earth, not the pale green of grass-coloured ground
+/// without its blades.
+const WORN_FULL: f32 = 0.6;
+
+/// How far ground kept `bare` (0 to 1) takes [`ROAD`]'s colour.
+fn worn(bare: f32) -> f32 {
+    ROAD_TINT * smoothstep(0.0, WORN_FULL, bare)
+}
 /// How much of a road's ground is gravel in the ground's layers.
 const ROAD_GRAVEL: f32 = 0.9;
 

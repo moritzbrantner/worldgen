@@ -2,8 +2,9 @@
 
 Owner direction from the grill of 2026-12-18/19 (step 4 of the grass plan:
 [grass lab](grass-lab.md), worldgen#254, #255). The first milestone is
-implemented ([First look (#259)](#first-look-259)); the rest is direction, and
-the issues below track the work.
+implemented ([First look (#259)](#first-look-259)) and its villages grow with
+the land ([#263](#villages-that-grow-with-the-land-263)); the rest is
+direction, and the issues below track the work.
 
 ## What the visitor experiences
 
@@ -92,6 +93,11 @@ Medieval villages, hamlets and lone farms stand where the land suits them,
 joined by roads; houses face their streets, gardens are hedged and mown, and a
 green with a lane round it sits at each village's centre. The minimap and the
 `M` map draw the plan.
+
+This section records the first look as merged. Its levels 2 to 4 (the green,
+the streets, the blocks and the plots), the houses' clearings and the fords
+were refined by [#263](#villages-that-grow-with-the-land-263), which also
+replaces its known weaknesses.
 
 ### One rule system, top-down
 
@@ -292,19 +298,261 @@ WebGPU and 4 ms of wall time on WebGL 2 at the walk-in, where `main` shows an
 empty meadow. The flight's median interval rises by 0.2 ms on WebGPU and
 0.9 ms on WebGL 2, within WebGL 2's spread between rounds.
 
-### Known weaknesses
+## Villages that grow with the land (#263)
 
-- **Star-shaped villages.** Every main street is straight from the green to a
-  gate, so villages read as stars; plots line only the streets and the green,
-  and the land between the streets stays meadow. Streets that curve with the
-  terrain, lanes between the main streets and back plots are the next
-  refinements.
-- **No bridges or fords drawn.** A road under water is not drawn, and a street
-  may run into a pond or across a stream.
+The first look's villages read as drawn with a ruler: straight main streets
+from the green to the gates, plots only along them, the same plot everywhere,
+a faceted green, pale aprons round the houses, and streets into ponds. #263
+refines levels 2 to 4 on the same rule system: every change is
+`SettlementRules` data and the levels that read it, and each level still only
+refines its parent.
+
+### What each level does now
+
+1. **Region.** Unchanged, but for the gates: a road's gate is the point of
+   the outline towards the neighbour, or the nearest dry one within 40° where
+   that lies in water (`region::dry_edge`), so no street or road ends in a
+   pond. A road's route tolls water deeper than a ford (0.6 m) more and is
+   simplified (below), its cost otherwise as before.
+2. **Settlement.**
+   - **The green follows the ground** (`GreenRules`): its outline is the low
+     terms of a Fourier series, `r(θ) = R (1 + a cos 2θ + b sin 2θ + c cos 3θ
+     + d sin 3θ)`, stretched along the level line of the slope at its centre
+     (12 % of its radius on flat ground, 30 % from a slope of 8 %) and rounded
+     by two small drawn lobes. The lane round it follows the outline in 64
+     points. The lawn rule tends it by the same outline (`TendedArea::lobes`).
+   - **Main streets bend with the ground.** Each runs from the green's lane
+     to its gate as the same weighted anisotropic shortest path the roads take
+     (Galin et al. 2010; Emilien et al. 2012 lay their villages' streets with
+     it), on a 5 m lattice in a corridor of a fifth of its length (10–24 m
+     each side), with two parts of Galin et al.'s cost the roads leave out:
+     **curvature** (12 m a radian², so a street sweeps round a rise instead
+     of following every ripple) and the ground's height **averaged over 2.5 m**
+     round each node (`PathRules::relief`), so it follows the land's form.
+     The lattice's steps are simplified (Ramer–Douglas–Peucker, 2 m) and the
+     route rounded by three passes of Chaikin's corner cutting. Spurs, where a
+     village has fewer roads than the rules' streets, run the same way to a
+     dry point of the outline.
+   - **Back lanes** (`LaneRules`). Between every two neighbouring main
+     streets, out from the green, a lane runs every 50–60 m (drawn) where the
+     land between the two streets' frontage plots is at least 16 m deep at
+     that distance: from a point of one street, round the green through
+     waypoints no more than 0.6 rad apart that wander ±5 m, to the other
+     street, routed leg by leg like the streets. A waypoint in a pond moves
+     out or in, up to 24 m; a lane that could only cross deep water is not
+     laid. Up to two lanes a gap in a village (85 % of the gaps with room), one
+     in a hamlet (half of them). This is how Emilien et al.'s secondary roads
+     fill a village between its main roads.
+3. **Blocks and plots.** A block is one side of one way: the green's lane
+   (its outer side), a main street or a lane, in that order of priority. Its
+   frontage is cut along the way into plots, each a size drawn from the rules'
+   mix (`PlotSize`): cottages 10–13 m wide and 18–26 m deep (40 %), houses
+   13–18 × 22–30 m (35 %) and farmsteads 19–26 × 28–38 m (25 %). This is the
+   straight-skeleton subdivision of Vanegas et al. (*Procedural Generation of
+   Parcels in Urban Modeling*, 2012): the strip of a block along one street,
+   split across its frontage, each parcel kept as its oriented bounding box
+   (the plot's `Rect`). The plot's front is the chord of the way it spans,
+   kept back by as much as the way bends towards it (at most 2.5 m; more and
+   it does not open on the street). It is as deep as drawn, else shallower
+   by 2 m at a time down to 16 m where it would cross a way or a plot kept
+   before it, stand in water, rise more than 3.5 m or leave the outline;
+   where even the shallowest does not fit (a junction, a pond's edge), the
+   next is tried 3 m further along. Widths and depths therefore vary within
+   every block, and the lanes' blocks fill the land between the main streets.
+4. **Plot uses.** As before, but a house that cannot stand at the front of its
+   plot (a foundation over 1.3 m or more than the kit's four treads) may stand
+   up to 6 m further back, its door still in the plot's front half: the
+   flattest footing of nine wins. Setbacks vary with the ground.
+5. **Placements.** The house rule lays a trodden **path** 1.4 m wide from
+   the door steps to the street or the farm's gate
+   (`Placement::House { path }`). A house's ground is bare only under it, from
+   0.4–1.2 m inside its walls (`HOUSE_SKIRT`), and the grass keeps off its
+   footprint and 0.2 m round it (`BuildingPlacement::grass_clearing`, which
+   the native viewer and the wasm adapter both pass the grass): the rest of
+   its clearing is its garden's lawn. The scenery still keeps off the whole
+   clearing. Where ground is bare (a road's verge, a path), it takes the
+   road's trodden-earth colour in full from half bare, so the grass thins out
+   onto earth, not onto pale grass-coloured ground.
+
+**Fords.** A way's route tolls water (120 m a node) and more where it is
+deeper than a ford (0.6 m; 2000 m a node for streets and lanes, 300 m for
+roads), so streets keep out of ponds and cross streams where they are
+shallow. Every way records the stretches where it is under water
+(`Way::fords`), and the ground draws a ford: the way's tint and gravel on the
+bed under the water (`ChunkSnapshot::bare` and `ground` there, natively and in
+both browser lanes), and the map draws the way across the water. In the
+3.2 km round the spawn no street or lane is under water; four road crossings
+of the river are 13–31 m long and about 1.6 m deep, deeper than a ford. They
+are drawn as fords until a bridge kit exists (asset-tooling#1181); no
+placeholder is drawn.
+
+References ([techniques](techniques.md#settlements)): Galin et al.,
+*Procedural Generation of Roads* (2010) for the streets' and lanes' cost,
+curvature included; Emilien et al., *Procedural Generation of Villages on
+Arbitrary Terrains* (2012) for streets and secondary roads laid by that cost;
+Vanegas et al., *Procedural Generation of Parcels in Urban Modeling* (2012)
+for the plots; Douglas and Peucker (1973) and Chaikin (1974) for the routes'
+simplification and rounding.
+
+**How to extend.** A new kind of street or lane is a `PathRules` value; a new
+village shape is a `KindRules` entry (its green, lanes and plot mix); a new
+size of plot is a `PlotSize` in a kind's mix; a crossing becomes a bridge where
+a way's `fords` are deeper than its `ford_depth`, once a kit exists, as a
+placement rule on those spans. The same cut (`layout::cut`) serves any way: a
+later kind of way (a footpath, a town's avenue) gets blocks and plots by
+being one of the settlement's `streets`.
+
+### Streaming
+
+Unchanged: the plan is a pure function of the world and the rules, a chunk
+gathers its plan and a 24 m margin, and roads, plots, the green, the paths
+and the fords agree across chunk borders at every level of detail
+(`roads_plots_and_gardens_agree_across_chunk_borders_at_every_level_of_detail`,
+`a_vertex_the_levels_share_is_alike_at_each`). A plan's area now reaches the
+deepest plot (38 m) twice beyond the outline. Streets, lanes and plots read
+the world's own seeds, the houses the final surface, so `SETTLEMENT_REACH`
+stands.
+
+### Tests
+
+New invariants (`settlements/tests.rs`):
+
+- `main_streets_bend_where_the_ground_slopes`: of the main streets whose
+  straight line climbs (root mean squared grade from 4 %, read as the route
+  reads the ground), nine in ten leave it by more than 2 m and three in four
+  climb less than it.
+- `the_blocks_between_the_streets_hold_plots`: every village has at least six
+  plots on its back lanes, and plots or ways cover more than half of its dry,
+  gentle ground between the green's lane and the outline (60–76 % in the
+  region).
+- `plot_sizes_vary_within_blocks`: in four of five blocks of four plots or
+  more, widths and depths each vary by 3 m or more, and the region holds at
+  least 40 each of narrow, wide, shallow and deep plots.
+- `no_way_crosses_water_without_a_ford`: every metre of every road, street
+  and lane under water lies in one of its fords; a street's or lane's fords
+  are shallow enough to wade, and streets are under 1 % wet.
+- `fords_are_drawn_on_the_bed`, `the_green_is_smooth_and_follows_the_ground`,
+  `house_clearings_blend_into_the_lawn`.
+
+### Stills
+
+The region round the spawn, 3.2 km across, north up, `main` and after
+(`settlement_map OUT.png --extent 1600 --metres-per-pixel 4`):
+
+![The region, main and after](images/settlements-263-region.jpg)
+
+The village at (289, −464): the map at 1 m a pixel (`--centre 289,-464
+--extent 180 --metres-per-pixel 1`) and natively from 50 m up (`--view
+289,-405,-90,-50,50`), `main` and after.
+
+![The village from above, main and after](images/settlements-263-village-above.jpg)
+
+Walking in along the west street: native, WebGPU and WebGL 2. The west
+street moved, and #261's spot (185.3, −427.4) is now in a house; after, the
+walk-in is 20 m inside the same gate (`--view 176.8,-414.1,1.3,-4`;
+`settlement_map` prints such a view for every main street).
+
+![Walking in, main and after](images/settlements-263-walk-in.jpg)
+
+### Digests and counts
+
+The same-seed digests change by design: streets, lanes, plots, houses,
+hedges, the paths and the fords move. River route, `main` → after (`main`'s
+are #261's):
+
+| | `main` | After |
+| --- | --- | --- |
+| Snapshot digest | `51bd2fb2b203b5d5` | `40ffa9a55dbc2a68` |
+| Collision digest | `90a93f63d8c02c5b` | `2423a62b7d7a1d04` |
+| Trees / shrubs / rocks along the route | 10 306 / 8 088 / 4 405 | 10 193 / 8 945 / 4 353 |
+| Building collision triangles (near field, 85 chunks) | 3 048 | 8 004 |
+
+In the 3.2 km round the spawn, the same 13 villages hold 923 plots and 425
+houses (466 and 197 before), the six hamlets 74 and 26 (66 and 18). More
+hedges line the new plots, and trees and rocks give way to them. The scene
+acceptance fixture's `house` view moved to another village house, at
+(−218.4, −184.7) (`crates/worldgen-core/fixtures/acceptance-green-hills.json`);
+its other views are unchanged.
+
+### Cost
+
+**Generation.** `chunk_stages` (49 chunks, one thread, three repeats, warm;
+`--centre` picks the ring): round the origin, resolution 32 / 16 / 8 stay at
+8.7 / 4.2 / 3.0 ms a chunk. Round the village at (289, −464) they go from
+10.1 / 4.3 / 2.8 to 12.8 / 5.0 / 3.1 ms: twice the plots and houses, each
+vertex's distance to more ways and plots. Along the river route the native
+pool's median generation went from 3.6 to 3.8 ms a chunk (fastest of two
+rounds). A village's plan, paid once by the first chunk that asks, went from
+24–33 ms to 115–160 ms (its streets' and lanes' routes, plots and houses).
+
+**Frames, native.** High, 1280 × 720, RTX 3060 Ti (NVIDIA 595.112.07),
+2026-12-19: `main` and after alternated twice under the GPU timing lease;
+fastest GPU median (120 frames a view) of each side, ± half the spread over the
+rounds. **Contaminated**: Brave's GPU process, Nautilus and Resources held GPU
+contexts before and after the runs. The walk-in is the new one
+(`--view 176.8,-414.1,1.3,-4`) on both sides.
+
+| View | `main` GPU (ms) | After GPU (ms) |
+| --- | ---: | ---: |
+| `water` | 3.92 ± 0.03 | 3.98 ± 0.01 |
+| `grass` | 3.77 ± 0.02 | 3.88 ± 0.01 |
+| `rock` | 4.17 ± 0.02 | 4.23 ± 0.00 |
+| `house` | 3.85 ± 0.02 | 3.92 ± 0.04 |
+| `landscape` | 3.64 ± 0.01 | 3.69 ± 0.00 |
+| The village walk-in (`view`) | 4.09 ± 0.01 | 3.75 ± 0.00 |
+| Route median | 5.33 ± 0.08 | 5.10 ± 0.13 |
+
+At the walk-in, 4 292 instances are in view after against 2 677 (houses and
+hedges of the whole village), yet the frame is cheaper: `main`'s camera there
+looks past its straight street into trees, which after stand off the plots
+(the lit pass 2.15 → 1.72 ms; the grass pass 0.41 → 0.52 ms for the lawns).
+Elsewhere the views are within 0.11 ms.
+
+**Frames, browser.** Chromium 161 (`river-route.py --view
+176.8,-414.1,1.3,-4`, 1920 × 1080, quality medium, the page's defaults),
+`main` and after alternated twice under the lease; WebGPU's GPU time and
+WebGL 2's wall time per frame (medians of 120 frames), fastest of each side ±
+half the spread. Contaminated as above. No page errors in any run.
+
+| View | WebGPU `main` → after (ms) | WebGL 2 `main` → after (ms) |
+| --- | ---: | ---: |
+| `water` | 6.95 ± 0.02 → 6.99 ± 0.00 | 12.3 ± 0.9 → 12.8 ± 0.5 |
+| `grass` | 6.41 ± 0.01 → 6.51 ± 0.02 | 11.6 ± 0.2 → 11.7 ± 0.6 |
+| `rock` | 6.58 ± 0.02 → 6.46 ± 0.09 | 13.0 ± 0.5 → 13.2 ± 0.0 |
+| `house` | 5.98 ± 0.00 → 6.30 ± 0.01 | 13.2 ± 0.4 → 13.9 ± 0.6 |
+| `landscape` | 5.99 ± 0.00 → 6.02 ± 0.07 | 13.4 ± 0.0 → 13.8 ± 0.6 |
+| The village walk-in (`view`) | 6.00 ± 0.00 → 5.46 ± 0.01 | 13.8 ± 0.2 → 12.3 ± 0.8 |
+| Flight interval p50 | 5.10 ± 0.00 → 4.90 ± 0.05 | 8.3 ± 0.1 → 8.7 ± 1.0 |
+
+The browser lanes follow the native viewer: the walk-in is cheaper by 0.5 ms
+on WebGPU and 1.5 ms of wall time on WebGL 2, `house` dearer by 0.3 and
+0.7 ms (a denser village round the house), the rest within WebGL 2's spread
+between rounds.
+
+## Known weaknesses
+
+- **Outlines on the ground lattice.** The plan's green, lanes and paths are
+  smooth, but the ground's layers (colour, gravel, bare, tended) are per
+  lattice vertex, 2 m apart near the eye: from above, the green's lane and the
+  streets' edges show the lattice's steps.
+- **A faint ring round houses.** The grass's coverage is per lattice vertex
+  too: the lawn thins within about a metre of the walls, a little lighter than
+  the lawn beyond. No pale apron remains.
+- **Bridges.** Four road crossings of the river are deeper than a ford and
+  drawn as fords until asset-tooling#1181's bridge kit exists.
+- **Lanes about the green.** The lanes run round the green, so where every gap
+  takes one at a similar distance the village shows rings; the drawn spacing,
+  the wander and the gaps without a lane break them up, not always.
+- **Plots are rectangles.** Each plot is its oriented bounding box: on the
+  outside of a bend, wedges of lawn are left between neighbours.
+- **Houses on steep plots.** Where the kit's four treads and a 1.3 m
+  foundation cannot reach the ground, a plot stays a garden; about half the
+  plots have a house.
+- **Plan cost.** A village's plan costs 115–160 ms the first time a chunk near
+  it asks (was 24–33 ms): its streets' and lanes' routes, twice the plots and
+  houses. It is paid once, on a worker, and kept.
 - **Roads beyond the ring.** The far terrain carries no roads, and on the
   coarsest ring (8 m lattice) a 4–5 m road can break into dashes.
-- **Clearings.** A house's clearing is bare earth round it and reads as a pale
-  apron from above.
 - **Houses are the kit's compositions**, three plans; façades split from
   massing come with asset-tooling#1179 (milestone 2).
 - **Seed areas.** The coarse plan ignores area-scoped seeds, so a plot can sit

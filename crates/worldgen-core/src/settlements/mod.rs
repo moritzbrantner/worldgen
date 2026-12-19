@@ -42,12 +42,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde::Serialize;
 
 pub use geometry::{Bounds, Rect};
-pub use layout::{Block, Frontage, Green, Plot, Settlement, Way};
+pub use layout::{Block, Green, Plot, Settlement, Way, WayKind};
 pub(crate) use placements::hedge_shrubs;
 pub use region::{Road, suitability};
 pub use rules::{
-    Context, Edge, Era, FarmRules, KindRules, Placement, PlacementRule, PlotUse, RegionRules,
-    RoadRules, SettlementKind, SettlementRules, SuitabilityRules,
+    Context, Edge, Era, FarmRules, GreenRules, KindRules, LaneRules, PathRules, Placement,
+    PlacementRule, PlotSize, PlotUse, RegionRules, RoadRules, SettlementKind, SettlementRules,
+    SuitabilityRules,
 };
 
 use crate::{
@@ -82,6 +83,12 @@ pub const PLAN_MARGIN: f32 = 24.0;
 /// Over how many metres beyond a road's or street's edge its bare ground
 /// eases into the meadow.
 pub const WAY_EDGE: f32 = 1.2;
+
+/// Where under a house its bare ground eases into the lawn (#263): metres
+/// inside its walls, bare from the first, lawn from the second. Inside, so
+/// the ground lattice (2 m apart near the eye) blends it out by the walls
+/// and the lawn meets the house; no apron of bare ground shows round it.
+pub const HOUSE_SKIRT: [f32; 2] = [1.2, 0.4];
 
 /// Entries a memo map keeps before it starts over.
 const MEMO_CAP: usize = 1 << 14;
@@ -211,8 +218,7 @@ impl SettlementPlan {
         }
         let memo = Memo::of(surface, rules);
         let mut settlements = Vec::new();
-        let reach = rules.largest_radius() * 1.5
-            + rules.kinds.iter().map(|k| k.plot_depth).fold(0.0, f32::max) * 2.0;
+        let reach = rules.largest_radius() * 1.5 + rules.deepest_plot() * 2.0;
         let [min_x, min_z] = region::cell_of(rules, [area.min[0] - reach, area.min[1] - reach]);
         let [max_x, max_z] = region::cell_of(rules, [area.max[0] + reach, area.max[1] + reach]);
         for z in min_z..=max_z {
@@ -274,17 +280,11 @@ impl SettlementPlan {
 
     /// Every road and street of the plan.
     pub fn ways(&self) -> impl Iterator<Item = Way> + '_ {
-        self.roads
-            .iter()
-            .map(|road| Way {
-                points: road.points.clone(),
-                width: road.width,
-            })
-            .chain(
-                self.settlements
-                    .iter()
-                    .flat_map(|settlement| settlement.streets.iter().cloned()),
-            )
+        self.roads.iter().map(|road| road.way()).chain(
+            self.settlements
+                .iter()
+                .flat_map(|settlement| settlement.streets.iter().cloned()),
+        )
     }
 
     /// The houses whose centre lies in chunk `coord` of `size`, in plan order:
@@ -306,29 +306,62 @@ impl SettlementPlan {
     /// How much of `point` lies on a road or street, `0` to `1`: whole on it,
     /// easing out over [`WAY_EDGE`] beyond its edge.
     pub fn way_share(&self, point: [f32; 2]) -> f32 {
-        let outside = self
-            .roads
-            .iter()
-            .filter(|road| road.bounds.grow(WAY_EDGE).contains(point))
-            .map(|road| geometry::polyline_distance(point, &road.points) - road.width * 0.5)
-            .chain(self.settlements.iter().flat_map(|settlement| {
-                settlement
-                    .streets
-                    .iter()
-                    .filter(move |_| settlement.bounds.grow(WAY_EDGE).contains(point))
-                    .map(move |street| street.outside(point))
-            }))
-            .fold(f32::INFINITY, f32::min);
-        1.0 - smoothstep(0.0, WAY_EDGE, outside)
+        1.0 - smoothstep(0.0, WAY_EDGE, self.way_outside(point, WAY_EDGE))
     }
 
     /// How much of the ground at `point` people keep bare, `0` to `1`: the
     /// roads and streets ([`Self::way_share`]) and the houses' clearings.
     pub fn bare_at(&self, point: [f32; 2]) -> f32 {
-        if self.buildings().any(|b| b.clears(point[0], point[1], 0.0)) {
-            return 1.0;
+        self.house_bare(point).max(self.way_share(point))
+    }
+
+    /// How much of the ground at `point` the houses keep bare, `0` to `1`
+    /// (#263): the ground under each house, easing into its garden's lawn
+    /// within [`HOUSE_SKIRT`] of its walls, and the trodden path the house
+    /// rule lays from its door steps to the street or the gate. The rest of
+    /// a house's clearing is lawn: the scenery keeps off it, the grass not.
+    pub fn house_bare(&self, point: [f32; 2]) -> f32 {
+        let path = self.rules.and_then(|rules| rules.house()).map(|h| h.1);
+        let mut most = 0.0f32;
+        for (_, plot) in self.plots() {
+            let Some(house) = plot.house else {
+                continue;
+            };
+            // Far from the plot by its circumscribed circle first: cheaper than
+            // the turn into its frame.
+            let [hx, hz] = plot.rect.half;
+            let reach = hx.hypot(hz) + 3.0;
+            let [px, pz] = plot.rect.centre;
+            if (point[0] - px).powi(2) + (point[1] - pz).powi(2) > reach * reach
+                || plot.rect.outside(point) > 3.0
+            {
+                continue;
+            }
+            let [cx, cz, hx, hz, yaw] = house.clearing(-crate::ATTACHED_REACH);
+            let walls = Rect {
+                centre: [cx, cz],
+                half: [hx, hz],
+                yaw,
+            };
+            // How far inside the walls the point lies; negative outside.
+            let [lx, lz] = walls.local(point);
+            let inside = (hx - lx.abs()).min(hz - lz.abs());
+            most = most.max(smoothstep(HOUSE_SKIRT[1], HOUSE_SKIRT[0], inside));
+            if let Some(path) = path.filter(|&path| path > 0.0) {
+                let [door_x, door_z] = house.plan.door();
+                let [dx, _, dz] = house.to_world([door_x, 0.0, door_z]);
+                let [lx, _] = plot.rect.local([dx, dz]);
+                // Out through the front, a little onto the street or past
+                // the gate.
+                let out = plot.rect.world([lx, plot.rect.half[1] + 1.5]);
+                let off = geometry::segment_distance(point, [dx, dz], out);
+                most = most.max(1.0 - smoothstep(path * 0.5 - 0.2, path * 0.5 + 0.6, off));
+            }
+            if most >= 1.0 {
+                break;
+            }
         }
-        self.way_share(point)
+        most
     }
 
     /// Whether scenery at `point` keeps clear of the plan: within
@@ -340,13 +373,27 @@ impl SettlementPlan {
             || self
                 .plots()
                 .any(|(_, plot)| plot.outside(point) <= ground_margin)
-            || self.way_outside(point) <= ground_margin
+            || self.way_outside(point, ground_margin.max(0.0)) <= ground_margin
     }
 
-    /// How far outside every road and street `point` lies, metres.
-    fn way_outside(&self, point: [f32; 2]) -> f32 {
-        self.ways()
-            .map(|way| way.outside(point))
+    /// How far outside every road and street `point` lies, metres, as far as
+    /// `reach`: beyond it, the ways whose bounds are farther are skipped and
+    /// the answer is only known to exceed `reach`.
+    fn way_outside(&self, point: [f32; 2], reach: f32) -> f32 {
+        self.roads
+            .iter()
+            .filter(|road| road.bounds.grow(reach).contains(point))
+            .map(|road| geometry::polyline_distance(point, &road.points) - road.width * 0.5)
+            .chain(self.settlements.iter().flat_map(|settlement| {
+                settlement
+                    .streets
+                    .iter()
+                    .filter(move |street| {
+                        settlement.bounds.grow(reach).contains(point)
+                            && street.bounds.grow(reach).contains(point)
+                    })
+                    .map(move |street| street.outside(point))
+            }))
             .fold(f32::INFINITY, f32::min)
     }
 
@@ -372,30 +419,31 @@ impl SettlementPlan {
 }
 
 impl Plot {
-    /// How far outside the plot `point` lies, metres; 0 inside. The green is
-    /// round.
+    /// How far outside the plot `point` lies, metres; 0 inside. The green
+    /// is its outline.
     pub fn outside(&self, point: [f32; 2]) -> f32 {
-        if self.use_ == PlotUse::Green {
-            let [x, z] = self.rect.centre;
-            return ((point[0] - x).hypot(point[1] - z) - self.rect.half[0]).max(0.0);
+        if let Some(green) = self.green {
+            return green.outside(point);
         }
         self.rect.outside(point)
     }
 
     /// The plot as tended ground, fading out over `fade` metres beyond it.
     pub fn tended(&self, fade: f32) -> TendedArea {
-        if self.use_ == PlotUse::Green {
-            let [x, z] = self.rect.centre;
+        if let Some(green) = self.green {
+            let [x, z] = green.centre;
             return TendedArea {
                 area: [x, z, 0.0, 0.0, 0.0],
-                full: self.rect.half[0],
+                full: green.radius,
                 fade,
+                lobes: green.lobes,
             };
         }
         TendedArea {
             area: self.rect.as_clearing(),
             full: 0.0,
             fade,
+            lobes: [0.0; 4],
         }
     }
 }

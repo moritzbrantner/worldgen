@@ -32,8 +32,8 @@ use super::Memo;
 use super::geometry::Rect;
 use super::layout::Plot;
 use super::rules::{
-    Boundary, Context, Depth, Edge, EdgeKind, PATH_SURFACE, PartUse, Placement, PlotUse, Profile,
-    Prop, SettlementRules, Spot, TreeKind, WayStyle, WaySurface,
+    Boundary, Context, Depth, Edge, EdgeKind, Fruit, PATH_SURFACE, PartUse, Placement, PlotUse,
+    Profile, Prop, SettlementRules, Spot, TreeKind, WayStyle, WaySurface,
 };
 use super::ways::{Way, WayKind};
 use crate::{ATTACHED_REACH, TreeSpecies, cell_units};
@@ -78,6 +78,54 @@ impl PlotBoundary {
     pub fn length(&self) -> f32 {
         self.runs.iter().map(|run| run[1] - run[0]).sum()
     }
+
+    /// Its runs strung with a kit's segments (#268, asset-tooling#1187's contract): each run, a
+    /// line `inset` metres inside `rect`'s edge, is fitted by [`fit_run`] with segments
+    /// `length` metres long that stretch up to `stretch` along it. A segment starts at its
+    /// pivot and runs along +x of its turn ([`crate::BuildingPlacement`]'s convention); a fence
+    /// run ends with a post on its last vertex.
+    pub fn segments(&self, rect: &Rect, inset: f32, length: f32, stretch: f32) -> Vec<Segment> {
+        let mut segments = Vec::new();
+        for &[a, b] in &self.runs {
+            let (start, end) = (self.point(rect, a, inset), self.point(rect, b, inset));
+            let along = [end[0] - start[0], end[1] - start[1]];
+            let edge = along[0].hypot(along[1]);
+            let Some((count, scale)) = fit_run(edge, length, stretch) else {
+                continue;
+            };
+            // Its +x along the run: the turn whose plan +x faces `along`.
+            let yaw = (-along[1]).atan2(along[0]);
+            for k in 0..count {
+                let t = k as f32 / count as f32;
+                segments.push(Segment {
+                    pivot: [start[0] + along[0] * t, start[1] + along[1] * t],
+                    yaw,
+                    scale,
+                });
+            }
+        }
+        segments
+    }
+}
+
+/// One segment of a boundary's run (#268): its pivot (world x and z), its turn and how far it
+/// is stretched along its +x.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub pivot: [f32; 2],
+    pub yaw: f32,
+    pub scale: f32,
+}
+
+/// How a run `edge` metres long is fitted with segments `length` metres long that stretch up
+/// to `stretch` (asset-tooling#1187's `fitRunEdge`): `n = max(1, ⌈edge / (length · stretch)⌉)`
+/// segments, each stretched by `edge / (n · length)`. `None` for an empty run or segment.
+pub fn fit_run(edge: f32, length: f32, stretch: f32) -> Option<(usize, f32)> {
+    if edge <= 0.0 || length <= 0.0 || stretch <= 0.0 {
+        return None;
+    }
+    let count = ((edge / (length * stretch)).ceil() as usize).max(1);
+    Some((count, edge / (count as f32 * length)))
 }
 
 /// The point `along` metres on `edge` of `rect`, `inset` inside, plot-local.
@@ -95,8 +143,8 @@ fn edge_point(rect: &Rect, edge: Edge, along: f32, inset: f32) -> [f32; 2] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Piece {
-    /// A fruit tree (asset-tooling#1187).
-    FruitTree,
+    /// A fruit tree of the garden kit (asset-tooling#1187, [`Fruit::kit_key`]).
+    FruitTree { fruit: Fruit, young: bool },
     /// A broadleaf garden tree of the forests' kits.
     GardenTree(TreeSpecies),
     /// A dug bed (its soil is ground, [`super::Settlement::grounds`]); its
@@ -518,8 +566,17 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
                     margin,
                     most,
                 } => {
-                    let piece = |s: f32| match kind {
-                        TreeKind::Fruit => Piece::FruitTree,
+                    let piece = |s: f32, young: bool| match kind {
+                        TreeKind::Fruit => Piece::FruitTree {
+                            fruit: if s < 0.55 {
+                                Fruit::Apple
+                            } else if s < 0.8 {
+                                Fruit::Pear
+                            } else {
+                                Fruit::Plum
+                            },
+                            young,
+                        },
                         TreeKind::Broadleaf => Piece::GardenTree(if s < 0.4 {
                             TreeSpecies::Oak
                         } else if s < 0.7 {
@@ -560,9 +617,9 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
                         spots.push([0.0, 0.0]);
                     }
                     for (n, [x, z]) in spots.into_iter().enumerate() {
-                        let [s, _, _, _] = draws(memo, cell, k, 1024 + p * 64 + n, 0x9a7d_0004);
+                        let [s, age, _, _] = draws(memo, cell, k, 1024 + p * 64 + n, 0x9a7d_0004);
                         contents.push(Content {
-                            piece: piece(if n == 0 { species } else { s }),
+                            piece: piece(if n == 0 { species } else { s }, age < 0.2),
                             position: at(x, z),
                             yaw: yaw + s * std::f32::consts::TAU,
                             size: [0.7 + 0.3 * size; 2],
@@ -649,8 +706,10 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
                             let centre = at(x, z - bed * 0.5);
                             let clear = contents.iter().all(|c| {
                                 let room = match c.piece {
-                                    Piece::FruitTree | Piece::GardenTree(_) => TREE_ROOM,
-                                    _ => 0.5 + c.size[0].max(c.size[1]) * 0.5,
+                                    Piece::FruitTree { .. } | Piece::GardenTree(_) => TREE_ROOM,
+                                    // The beds lie in rows, a walk apart.
+                                    Piece::Bed { .. } => return true,
+                                    Piece::Prop(_) => 0.5 + c.size[0].max(c.size[1]) * 0.5,
                                 };
                                 let [cx, cz] = part.rect.local(c.position);
                                 (cx - x).abs() > length * 0.5 + room

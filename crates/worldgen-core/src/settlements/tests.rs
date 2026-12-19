@@ -1475,7 +1475,9 @@ fn part_holds_its_contents(settlement: &Settlement, plot: &Plot, p: usize) -> bo
     match part.use_ {
         PartUse::FrontGarden => part.mown && part.blooms,
         PartUse::KitchenGarden => part.mown && ground(WayKind::Path),
-        PartUse::Orchard => part.mown && pieces().any(|c| c.piece == Piece::FruitTree),
+        PartUse::Orchard => {
+            part.mown && pieces().any(|c| matches!(c.piece, Piece::FruitTree { .. }))
+        }
         PartUse::Yard => {
             ground(WayKind::Patch) && pieces().any(|c| c.piece == Piece::Prop(Prop::Woodpile))
         }
@@ -1528,7 +1530,7 @@ fn every_plot_has_a_use_with_contents() {
                 let part = &plot.parts[content.part];
                 assert!(part.rect.outside(content.position) < 1e-3, "{content:?}");
                 beds += usize::from(matches!(content.piece, Piece::Bed { .. }));
-                fruit += usize::from(content.piece == Piece::FruitTree);
+                fruit += usize::from(matches!(content.piece, Piece::FruitTree { .. }));
                 garden_trees += usize::from(matches!(content.piece, Piece::GardenTree(_)));
                 // Nothing stands in the house.
                 if let Some(house) = plot.house {
@@ -1776,4 +1778,70 @@ fn garden_trees_are_in_exactly_one_chunk_at_every_level_of_detail() {
     }
     assert_eq!(counts[0], counts[1]);
     assert!(seen.iter().filter(|&&n| n > 0).all(|&n| n == 1), "{seen:?}");
+}
+
+/// The boundaries string with the garden kit's segments by its contract (#268,
+/// asset-tooling#1187's `fitRunEdge`): every run is covered end to end by whole segments, each
+/// pivot on the run's line and stretched within the kit's 0.7 to 1.4 wherever the run is at
+/// least 0.7 segments long; and every fenced or walled boundary names its kit family.
+#[test]
+fn boundaries_string_with_the_kits_segments() {
+    assert_eq!(fit_run(5.0, 2.4, 1.4), Some((2, 5.0 / 4.8)));
+    assert_eq!(fit_run(1.0, 2.0, 1.4), Some((1, 0.5)));
+    assert_eq!(fit_run(0.0, 2.0, 1.4), None);
+    // The kit's segment lengths: rail, hurdle, paling and wall.
+    let length = |b: Boundary| match b {
+        Boundary::PostAndRail => 2.4,
+        Boundary::Wattle => 1.8,
+        Boundary::Picket | Boundary::DryStoneWall => 2.0,
+        Boundary::Hedge => 1.7,
+    };
+    let inset = SettlementRules::MEDIEVAL.plots.boundaries.inset;
+    let (mut segments, mut runs) = (0, 0);
+    for (_, plot) in village_plan().plots() {
+        for b in &plot.boundaries {
+            assert_eq!(
+                b.boundary.kit_family().is_some(),
+                b.boundary != Boundary::Hedge
+            );
+            let pieces = b.segments(&plot.rect, inset, length(b.boundary), 1.4);
+            let mut k = 0;
+            for run in &b.runs {
+                let edge = run[1] - run[0];
+                let (count, scale) = fit_run(edge, length(b.boundary), 1.4).unwrap();
+                if edge >= 0.7 * length(b.boundary) {
+                    assert!((0.7 - 1e-4..=1.4 + 1e-4).contains(&scale), "{scale}");
+                }
+                assert!((count as f32 * length(b.boundary) * scale - edge).abs() < 1e-3);
+                let start = b.point(&plot.rect, run[0], inset);
+                for (n, piece) in pieces[k..k + count].iter().enumerate() {
+                    let expected =
+                        b.point(&plot.rect, run[0] + n as f32 * edge / count as f32, inset);
+                    assert!(
+                        (piece.pivot[0] - expected[0]).hypot(piece.pivot[1] - expected[1]) < 1e-3
+                    );
+                    // Its +x runs along the run, away from the start.
+                    let (sin, cos) = piece.yaw.sin_cos();
+                    let towards = b.point(&plot.rect, run[1], inset);
+                    let dir = [towards[0] - start[0], towards[1] - start[1]];
+                    assert!((cos * dir[0] - sin * dir[1]) > 0.0);
+                    assert!((sin * dir[0] + cos * dir[1]).abs() < 1e-2 * edge.max(1.0));
+                }
+                k += count;
+                runs += 1;
+            }
+            assert_eq!(k, pieces.len());
+            segments += pieces.len();
+        }
+    }
+    assert!(
+        runs > 50 && segments > runs,
+        "{runs} runs, {segments} segments"
+    );
+}
+
+/// The plan of the first village and its surroundings.
+fn village_plan() -> SettlementPlan {
+    let village = village();
+    plan_of(village.bounds.min, village.bounds.max)
 }

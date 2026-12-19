@@ -152,6 +152,43 @@ impl Boundary {
         Self::Picket,
         Self::DryStoneWall,
     ];
+
+    /// Its family in asset-tooling's `village-garden` kit (asset-tooling#1187's contract: the
+    /// pieces `village-garden.kit.<family>.<role>`, `segment`, `post`, `gate`, a wall's `end`
+    /// and `corner`); none for a hedge, which is the shrubs'.
+    pub fn kit_family(self) -> Option<&'static str> {
+        match self {
+            Self::Hedge => None,
+            Self::Wattle => Some("fence-wattle"),
+            Self::PostAndRail => Some("fence-rail"),
+            Self::Picket => Some("fence-picket"),
+            Self::DryStoneWall => Some("wall-dry"),
+        }
+    }
+}
+
+/// A fruit tree's kind (#268), of asset-tooling's `village-garden` kit
+/// (`village-garden.kit.apple`, `-young`, and so on).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fruit {
+    Apple,
+    Pear,
+    Plum,
+}
+
+impl Fruit {
+    /// Its key in the kit, young or grown.
+    pub fn kit_key(self, young: bool) -> &'static str {
+        match (self, young) {
+            (Self::Apple, false) => "village-garden.kit.apple",
+            (Self::Apple, true) => "village-garden.kit.apple-young",
+            (Self::Pear, false) => "village-garden.kit.pear",
+            (Self::Pear, true) => "village-garden.kit.pear-young",
+            (Self::Plum, false) => "village-garden.kit.plum",
+            (Self::Plum, true) => "village-garden.kit.plum-young",
+        }
+    }
 }
 
 /// What lies beyond one edge of a plot (#268), which decides its boundary.

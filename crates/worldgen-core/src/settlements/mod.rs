@@ -47,14 +47,14 @@ pub use geometry::{Bounds, Rect};
 pub use layout::{Block, Green, Plot, Settlement};
 pub(crate) use placements::hedge_shrubs;
 pub(crate) use plots::garden_trees;
-pub use plots::{Content, Part, Piece, PlotBoundary};
+pub use plots::{Content, Part, Piece, PlotBoundary, Segment, fit_run};
 pub use region::{Road, suitability};
 pub use rules::{
     Band, Boundary, BoundaryRule, BoundaryRules, COBBLED_CORE, Context, Depth, DivisionRule, Edge,
-    EdgeKind, Era, FarmRules, GreenRules, KindRules, LaneRules, PATH_SURFACE, PartUse, PathRules,
-    Placement, PlacementRule, PlotRules, PlotSize, PlotUse, Profile, Prop, RegionRules, RoadRules,
-    SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind, VacantUse, WayKindRule,
-    WayLevel, WayStyle, WaySurface,
+    EdgeKind, Era, FarmRules, Fruit, GreenRules, KindRules, LaneRules, PATH_SURFACE, PartUse,
+    PathRules, Placement, PlacementRule, PlotRules, PlotSize, PlotUse, Profile, Prop, RegionRules,
+    RoadRules, SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind, VacantUse,
+    WayKindRule, WayLevel, WayStyle, WaySurface,
 };
 pub use ways::{
     Ground, Projection, SHOULDER, STATION, TRANSITION, WAY_FLOATS, Way, WayKind, WayMesh,

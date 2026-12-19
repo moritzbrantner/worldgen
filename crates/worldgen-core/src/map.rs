@@ -246,7 +246,7 @@ impl TerrainSurface {
             for content in &plot.contents {
                 let [cx, cz] = content.position;
                 let (radius, color) = match content.piece {
-                    Piece::FruitTree => (1.8, FRUIT_CROWN),
+                    Piece::FruitTree { .. } => (1.8, FRUIT_CROWN),
                     Piece::GardenTree(_) => (2.6, BROADLEAF_CROWN),
                     Piece::Prop(_) => (content.size[0].max(content.size[1]) * 0.5, PIECE),
                     Piece::Bed { .. } => continue,

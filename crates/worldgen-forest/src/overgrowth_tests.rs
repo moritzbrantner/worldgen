@@ -385,6 +385,8 @@ fn house_ivy_and_moss_keep_to_plain_walls() {
                     rocks: &[],
                     wetness: &wetness,
                     biomes: &biomes,
+                    tended: &[],
+                    bare: &[],
                 };
                 let mut plants = Vec::new();
                 on_building(&building, &ground, &sizes(), true, &mut plants);

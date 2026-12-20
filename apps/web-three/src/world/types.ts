@@ -65,6 +65,12 @@ export type ChunkSnapshot = {
    */
   tended?: Uint8Array;
   /**
+   * Per lattice vertex, how far people grow flowers, 0–255 (#268, `ChunkSnapshot::flowers`): the
+   * front gardens, where the meadow blooms on the lawn. Empty where none grow, absent from
+   * snapshots made before it.
+   */
+  flowers?: Uint8Array;
+  /**
    * Per lattice vertex, how much of the ground people keep bare, 0–255 (#259,
    * `ChunkSnapshot::bare`): the roads, streets and houses' clearings, where no grass grows. Empty
    * where none is, absent from snapshots made before it.

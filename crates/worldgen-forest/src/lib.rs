@@ -708,6 +708,11 @@ pub struct Ground<'a> {
     pub rocks: &'a [WorldInstance],
     pub wetness: &'a [f32],
     pub biomes: &'a [u8],
+    /// How far people tend and keep bare the ground at each vertex, `0..=255`
+    /// (`ChunkSnapshot::tended`, `bare`; empty: none): no forest floor lies in a garden, a yard
+    /// or on a path (#268).
+    pub tended: &'a [u8],
+    pub bare: &'a [u8],
 }
 
 impl<'a> Ground<'a> {
@@ -719,6 +724,8 @@ impl<'a> Ground<'a> {
             rocks: &chunk.rocks,
             wetness: &chunk.wetness,
             biomes: &chunk.biomes,
+            tended: &chunk.tended,
+            bare: &chunk.bare,
         }
     }
 
@@ -855,6 +862,20 @@ impl<'a> Ground<'a> {
     }
 
     /// Whether a building's clearing, `margin` wider, covers `(x, z)`.
+    /// Whether people keep the ground at the lattice vertex nearest `(x, z)` (#268): mown or
+    /// bare by half or more.
+    fn kept(&self, x: f32, z: f32) -> bool {
+        let Some((x0, z0, step)) = self.frame() else {
+            return false;
+        };
+        let side = self.resolution as usize + 1;
+        let index =
+            |v: f32, origin: f32| (((v - origin) / step).round().max(0.0) as usize).min(side - 1);
+        let vertex = index(z, z0) * side + index(x, x0);
+        let at = |layer: &[u8]| layer.get(vertex).copied().unwrap_or(0) >= 128;
+        at(self.tended) || at(self.bare)
+    }
+
     fn built(&self, x: f32, z: f32, margin: f32) -> bool {
         self.buildings.iter().any(|b| b.clears(x, z, margin))
     }
@@ -1037,6 +1058,7 @@ pub fn understory(trees: &[WorldInstance], ground: &Ground) -> Vec<Plant> {
             if normal.y < UNDERSTORY_SLOPE
                 || height < p[1] - UNDERSTORY_DROP
                 || ground.built(x, z, 0.5)
+                || ground.kept(x, z)
             {
                 return;
             }
@@ -2091,6 +2113,8 @@ mod tests {
             rocks: &[],
             wetness: &[],
             biomes: &[],
+            tended: &[],
+            bare: &[],
         };
         let (h, n) = ground.sample(3.0, 5.0).unwrap();
         assert!((h - 1.5).abs() < 1e-5);
@@ -2105,6 +2129,8 @@ mod tests {
             rocks: &[],
             wetness: &[],
             biomes: &[],
+            tended: &[],
+            bare: &[],
         };
         // Cell (row 1, column 1) spans x, z -16..0; its d corner is the raised vertex.
         let (below, _) = ground.sample(-12.0, -12.0).unwrap(); // a-b-c triangle

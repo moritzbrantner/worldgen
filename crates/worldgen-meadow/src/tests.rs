@@ -69,6 +69,7 @@ impl Lattice {
             shade: &self.shade,
             clearings: &[],
             tended: &[],
+            flowers: &[],
             bare: &[],
         }
     }
@@ -712,4 +713,53 @@ fn tended_ground_grows_a_mown_lawn_fading_into_the_meadow() {
             assert_eq!(*cover, [0; SPECIES]);
         }
     }
+}
+
+/// Flowers people grow bloom on the lawn (#268): on a mown lawn nothing wild blooms, but where
+/// the front gardens grow flowers (`Source::flowers`) it blooms in clumps and the kit's flower
+/// clusters stand there, a pure function of the position, so neighbouring chunks agree.
+#[test]
+fn grown_flowers_bloom_on_the_lawn() {
+    let (a, b) = (Lattice::flat([0, 0], 32), Lattice::flat([1, 0], 32));
+    let full = |lattice: &Lattice| vec![255u8; lattice.positions.len() / 3];
+    let (ta, tb) = (full(&a), full(&b));
+    let lawn = Source {
+        tended: &ta,
+        ..a.source()
+    };
+    let (fa, fb) = (full(&a), full(&b));
+    let grown = Source {
+        tended: &ta,
+        flowers: &fa,
+        ..a.source()
+    };
+    let grown_b = Source {
+        tended: &tb,
+        flowers: &fb,
+        ..b.source()
+    };
+    let vertices = a.positions.len() / 3;
+    assert!((0..vertices).all(|v| bloom(&lawn, v) == 0.0));
+    let blooming = (0..vertices).filter(|&v| bloom(&grown, v) > 0.5).count();
+    // In clumps: much of it, not all.
+    assert!(
+        blooming * 5 > vertices && blooming < vertices,
+        "{blooming} of {vertices}"
+    );
+    // The shared border blooms alike from both chunks.
+    for row in 0..33 {
+        assert_eq!(bloom(&grown, row * 33 + 32), bloom(&grown_b, row * 33));
+    }
+    let flowers = place(&grown)
+        .iter()
+        .filter(|p| p.species.is_flower())
+        .count();
+    assert!(flowers > 200, "{flowers} flower clusters");
+    assert_eq!(
+        place(&lawn)
+            .iter()
+            .filter(|p| p.species.is_flower())
+            .count(),
+        0
+    );
 }

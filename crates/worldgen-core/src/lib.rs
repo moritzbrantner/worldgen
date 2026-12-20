@@ -257,6 +257,10 @@ pub struct ChunkSnapshot {
     /// the gardens, house plots and village greens the settlements' lawn rule names, where the
     /// grass is a mown lawn. Empty where nothing tends the chunk. Presentation only.
     pub tended: Vec<u8>,
+    /// Per lattice vertex, how far people grow flowers there in `0..=255` (#268, [`tended_layer`]
+    /// of [`SettlementPlan::flower_areas`]): the front gardens the settlements' flowers rule
+    /// names, where the meadow blooms on the lawn. Empty where none grow. Presentation only.
+    pub flowers: Vec<u8>,
     /// Per lattice vertex, how much of the ground people keep bare in `0..=255` (#259,
     /// [`SettlementPlan::bare_at`]): the roads and streets, and the houses' clearings, whichever
     /// chunk owns the house. No grass grows there. Empty where none is. Presentation only.
@@ -535,10 +539,11 @@ fn generate_surface_chunk(
     let buildings = plan.owned_buildings(coord, config.size);
     let (cave_positions, cave_indices) = massing(&buildings);
     let tended = tended_layer(&positions, &plan.tended_areas());
+    let flowers = tended_layer(&positions, &plan.flower_areas());
     // The ways' own surfaces (#266), on the drawn ground.
     let ways = if settled {
         settlements::ribbons(
-            plan.ways(),
+            plan.surfaces(),
             &settlements::Ground {
                 origin: [
                     vertex_world_coordinate(coord.x, 0, config.resolution, step, config.size),
@@ -576,6 +581,7 @@ fn generate_surface_chunk(
         wetness,
         ground,
         tended,
+        flowers,
         bare,
         ways,
         cave_positions,
@@ -612,8 +618,14 @@ fn massing(buildings: &[BuildingPlacement]) -> (Vec<f32>, Vec<u32>) {
     (positions, indices)
 }
 
-/// How far (m) apart the samples measuring the levelled ground's slope stand.
-const LEVEL_PROBE: f32 = 0.5;
+/// How far (m) either side of a vertex the levelled ground's slope is
+/// measured: the finest lattice's step (#268), so the normal is the slope of
+/// the drawn triangles round it at every level of detail that grows grass.
+/// Finer (0.5 m before), it caught the 1 m shoulder at a way's edge as a bank
+/// too steep for grass (to 38°), which the 2 m lattice draws at about 20°:
+/// the grass thinned there and a pale band of ground showed along the
+/// streets, in front of the houses that stand at them.
+const LEVEL_PROBE: f32 = 2.0;
 
 /// One vertex of the drawn ground: what a chunk's lattice and the far
 /// terrain's seams along it both draw there (#266), so the two meshes meet.
@@ -647,15 +659,19 @@ pub(crate) fn ground_vertex(
     let sample = surface.sample_with(x, z, memo);
     let gradient = surface.gradient_with(x, z, memo);
     let shore = surface.shore_with(x, z, memo);
-    let way = plan
+    let (worn_surface, way) = plan
         .and_then(|plan| plan.surface_at(point))
-        .map_or(0.0, |(_, share)| share);
+        .map_or((ROAD, 0.0), |(surface, share)| (surface, share));
     let ford = if sample.water.is_wet() { way } else { 0.0 };
-    let bare = plan.map_or(0.0, |plan| plan.house_bare(point).max(way));
+    let house = plan.map_or(0.0, |plan| plan.house_bare(point));
+    let bare = house.max(way);
     let (height, normal) = match plan {
         Some(plan) => levelled_ground(surface, plan, point, &sample, &gradient, &shore, memo),
         None => (sample.height, gradient.normal),
     };
+    // Worn ground takes the colour of what wears it (#268): a way's or a bed's
+    // surface, trodden earth round a house.
+    let worn_color = if way >= house { worn_surface } else { ROAD }.color();
     let color = mix(
         shore_color(
             terrain_color(sample.height, gradient.slope, sample.biome),
@@ -663,7 +679,7 @@ pub(crate) fn ground_vertex(
             sample.water_depth(),
             &shore,
         ),
-        ROAD,
+        worn_color,
         worn(bare),
     );
     GroundVertex {
@@ -717,9 +733,11 @@ pub(crate) fn levelled_ground(
     (height, [-gx / length, 1.0 / length, -gz / length])
 }
 
-/// The road's colour on the ground (#259): trodden earth and gravel.
-const ROAD: [f32; 3] = [0.43, 0.38, 0.30];
-/// How far a road's ground takes [`ROAD`]'s colour.
+/// What the ground round a house is worn to (#259, #268): trodden earth, in
+/// its colour ([`settlements::WaySurface::color`]). A way's ground takes its
+/// own surface's colour.
+const ROAD: settlements::WaySurface = settlements::WaySurface::Earth;
+/// How far worn ground takes its wearer's colour.
 const ROAD_TINT: f32 = 0.85;
 /// The share of bare ground (`ChunkSnapshot::bare`) from which it is
 /// coloured as a road in full (#263): where the grass thins out at a road's
@@ -824,6 +842,15 @@ fn scenery(
             }
         }
     }
+    // The plots' broadleaf garden trees (#268), owned by the chunk holding
+    // their trunks.
+    let [origin_x, origin_z] = chunk_origin(coord, config.size);
+    trees.extend(settlements::garden_trees(
+        &plan,
+        surface,
+        origin_x..origin_x + config.size,
+        origin_z..origin_z + config.size,
+    ));
     let rocks = rocks::rocks_of(coord, lattice, &mut water_memo);
     // Then the hedges the settlement rules place: along the gardens' edges,
     // the fields' borders and the forests' edges, after the lattice's shrubs.
@@ -881,6 +908,21 @@ fn adjacent_trees(coord: ChunkCoord, lattice: &mut PlantLattice<'_>) -> Vec<Worl
             }
         }
     }
+    // The neighbours' garden trees (#268): the chunk's plan reaches
+    // `PLAN_MARGIN` beyond it, farther than any crown.
+    let plan = lattice.plan(coord);
+    let (near_x, near_z) = (
+        ox - CROWN_REACH..ox + config.size + CROWN_REACH,
+        oz - CROWN_REACH..oz + config.size + CROWN_REACH,
+    );
+    trees.extend(
+        settlements::garden_trees(&plan, lattice.surface, near_x, near_z)
+            .into_iter()
+            .filter(|tree| {
+                let [x, _, z] = tree.position;
+                !((ox..ox + config.size).contains(&x) && (oz..oz + config.size).contains(&z))
+            }),
+    );
     trees
 }
 

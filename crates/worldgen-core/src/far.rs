@@ -34,8 +34,7 @@ use std::sync::Arc;
 
 use crate::{
     Biome, ChunkCoord, SettlementPlan, TerrainSurface, chunk_plan, fbm, ground_vertex,
-    map::way_color, settlements::Bounds, smoothstep, surface::WaterMemo, terrain_color,
-    tree_threshold,
+    settlements::Bounds, smoothstep, surface::WaterMemo, terrain_color, tree_threshold,
 };
 
 /// How far (m) from the centre chunk the far terrain draws the ways (#266):
@@ -99,7 +98,7 @@ fn far_way(
             );
         let share = (width / step * 4.0).min(1.0) * near * FAR_WAY_TINT;
         if share > best.map_or(0.0, |(_, s)| s) {
-            best = Some((way_color(way.surface_along(p.along)), share));
+            best = Some((way.surface_along(p.along).color(), share));
         }
     }
     let fade = 1.0 - smoothstep(FAR_WAYS * 0.7, FAR_WAYS, from);

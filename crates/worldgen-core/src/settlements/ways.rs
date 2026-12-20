@@ -38,6 +38,19 @@ pub enum WayKind {
     Ring,
     /// A back lane into the land between two main streets.
     Lane,
+    /// A path within a plot (#268): from a door to the street, down a
+    /// kitchen garden.
+    Path,
+    /// A patch of a plot's ground (#268): a bed's soil, a yard's earth.
+    Patch,
+}
+
+impl WayKind {
+    /// Whether it is a plot's ground (#268), not a way between plots: drawn
+    /// as a way is, never levelled, and nothing keeps clear of it.
+    pub fn is_ground(self) -> bool {
+        matches!(self, Self::Path | Self::Patch)
+    }
 }
 
 /// Every how many metres along a way its levelled height is kept.
@@ -633,8 +646,13 @@ pub fn ribbons<'a>(ways: impl IntoIterator<Item = &'a Way>, ground: &Ground) -> 
             // fading there; a way's own ends fade in.
             let first = index == 0;
             let last = index + 1 == way.surfaces.len();
-            let fade_in = if first { END_FADE } else { TRANSITION };
-            let fade_out = if last { END_FADE } else { TRANSITION };
+            // A plot's patch of ground ends as crisply as its edges (#268).
+            let end = match way.kind {
+                WayKind::Patch => way.style.edge.max(0.05),
+                _ => END_FADE,
+            };
+            let fade_in = if first { end } else { TRANSITION };
+            let fade_out = if last { end } else { TRANSITION };
             let from = if first {
                 0.0
             } else {

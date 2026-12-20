@@ -5,8 +5,10 @@ Owner direction from the grill of 2026-12-18/19 (step 4 of the grass plan:
 implemented ([First look (#259)](#first-look-259)), its villages grow with
 the land ([#263](#villages-that-grow-with-the-land-263)), and their ways have
 kinds and smooth surfaces of their own over denser cores
-([#266](#way-kinds-smooth-roads-and-denser-cores-266)); the rest is direction,
-and the issues below track the work.
+([#266](#way-kinds-smooth-roads-and-denser-cores-266)), and their plots have
+uses, contents and boundaries by rule, along cobbled streets that read as
+stone ([#268](#plot-contents-and-readable-cobbled-streets-268)). The rest is
+direction, and the issues below track the work.
 
 ## What the visitor experiences
 
@@ -86,7 +88,8 @@ scatter by density.
    benches; buildings split from their plots.
 3. **Towns and other eras.** Larger settlements, modern streets and buildings,
    paved squares and parks.
-4. Later: footpaths, fields, orchards and pastures round villages.
+4. Later: footpaths and fields round villages (orchards and pastures on
+   the village plots came with #268).
 
 ## First look (#259)
 
@@ -856,15 +859,340 @@ on WebGPU and 1.4 ms of wall time on WebGL 2, and `house` by 0.9 and 1.5 ms,
 among fewer hedges. The rest is within the spread between rounds. The far
 terrain's first build goes from 7–13 to 74–115 ms, once.
 
+## Plot contents and readable cobbled streets (#268)
+
+#267's villages were empty: houses stood in open meadow like a park. Their
+cobbled streets read as dark brown earth from the walk-in and from above, a
+pale band ran along the walk-in's street, and pale patches showed round the
+houses and their door paths. #268 fills the plots from the rules, top-down
+from each plot's shape, and fixes the streets' look. Every change is rule data
+and the levels that read it, in one new level of the plan, `settlements::plots`.
+
+### Plot uses and their parts
+
+- **A use for every plot** (level 4, `KindRules::vacant`). A plot with a
+  house is a `House` plot. One without is a kitchen garden (`Garden`), an
+  `Orchard` or a `Pasture`, by how far out it lies: kitchen gardens by the
+  green (55 %, 15 % at the outline), pastures at the edge (10 % to 50 %),
+  orchards between (35 %). A plot too steep for a house, or whose ground
+  rises more than 2.2 m across it (`PlotRules::steep_rise`), takes only the
+  steep uses: an orchard or a pasture, never empty. `Meadow` is gone.
+- **Parts, front to back** (`DivisionRule`). A plot is split along its depth
+  into bands, as CGA's `Subdiv` splits a lot (Müller et al. 2006). This is
+  the toft and croft of the excavated medieval villages (Beresford and Hurst,
+  *Deserted Medieval Villages*, 1971): the house and its garden on the
+  street, the land behind for food and beasts.
+
+  | Plot | Frontage | Bands, front to back |
+  | --- | --- | --- |
+  | House (cottage) | under 12.5 m | front garden to 1 m behind the house; kitchen garden |
+  | House | 12.5–19 m | front garden; kitchen garden (55 % of the rest), then an orchard; or a kitchen garden alone (45 %) |
+  | House (farmstead) | from 19 m | front garden; a 9 m yard, a kitchen garden (45 %) and an orchard; or a 10 m yard and a paddock (45 %) |
+  | Garden, orchard, pasture, green | any | one part of its use |
+
+  A band shallower than 4 m joins the one before it (`PlotRules::least_part`),
+  so no slivers are left. The parts tile the plot exactly
+  (`every_plot_has_a_use_with_contents`).
+
+### Contents, part by part
+
+The placement rules name parts (`Context::InPart`). Each part is filled with
+points first (trees, then pieces), then ground that keeps clear of them:
+
+| Part | Contents | Drawn now with |
+| --- | --- | --- |
+| Front garden | mown lawn, flowers grown on it (`Placement::Flowers`) | the lawn grass; the meadow's flower clusters (`ChunkSnapshot::flowers`) |
+| Kitchen garden | a 0.9 m path down its middle, through a back gate when it is the plot's last part; dug beds 1.3 m deep, 0.6 m apart, either side of it (`Placement::Beds`); crops every 0.45 m on the beds; a broadleaf tree in a back corner of one in three; a water butt by the house of some | path and beds as ground (trodden earth, the set's `mud` for dug soil); the tree from `greyhaven-trees`; crops and butt wait for the garden kit |
+| Orchard | fruit trees in a quincunx aligned with the plot, 6 × 6.5 m (`Placement::Trees`), apple, pear and plum, young and grown; mown under them | the lawn grass; the fruit trees wait for the garden kit |
+| Yard | packed earth (`Placement::Ground`); a woodpile and chopping block against the house's back wall, a handcart in a corner, a trough by the gate of some; a broadleaf tree in one in three | earth as ground; the pieces wait for the garden kit |
+| Pasture | grazed meadow, not mown; a trough by its gate; a haystack in a corner of some; one or two shade trees | the meadow grass; the trees from `greyhaven-trees`; trough and haystack wait for the garden kit |
+| Green | mown lawn | the lawn grass |
+
+In the 3.2 km round the spawn the plan holds 610 front gardens, 547 kitchen
+gardens, 208 orchards, 41 yards, 137 pastures and 20 greens, with 3 338 beds,
+871 fruit trees and 273 garden trees.
+
+The paths, beds and yards are the settlement's ground (`Settlement::grounds`).
+They are `Way`s of their own kinds (`WayKind::Path`, `Patch`), drawn as the
+ways' ribbons are, on the drawn triangles and cut at the chunk's border
+([#266](#way-kinds-smooth-roads-and-denser-cores-266)). They are never levelled
+and never keep scenery off. A patch ends as crisply as its edge, and a bed is
+bare to its edge (`PATCH_VERGE`). On the 2 m lattice the walks between the
+beds are dug soil too, so a kitchen garden reads as dug ground in rows. A
+path is bare under its middle only (`PATH_VERGE`) and the lawn grows to its
+edge. The door's path is one of them now, not a stripe of bare lattice. The
+garden trees are scenery trees, owned by the chunk holding the trunk and
+listed by the neighbours their crowns reach
+(`garden_trees_are_in_exactly_one_chunk_at_every_level_of_detail`). The
+forest floor (ferns, litter, dead wood) no longer lies on mown or bare ground
+(`worldgen_forest::Ground::kept`).
+
+**Flowers on the lawn.** A front garden is mown; the meadow blooms nothing
+wild on a lawn (#255). The flowers rule lays a layer of its own,
+`ChunkSnapshot::flowers` (the front gardens as tended areas,
+fading over 0.8 m). The meadow blooms there whatever the mowing, in clumps
+2.5 m across (`worldgen_meadow::bloom`). It reaches the native viewer and both
+browser lanes through the same generation path as `tended`, with no per-lane
+code. Untended front gardens were tried first: on the drylands the villages
+stand on, the wild sward is sparse and pale, and the houses stood in pale
+patches.
+
+### Boundaries: one rule over the plots' edges
+
+Each edge of a plot is classed by what lies beyond it: a way (`Street`), a
+neighbour's side (`Neighbour`, within 3.5 m), the plot behind (`Back`) or open
+land (`Field`). The plot's wealth (60 % by how near the green, the rest drawn)
+and the era pick the boundary from `BoundaryRule`s:
+
+| Beyond | Houses and kitchen gardens | Orchards and pastures |
+| --- | --- | --- |
+| Street | dry-stone wall or wattle (wealth from 0.65), else wattle, a hedge or open | post and rail, a hedge |
+| Neighbour | wattle or open: a street's houses read as a row, never hedged (#266) | post and rail, sometimes a hedge |
+| Back | a hedge, or a dry-stone wall behind the better plots | the same |
+| Field | a hedge or wattle | post and rail or a hedge |
+
+Picket fences are a later era's. A shared edge is built once, by the plot cut
+first (`a_shared_edge_is_bounded_once`). A gate opens where a path meets a
+boundary: the door's path through the front, the kitchen garden's through the
+back, a 3 m field gate into an orchard or pasture, a farm's at its gate. A
+house standing at the street (its steps within 2 m of the front) leaves its
+frontage open. In the region there are 1 150 hedged, 928 wattle, 536 post and
+rail and 77 walled edges, with 950 gates; 848 paths leave their plots, every
+one through a gate or an opening
+(`boundaries_follow_plot_edges_with_gates_where_paths_cross`).
+
+Hedges are drawn now: the boundary rule's hedged runs, a bush every 1.7 m,
+0.8 m inside the edge. They replace #266's three plot hedge rules. Fences
+and walls are strung by asset-tooling#1187's contract, the reference for
+`fitRunEdge`, so wiring them in is data:
+
+- pieces `village-garden.kit.<family>.<role>`, each from its pivot along +x
+  (`Boundary::kit_family`);
+- `n = max(1, ⌈E / (length · stretch)⌉)` segments a run of length E, each
+  stretched by `E / (n · length)` (`settlements::fit_run`,
+  `PlotBoundary::segments`, `boundaries_string_with_the_kits_segments`).
+
+The fruit trees carry their kit keys (`Fruit::kit_key`).
+
+### Cobbles that read, and the pale band and patches
+
+- **The layer's mean colour.** The textured ground's layers are tinted to the
+  vertex colours over their mean (`GroundLayers::tint`, #127), about 1.5 to 2
+  times their albedo. The ways' ribbons drew their layers untinted. So every
+  ribbon was half as bright as the ground round it: cobbles and gravel read
+  as dark earth, and the worn ground fading out of a ribbon's edge (one pale
+  `ROAD` colour for every way) read as a pale band. Each surface now has its
+  colour on the ground's vertex scale (`WaySurface::color`): the set's
+  `meanColor` brightened as the ground's are, the cobbles a grey stone. The
+  scene tints the ribbon's layer to it (`worldgen_scene::ways::way_tint`),
+  and the ground under and round a way takes the same colour, the far terrain
+  too. The ribbon then fades into ground of its own colour, and the cobbled
+  core reads grey against the gravel's and earth's brown from the walk-in and
+  from 50 m up. render-engine's layered surfaces do not apply the layers'
+  declared macro variation yet (render-engine#599).
+- **The pale band along the street.** The street's levelled shoulder is 1 m
+  wide on a 2 m lattice. The ground's normals were measured 0.5 m either side
+  of each vertex, so they caught the shoulder as a bank of up to 38°, steeper
+  than the drawn triangles (about 20°). The grass thins from 22°, so a band of
+  thin grass showed the ground's colour along the street, and in front of the
+  houses that stand at it. The normals are now measured a lattice step either
+  side (`LEVEL_PROBE`, 2 m): the slope of the drawn triangles, the same at
+  every level of detail.
+- **The pale patches round houses and paths.** A house's ground is bare from
+  1.4 m inside its walls (`HOUSE_SKIRT`, was 0.4 m), a lattice step in, so no
+  vertex outside the walls is bare. The door's path is its own ribbon and bare
+  only under its middle. Worn ground takes its wearer's colour, not the pale
+  `ROAD`. The grass still thins over a lattice cell where a bed or path ends;
+  exact clearings need render-engine#600.
+
+References ([techniques](techniques.md#settlements)): Müller et al. 2006
+(CGA's `Subdiv`) for the plots' parts; Beresford and Hurst 1971 for the toft
+and croft; Horizon Zero Dawn's placement (GDC 2017) for contents by part and
+footprint; asset-tooling#1187's run fit (`fitRunEdge`) for the boundaries; and,
+for the streets, the terrain tint by a layer's mean colour that the textured
+ground already uses (#127).
+
+**How to extend.** A new use of a plot is a `PlotUse` with its
+`DivisionRule`s. A new part is a `PartUse` and the placement rules naming it.
+A new thing in a part is a `Placement` in a `Context::InPart` rule. A new
+boundary is a `Boundary` with its kit family and the `BoundaryRule`s that
+draw it, by edge, use, era and wealth. A town's era adds its own rows: picket
+fences, railings, paved yards. When the garden kit is published, a layer in
+`worldgen-scene` draws `Piece::FruitTree`, `Piece::Prop`, the beds' crops
+(`Content::crops`) and the fenced runs (`PlotBoundary::segments`) from the
+plan, and the fetch script gains the release. Nothing in the rules changes.
+
+### Streaming
+
+Every plot's parts, boundaries and contents are laid with its settlement, a
+pure function of the world and the rules, read on the world's own seeds
+(the steep rise too). So they agree whichever chunk asks
+(`plans_are_deterministic_and_agree_whichever_area_asks`). The flowers layer
+agrees across chunk borders at every level of detail as the tended layer does
+(`roads_plots_and_gardens_agree_across_chunk_borders_at_every_level_of_detail`).
+The garden trees and hedge bushes are owned by the chunk holding them.
+`SETTLEMENT_REACH` stands: the contents read no surface the edit of an area's
+seeds could move beyond it, and a garden tree's height is the final surface's
+at its trunk, as every tree's.
+
+### Tests
+
+New invariants (`settlements/tests.rs`, `worldgen-meadow`, `worldgen-scene`):
+
+- `every_plot_has_a_use_with_contents`: every plot is divided into parts that
+  tile its depth, each holding what its use stands for, every content in its
+  part and out of the house;
+- `no_steep_plot_is_left_empty`: a plot without a house whose ground rises
+  more than the rule's 2.2 m is an orchard or a pasture, with contents;
+- `boundaries_follow_plot_edges_with_gates_where_paths_cross`: every run and
+  gate on its plot's edge and inside it, runs and gates apart, each edge
+  bounded once, every path out of a plot through a gate or an opening, every
+  kind of the era drawn;
+- `a_shared_edge_is_bounded_once`,
+  `boundaries_string_with_the_kits_segments`,
+  `garden_trees_are_in_exactly_one_chunk_at_every_level_of_detail`;
+- `grown_flowers_bloom_on_the_lawn` (meadow),
+  `a_way_layer_is_tinted_to_its_surface_colour_on_average` (scene).
+
+Changed by design: the lawn rule mows parts, not plots (pastures and yards are
+not mown); the hedges stand on hedged boundaries; the plots without a house
+are mostly orchards and pastures; the door's path is a ribbon.
+
+### Stills
+
+The region round the spawn, 3.2 km across, north up, `main` and after
+(`settlement_map OUT.png --extent 1600 --metres-per-pixel 4`): the plots
+hold their uses now, kitchen gardens and yards brown, orchards with their
+trees.
+
+![The region, main and after](images/settlements-268-region.jpg)
+
+The village at (289, −464): the map at 0.25 m a pixel (`--centre 289,-464
+--extent 90 --metres-per-pixel 0.25`) and natively from 50 m up (`--view
+289,-405,-90,-50,50`), `main` and after. On the map: the dug kitchen gardens
+behind the houses with their paths, orchards' fruit trees, yards, paddocks,
+garden trees and the boundaries along the plots' edges. From above: the
+cobbled core grey against the gravel streets, beds behind the houses, hedges
+at the plots' backs, no pale patches round the houses. The fences, walls and
+fruit trees are on the map only until the garden kit is published.
+
+![The village from above, main and after](images/settlements-268-village-above.jpg)
+
+Walking in along the west street (`--view 176.8,-414.1,1.3,-4`), `main` and
+after: native, WebGPU and WebGL 2. The pale band left of the street is gone:
+the front gardens' lawn comes down to the street's verge, hedges line the
+plots' backs and field edges.
+
+![Walking in, main and after](images/settlements-268-walk-in.jpg)
+
+A cottage's kitchen garden from behind (`--view 250.8,-430.9,-38.5,-20,5`)
+and a farmstead's yard and paddock (`--view 271.1,-495.9,122.1,-22,4`),
+natively, `main` and after; the kitchen garden on WebGPU and WebGL 2. The
+beds lie in rows either side of the path to the back hedge, a birch in the
+corner; the yard is packed earth behind the house. Crops, the woodpile, cart
+and trough wait for the garden kit.
+
+![A kitchen garden and a yard](images/settlements-268-garden.jpg)
+
+A cobbled street by the green at walking distance (`--view 318,-457,175,-8`):
+`main` and after natively, after on WebGPU and WebGL 2. The cobbles read as
+grey stone and meet the lawn without a brown halo.
+
+![A cobbled street](images/settlements-268-cobbles.jpg)
+
+### Digests and counts
+
+The same-seed digests change by design: garden trees and hedges move, the
+ground's colours, normals, bare and tended layers change and the flowers layer
+is new. The collision digest stands: the levelled heights are unchanged, and
+only the normals are measured farther apart. River route, `main` → after
+(`main`'s are #267's):
+
+| | `main` | After |
+| --- | --- | --- |
+| Snapshot digest | `e6c8cd6a78c8b412` | `43d5bee5afcec2fd` |
+| Collision digest | `e0260fad07593a4f` | `e0260fad07593a4f` |
+| Trees / shrubs / rocks along the route | 10 262 / 6 673 / 4 373 | 10 305 / 7 095 / 4 373 |
+| Building collision triangles (near field, 85 chunks) | 6 456 | 6 456 |
+
+The scene acceptance fixture's `house` view sees 64 shrubs and 12 trees
+round it (20 and 10 before): the hedges at the plots' backs and fields and
+the garden trees (`crates/worldgen-core/fixtures/acceptance-green-hills.json`).
+
+### Cost
+
+**Generation.** `chunk_stages` (49 chunks, one thread, three repeats, warm,
+fastest of two alternated rounds): round the origin, resolution 32 / 16 / 8
+stay at 8.8 / 4.3 / 3.0 ms a chunk. Round the village at (289, −464) they go
+from 13.0 / 4.6 / 3.0 to 15.6 / 5.2 / 3.1 ms: every lattice vertex in a
+village asks the plots' beds and paths for its surface, and there are a few
+hundred of them a village.
+
+**Frames, native.** High, 1280 × 720, RTX 3060 Ti (NVIDIA 595.112.07),
+2026-12-19. `main` and after alternated twice under the GPU timing lease.
+Each figure is the fastest GPU median (120 frames a view) of its side, ± half
+the spread over the rounds. **Contaminated**: Brave's GPU process, Nautilus
+and ptyxis held GPU contexts before and after every run.
+
+| View | `main` GPU (ms) | After GPU (ms) |
+| --- | ---: | ---: |
+| `water` | 3.94 ± 0.00 | 3.94 ± 0.05 |
+| `grass` | 3.72 ± 0.01 | 3.75 ± 0.01 |
+| `rock` | 4.22 ± 0.00 | 4.23 ± 0.00 |
+| `house` | 3.56 ± 0.00 | 3.77 ± 0.00 |
+| `landscape` | 3.69 ± 0.00 | 3.67 ± 0.01 |
+| The village walk-in (`view`) | 2.95 ± 0.01 | 3.51 ± 0.01 |
+| Route median | 5.37 ± 0.04 | 5.32 ± 0.02 |
+
+At the walk-in 4 091 instances are in view after against 3 788 (the hedges at
+the plots' backs and fields, the garden trees). The lit pass goes from 1.36
+to 1.67 ms and the grass pass from 0.39 to 0.53 ms: the front gardens are
+mown lawn now, whose blades are denser than the drylands' sparse wild grass
+there. The ways' and plots' ribbons, beds and paths included, cost 0.13 ms in
+the transparent pass (0.11 before). The `house` view, among more hedges, is
+0.21 ms dearer; the route's median is 0.05 ms cheaper, within its spread. The
+far terrain's first build goes from 138 to 144 ms, once.
+
+**Frames, browser.** Chromium 161 (`river-route.py --view
+176.8,-414.1,1.3,-4`, 1920 × 1080, quality medium, the page's defaults).
+`main` and after alternated twice under the lease. The figures are WebGPU's
+GPU time and WebGL 2's wall time per frame (medians of 120 frames), fastest of
+each side ± half the spread. **Contaminated** as above. No page errors in any
+run.
+
+| View | WebGPU `main` → after (ms) | WebGL 2 `main` → after (ms) |
+| --- | ---: | ---: |
+| `water` | 6.93 ± 0.01 → 6.87 ± 0.05 | 13.3 ± 0.1 → 11.8 ± 0.9 |
+| `grass` | 6.51 ± 0.00 → 6.59 ± 0.03 | 11.3 ± 1.2 → 10.6 ± 0.4 |
+| `rock` | 6.72 ± 0.01 → 6.74 ± 0.02 | 13.2 ± 0.7 → 12.5 ± 0.6 |
+| `house` | 5.32 ± 0.16 → 5.90 ± 0.02 | 11.8 ± 1.8 → 12.4 ± 0.5 |
+| `landscape` | 6.00 ± 0.00 → 6.11 ± 0.01 | 13.5 ± 1.0 → 12.6 ± 0.2 |
+| The village walk-in (`view`) | 4.91 ± 0.00 → 5.49 ± 0.01 | 11.1 ± 1.3 → 11.8 ± 0.6 |
+| Flight interval p50 | 5.00 ± 0.05 → 4.80 ± 0.15 | 9.2 ± 0.2 → 9.1 ± 0.4 |
+
+The browser lanes follow the native viewer. The walk-in is 0.58 ms dearer on
+WebGPU and `house` 0.58 ms (more hedges and garden trees, the front gardens'
+lawn). On WebGL 2 the walk-in's 0.7 ms is within the spread between rounds;
+the other views and the flight are within it too.
+
 ## Known weaknesses
 
-- **Clearings and paths on the ground lattice.** The ways are their own
-  smooth surfaces now (#266), but the bare ground round each house and its
-  door path, the green's edge and the grass's coverage are per lattice vertex,
-  2 m apart near the eye. From above, small pale patches show where the grass
-  thins round houses and paths onto the ground's own colour.
-- **A faint ring round houses.** The lawn thins within about a metre of the
-  walls, a little lighter than the lawn beyond.
+- **The garden kit is not published yet.** Fences, walls and gates, fruit
+  trees, crops and yard pieces are laid in the plan and drawn on the map, but
+  not in 3D until asset-tooling#1187's `village-garden` release exists
+  (#268). Orchards read as mown lawn and the kitchen gardens as bare beds
+  until then; hedges, garden trees, beds, paths, yards and flowers are drawn.
+- **Grass on the ground lattice.** The grass's coverage is per lattice vertex,
+  2 m apart near the eye. The beds are dug in full with their walks, so a
+  kitchen garden is one block of soil. A path's lawn reaches its edge and
+  grows a little over it, and the grass thins over a lattice cell at the
+  ends of beds and paths. Exact clearings need render-engine#600 (#268).
+- **No macro variation on the ways.** A ribbon's layer is tinted to its
+  surface's colour on average; render-engine's layered surfaces do not vary
+  it over the 9 m the set declares (render-engine#599).
+- **Small parts.** A plot too shallow for a kitchen garden behind its house is
+  all front garden; a lone farm's plot (its house's clearing and 3.8 m) is
+  one. A farm's yard and paddock wait for larger farm plots.
 - **Bridges.** Four road crossings of the river are deeper than a ford and
   drawn as fords until asset-tooling#1181's bridge kit exists.
 - **Way layers mapped in the world.** render-engine's layered surfaces read

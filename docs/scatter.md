@@ -172,6 +172,38 @@ are pointwise over the whole window's placements and fields, so every tile
 sees the same bytes. The new settings are left out of the JSON and the
 fingerprint while unset, so no existing digest changes.
 
+### Scatter species through the grass (#173)
+
+`grass.scatter` grows small plants and stones through the grass (flowers,
+ferns, litter, pebbles) as coverage channels for render-engine's grass scatter
+(render-engine#368, `GrassTile::scatter`). Each scatter species names a
+`channel` (0 to 3) and grows by its `coverage` (0 to 1, default 1) times its
+responses: `elevation`, `slope`, `moisture`, `waterDistance`, the shaded
+`sun`, `soil` and `canopy` (the crowns' shade, 0 in the open to 1; 0
+everywhere without `grass.canopy`). Naming a grass species in `grass`
+multiplies it by that species' coverage, so meadow flowers grow only among
+the meadow grass. Nothing grows where the grass is excluded (water,
+settlements, exactly protected ground).
+
+`ScatterWorkbench::scatter_species` yields each species' UNORM8 coverage per
+ground sample; `scatter_channels` merges them into four bytes per sample, each
+channel the largest of its species, so a channel's habitat may be the union of
+several (stones on thin soil and along the water's edge). Which kit pieces
+grow on which channel, and their shares of it, stays the consumer's
+configuration (render-engine's `ScatterSpecies::channel` and `coverage`).
+Pointwise like the grass, so tile-invariant; left out of the JSON and the
+fingerprint while empty. render-engine's vegetation benchmark's channels as
+settings:
+
+```json
+"scatter": [
+  { "id": "flowers", "channel": 0, "grass": "meadow", "canopy": { "fall": [0.1, 0.6] } },
+  { "id": "woodland-floor", "channel": 1, "canopy": { "rise": [0.1, 0.6] } },
+  { "id": "thin-soil-stones", "channel": 2, "soil": { "fall": [0.12, 0.3] } },
+  { "id": "bank-stones", "channel": 2, "coverage": 0.8, "waterDistance": { "fall": [1.0, 3.5] } }
+]
+```
+
 ## Generation
 
 Each layer throws darts with rust-kernels' `priority_dart_throwing`
@@ -521,4 +553,5 @@ let grid = terrain.generate(terrain.full_rect());
 let eroded = ErosionWorkbench::new(&terrain, &grid, ErosionSettings::default())?.bake(InputSurface::Amplified)?;
 let scatter = ScatterWorkbench::new(&terrain, ScatterGround::from_eroded(&eroded), guides, settings, vec![])?;
 let (placements, grass) = (scatter.generate(scatter.window_rect(), u8::MAX), scatter.grass_species());
+let scatter_cover = scatter.scatter_channels(); // render-engine's GrassTile::scatter (#173)
 ```

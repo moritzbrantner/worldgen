@@ -14,7 +14,9 @@ use worldgen_core::{
     ScatterConflictKind, ScatterError, ScatterGround, ScatterGuideSource, ScatterGuides,
     ScatterRect, ScatterSettings, ScatterWorkbench, placement_diff, sort_placements,
 };
-use worldgen_core::{Band, CanopySettings, GrassSpeciesSettings};
+use worldgen_core::{
+    Band, CanopySettings, GrassSpeciesSettings, SCATTER_CHANNELS, ScatterSpeciesSettings,
+};
 
 struct Setup {
     terrain: AmplifiedTerrain,
@@ -447,7 +449,7 @@ fn ecology() -> ScatterSettings {
 fn ecology_off_by_default_changes_no_json_and_no_output() {
     let json = serde_json::to_value(ScatterSettings::default()).unwrap();
     assert!(json.get("sun").is_none() && json.get("sunReach").is_none());
-    for key in ["sun", "soil", "canopy", "species"] {
+    for key in ["sun", "soil", "canopy", "species", "scatter"] {
         assert!(json["grass"].get(key).is_none(), "grass.{key}");
     }
     for layer in json["layers"].as_array().unwrap() {
@@ -464,6 +466,7 @@ fn ecology_off_by_default_changes_no_json_and_no_output() {
     assert!(a.sun_field().is_empty() && a.soil_field().is_empty());
     assert_eq!(a.candidate().digest(), b.candidate().digest());
     assert!(a.grass_species().is_empty());
+    assert!(a.scatter_species().is_empty() && a.scatter_channels().channels.is_empty());
 }
 
 #[test]
@@ -562,4 +565,115 @@ fn the_sun_field_follows_the_slopes_aspect() {
         mean(&away)
     );
     assert!(towards.soil_field().iter().all(|s| (0.0..=1.0).contains(s)));
+}
+
+// --- scatter species through the grass (#173) --------------------------------
+
+/// The ecology with render-engine's vegetation benchmark's scatter channels
+/// (render-engine#368): meadow flowers among the meadow grass in the open,
+/// the woodland floor under the crowns' shade, and stony ground on thin soil
+/// and along the water's edge, both on channel 2.
+fn scatter_ecology() -> ScatterSettings {
+    let mut settings = ecology();
+    settings.grass.scatter = vec![
+        ScatterSpeciesSettings {
+            grass: Some("meadow".into()),
+            canopy: Band::new(None, Some([0.1, 0.6])),
+            ..ScatterSpeciesSettings::new("flowers", 0)
+        },
+        ScatterSpeciesSettings {
+            canopy: Band::new(Some([0.1, 0.6]), None),
+            ..ScatterSpeciesSettings::new("woodland-floor", 1)
+        },
+        ScatterSpeciesSettings {
+            soil: Band::new(None, Some([0.12, 0.3])),
+            ..ScatterSpeciesSettings::new("thin-soil-stones", 2)
+        },
+        ScatterSpeciesSettings {
+            coverage: 0.8,
+            water_distance: Band::new(None, Some([1.0, 3.5])),
+            ..ScatterSpeciesSettings::new("bank-stones", 2)
+        },
+    ];
+    settings
+}
+
+#[test]
+fn scatter_species_grow_by_their_own_responses_on_shared_channels() {
+    let setup = valley();
+    let a = workbench(&setup, scatter_ecology(), Vec::new());
+    let species = a.scatter_species();
+    let channels = a.scatter_channels();
+    let grass = a.grass_species();
+    let canopy = a.canopy_field();
+    let meadow = &grass[0].coverage.coverage;
+    assert_eq!(species.len(), 4);
+    assert_eq!(channels.channels.len(), a.ground().lattice.len());
+    let (mut open, mut shaded, mut stones) = (0u64, 0u64, 0u64);
+    for (i, sample) in channels.channels.iter().enumerate() {
+        // Each channel is the largest of its species; channel 3 grows nothing.
+        for (k, &value) in sample.iter().enumerate() {
+            let max = species
+                .iter()
+                .filter(|s| usize::from(s.channel) == k)
+                .map(|s| s.coverage.coverage[i])
+                .max()
+                .unwrap_or(0);
+            assert_eq!(value, max, "sample {i} channel {k}");
+        }
+        // Nothing grows in water; flowers never outgrow their meadow grass.
+        if a.ground().water[i] {
+            assert_eq!(*sample, [0; SCATTER_CHANNELS], "sample {i} in water");
+        }
+        assert!(sample[0] <= meadow[i].saturating_add(1), "sample {i}");
+        if canopy[i] > 0.6 {
+            shaded += u64::from(sample[1]);
+            assert_eq!(sample[0], 0, "no flowers under deep shade at {i}");
+        } else if canopy[i] == 0.0 {
+            open += u64::from(sample[1]);
+        }
+        stones += u64::from(sample[2]);
+    }
+    assert!(shaded > 0 && open == 0, "woodland floor {shaded} / {open}");
+    assert!(channels.channels.iter().any(|s| s[0] > 0), "no flowers");
+    assert!(stones > 0, "no stony ground");
+    // Deterministic, and part of the settings' identity.
+    let b = workbench(&setup, scatter_ecology(), Vec::new());
+    assert_eq!(channels, b.scatter_channels());
+    assert_ne!(
+        a.fingerprint(),
+        workbench(&setup, ecology(), Vec::new()).fingerprint()
+    );
+    // The scatter changes no placement or grass byte.
+    let without = workbench(&setup, ecology(), Vec::new());
+    assert_eq!(a.candidate().digest(), without.candidate().digest());
+    assert_eq!(a.grass_species(), without.grass_species());
+    // Round-trips through the settings' JSON.
+    let json = serde_json::to_value(scatter_ecology()).unwrap();
+    let back: ScatterSettings = serde_json::from_value(json).unwrap();
+    assert_eq!(back, scatter_ecology());
+}
+
+#[test]
+fn scatter_species_fail_closed() {
+    let setup = valley();
+    let refused = |edit: fn(&mut ScatterSpeciesSettings)| {
+        let mut settings = scatter_ecology();
+        edit(&mut settings.grass.scatter[0]);
+        matches!(
+            ScatterWorkbench::new(
+                &setup.terrain,
+                setup.ground.clone(),
+                setup.guides.clone(),
+                settings,
+                Vec::new()
+            ),
+            Err(ScatterError::Settings(_))
+        )
+    };
+    assert!(refused(|s| s.channel = 4));
+    assert!(refused(|s| s.coverage = 1.5));
+    assert!(refused(|s| s.grass = Some("moss".into())));
+    assert!(refused(|s| s.id = "woodland-floor".into()));
+    assert!(refused(|s| s.canopy = Band::new(Some([0.6, 0.1]), None)));
 }

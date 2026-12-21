@@ -106,8 +106,8 @@ impl<'a> Scenery<'a> {
 /// its downhill side (`slope`) and at its chimney (`chimney`), the one with
 /// the most door steps (`steps`), and the steepest one from 40, 100 and
 /// 200 m (`lod-40`, `lod-100`, `lod-200`), where its levels of detail
-/// change, and the slate-roofed building nearest the origin from 150 and
-/// 300 m (`slate-150`, `slate-300`, #161). Empty where no building stands.
+/// change, and the slate-roofed building nearest it from 150 and 250 m
+/// (`slate-150`, `slate-250`, #161). Empty where no building stands.
 /// Not in the structural fixture.
 pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<AcceptanceView> {
     let surface = TerrainSurface::new(world);
@@ -193,24 +193,32 @@ pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<A
             centre,
         ));
     }
-    // A slate-roofed building nearest the origin from 150 and 300 m along the diagonal, where
-    // its coarser roofs show (#161).
+    // The slate-roofed building nearest the steepest one from 150 and 250 m, where its coarser
+    // roofs show (#161): from the steepest one's downhill side turned by 45°, so the eye stays
+    // within the streamed ring around it (buildings are drawn in the ring only).
+    let near_steep =
+        |b: &&crate::BuildingPlacement| (b.position[0] - base[0]).hypot(b.position[2] - base[2]);
     if let Some(slate) = buildings
         .iter()
         .filter(|b| b.roof == crate::RoofVariant::Slate)
-        .min_by(|a, b| {
-            let distance = |b: &&crate::BuildingPlacement| b.position[0].hypot(b.position[2]);
-            distance(a).total_cmp(&distance(b))
-        })
+        .min_by(|a, b| near_steep(a).total_cmp(&near_steep(b)))
     {
+        let [dx, _, dz] = steep.to_world([downhill[0], 0.0, downhill[1]]);
+        let (dx, dz) = (dx - base[0], dz - base[2]);
+        let (dx, dz) = (
+            (dx - dz) * std::f32::consts::FRAC_1_SQRT_2,
+            (dz + dx) * std::f32::consts::FRAC_1_SQRT_2,
+        );
         let centre = [
             slate.position[0],
             slate.position[1] + 3.0,
             slate.position[2],
         ];
-        for (name, distance) in [("slate-150", 150.0), ("slate-300", 300.0)] {
-            let along = distance * std::f32::consts::FRAC_1_SQRT_2;
-            let (x, z) = (slate.position[0] + along, slate.position[2] + along);
+        for (name, distance) in [("slate-150", 150.0), ("slate-250", 250.0)] {
+            let (x, z) = (
+                slate.position[0] + dx * distance,
+                slate.position[2] + dz * distance,
+            );
             views.push(view(
                 name,
                 clear_of_ground(&surface, x, z, 6.0 + distance * 0.12),

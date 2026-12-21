@@ -33,6 +33,7 @@ use worldgen_meadow::{
 };
 use worldgen_scene::meadow::field_tile;
 pub use worldgen_scene::{
+    NormalMap,
     chunks::{Chunk as ChunkPayload, ChunkHandles, UploadStats},
     layers::{Layer, POSITION_QUANTUM, apply_water_reflections, water_surface},
 };
@@ -60,6 +61,10 @@ pub trait PagePayload: Sized {
     /// With the terrain's masks for the textured ground (#127), RGBA8 a vertex
     /// (`terrainMesh.ts`'s `surfaceMask`).
     fn with_surface_mask(self, mask: &[u8]) -> Self;
+
+    /// With a coarse level's normal map (#158): its `frame` and bytes as `worldgen-wasm` hands
+    /// them over (`NormalMap::frame`); empty bytes for none.
+    fn with_normal_map(self, frame: &[f32], rgba: &[u8]) -> Self;
 
     /// The chunk's plants (#155), packed by `worldgen_forest::pack` in the generation worker;
     /// malformed rows are left out.
@@ -100,7 +105,8 @@ impl Payload {
     /// The page's terrain mesh, the snapshot's water (with its #124 attributes), its rocks
     /// packed by `worldgen_rocks::pack`, its meadow patches packed by `worldgen-meadow` (#125),
     /// its building packed `worldgen_outpost::BUILDING_FLOATS`
-    /// floats (#126), its plants (#155), the textured ground's masks (#127), the ways' surfaces (#266) and `grass`, the
+    /// floats (#126), its plants (#155), the textured ground's masks (#127), the ways' surfaces
+    /// (#266), a coarse level's normal map with its frame (#158, empty for none) and `grass`, the
     /// cover of the grass field it grows (#156, `worldgen-wasm`'s `meadow_grass`, five bytes a
     /// lattice vertex; empty for none) on the lattice of the chunk at `x`, `z`, `size` metres
     /// across at `resolution`, whose vertices lead `positions`.
@@ -126,6 +132,8 @@ impl Payload {
         surface_mask: &[u8],
         ways: &[f32],
         way_indices: &[u32],
+        normal_map: &[u8],
+        normal_map_frame: &[f32],
         x: i32,
         z: i32,
         size: f32,
@@ -148,7 +156,8 @@ impl Payload {
             .with_grass(positions, grass, [x, z], size, resolution)
             .with_plants(plants)
             .with_surface_mask(surface_mask)
-            .with_ways(ways, way_indices),
+            .with_ways(ways, way_indices)
+            .with_normal_map(normal_map_frame, normal_map),
         )
     }
 }
@@ -190,6 +199,13 @@ impl PagePayload for ChunkPayload {
     fn with_surface_mask(self, mask: &[u8]) -> Self {
         Self {
             surface_mask: mask.to_vec(),
+            ..self
+        }
+    }
+
+    fn with_normal_map(self, frame: &[f32], rgba: &[u8]) -> Self {
+        Self {
+            normal_map: NormalMap::from_frame(frame, rgba.to_vec()),
             ..self
         }
     }
@@ -331,10 +347,17 @@ impl ChunkScene {
 
     /// Draws `mesh` as part `index` of the far terrain beyond the shown chunks
     /// (#150, #152), in compact vertices on a grid of `quantum` metres,
-    /// replacing what that part drew; `None` draws nothing there. Returns the
-    /// bytes uploaded.
-    pub fn set_far_part(&mut self, index: usize, mesh: Option<&MeshData>, quantum: f32) -> u64 {
-        self.scene.set_far_part(index, mesh, quantum, 0)
+    /// replacing what that part drew, over `normal_map` when given (#158, in
+    /// full vertices then); `None` draws nothing there. Returns the bytes
+    /// uploaded.
+    pub fn set_far_part(
+        &mut self,
+        index: usize,
+        mesh: Option<&MeshData>,
+        quantum: f32,
+        normal_map: Option<&NormalMap>,
+    ) -> u64 {
+        self.scene.set_far_part(index, mesh, quantum, 0, normal_map)
     }
 }
 

@@ -83,6 +83,8 @@ function buildFar(request: FarRequest) {
     part.normals.buffer,
     part.colors.buffer,
     part.indices.buffer,
+    part.normalMap.buffer,
+    part.normalMapFrame.buffer,
   ]);
   send({ type: "far", id: request.id, buildMs, mesh }, transfer);
 }

@@ -16,6 +16,7 @@ mod imported;
 mod land_use;
 mod landform;
 mod map;
+mod normal_map;
 mod review;
 mod rocks;
 mod route;
@@ -64,6 +65,7 @@ pub use imported::{
 };
 pub use land_use::{TendedArea, lobed, tended_at, tended_layer};
 pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
+pub use normal_map::{CHUNK_NORMAL_TEXEL, FAR_NORMAL_TEXELS_PER_STEP, NormalMap};
 pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, EditReview, ImpactChange, ImpactEntry, PlanEntry,
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
@@ -290,6 +292,11 @@ pub struct ChunkSnapshot {
     pub trees: Vec<WorldInstance>,
     pub shrubs: Vec<WorldInstance>,
     pub rocks: Vec<WorldInstance>,
+    /// The drawn ground's object-space normal map over the chunk (#158), for a level of detail
+    /// coarser than its heights ([`TerrainSurface::generate_chunk_mapped`]); `None` unless asked.
+    /// Presentation only.
+    #[serde(skip)]
+    pub normal_map: Option<NormalMap>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -391,7 +398,7 @@ pub fn generate_chunk(
     coord: ChunkCoord,
     config: ChunkConfig,
 ) -> Result<ChunkSnapshot, ChunkGenerationError> {
-    generate_surface_chunk(&TerrainSurface::new(world), coord, config)
+    generate_surface_chunk(&TerrainSurface::new(world), coord, config, None)
 }
 
 impl TerrainSurface {
@@ -403,7 +410,19 @@ impl TerrainSurface {
         coord: ChunkCoord,
         config: ChunkConfig,
     ) -> Result<ChunkSnapshot, ChunkGenerationError> {
-        generate_surface_chunk(self, coord, config)
+        generate_surface_chunk(self, coord, config, None)
+    }
+
+    /// [`Self::generate_chunk`] with the drawn ground's object-space normal map at
+    /// `normal_texel` metres, when given (#158, [`ChunkSnapshot::normal_map`]): from the heights
+    /// of the ground as the finest level draws it (levelled under the ways), for a coarser one.
+    pub fn generate_chunk_mapped(
+        &self,
+        coord: ChunkCoord,
+        config: ChunkConfig,
+        normal_texel: Option<f32>,
+    ) -> Result<ChunkSnapshot, ChunkGenerationError> {
+        generate_surface_chunk(self, coord, config, normal_texel)
     }
 }
 
@@ -420,7 +439,17 @@ impl SeededWorld {
         coord: ChunkCoord,
         config: ChunkConfig,
     ) -> Result<ChunkSnapshot, ChunkGenerationError> {
-        generate_surface_chunk(&self.surface(), coord, config)
+        generate_surface_chunk(&self.surface(), coord, config, None)
+    }
+
+    /// [`TerrainSurface::generate_chunk_mapped`] of this world.
+    pub fn generate_chunk_mapped(
+        &self,
+        coord: ChunkCoord,
+        config: ChunkConfig,
+        normal_texel: Option<f32>,
+    ) -> Result<ChunkSnapshot, ChunkGenerationError> {
+        generate_surface_chunk(&self.surface(), coord, config, normal_texel)
     }
 }
 
@@ -428,6 +457,7 @@ fn generate_surface_chunk(
     surface: &TerrainSurface,
     coord: ChunkCoord,
     config: ChunkConfig,
+    normal_texel: Option<f32>,
 ) -> Result<ChunkSnapshot, ChunkGenerationError> {
     config.validate()?;
 
@@ -569,6 +599,17 @@ fn generate_surface_chunk(
     } else {
         Vec::new()
     };
+    // The drawn ground's normals for a coarse level (#158), from the heights the finest draws.
+    let normal_map = normal_texel.map(|texel| {
+        let mut memo = WaterMemo::default();
+        let plan = settled.then_some(&plan);
+        NormalMap::bake(
+            chunk_origin(coord, config.size),
+            [config.size; 2],
+            texel,
+            |x, z| drawn_height(surface, plan, [x, z], &mut memo),
+        )
+    });
     let mut lattice = PlantLattice::new(surface, config);
     lattice.plans.insert(coord, std::sync::Arc::new(plan));
     let (trees, shrubs, rocks) = scenery(coord, &mut lattice);
@@ -601,6 +642,7 @@ fn generate_surface_chunk(
         trees,
         shrubs,
         rocks,
+        normal_map,
     })
 }
 
@@ -741,6 +783,30 @@ pub(crate) fn levelled_ground(
     let gz = (at(0.0, LEVEL_PROBE) - at(0.0, -LEVEL_PROBE)) / (2.0 * LEVEL_PROBE);
     let length = (gx * gx + 1.0 + gz * gz).sqrt();
     (height, [-gx / length, 1.0 / length, -gz / length])
+}
+
+/// The height of the drawn ground at `point`, [`ground_vertex`]'s (levelled under `plan`'s
+/// ways), without the rest of the vertex.
+pub(crate) fn drawn_height(
+    surface: &TerrainSurface,
+    plan: Option<&SettlementPlan>,
+    point: [f32; 2],
+    memo: &mut WaterMemo,
+) -> f32 {
+    let [x, z] = point;
+    let Some(plan) = plan else {
+        return surface.height_with(x, z, memo);
+    };
+    let sample = surface.sample_with(x, z, memo);
+    if sample.water.is_wet() {
+        return sample.height;
+    }
+    let shore = surface.shore_with(x, z, memo);
+    let dry = smoothstep(0.3, 1.2, shore.bank_height(sample.height));
+    if dry <= 0.0 {
+        return sample.height;
+    }
+    sample.height + (plan.levelled(point, sample.height) - sample.height) * dry
 }
 
 /// What the ground round a house is worn to (#259, #268): trodden earth, in

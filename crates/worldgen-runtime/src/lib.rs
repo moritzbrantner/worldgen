@@ -82,6 +82,24 @@ impl StreamingProfile {
         previews: false,
     };
 
+    /// The texel, metres, of the object-space normal map a chunk planned at
+    /// `resolution` bakes (#158): every band coarser than the finest keeps the
+    /// shading of the source heights at [`worldgen_core::CHUNK_NORMAL_TEXEL`];
+    /// the finest draws its own vertices' normals.
+    pub fn normal_texel(&self, resolution: u32) -> Option<f32> {
+        (resolution < self.bands[0].resolution).then_some(worldgen_core::CHUNK_NORMAL_TEXEL)
+    }
+
+    /// The same ring with every band at the finest band's resolution: the image reference
+    /// the coarser levels are measured against (#158).
+    pub fn finest(mut self) -> Self {
+        let resolution = self.bands[0].resolution;
+        for band in &mut self.bands {
+            band.resolution = resolution;
+        }
+        self
+    }
+
     fn band(&self, distance: u32) -> (u8, LodBand) {
         self.bands
             .iter()
@@ -1065,6 +1083,15 @@ mod tests {
 
         assert!(saw_eviction);
         assert!(runtime.cached.len() <= CACHE_LIMIT);
+    }
+
+    /// Every band coarser than the finest bakes a normal map at 1 m (#158), the finest none.
+    #[test]
+    fn coarse_bands_bake_normal_maps() {
+        let world = StreamingProfile::WORLD;
+        assert_eq!(world.normal_texel(32), None);
+        assert_eq!(world.normal_texel(16), Some(1.0));
+        assert_eq!(world.normal_texel(8), Some(1.0));
     }
 
     #[test]

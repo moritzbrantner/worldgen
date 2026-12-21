@@ -58,7 +58,7 @@ const CAMERA_BALL_RADIUS: f32 = 0.4;
 const USAGE: &str = "usage:
   worldgen-wgpu-viewer [SEED] [--studio RUN_DIR | --landform KIT --at X,Z,SCALE] [--valley 1m|10m|100m [--reference]] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--meadow-kit DIR] [--light daylight|golden-hour|overcast] [--hour H] [--no-far] [--no-forest] [--view X,Z,YAW,PITCH[,HEIGHT]] [--aa taa|msaa] [--no-pipeline-cache] [--trample]
   worldgen-wgpu-viewer --route OUT_DIR --valley 1m|10m|100m [--reference | --cut-source | --cut PIXELS] [--capture]
-  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY | --landform KIT --at X,Z,SCALE] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--trample] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
+  worldgen-wgpu-viewer --route OUT_DIR --river [--studio RUN_DIR --focus KEY | --landform KIT --at X,Z,SCALE] [--capture] [--building-shots] [--view X,Z,YAW,PITCH[,HEIGHT]] [--trample] [--quality low|medium|high] [--grass off|low|medium|high] [--grass-source field|kit] [--light PRESET [--no-atmosphere]] [--hour H] [--no-far] [--no-forest] [--plain-ground] [--finest] [--aa taa|msaa] [--seed TEXT] [--size WxH] [--pipeline-cache FILE]
                        [--compare REFERENCE_OUT_DIR] [--seed TEXT] [--workers N] [--pool-before] [--no-previews] [--no-prefetch] [--size WxH]
   worldgen-wgpu-viewer --pool-model OUT_DIR [--valley 1m|10m|100m] [--seed TEXT]";
 
@@ -577,6 +577,8 @@ fn main() {
     let mut pipeline_cache = true;
     let mut route_pipeline_cache = None;
     let mut plain_ground = false;
+    // Every chunk at the finest level (#158): the coarse rings' image reference.
+    let mut finest = false;
     // A body pushing the grass field aside (#254): the camera's ground point interactively, a ball
     // rolled across the review view on the river route.
     let mut trample = false;
@@ -685,6 +687,7 @@ fn main() {
                 route_pipeline_cache = Some(PathBuf::from(value("--pipeline-cache")))
             }
             "--plain-ground" => plain_ground = true,
+            "--finest" => finest = true,
             "--trample" => trample = true,
             "--aa" => {
                 let name = value("--aa");
@@ -797,6 +800,7 @@ fn main() {
             building_shots,
             forest,
             plain_ground,
+            finest,
             view,
             trample,
             anti_aliasing,

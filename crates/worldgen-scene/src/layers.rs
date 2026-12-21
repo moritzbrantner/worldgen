@@ -10,13 +10,14 @@ use glam::{Vec2, Vec3, Vec4};
 use render_engine::{
     layered::{Cover, LayerLibrary, LayerProjection, LayeredSurface, Overlay, SurfaceLayer},
     material::{
-        Channel, DetailNormal, FlowSpace, HexRotation, HexTiling, HexWeight, Mapping, Sampling,
-        StandardMaterial, Stochastic, SurfaceMask, TextureData, WaterMaterial, WaterReflections,
-        Wetness,
+        Channel, DetailNormal, FlowSpace, HexRotation, HexTiling, HexWeight, Mapping,
+        NormalMapSpace, Sampler, Sampling, StandardMaterial, Stochastic, SurfaceMask, TextureData,
+        UvChannel, WaterMaterial, WaterReflections, Wetness,
     },
     mesh::MeshData,
     quality::{QualityProfile, ResolvedQuality},
     renderer::{Renderer, Viewport},
+    wgpu,
     world::{MaterialId, ShadowCasting, TextureId, World},
 };
 
@@ -27,7 +28,7 @@ use render_engine_kits::{
     texture::{self, Encoding},
 };
 
-use worldgen_core::settlements::WaySurface;
+use worldgen_core::{NormalMap, settlements::WaySurface};
 
 use crate::{
     forest::Bark,
@@ -340,6 +341,55 @@ pub fn terrain_material(detail: Option<Detail>, ground: Option<&GroundLayers>) -
     }
 }
 
+/// The far terrain (#150): its colours are its coarse biome tint.
+pub fn far_material() -> StandardMaterial {
+    StandardMaterial {
+        base_color: Vec4::ONE,
+        perceptual_roughness: 0.92,
+        ..StandardMaterial::default()
+    }
+}
+
+/// A baked object-space normal map (#158, `worldgen_core::NormalMap`) as a texture: linear
+/// RGBA8 with its mip chain, clamped at its edges (its border texels sit on the border).
+pub fn normal_texture(map: &NormalMap) -> TextureData {
+    let mut levels = vec![map.rgba.clone()];
+    levels.extend(map.mips());
+    TextureData {
+        width: map.size[0],
+        height: map.size[1],
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        levels,
+        sampler: Sampler {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Sampler::default()
+        },
+    }
+}
+
+/// `material` over the object-space normal map `texture` (#158, render-engine#609), read at
+/// `TEXCOORD_0` ([`with_map_uvs`]): the map's normal is the base the material shades and, for
+/// the textured ground, its layers build on.
+pub fn mapped(material: StandardMaterial, texture: TextureId) -> StandardMaterial {
+    StandardMaterial {
+        normal_map_texture: Some(texture),
+        normal_map_space: NormalMapSpace::Object,
+        normal_map_channel: UvChannel::Uv0,
+        ..material
+    }
+}
+
+/// `mesh` with `TEXCOORD_0` reading `map` at each vertex's world x and z ([`NormalMap::uv`]).
+pub fn with_map_uvs(mut mesh: MeshData, map: &NormalMap) -> MeshData {
+    mesh.uvs = mesh
+        .positions
+        .iter()
+        .map(|p| Vec2::from_array(map.uv(p.x, p.z)))
+        .collect();
+    mesh
+}
+
 /// Each ground layer's hex-tiling seed ([`TERRAIN_LAYERS`]' order, render-engine#550): grass and
 /// gravel share their 2 m tile, and layers sharing a seed and a tile share the lattice, so each
 /// gets its own.
@@ -647,14 +697,7 @@ impl Layers {
                 world.add_material(&terrain_material(None, None)),
             ),
             // The far terrain's are its coarse biome tint (#150).
-            (
-                Layer::Far,
-                world.add_material(&StandardMaterial {
-                    base_color: Vec4::ONE,
-                    perceptual_roughness: 0.92,
-                    ..StandardMaterial::default()
-                }),
-            ),
+            (Layer::Far, world.add_material(&far_material())),
             (Layer::Water, world.add_water_material(&water_material())),
         ]);
         Self { materials }

@@ -92,6 +92,8 @@ export async function startWebGpuLane(
           part.colors,
           part.indices,
           part.quantum,
+          part.normalMap,
+          part.normalMapFrame,
         );
       }
       return ms;

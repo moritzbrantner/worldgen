@@ -18,7 +18,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::{
     compose::{Composition, view},
-    scene::{ChunkScene, Payload, View, frame_scene},
+    scene::{ChunkScene, NormalMap, Payload, View, frame_scene},
 };
 use worldgen_light::{AntiAliasing, SceneLight};
 
@@ -272,8 +272,8 @@ impl WorldRenderer {
     /// Draws part `index` of the simplified far terrain beyond the shown
     /// chunks (#150, #152) from `worldgen-wasm`'s `FarTerrainBuilder` arrays,
     /// in compact vertices on a grid of `quantum` metres, replacing what that
-    /// part drew; empty `indices` draw nothing there. Returns the main thread's
-    /// milliseconds.
+    /// part drew, over its normal map and frame (#158; empty bytes for none);
+    /// empty `indices` draw nothing there. Returns the main thread's milliseconds.
     #[wasm_bindgen(js_name = setFarPart)]
     pub fn set_far_part(
         &self,
@@ -283,12 +283,15 @@ impl WorldRenderer {
         colors: &[f32],
         indices: Vec<u32>,
         quantum: f32,
+        normal_map: &[u8],
+        normal_map_frame: &[f32],
     ) -> f64 {
         self.running.with(|page, live| {
             page.composition.set_far_part(
                 index as usize,
                 (positions, normals, colors, indices),
                 quantum,
+                NormalMap::from_frame(normal_map_frame, normal_map.to_vec()),
                 live.map(|(_, state)| &mut state.scene),
             )
         })

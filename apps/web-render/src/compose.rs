@@ -22,7 +22,7 @@ use worldgen_scene::{
     meadow::{Kit, MeadowWork},
 };
 
-use crate::scene::{ChunkPayload, ChunkScene, Layer, View};
+use crate::scene::{ChunkPayload, ChunkScene, Layer, NormalMap, View};
 
 /// One kit's files as the page fetches them (#193), until it is whole; then it is read through
 /// render-engine's kit reader and kept in [`Composition::kits`], so a new scene draws it again.
@@ -76,8 +76,9 @@ pub struct Composition {
     /// The profile whose levels of detail the forests, rocks and buildings take: the lane's
     /// choice (WebGL 2 keeps the medium profile's, `mirrorLane.ts`).
     pub lod_profile: QualityProfile,
-    /// The far terrain (#150) per part with its grid (#152), kept for a new scene like the chunks.
-    far: Vec<Option<(MeshData, f32)>>,
+    /// The far terrain (#150) per part with its grid (#152) and its normal map (#158), kept for a
+    /// new scene like the chunks.
+    far: Vec<Option<(MeshData, f32, Option<NormalMap>)>>,
     /// The kits' files as they arrive, by release (#193).
     kit_files: BTreeMap<String, KitStage>,
     /// The whole kits, read through render-engine's kit reader; kept for a new scene.
@@ -184,10 +185,10 @@ impl Composition {
         self.read_meadow(scene);
         self.apply_meadow(scene);
         for (index, part) in self.far.iter().enumerate() {
-            let (mesh, quantum) = part
-                .as_ref()
-                .map_or((None, 1.0), |(mesh, q)| (Some(mesh), *q));
-            scene.set_far_part(index, mesh, quantum);
+            let (mesh, quantum, map) = part.as_ref().map_or((None, 1.0, None), |(mesh, q, map)| {
+                (Some(mesh), *q, map.as_ref())
+            });
+            scene.set_far_part(index, mesh, quantum, map);
         }
         let ids: Vec<u32> = self.payloads.keys().copied().collect();
         for id in ids {
@@ -503,12 +504,14 @@ impl Composition {
 
     /// Draws part `index` of the far terrain (#150, #152) from `worldgen-wasm`'s
     /// `FarTerrainBuilder` arrays, in compact vertices on a grid of `quantum` metres, replacing
-    /// what that part drew; empty `indices` draw nothing there. Returns the milliseconds.
+    /// what that part drew, over `normal_map` when it has one (#158); empty `indices` draw nothing
+    /// there. Returns the milliseconds.
     pub fn set_far_part(
         &mut self,
         index: usize,
         arrays: (&[f32], &[f32], &[f32], Vec<u32>),
         quantum: f32,
+        normal_map: Option<NormalMap>,
         scene: Option<&mut ChunkScene>,
     ) -> f64 {
         let entered = (self.now)();
@@ -519,7 +522,7 @@ impl Composition {
         if self.far.len() <= index {
             self.far.resize(index + 1, None);
         }
-        self.far[index] = mesh.map(|mesh| (mesh, quantum));
+        self.far[index] = mesh.map(|mesh| (mesh, quantum, normal_map));
         self.stats.far_uploads += 1;
         self.stats.far_convert_ms += converted - entered;
         let Some(scene) = scene else {
@@ -527,7 +530,12 @@ impl Composition {
         };
         let started = (self.now)();
         let part = self.far[index].as_ref();
-        let bytes = scene.set_far_part(index, part.map(|(mesh, _)| mesh), quantum);
+        let bytes = scene.set_far_part(
+            index,
+            part.map(|(mesh, _, _)| mesh),
+            quantum,
+            part.and_then(|(_, _, map)| map.as_ref()),
+        );
         self.stats.upload_bytes += bytes;
         let ms = (self.now)() - started;
         self.stats.far_set_ms += ms;

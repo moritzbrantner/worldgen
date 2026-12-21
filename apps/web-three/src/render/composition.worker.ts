@@ -41,6 +41,8 @@ function run(call: CompositionCall, world: MirroredWorld): void {
           part.colors,
           part.indices,
           part.quantum,
+          part.normalMap,
+          part.normalMapFrame,
         );
       }
       break;

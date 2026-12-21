@@ -57,7 +57,12 @@ enum Generated {
 impl ChunkSource {
     fn generate(&self, planned: &PlannedChunk, cancelled: &AtomicBool) -> Generated {
         match self {
-            Self::World(world, fit) => match world.generate_chunk(planned.coord, planned.config) {
+            // The coarse levels over the source heights' normal map (#158).
+            Self::World(world, fit) => match world.generate_chunk_mapped(
+                planned.coord,
+                planned.config,
+                StreamingProfile::WORLD.normal_texel(planned.config.resolution),
+            ) {
                 Ok(chunk) => Generated::Payload(Box::new(crate::mesh::from_chunk(chunk, *fit))),
                 Err(_) => Generated::Failed,
             },

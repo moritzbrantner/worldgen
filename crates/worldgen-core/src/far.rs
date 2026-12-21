@@ -33,8 +33,9 @@ use serde::Serialize;
 use std::sync::Arc;
 
 use crate::{
-    Biome, ChunkCoord, SettlementPlan, TerrainSurface, chunk_plan, fbm, ground_vertex,
-    settlements::Bounds, smoothstep, surface::WaterMemo, terrain_color, tree_threshold,
+    Biome, ChunkCoord, FAR_NORMAL_TEXELS_PER_STEP, NormalMap, SettlementPlan, TerrainSurface,
+    chunk_plan, fbm, ground_vertex, settlements::Bounds, smoothstep, surface::WaterMemo,
+    terrain_color, tree_threshold,
 };
 
 /// How far (m) from the centre chunk the far terrain draws the ways (#266):
@@ -163,6 +164,13 @@ pub struct FarPart {
     pub indices: Vec<u32>,
     /// A hash of the arrays: equal hashes, equal level.
     pub hash: u64,
+    /// The ground's object-space normal map over the part's extent (#158), at
+    /// [`FAR_NORMAL_TEXELS_PER_STEP`] texels a step of its level, when the
+    /// terrain bakes them ([`FarTerrain::with_normal_maps`]). Shared with the
+    /// builds that keep the part's extent: a chunk arriving changes a
+    /// quadrant's mesh, not its map.
+    #[serde(skip)]
+    pub normal_map: Option<Arc<NormalMap>>,
 }
 
 /// The finest grid compact vertices (16 bits per axis) may take; also the
@@ -349,6 +357,10 @@ pub struct FarTerrain {
     /// The settlement plan of each chunk a seam lies on (#266): the seams
     /// take the chunks' levelled ground and worn colours.
     plans: HashMap<(i32, i32), Arc<SettlementPlan>>,
+    /// Whether builds bake each part's normal map (#158), and the maps of the
+    /// last build by the part's extent (min x, min z, max x, max z, step).
+    normal_maps: bool,
+    maps: HashMap<[i64; 5], Arc<NormalMap>>,
 }
 
 /// Which hole a level's cell may border.
@@ -392,7 +404,58 @@ impl FarTerrain {
             samples: HashMap::new(),
             seams: HashMap::new(),
             plans: HashMap::new(),
+            normal_maps: false,
+            maps: HashMap::new(),
         }
+    }
+
+    /// The same terrain, its builds baking each part's object-space normal map
+    /// ([`FarPart::normal_map`], #158) from the ground's heights,
+    /// [`FAR_NORMAL_TEXELS_PER_STEP`] texels a step of the part's level.
+    pub fn with_normal_maps(mut self) -> Self {
+        self.normal_maps = true;
+        self
+    }
+
+    /// The normal maps of `parts` (the finest level's four quadrants, then the
+    /// coarser levels), each kept from the last build when its extent is the
+    /// same, else baked.
+    fn bake_maps(&mut self, parts: &mut [FarPart]) {
+        let mut maps = HashMap::with_capacity(parts.len());
+        let mut memo = WaterMemo::default();
+        for (index, part) in parts.iter_mut().enumerate() {
+            if part.positions.is_empty() {
+                continue;
+            }
+            let level = index.saturating_sub(3) as u32;
+            let step = self.ring.step(level);
+            let (mut min, mut max) = ([i64::MAX; 2], [i64::MIN; 2]);
+            for p in part.positions.as_chunks::<3>().0 {
+                for (axis, value) in [p[0], p[2]].into_iter().enumerate() {
+                    min[axis] = min[axis].min(value.floor() as i64);
+                    max[axis] = max[axis].max(value.ceil() as i64);
+                }
+            }
+            let key = [min[0], min[1], max[0], max[1], step];
+            let map = match self.maps.get(&key) {
+                Some(map) => map.clone(),
+                None => {
+                    let surface = &self.surface;
+                    let texel = step as f32 / FAR_NORMAL_TEXELS_PER_STEP as f32;
+                    Arc::new(NormalMap::bake(
+                        min.map(|v| v as f32),
+                        [(max[0] - min[0]) as f32, (max[1] - min[1]) as f32],
+                        texel,
+                        // The ground's heights, as the far mesh's vertices (its
+                        // water is a tint, not a surface).
+                        |x, z| surface.height_with(x, z, &mut memo),
+                    ))
+                }
+            };
+            part.normal_map = Some(map.clone());
+            maps.insert(key, map);
+        }
+        self.maps = maps;
     }
 
     pub fn ring(&self) -> FarRing {
@@ -753,10 +816,13 @@ impl FarTerrain {
             }
             parts.extend(quadrants);
         }
-        let parts = parts
+        let mut parts: Vec<FarPart> = parts
             .iter()
             .map(|part| FarPart::of(&positions, &normals, &colors, part))
             .collect();
+        if self.normal_maps {
+            self.bake_maps(&mut parts);
+        }
         FarTerrainMesh {
             positions,
             normals,

@@ -351,6 +351,45 @@ fn parts_split_the_mesh_and_a_chunk_arriving_changes_few_of_them() {
     assert_eq!(changed, [3]);
 }
 
+/// Each part's normal map (#158) covers its extent at two texels a step of its level, and a
+/// chunk arriving keeps every map: a quadrant's extent stays.
+#[test]
+fn every_part_has_a_normal_map_kept_while_its_extent_is() {
+    let mut mapped = terrain().with_normal_maps();
+    let first = mapped.build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN));
+    for (index, part) in first.parts.iter().enumerate() {
+        let map = part.normal_map.as_ref().expect("a map per part");
+        let level = index.saturating_sub(3) as u32;
+        let step = RING.step(level) as f32;
+        assert_eq!(map.texel, step / FAR_NORMAL_TEXELS_PER_STEP as f32);
+        for p in part.positions.as_chunks::<3>().0 {
+            let [u, v] = map.uv(p[0], p[2]);
+            assert!((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v));
+        }
+    }
+    let texels: usize = first
+        .parts
+        .iter()
+        .map(|p| p.normal_map.as_ref().unwrap().bytes() / 4)
+        .sum();
+    assert!(texels < 80_000, "{texels} texels");
+    let mut pending = ring_chunks(ChunkCoord::ORIGIN);
+    pending.retain(|c| c.coord != ChunkCoord::new(3, 1));
+    let arrived = mapped.build(ChunkCoord::ORIGIN, &pending);
+    for (before, after) in first.parts.iter().zip(&arrived.parts) {
+        let (before, after) = (before.normal_map.as_ref(), after.normal_map.as_ref());
+        assert!(Arc::ptr_eq(before.unwrap(), after.unwrap()));
+    }
+    // Without them, none.
+    assert!(
+        terrain()
+            .build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN))
+            .parts
+            .iter()
+            .all(|p| p.normal_map.is_none())
+    );
+}
+
 #[test]
 fn woods_cover_about_the_share_of_land_trees_grow_on() {
     let mesh = terrain().build(ChunkCoord::ORIGIN, &ring_chunks(ChunkCoord::ORIGIN));

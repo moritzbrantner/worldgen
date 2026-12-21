@@ -113,8 +113,8 @@ pub struct Compositions {
 }
 
 /// One module of a building as drawn: the module, its world transform and
-/// whether its shingle stands in for the building's slate (the kit's coarser
-/// roofs are shingle only; the renderers draw them in slate).
+/// whether its shingle stands in for the building's slate (a kit without a
+/// roof's `slate.<level>`; the renderers draw that shingle in slate).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub key: ModuleKey,
@@ -255,6 +255,9 @@ impl Compositions {
                 for variants in &composition.item_levels {
                     if let Some(variant) = variants.get(i).filter(|v| !v.is_empty()) {
                         keys.insert((item.key.clone(), variant.clone()));
+                        if item.is_roof() {
+                            keys.insert((item.key.clone(), slate_level(variant)));
+                        }
                     }
                 }
             }
@@ -380,16 +383,22 @@ impl Compositions {
                     .then(|| composition.item_levels[level - 1].get(i))
                     .flatten()
                     .filter(|v| !v.is_empty());
+                // A slate roof's coarser level is the kit's `slate.<level>` where it has one
+                // (asset-tooling #1009); else the shingle level stands in, drawn in slate.
+                let slate_coarse = coarse
+                    .filter(|_| slate && item.is_roof())
+                    .map(|variant| slate_level(variant));
                 let wanted = match coarse {
-                    Some(variant) => variant.as_str(),
-                    None if item.is_roof() => roof,
-                    None => item.variant.as_str(),
+                    Some(variant) => variant.clone(),
+                    None if item.is_roof() => roof.to_owned(),
+                    None => item.variant.clone(),
                 };
-                let key = [wanted, item.variant.as_str()]
+                let key = slate_coarse
                     .into_iter()
-                    .map(|variant| (item.key.clone(), variant.to_owned()))
+                    .chain([wanted, item.variant.clone()])
+                    .map(|variant| (item.key.clone(), variant))
                     .find(|key| has(key))?;
-                let stands_in = slate && item.is_roof() && key.1 != RoofVariant::Slate.variant();
+                let stands_in = slate && item.is_roof() && !is_slate(&key.1);
                 Some(Part {
                     key,
                     // Door meshes are authored about the left hinge. Swing inward,
@@ -443,6 +452,20 @@ impl Compositions {
             .find(|&h| h + 1e-4 >= depth)
             .or_else(|| self.socle_heights.last().copied())
     }
+}
+
+/// The slate variant of a roof module's coarser level (`slate.lod1`).
+fn slate_level(level: &str) -> String {
+    format!("{}.{level}", RoofVariant::Slate.variant())
+}
+
+/// Whether a roof module's variant is slate at any level (`slate`, `slate.lod2`).
+fn is_slate(variant: &str) -> bool {
+    let slate = RoofVariant::Slate.variant();
+    variant == slate
+        || variant
+            .strip_prefix(slate)
+            .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// A socle module's key: its family and height in centimetres
@@ -574,6 +597,49 @@ mod tests {
         );
     }
 
+    /// Slate buildings take a roof's `slate.<level>` at its coarser levels where the kit has
+    /// it (#161); without it the shingle level stands in, drawn in slate.
+    #[test]
+    fn slate_roofs_take_the_kits_slate_coarse_levels() {
+        let descriptor = serde_json::json!({ "compositions": {
+            "house": {
+                "items": [
+                    { "key": "outpost.kit.wall", "translation": [0, 0, 0], "variant": "default", "yawDegrees": 0 },
+                    { "key": "outpost.kit.roof", "translation": [0, 0, 0], "variant": "default", "yawDegrees": 0 },
+                ],
+                "itemLevels": { "lod1": ["lod1", "lod1"], "lod2": ["lod2", "lod2"], "lod3": ["lod3", "lod3"] },
+            },
+            "farmhouse": { "items": [] },
+            "smithy": { "items": [] },
+        }});
+        let compositions = Compositions::from_descriptor(&descriptor).unwrap();
+        let modules = compositions.modules();
+        let roof = |variant: &str| ("outpost.kit.roof".to_owned(), variant.to_owned());
+        assert!(modules.contains(&roof("slate.lod1")));
+        assert!(!modules.contains(&("outpost.kit.wall".to_owned(), "slate.lod1".to_owned())));
+        let slate = BuildingPlacement {
+            plan: BuildingPlan::House,
+            roof: RoofVariant::Slate,
+            ..building(1, 0.0)
+        };
+        let placed = compositions.placed(&slate, 2, |_| true);
+        assert_eq!(placed[0].key.1, "lod2");
+        assert_eq!(placed[1].key, roof("slate.lod2"));
+        assert!(!placed[1].slate);
+        // A kit without them: the shingle level stands in.
+        let placed = compositions.placed(&slate, 2, |key| !key.1.starts_with("slate."));
+        assert_eq!(placed[1].key, roof("lod2"));
+        assert!(placed[1].slate);
+        // Shingle buildings keep the shingle levels.
+        let shingle = BuildingPlacement {
+            roof: RoofVariant::Shingle,
+            ..slate
+        };
+        let placed = compositions.placed(&shingle, 3, |_| true);
+        assert_eq!(placed[1].key, roof("lod3"));
+        assert!(!placed[1].slate);
+    }
+
     fn kit() -> Option<Compositions> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -629,7 +695,10 @@ mod tests {
         assert!(near.iter().all(|p| !p.slate));
         let far = kit.placed(&house, 2, has);
         assert!(far.iter().all(|p| !p.key.0.contains("steps")));
-        assert!(far.iter().any(|p| p.slate && p.key.0.contains(".roof")));
+        // The kit's own slate coarse roofs (asset-tooling #1009), none standing in.
+        let roofs: Vec<_> = far.iter().filter(|p| p.key.0.contains(".roof")).collect();
+        assert!(!roofs.is_empty());
+        assert!(roofs.iter().all(|p| p.key.1 == "slate.lod2" && !p.slate));
         let impostor = kit.placed(&house, IMPOSTOR, has);
         assert_eq!(impostor.len(), 1);
         assert_eq!(

@@ -81,15 +81,23 @@ pub enum Layer {
     /// its axis, strata, gullies, scree and visual detail. World-scale
     /// geography, so only the world's seed of this layer is read.
     Valley,
+    /// The opt-in regional landscape profile (#180, `docs/regional-context.md`):
+    /// its coarse context (ridges, basins, uplift, strata, fractures) and the
+    /// surface built on it. World-scale geography, so only the world's seed of
+    /// this layer is read; local relief reads [`Layer::Terrain`].
+    Region,
 }
 
 impl Layer {
-    pub const ALL: [Self; 5] = [
+    pub const COUNT: usize = 6;
+
+    pub const ALL: [Self; Self::COUNT] = [
         Self::Terrain,
         Self::Erosion,
         Self::Ecology,
         Self::Scatter,
         Self::Valley,
+        Self::Region,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -99,6 +107,7 @@ impl Layer {
             Self::Ecology => "ecology",
             Self::Scatter => "scatter",
             Self::Valley => "valley",
+            Self::Region => "region",
         }
     }
 
@@ -114,7 +123,7 @@ impl Layer {
             Self::Erosion => &[Self::Terrain],
             Self::Ecology => &[Self::Terrain, Self::Erosion],
             Self::Scatter => &[Self::Terrain, Self::Erosion, Self::Ecology],
-            Self::Valley => &[Self::Terrain],
+            Self::Valley | Self::Region => &[Self::Terrain],
         }
     }
 }
@@ -467,7 +476,7 @@ pub struct ResolvedNode {
     pub parent: Option<String>,
     pub seed: ResolvedSeed,
     /// Indexed like [`Layer::ALL`].
-    pub layers: [ResolvedSeed; 5],
+    pub layers: [ResolvedSeed; Layer::COUNT],
     #[serde(skip)]
     parent_index: Option<usize>,
     #[serde(skip)]
@@ -713,7 +722,7 @@ impl SeedTree {
         // (region read, layers read in it) for this artifact.
         let mut reads: Vec<(Option<Bounds>, Layer)> = Vec::new();
         let reach = match layer {
-            Layer::Terrain | Layer::Erosion | Layer::Valley => area,
+            Layer::Terrain | Layer::Erosion | Layer::Valley | Layer::Region => area,
             Layer::Ecology | Layer::Scatter => area.map(|area| area.expanded(ECOLOGY_REACH)),
         };
         // Instances keep clear of the houses, fitted to the final surface up to
@@ -726,6 +735,9 @@ impl SeedTree {
         if layer == Layer::Valley {
             // The valley floor on a row is the natural height at its axis.
             reads.push((reach.map(Bounds::valley_rows), Layer::Terrain));
+        } else if layer == Layer::Region {
+            // The regional surface is its context plus local terrain relief;
+            // it has no lakes or river yet (#181).
         } else if layer >= Layer::Erosion {
             // Lakes belong to their cell; levels are read at lake centres and
             // on the river's centre line.
@@ -742,13 +754,13 @@ impl SeedTree {
         }
 
         let mut dependencies = BTreeMap::new();
-        if layer == Layer::Valley {
-            // The valley is world-scale geography: only the world's seed of
-            // its layer is read.
+        if matches!(layer, Layer::Valley | Layer::Region) {
+            // The valley and the regional context are world-scale geography:
+            // only the world's seed of their layer is read.
             let world = &self.nodes[0];
             dependencies.insert(
-                (world.id.as_str(), Layer::Valley),
-                (world.bounds, world.layer(Layer::Valley).value),
+                (world.id.as_str(), layer),
+                (world.bounds, world.layer(layer).value),
             );
         }
         for (region, read) in reads {
@@ -770,6 +782,9 @@ impl SeedTree {
         hash.u32(ARTIFACT_REVISION);
         hash.str(&self.nodes[node].id);
         hash.str(layer.name());
+        if layer == Layer::Region {
+            hash.u32(crate::REGION_REVISION);
+        }
         hash.bounds(area);
         hash.u32(dependencies.len() as u32);
         for ((id, read), (bounds, value)) in dependencies {
@@ -905,15 +920,17 @@ pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion
                         area: grow(Some(area.full_rows()), SURFACE_REACH),
                     });
                 }
+                // The regional surface adds the local terrain seeds' relief.
+                regions.push(ChangedRegion {
+                    layer: Layer::Region,
+                    area: grow(area, SURFACE_REACH),
+                });
             }
-            // Only the world's valley seed is read, everywhere; a child
-            // area's valley seed changes nothing.
-            Layer::Valley => {
+            // Only the world's valley or region seed is read, everywhere; a
+            // child area's seed of either changes nothing.
+            Layer::Valley | Layer::Region => {
                 if area.is_none() {
-                    regions.push(ChangedRegion {
-                        layer: Layer::Valley,
-                        area: None,
-                    });
+                    regions.push(ChangedRegion { layer, area: None });
                 }
                 continue;
             }
@@ -936,7 +953,9 @@ pub fn changed_regions(before: &SeedTree, after: &SeedTree) -> Vec<ChangedRegion
         // instances keep clear of it: a surface change reaches them up to
         // `SETTLEMENT_REACH` away.
         let (instances, by) = match layer {
-            Layer::Terrain | Layer::Erosion | Layer::Valley => (surface, SETTLEMENT_REACH),
+            Layer::Terrain | Layer::Erosion | Layer::Valley | Layer::Region => {
+                (surface, SETTLEMENT_REACH)
+            }
             Layer::Ecology | Layer::Scatter => (vec![area], ECOLOGY_REACH),
         };
         for area in instances {
@@ -1116,9 +1135,9 @@ impl SeedField {
     }
 
     /// The seeds of the node owning `(x, z)`, indexed like [`Layer::ALL`].
-    pub(crate) fn local(&self, x: f32, z: f32) -> [u64; 5] {
+    pub(crate) fn local(&self, x: f32, z: f32) -> [u64; Layer::COUNT] {
         match self {
-            Self::Uniform(seed) => [*seed; 5],
+            Self::Uniform(seed) => [*seed; Layer::COUNT],
             Self::Tree(tree) => tree.nodes[tree.owner_index(x, z)]
                 .layers
                 .map(|seed| seed.value),
@@ -1176,15 +1195,17 @@ impl SeededWorld {
             .bounds
             .ok_or_else(|| SeedSpecError::MissingBounds(node.id.clone()))?;
         let step = step.max(1) as usize;
-        let surface = if key.layer == Layer::Valley {
-            crate::TerrainSurface::seeded(self).geological_valley()
-        } else {
-            crate::TerrainSurface::seeded(self)
+        let surface = match key.layer {
+            Layer::Valley => crate::TerrainSurface::seeded(self).geological_valley(),
+            Layer::Region => crate::TerrainSurface::seeded(self)
+                .regional(crate::RegionSettings::default())
+                .expect("the default region settings are valid"),
+            _ => crate::TerrainSurface::seeded(self),
         };
         let mut hash = StableHash::new("worldgen.output.v1");
         hash.str(&key.to_string());
         match key.layer {
-            Layer::Terrain | Layer::Erosion | Layer::Valley => {
+            Layer::Terrain | Layer::Erosion | Layer::Valley | Layer::Region => {
                 for z in (bounds.min[1]..bounds.max[1]).step_by(step) {
                     for x in (bounds.min[0]..bounds.max[0]).step_by(step) {
                         let (x, z) = (x as f32, z as f32);

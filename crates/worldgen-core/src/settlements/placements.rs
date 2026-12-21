@@ -57,7 +57,7 @@ pub(crate) fn hedge_shrubs(
     let Some(rules) = plan.rules().copied() else {
         return Vec::new();
     };
-    if surface.is_geological_valley() {
+    if surface.is_geological_valley() || surface.is_regional() {
         return Vec::new();
     }
     let size = lattice.config.size;

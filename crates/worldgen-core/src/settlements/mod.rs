@@ -248,9 +248,13 @@ pub struct SettlementPlan {
 impl SettlementPlan {
     /// The plan of `area` of `surface`'s world under `rules`; empty in the
     /// geological valley, which has no settlements
-    /// (`docs/geological-valley.md`).
+    /// (`docs/geological-valley.md`), and in the regional landscape until it
+    /// has hydrology (#181, `docs/regional-context.md`).
     pub fn of_area(surface: &TerrainSurface, rules: &SettlementRules, area: Bounds) -> Self {
-        if surface.source() == SurfaceSource::GeologicalValley {
+        if matches!(
+            surface.source(),
+            SurfaceSource::GeologicalValley | SurfaceSource::Regional { .. }
+        ) {
             return Self::default();
         }
         let memo = Memo::of(surface, rules);

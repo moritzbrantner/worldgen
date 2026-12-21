@@ -301,7 +301,7 @@ const CROWN_TIP: f32 = 3.95;
 fn canopy(surface: &TerrainSurface, x: i32, z: i32, biome: Biome) -> (f32, f32) {
     let share = 1.0 - tree_threshold(biome);
     let (fx, fz) = (x as f32, z as f32);
-    let [_, _, ecology, _, _] = surface.field.local(fx, fz);
+    let ecology = surface.field.local_layer(fx, fz, crate::Layer::Ecology);
     let stands = stand_density(fx, fz, ecology);
     // The noise is roughly symmetric about 0 with most values within ±0.5:
     // woods where it exceeds the threshold that leaves `share` of the land.

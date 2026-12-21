@@ -201,7 +201,8 @@ impl ChunkScene {
         let (built, results) = mpsc::channel();
         std::thread::Builder::new()
             .name("far terrain".into())
-            .spawn(move || far_thread(terrain, asked, built))
+            // Each part over its normal map (#158).
+            .spawn(move || far_thread(terrain.with_normal_maps(), asked, built))
             .expect("start the far terrain's thread");
         self.far = Some(Far {
             requests,
@@ -301,9 +302,13 @@ impl ChunkScene {
             }
             // Compact vertices on the part's grid: the chunks' own for the
             // quadrants that meet them.
-            bytes += self
-                .scene
-                .set_far_part(index, Some(&mesh), part.compact_quantum(), part.hash);
+            bytes += self.scene.set_far_part(
+                index,
+                Some(&mesh),
+                part.compact_quantum(),
+                part.hash,
+                part.normal_map.as_deref(),
+            );
             uploaded += 1;
         }
         let far = self.far.as_mut().expect("far terrain");

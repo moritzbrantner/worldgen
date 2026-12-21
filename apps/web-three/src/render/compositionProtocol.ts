@@ -27,6 +27,9 @@ export type ChunkArrays = {
   /** The ways' own surfaces (#266), packed, and their triangles. */
   ways: Float32Array;
   wayIndices: Uint32Array;
+  /** A coarse level's normal map (#158) and its frame; empty for none. */
+  normalMap: Uint8Array;
+  normalMapFrame: Float32Array;
   x: number;
   z: number;
   size: number;
@@ -56,6 +59,8 @@ export function payloadOf(module: RenderModule, a: ChunkArrays): Payload {
     a.surfaceMask,
     a.ways,
     a.wayIndices,
+    a.normalMap,
+    a.normalMapFrame,
     a.x,
     a.z,
     a.size,

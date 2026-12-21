@@ -83,6 +83,12 @@ export type ChunkSnapshot = {
    */
   ways?: Float32Array;
   wayIndices?: Uint32Array;
+  /**
+   * A coarse level's object-space normal map (#158, `ChunkSnapshot::normal_map`), RGBA8, and its
+   * frame (`NormalMap::frame`: origin x, z, texel, width, height). Empty for the finest level.
+   */
+  normalMap?: Uint8Array;
+  normalMapFrame?: Float32Array;
   cavePositions: Float32Array;
   caveIndices: Uint32Array;
   trees: WorldInstance[];
@@ -251,6 +257,9 @@ export type FarTerrainPart = {
   colors: Float32Array;
   indices: Uint32Array;
   quantum: number;
+  /** Its object-space normal map (#158), RGBA8, and the map's frame; empty for none. */
+  normalMap: Uint8Array;
+  normalMapFrame: Float32Array;
 };
 
 /** A far terrain build (`worldgen-wasm`'s `FarTerrainBuilder`): only the parts that changed. */

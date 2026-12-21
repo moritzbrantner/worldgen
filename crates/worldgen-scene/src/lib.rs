@@ -34,3 +34,6 @@ pub mod studio;
 pub mod trample;
 mod transition;
 pub mod ways;
+
+/// The coarse levels' object-space normal maps (#158), as the consumers hand them over.
+pub use worldgen_core::NormalMap;

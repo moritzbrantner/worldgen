@@ -12,7 +12,7 @@ use worldgen_light::SceneLight;
 
 use crate::{
     compose::{Composition, view},
-    scene::{ChunkScene, Payload, View, frame_scene},
+    scene::{ChunkScene, NormalMap, Payload, View, frame_scene},
 };
 
 /// `performance.now()` on the page or in a worker (render-engine-web's `now` reads the window's).
@@ -100,7 +100,8 @@ impl MirroredWorld {
         self.composition.remove_chunk(id, Some(&mut self.scene))
     }
 
-    /// Draws part `index` of the far terrain (#150, #152); empty `indices` draw nothing there.
+    /// Draws part `index` of the far terrain (#150, #152) over its normal map and frame (#158;
+    /// empty bytes for none); empty `indices` draw nothing there.
     #[wasm_bindgen(js_name = setFarPart)]
     pub fn set_far_part(
         &mut self,
@@ -110,11 +111,14 @@ impl MirroredWorld {
         colors: &[f32],
         indices: Vec<u32>,
         quantum: f32,
+        normal_map: &[u8],
+        normal_map_frame: &[f32],
     ) -> f64 {
         self.composition.set_far_part(
             index as usize,
             (positions, normals, colors, indices),
             quantum,
+            NormalMap::from_frame(normal_map_frame, normal_map.to_vec()),
             Some(&mut self.scene),
         )
     }

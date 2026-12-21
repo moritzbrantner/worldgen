@@ -159,6 +159,9 @@ pub struct RouteOptions {
     /// Keeps the river route's ground in its vertex colours (`--plain-ground`):
     /// without the terrain kit's textures (#127).
     pub plain_ground: bool,
+    /// Streams every river route chunk at the finest level (`--finest`, #158): the image
+    /// reference for the coarse rings and their normal maps.
+    pub finest: bool,
     /// A review view flown after the river route's views (#168, `--view`).
     pub view: Option<ReviewView>,
     /// Rolls a ball across the review view's grass after its still and keeps stills of its
@@ -743,7 +746,11 @@ pub fn run(options: &RouteOptions) -> Result<Value, &'static str> {
                 surface.clone(),
                 crate::kits::plant_fit(&kits, options.forest),
             ),
-            StreamingProfile::WORLD,
+            if options.finest {
+                StreamingProfile::WORLD.finest()
+            } else {
+                StreamingProfile::WORLD
+            },
             options.workers,
             options.policy,
         ),

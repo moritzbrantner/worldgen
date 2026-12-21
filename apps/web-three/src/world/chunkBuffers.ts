@@ -38,5 +38,7 @@ export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
   if (chunk.bare) buffers.add(chunk.bare.buffer as ArrayBuffer);
   if (chunk.ways) buffers.add(chunk.ways.buffer as ArrayBuffer);
   if (chunk.wayIndices) buffers.add(chunk.wayIndices.buffer as ArrayBuffer);
+  if (chunk.normalMap) buffers.add(chunk.normalMap.buffer as ArrayBuffer);
+  if (chunk.normalMapFrame) buffers.add(chunk.normalMapFrame.buffer as ArrayBuffer);
   return [...buffers];
 }

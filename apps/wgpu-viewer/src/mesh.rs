@@ -119,6 +119,8 @@ pub fn from_chunk(chunk: ChunkSnapshot, fit: Option<&PlantFit>) -> ChunkPayload 
             .map(|(_, rock)| rock)
             .collect(),
         buildings: chunk.buildings,
+        // A coarse level's normal map (#158).
+        normal_map: chunk.normal_map,
     }
 }
 

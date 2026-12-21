@@ -29,10 +29,10 @@ use render_engine::{
     quality::ResolvedQuality,
     renderer::{Renderer, ViewSettings, Warmup},
     wind::Wind,
-    world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, World},
+    world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, TextureId, World},
 };
 use render_engine_kits::{Files, Kit, Loader};
-use worldgen_core::settlements::WaySurface;
+use worldgen_core::{NormalMap, settlements::WaySurface};
 use worldgen_forest::Plant;
 use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality};
 use worldgen_outpost::{BuildingPlacement, Tier};
@@ -41,7 +41,10 @@ use worldgen_rocks::Rock;
 use crate::{
     forest::{ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
     kits::{KitLayer, Kits},
-    layers::{Dressing, GroundLayers, Layer, Layers, POSITION_QUANTUM, casting, terrain_material},
+    layers::{
+        Dressing, GroundLayers, Layer, Layers, POSITION_QUANTUM, casting, far_material, mapped,
+        normal_texture, terrain_material, with_map_uvs,
+    },
     meadow::{
         Kit as MeadowKit, MeadowLayer, MeadowWork, ShownMeadow, field_species, field_view,
         tint_ground,
@@ -68,6 +71,10 @@ pub struct Chunk {
     /// The textured ground's masks (#127), RGBA8 a terrain vertex
     /// ([`GroundLayers::masks`]); empty ones mask nothing.
     pub surface_mask: Vec<u8>,
+    /// The drawn ground's object-space normal map (#158), for a level coarser than the finest:
+    /// with the textured ground the chunk draws with its own material over it, so its layers
+    /// keep the source heights' shading. `None` draws the vertex normals.
+    pub normal_map: Option<NormalMap>,
     /// The water surface.
     pub water: Option<MeshData>,
     /// The trees, shrubs and understory as the kits' plants (#155).
@@ -191,6 +198,8 @@ struct Resident {
     /// The colours its terrain drew on its border, by whole-metre position, which the far
     /// terrain takes where it meets it (#150), when the scene keeps them.
     border: Vec<([i32; 2], Vec4)>,
+    /// Its terrain's own material over its normal map, and the map (#158).
+    mapped: Option<(MaterialId, TextureId)>,
 }
 
 impl Resident {
@@ -241,6 +250,10 @@ struct FarPart {
     instance: InstanceId,
     hash: u64,
     triangles: u64,
+    /// Its own material over its normal map, and the map (#158), with the map's origin, size
+    /// and texel.
+    mapped: Option<(MaterialId, TextureId)>,
+    map_extent: Option<([f32; 2], [u32; 2], f32)>,
 }
 
 /// The error a kit of `layer` that could not be read gives (#194): what failed and the command
@@ -369,6 +382,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             self.ways = Some(WayLayer::new(&mut self.world, &ground));
         }
         self.ground = Some(ground);
+        self.remap_terrain();
     }
 
     /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`: the world's
@@ -405,6 +419,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
         }
         self.layers
             .dress(&mut self.world, &self.dressing, self.ground.as_ref());
+        self.remap_terrain();
     }
 
     /// Draws what `layers` read of `kits` (`docs/ownership.md`: render-engine's kit reader
@@ -807,6 +822,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
         let before = self.world.work().upload_bytes;
         let mut meshes = Vec::new();
         let mut border = Vec::new();
+        let mut mapped_terrain = None;
         if let Some(source) = chunk.terrain.as_ref().filter(|t| !t.indices.is_empty()) {
             // With the grass field, the ground under the grass takes its colour (#142), at
             // every level of detail so the rings meet. Under the kits' trees, their leaf litter
@@ -834,14 +850,29 @@ impl<K: Ord + Copy> ChunkScene<K> {
             let mesh = match &self.ground {
                 // The textured ground (#127): its masks, and its colours as the layers' tints.
                 // Compact vertices carry no masks. Without the kits' trees, no litter.
-                Some(ground) if !litter && !chunk.canopy.is_empty() => {
-                    let mut mask = chunk.surface_mask.clone();
-                    mask.iter_mut().step_by(4).for_each(|litter| *litter = 0);
-                    self.world.add_mesh(&ground.dress(terrain, &mask))
+                Some(ground) => {
+                    let dressed = if !litter && !chunk.canopy.is_empty() {
+                        let mut mask = chunk.surface_mask.clone();
+                        mask.iter_mut().step_by(4).for_each(|litter| *litter = 0);
+                        ground.dress(terrain, &mask)
+                    } else {
+                        ground.dress(terrain, &chunk.surface_mask)
+                    };
+                    // A coarse level over its normal map (#158): its own material, the layers
+                    // building on the map's normals.
+                    match &chunk.normal_map {
+                        Some(map) => {
+                            let texture = self.world.add_texture(&normal_texture(map));
+                            let material = self.world.add_material(&mapped(
+                                terrain_material(self.dressing.terrain, Some(ground)),
+                                texture,
+                            ));
+                            mapped_terrain = Some((material, texture));
+                            self.world.add_mesh(&with_map_uvs(dressed, map))
+                        }
+                        None => self.world.add_mesh(&dressed),
+                    }
                 }
-                Some(ground) => self
-                    .world
-                    .add_mesh(&ground.dress(terrain, &chunk.surface_mask)),
                 // Compact vertices where the chunk fits the quantum's range.
                 None => self
                     .world
@@ -864,7 +895,13 @@ impl<K: Ord + Copy> ChunkScene<K> {
         };
         let mut instances: Vec<(Layer, Instance)> = meshes
             .iter()
-            .map(|&(layer, mesh)| (layer, instance(self.layers.materials[&layer], layer, mesh)))
+            .map(|&(layer, mesh)| {
+                let material = match (layer, mapped_terrain) {
+                    (Layer::Terrain, Some((material, _))) => material,
+                    _ => self.layers.materials[&layer],
+                };
+                (layer, instance(material, layer, mesh))
+            })
             .collect();
         // The ways' surfaces over the ground (#266), each with its surface's material.
         if let Some(ways) = &self.ways {
@@ -907,6 +944,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
                 rocks,
                 rocks_shown: ShownRocks::default(),
                 border,
+                mapped: mapped_terrain,
             },
         );
         stats
@@ -924,7 +962,28 @@ impl<K: Ord + Copy> ChunkScene<K> {
         for (_, mesh) in resident.meshes {
             self.world.remove_mesh(mesh);
         }
+        if let Some((material, texture)) = resident.mapped {
+            self.world.remove_material(material);
+            self.world.remove_texture(texture);
+        }
         true
+    }
+
+    /// The resident chunks whose terrain draws over its normal map (#158).
+    pub fn mapped_chunks(&self) -> usize {
+        self.chunks.values().filter(|r| r.mapped.is_some()).count()
+    }
+
+    /// Sets the coarse levels' own terrain materials (#158) to the ground's, each over its map.
+    fn remap_terrain(&mut self) {
+        let Some(ground) = &self.ground else {
+            return;
+        };
+        let base = terrain_material(self.dressing.terrain, Some(ground));
+        for (material, texture) in self.chunks.values().filter_map(|r| r.mapped) {
+            self.world
+                .set_material(material, &mapped(base.clone(), texture));
+        }
     }
 
     /// Shows or hides a resident chunk: adds or removes its retained instances. A chunk that
@@ -1067,13 +1126,16 @@ impl<K: Ord + Copy> ChunkScene<K> {
     /// Draws `mesh` as part `index` of the far terrain beyond the shown chunks (#150, #152), in
     /// compact vertices on a grid of `quantum` metres where it fits, replacing what that part
     /// drew; `None` draws nothing there. `hash` is the consumer's hash of the part
-    /// ([`Self::far_part_hash`]). Returns the bytes uploaded.
+    /// ([`Self::far_part_hash`]). With `normal_map` (#158) the part draws over it with its own
+    /// material, in full vertices (compact ones carry no UVs); a part keeping its map's extent
+    /// keeps its texture. Returns the bytes uploaded.
     pub fn set_far_part(
         &mut self,
         index: usize,
         mesh: Option<&MeshData>,
         quantum: f32,
         hash: u64,
+        normal_map: Option<&NormalMap>,
     ) -> u64 {
         if self.far.len() <= index {
             self.far.resize(index + 1, None);
@@ -1082,24 +1144,50 @@ impl<K: Ord + Copy> ChunkScene<K> {
             if let Some(part) = self.far[index].take() {
                 self.world.remove_instance(part.instance);
                 self.world.remove_mesh(part.mesh);
+                self.drop_far_map(part.mapped);
             }
             return 0;
         };
         let before = self.world.work().upload_bytes;
-        let mesh = self
-            .world
-            .add_compact_mesh(data, quantum)
-            .unwrap_or_else(|_| self.world.add_mesh(data));
+        let old = self.far[index];
+        let kept = old.and_then(|part| part.mapped.zip(part.map_extent));
+        let (mesh, mapped, map_extent) = match normal_map {
+            Some(map) => {
+                let extent = (map.origin, map.size, map.texel);
+                let mapped = match kept {
+                    Some((mapped, old_extent)) if old_extent == extent => mapped,
+                    _ => {
+                        let texture = self.world.add_texture(&normal_texture(map));
+                        let material = self.world.add_material(&mapped(far_material(), texture));
+                        (material, texture)
+                    }
+                };
+                let mesh = self.world.add_mesh(&with_map_uvs(data.clone(), map));
+                (mesh, Some(mapped), Some(extent))
+            }
+            None => (
+                self.world
+                    .add_compact_mesh(data, quantum)
+                    .unwrap_or_else(|_| self.world.add_mesh(data)),
+                None,
+                None,
+            ),
+        };
+        if let Some(old) = old.and_then(|part| part.mapped)
+            && Some(old) != mapped
+        {
+            self.drop_far_map(Some(old));
+        }
         let drawn = Instance {
             mesh,
-            material: self.layers.materials[&Layer::Far],
+            material: mapped.map_or(self.layers.materials[&Layer::Far], |(material, _)| material),
             world_from_local: Mat4::IDENTITY,
             previous_world_from_local: None,
             skin: None,
             shadow: casting(Layer::Far),
             appearance: Default::default(),
         };
-        let instance = match self.far[index] {
+        let instance = match old {
             // The part's instance stays; only its mesh is new.
             Some(old) => {
                 self.world.set_instance(old.instance, drawn);
@@ -1113,8 +1201,27 @@ impl<K: Ord + Copy> ChunkScene<K> {
             instance,
             hash,
             triangles: data.indices.len() as u64 / 3,
+            mapped,
+            map_extent,
         });
         self.world.work().upload_bytes - before
+    }
+
+    /// Frees a far part's own material and normal map (#158).
+    fn drop_far_map(&mut self, mapped: Option<(MaterialId, TextureId)>) {
+        if let Some((material, texture)) = mapped {
+            self.world.remove_material(material);
+            self.world.remove_texture(texture);
+        }
+    }
+
+    /// The far terrain's parts drawn over their normal maps (#158).
+    pub fn mapped_far_parts(&self) -> usize {
+        self.far
+            .iter()
+            .flatten()
+            .filter(|p| p.mapped.is_some())
+            .count()
     }
 
     /// The hash part `index` of the far terrain was drawn with, if it is drawn.
@@ -1125,7 +1232,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
     /// Draws no far terrain.
     pub fn clear_far(&mut self) {
         for index in 0..self.far.len() {
-            self.set_far_part(index, None, 1.0, 0);
+            self.set_far_part(index, None, 1.0, 0, None);
         }
         self.far.clear();
     }
@@ -1283,6 +1390,84 @@ mod tests {
         scene.set_shown(1, true);
         assert_eq!(scene.shown_instances()[&Layer::Ways], 2);
         assert!(scene.evict(1));
+    }
+
+    /// A coarse level's normal map (#158): with the textured ground its terrain draws with its
+    /// own material over the map, its mesh reading the map at its world position, and eviction
+    /// frees both; the far terrain's parts likewise, a part keeping its map's extent keeping its
+    /// texture. On a mirrored world the page receives the map and the object-space material.
+    #[test]
+    fn coarse_levels_draw_over_their_normal_maps() {
+        use render_engine::{
+            layered::{LayerLibrary, SurfaceLayer},
+            material::TextureData,
+            wgpu,
+        };
+        let mut scene = ChunkScene::<u32>::mirrored();
+        let texel = TextureData {
+            width: 1,
+            height: 1,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            levels: vec![vec![200; 4]],
+            sampler: Default::default(),
+        };
+        let library = LayerLibrary {
+            colors: scene.world_mut().add_texture_array(&[texel.clone(), texel]),
+            normals: None,
+        };
+        let ground = GroundLayers::new(
+            library,
+            [SurfaceLayer::new(0, 2.0); 4],
+            [Vec3::splat(0.5); 4],
+        );
+        let map = NormalMap::bake([0.0, 0.0], [4.0, 4.0], 1.0, |x, _| x * 0.5);
+        let chunk = Chunk {
+            normal_map: Some(map.clone()),
+            ..tree_chunk()
+        };
+        // Before the textured ground, the shared material: no layers to build on the map.
+        scene.accept(1, &chunk);
+        assert_eq!(scene.mapped_chunks(), 0);
+        scene.set_ground(ground);
+        scene.world_mut().mirror_changes(&[]);
+        scene.accept(1, &chunk);
+        scene.accept(2, &tree_chunk());
+        assert_eq!(scene.mapped_chunks(), 1);
+        scene.set_shown(1, true);
+        let changes = scene.world_mut().mirror_changes(&[]).commands;
+        assert!(changes.contains(r#""op":"texture""#), "{changes}");
+        assert!(changes.contains("bject"), "an object-space map: {changes}");
+        let materials = |scene: &ChunkScene<u32>, key| {
+            scene.chunks[&key]
+                .instances
+                .iter()
+                .find(|(layer, _)| *layer == Layer::Terrain)
+                .map(|(_, instance)| instance.material)
+                .unwrap()
+        };
+        assert_ne!(materials(&scene, 1), materials(&scene, 2));
+        assert_eq!(
+            materials(&scene, 2),
+            scene.layers.materials[&Layer::Terrain]
+        );
+        assert!(scene.evict(1));
+        let evicted = scene.world_mut().mirror_changes(&[]).commands;
+        assert!(evicted.contains(r#""op":"dropMaterial""#), "{evicted}");
+        assert_eq!(scene.mapped_chunks(), 0);
+
+        let part = chunk.terrain.clone().unwrap();
+        scene.set_far_part(0, Some(&part), 1.0 / 128.0, 7, Some(&map));
+        assert_eq!(scene.mapped_far_parts(), 1);
+        let first = scene.far[0].unwrap().mapped;
+        scene.set_far_part(0, Some(&part), 1.0 / 128.0, 8, Some(&map));
+        assert_eq!(
+            scene.far[0].unwrap().mapped,
+            first,
+            "the same extent keeps its map"
+        );
+        scene.set_far_part(0, Some(&part), 1.0 / 128.0, 9, None);
+        assert_eq!(scene.mapped_far_parts(), 0);
+        scene.clear_far();
     }
 
     /// The frame's bodies reach the `World` once, while the field is on (#254): on a mirrored

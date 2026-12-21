@@ -28,10 +28,17 @@ pub fn generate_chunk(
     let config = serde_wasm_bindgen::from_value(config)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let world = worldgen_core::WorldConfig::from_seed_text(seed);
-    let chunk = worldgen_core::generate_chunk(world, coordinate, config)
+    let chunk = worldgen_core::TerrainSurface::new(world)
+        .generate_chunk_mapped(coordinate, config, normal_texel(&config))
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
     chunk_to_js(&chunk, fit.as_ref())
+}
+
+/// The texel of the normal map a chunk at `config`'s resolution bakes (#158): the page streams
+/// the world's bands, every one coarser than the finest over its map.
+fn normal_texel(config: &worldgen_core::ChunkConfig) -> Option<f32> {
+    worldgen_runtime::StreamingProfile::WORLD.normal_texel(config.resolution)
 }
 
 /// The plants' fit the page handed over as floats, `None` for none (no forests).
@@ -63,7 +70,7 @@ pub fn generate_valley_chunk(
     let world = worldgen_core::WorldConfig::from_seed_text(seed);
     let chunk = worldgen_core::TerrainSurface::new(world)
         .geological_valley()
-        .generate_chunk(coordinate, config)
+        .generate_chunk_mapped(coordinate, config, normal_texel(&config))
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
 
     chunk_to_js(&chunk, fit.as_ref())
@@ -401,6 +408,20 @@ struct ChunkHeader<'a> {
 /// JS-owned buffer that the worker transfers as is. Before, `serde_wasm_bindgen`
 /// built a JS array of boxed numbers per buffer and the worker copied it into
 /// a typed array again. Its forests are planted by `fit` ([`generate_chunk`]).
+/// `normalMap` (RGBA8) and `normalMapFrame` (`NormalMap::frame`) on `object` (#158), empty
+/// for none.
+fn set_normal_map(object: &JsValue, map: Option<&worldgen_core::NormalMap>) -> Result<(), JsValue> {
+    let (rgba, frame) = map.map_or((&[][..], Vec::new()), |map| {
+        (map.rgba.as_slice(), map.frame().to_vec())
+    });
+    set(object, "normalMap", &js_sys::Uint8Array::from(rgba))?;
+    set(
+        object,
+        "normalMapFrame",
+        &js_sys::Float32Array::from(frame.as_slice()),
+    )
+}
+
 fn chunk_to_js(
     chunk: &worldgen_core::ChunkSnapshot,
     fit: Option<&worldgen_forest::PlantFit>,
@@ -487,6 +508,8 @@ fn chunk_to_js(
         "wayIndices",
         &js_sys::Uint32Array::from(way_indices.as_slice()),
     )?;
+    // A coarse level's normal map (#158) and its frame; empty for the finest.
+    set_normal_map(&object, chunk.normal_map.as_ref())?;
     // The forests' leaf litter at every vertex (#155), which tints the ground under the kits'
     // trees and under the understory's pieces, where the grass gives way, and the forests'
     // plants: the kits' trees, bushes and understory, planted here for both lanes by the fit
@@ -663,7 +686,7 @@ impl SeededChunkGenerator {
         let config = serde_wasm_bindgen::from_value(config).map_err(js_error)?;
         let chunk = self
             .world
-            .generate_chunk(coordinate, config)
+            .generate_chunk_mapped(coordinate, config, normal_texel(&config))
             .map_err(js_error)?;
         chunk_to_js(&chunk, fit.as_ref())
     }
@@ -715,7 +738,9 @@ impl FarTerrainBuilder {
                 surface,
                 worldgen_runtime::FAR_RING,
                 worldgen_runtime::CHUNK_SIZE,
-            ),
+            )
+            // Each part over its normal map (#158).
+            .with_normal_maps(),
             built: None,
             hashes: Vec::new(),
         }
@@ -777,6 +802,7 @@ impl FarTerrainBuilder {
                 &js_sys::Uint32Array::from(part.indices.as_slice()),
             )?;
             set(&object, "quantum", &JsValue::from(part.compact_quantum()))?;
+            set_normal_map(&object, part.normal_map.as_deref())?;
             parts.push(&object);
         }
         if parts.length() == 0 {

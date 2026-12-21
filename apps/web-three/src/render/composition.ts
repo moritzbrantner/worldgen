@@ -86,6 +86,9 @@ export function chunkArrays(
     // The ways' own surfaces (#266).
     ways: snapshot.ways ?? NO_FLOATS,
     wayIndices: snapshot.wayIndices ?? NO_INDICES,
+    // A coarse level's normal map (#158).
+    normalMap: snapshot.normalMap ?? NO_BYTES,
+    normalMapFrame: snapshot.normalMapFrame ?? NO_FLOATS,
     x: snapshot.coord.x,
     z: snapshot.coord.z,
     size: snapshot.config.size,

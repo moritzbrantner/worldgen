@@ -181,3 +181,47 @@ Main-thread milliseconds to hand a build to the lane, per build:
   above. These native GPU numbers measure the load, not the change.
 - **Same seed.** Snapshot and collision digests are unchanged
   (`2b7cfe147375b82b`, `e4e6cc76bacd6833`).
+
+## Normal maps (#158)
+
+The coarse rings (16 and 8 vertices a chunk side) and the far terrain lose the
+shading of the heights the finest ring draws: ridges and gullies flatten with
+distance. Each now draws over an **object-space normal map** baked from the
+heights, as geometry clipmaps shade their coarse levels (Losasso and Hoppe
+2004, §5.2; [techniques](techniques.md)). Terrain is never rotated, so the map
+holds world (Y-up) normals, which render-engine's layered ground builds on
+(render-engine#609).
+
+- **Chunks.** `TerrainSurface::generate_chunk_mapped` bakes the drawn ground
+  (levelled under the ways) at 1 m, 65 × 65 texels over a 64 m chunk, its
+  texel centres on whole metres, so neighbours share their border texels.
+  `StreamingProfile::normal_texel` asks for it for every band coarser than the
+  finest; the native generation threads and the page's generation worker
+  (`worldgen-wasm`) alike. `worldgen-scene` draws such a chunk with its own
+  material (the textured ground's over the map) while the terrain kit is here.
+- **Far parts.** `FarTerrain::with_normal_maps` bakes each part over its
+  extent at `FAR_NORMAL_TEXELS_PER_STEP` (2) texels a step of its level, and
+  keeps a part's map while its extent stays. A mapped part draws in full
+  vertices, since compact ones carry no UVs.
+- **Lanes.** One path: the maps cross to the page with their frame
+  (`NormalMap::frame`) beside the chunk's and the far part's arrays, and
+  `worldgen-scene` draws them on WebGPU and, mirrored, through three-lighting
+  (`normalMapSpace: 'object'`).
+
+**Evidence** (RTX 3060 Ti, native river route capture at 1280 × 720,
+`--grass off`, against a `--finest` capture that streams every chunk at the
+finest band; contaminated: a browser, Blender and desktop apps held the GPU):
+
+| | before | after |
+| --- | --- | --- |
+| Mean 8-bit error, 60 route frames | 0.488 (max 1.84) | 0.412 (max 1.30) |
+| Overview / rise still | 1.25 / 1.06 | 0.93 / 0.88 |
+| Pixels off the reference, total over the frames | 115.5 % | 109.6 % |
+| Peak resident upload | 4.43 MB | 6.41 MB |
+
+A coarse chunk's map is 22 KB with its mips; baking it takes 5.4 ms on a
+generation thread (a 16-band chunk 9.6 ms instead of 4.2 ms, an 8-band one
+8.3 ms instead of 2.9 ms, release build). The far maps are 53 KB in all; a
+rebuilt far terrain takes about 17 ms instead of 2 ms natively, most of it
+baking the maps of the levels whose square moved. The rest of the error is
+the coarse rings' silhouettes, which a normal map cannot restore.

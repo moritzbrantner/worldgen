@@ -408,7 +408,7 @@ fn sketch(cell: [i32; 2], surface: &crate::TerrainSurface, memo: &mut WaterMemo)
     let corner = [cell[0] as f32 * ROCK_CELL, cell[1] as f32 * ROCK_CELL];
     // The area owning the cell's centre chooses and lays it out, its rocks'
     // kinds, places and sizes (ecology), and turns its rocks (scatter).
-    let [_, _, ecology, scatter, _] = surface
+    let [_, _, ecology, scatter, _, _] = surface
         .field
         .local(corner[0] + ROCK_CELL * 0.5, corner[1] + ROCK_CELL * 0.5);
     let [jitter_x, jitter_z, present, priority] =

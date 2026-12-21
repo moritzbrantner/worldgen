@@ -13,7 +13,7 @@
 
 `generate_chunk` is a consumer: its vertices, normals, colours and water depths are `sample` and `gradient` at the lattice points `lattice_coordinate(config, i)`. Platform workers, GPU resources and physics handles stay outside the core.
 
-`FinalSurface` is the trait form of this contract. `TerrainSurface` implements it as `SurfaceSource::SeedDemo`, with unchanged values. The imported profile, `AmplifiedTerrain` (`docs/amplification.md`), implements it as `SurfaceSource::Imported`, with the same gradient and mesh interpolation. `TerrainSurface::geological_valley` turns the sampler into the opt-in `SurfaceSource::GeologicalValley` (`docs/geological-valley.md`): only the natural relief and water change; climate, carving, gradients, mesh lowering and instances stay this shared path.
+`FinalSurface` is the trait form of this contract. `TerrainSurface` implements it as `SurfaceSource::SeedDemo`, with unchanged values. The imported profile, `AmplifiedTerrain` (`docs/amplification.md`), implements it as `SurfaceSource::Imported`, with the same gradient and mesh interpolation. `TerrainSurface::geological_valley` turns the sampler into the opt-in `SurfaceSource::GeologicalValley` (`docs/geological-valley.md`): only the natural relief and water change; climate, carving, gradients, mesh lowering and instances stay this shared path. `TerrainSurface::regional` does the same for the opt-in `SurfaceSource::Regional` (`docs/regional-context.md`), whose regional context `TerrainSurface::region` exposes at any point.
 
 ## Deliberate corrections
 

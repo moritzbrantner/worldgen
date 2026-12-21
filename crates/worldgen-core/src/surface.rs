@@ -67,7 +67,9 @@ use hash_kernels::stream_key;
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, Climate, WorldConfig, biome_at, cell_units, climate_at, fbm,
+    Biome, ChunkConfig, Climate, RegionContext, RegionSample, RegionSettings, RegionSettingsError,
+    WorldConfig, biome_at, cell_units, climate_at, fbm,
+    region::SharedRegion,
     seeds::{LAKE_CELL, Layer, SeedField, SeededWorld},
     terrain_height, terrain_height_with_climate, valley,
 };
@@ -88,6 +90,8 @@ pub struct TerrainSurface {
     pub(crate) field: SeedField,
     relief: Relief,
     landform: Option<std::sync::Arc<crate::landform::Landform>>,
+    /// The regional context of [`Self::regional`]; clones share its residency.
+    region: Option<SharedRegion>,
 }
 
 /// Which natural relief and water a [`TerrainSurface`] samples. Everything
@@ -99,6 +103,10 @@ enum Relief {
     /// The geological valley ([`crate::valley`]), reshaped from the same
     /// natural field and seeded by [`Layer::Valley`].
     GeologicalValley,
+    /// The regional landscape ([`crate::region`]): macro relief from the
+    /// world's [`Layer::Region`] context plus local terrain relief. Dry until
+    /// regional hydrology (#181).
+    Regional,
 }
 
 /// Every channel of the surface at one point.
@@ -166,6 +174,7 @@ impl TerrainSurface {
             field: SeedField::Uniform(world.seed),
             relief: Relief::SeedDemo,
             landform: None,
+            region: None,
         }
     }
 
@@ -175,6 +184,7 @@ impl TerrainSurface {
             field: world.field(),
             relief: Relief::SeedDemo,
             landform: None,
+            region: None,
         }
     }
 
@@ -187,6 +197,7 @@ impl TerrainSurface {
             field: self.field.world_level(),
             relief: self.relief,
             landform: self.landform.clone(),
+            region: self.region.clone(),
         }
     }
 
@@ -207,6 +218,63 @@ impl TerrainSurface {
         }
     }
 
+    /// The same world's opt-in regional landscape profile
+    /// (`docs/regional-context.md`, #180): macro relief, strata and fractures
+    /// from a lazily generated, bounded [`RegionContext`] of the world's
+    /// [`Layer::Region`] seed, plus local relief from the terrain seeds.
+    /// Climate and every derived channel are shared with the other profiles;
+    /// it has no water until regional hydrology (#181). Clones share the
+    /// context's tile residency.
+    pub fn regional(self, settings: RegionSettings) -> Result<Self, RegionSettingsError> {
+        if self.landform.is_some() {
+            return Err(RegionSettingsError("landforms require the rolling terrain"));
+        }
+        let context = RegionContext::new(self.field.shared(Layer::Region), settings)?;
+        Ok(Self {
+            relief: Relief::Regional,
+            region: Some(std::sync::Arc::new(context)),
+            ..self
+        })
+    }
+
+    /// Whether it is the regional landscape's surface ([`Self::regional`]).
+    pub(crate) fn is_regional(&self) -> bool {
+        self.relief == Relief::Regional
+    }
+
+    /// The regional context of [`Self::regional`]; `None` for other profiles.
+    pub fn region_context(&self) -> Option<&RegionContext> {
+        self.region.as_deref().filter(|_| self.is_regional())
+    }
+
+    /// The regional context at `(x, z)`, its strata read at the natural
+    /// height; `None` for other profiles.
+    pub fn region(&self, x: f32, z: f32) -> Option<RegionSample> {
+        let context = self.region_context()?;
+        Some(context.sample(x, z, self.natural_height(x, z)))
+    }
+
+    fn regional_height(&self, x: f32, z: f32) -> f32 {
+        let context = self
+            .region
+            .as_deref()
+            .expect("the regional profile holds its context");
+        let detail = self
+            .field
+            .terrain_relief(x, z, |seed| [context.detail(x, z, seed), 0.0, 0.0, 0.0])[0];
+        context.coarse(x, z).1.elevation + detail
+    }
+
+    /// The regional profile's water: none yet, a level below every sample.
+    fn regional_water(&self) -> WaterSample {
+        WaterSample {
+            surface: self
+                .region_context()
+                .map_or(0.0, RegionContext::floor_level),
+            channel_depth: 0.0,
+        }
+    }
+
     /// Blend row-major elevations in metres into the rolling terrain. Both
     /// the drawn lattice and the near-field collision sample this same surface.
     pub fn with_landform(
@@ -216,7 +284,7 @@ impl TerrainSurface {
         columns: usize,
         heights: &[f32],
     ) -> Result<Self, &'static str> {
-        if self.is_geological_valley() {
+        if self.relief != Relief::SeedDemo {
             return Err("landforms require the rolling terrain");
         }
         self.landform = Some(std::sync::Arc::new(crate::landform::Landform::new(
@@ -241,21 +309,26 @@ impl TerrainSurface {
                 self.upland(x, z, terrain_height(x, z, &self.field)),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
+            Relief::Regional => self.regional_height(x, z),
         }
     }
 
     /// Axis for the current profile, including the centres of the end basins.
+    /// The regional profile has no river yet: its axis is `x = 0`.
     pub fn river_axis_x(&self, z: f32) -> f32 {
         match self.relief {
             Relief::SeedDemo => river_centre_x(z, &self.field),
             Relief::GeologicalValley => valley::axis_x(z, self.field.shared(Layer::Valley)),
+            Relief::Regional => 0.0,
         }
     }
 
     /// The nearest water body.
     pub fn water(&self, x: f32, z: f32) -> WaterSample {
-        if self.relief == Relief::GeologicalValley {
-            return valley::water(x, z, &self.field);
+        match self.relief {
+            Relief::GeologicalValley => return valley::water(x, z, &self.field),
+            Relief::Regional => return self.regional_water(),
+            Relief::SeedDemo => {}
         }
         let channel = WaterChannel::at(x, z, &self.field);
         WaterSample {
@@ -267,6 +340,9 @@ impl TerrainSurface {
     /// Final surface height. Equal to [`Self::sample`]'s height, without
     /// computing the channels it does not need.
     pub fn height(&self, x: f32, z: f32) -> f32 {
+        if self.is_regional() {
+            return self.natural_height(x, z);
+        }
         if self.relief == Relief::GeologicalValley {
             let water = valley::water(x, z, &self.field);
             return carve_wet(self.natural_height(x, z), water);
@@ -297,6 +373,7 @@ impl TerrainSurface {
                 ),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
+            Relief::Regional => self.regional_height(x, z),
         };
         let water = self.water(x, z);
         let height = self.lake_bank(
@@ -328,8 +405,10 @@ impl TerrainSurface {
 
     /// [`Self::water`], reusing `memo`'s river rows and lakes.
     pub(crate) fn water_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> WaterSample {
-        if self.relief == Relief::GeologicalValley {
-            return valley::water(x, z, &self.field);
+        match self.relief {
+            Relief::GeologicalValley => return valley::water(x, z, &self.field),
+            Relief::Regional => return self.regional_water(),
+            Relief::SeedDemo => {}
         }
         let (channel, slot) = memo.channel(x, z, &self.field);
         WaterSample {
@@ -340,7 +419,7 @@ impl TerrainSurface {
 
     /// [`Self::height`], reusing `memo`'s river rows and lakes.
     pub(crate) fn height_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> f32 {
-        if self.relief == Relief::GeologicalValley {
+        if self.relief != Relief::SeedDemo {
             return self.height(x, z);
         }
         let natural = river_banks(
@@ -378,6 +457,7 @@ impl TerrainSurface {
                 ),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
+            Relief::Regional => self.regional_height(x, z),
         };
         let water = self.water_with(x, z, memo);
         let height = self.lake_bank(x, z, carve_wet(natural_height, water), memo);
@@ -400,7 +480,7 @@ impl TerrainSurface {
     /// Grade both sides of the contour together. Without a raised rim on
     /// low land the last water quad can descend metres to reach dry ground.
     fn lake_bank(&self, x: f32, z: f32, bed: f32, memo: &mut WaterMemo) -> f32 {
-        if self.is_geological_valley() || x.abs() <= RIVER_LIMIT {
+        if self.relief != Relief::SeedDemo || x.abs() <= RIVER_LIMIT {
             return bed;
         }
         let index = memo.lake(x, z, &self.field);
@@ -440,6 +520,15 @@ impl TerrainSurface {
 
     /// [`Self::shore`], reusing `memo`'s river rows and lakes.
     pub(crate) fn shore_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> ShoreSample {
+        if self.is_regional() {
+            return ShoreSample {
+                level: self.regional_water().surface,
+                outside: f32::MAX,
+                flow_uv: [z, x],
+                current: 0.0,
+                foam: 0.0,
+            };
+        }
         if self.relief == Relief::GeologicalValley {
             let water = valley::water(x, z, &self.field);
             let across = x - self.river_axis_x(z);
@@ -502,6 +591,9 @@ pub enum SurfaceSource {
     Imported { format: &'static str, version: u32 },
     /// The opt-in geological valley: [`TerrainSurface::geological_valley`].
     GeologicalValley,
+    /// The opt-in regional landscape: [`TerrainSurface::regional`], at its
+    /// context algorithm revision ([`crate::REGION_REVISION`]).
+    Regional { revision: u32 },
 }
 
 /// The final-surface contract every terrain profile meets: one height per
@@ -529,6 +621,9 @@ impl FinalSurface for TerrainSurface {
         match self.relief {
             Relief::SeedDemo => SurfaceSource::SeedDemo,
             Relief::GeologicalValley => SurfaceSource::GeologicalValley,
+            Relief::Regional => SurfaceSource::Regional {
+                revision: crate::REGION_REVISION,
+            },
         }
     }
 

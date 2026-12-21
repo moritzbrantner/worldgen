@@ -23,7 +23,8 @@ The owner chose **C** (2026-12-01, moenarch-games/mmorpg#1392 Q1): unpinned
 descendant seeds derive deterministically from their parent; explicit seed
 overrides are allowed at world, continent, region and subregion level; terrain,
 erosion, ecology and cosmetic scatter are independent, domain-separated layers
-(plus `valley`, the opt-in geological valley source, `docs/geological-valley.md`);
+(plus `valley`, the opt-in geological valley source, `docs/geological-valley.md`,
+and `region`, the opt-in regional landscape, `docs/regional-context.md`);
 accepted artifacts can be locked, and layers or areas regenerated selectively.
 Parent or upstream changes produce reviewable candidates with an impact and
 conflict report and never silently replace accepted output. A numeric seed pin
@@ -67,7 +68,7 @@ store this spec rather than a separate config store of their own.
   Specs saved with 32-bit numbers still read; the resolved tree reports every
   seed in the 16-digit form.
 - `layers`: optional per-layer pins (`terrain`, `erosion`, `ecology`, `scatter`,
-  `valley`).
+  `valley`, `region`).
 - `bounds`: the node's world-space area in whole world units, half-open
   (`min <= (x, z) < max`). Required below the world and forbidden on it.
   Children lie inside their parent. Siblings may touch but must not overlap.
@@ -154,6 +155,9 @@ layer and area, and every seed and area its output can read:
 - **valley**: terrain seeds of the nodes overlapping the area and of the valley
   axis strip (`-194 <= x < -46`) over the area's rows, plus the world's valley
   seed. Its digest covers the valley surface's final heights and water.
+- **region**: terrain seeds of the nodes overlapping the area, plus the world's
+  region seed and the regional context revision. Its digest covers the regional
+  surface's final heights (default settings, `docs/regional-context.md`).
 
 A change to an upstream layer therefore invalidates the layers that read it
 (terrain → erosion → ecology → scatter). A change in a sibling that the area does
@@ -229,6 +233,8 @@ so a consumer regenerates only chunks touching them:
 - A changed terrain seed also changes the valley surface in the area and, when
   the area crosses the valley axis strip, along its rows across the world. Only
   the world's valley seed is read, so an area's valley pin changes nothing.
+- A changed terrain seed also changes the regional surface in the area. Only
+  the world's region seed is read, so an area's region pin changes nothing.
 - An area added, removed, moved or re-parented changes every layer over its
   old and new bounds.
 

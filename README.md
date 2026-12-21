@@ -13,6 +13,7 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 - WASD movement, mouse look, sprint, jump, and automatic respawn after falling out of the world.
 - Deterministic instanced trees, and rocks from asset-tooling's rock kits placed by geology ([rocks](docs/rocks.md)).
 - Optional geological valley surface source with high-density visual detail meshes and 1M/10M/100M source-triangle benchmark tiers ([docs](docs/geological-valley.md)).
+- Optional regional landscape profile: lazily streamed, bounded regional context with ridges, basins, uplift, dipping strata and fracture orientation for the streamed-landscape campaign ([docs](docs/regional-context.md)).
 - Static GitHub Pages deployment.
 
 ## Repository layout

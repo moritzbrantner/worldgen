@@ -17,6 +17,7 @@ mod land_use;
 mod landform;
 mod map;
 mod normal_map;
+mod region;
 mod review;
 mod rocks;
 mod route;
@@ -66,6 +67,10 @@ pub use imported::{
 pub use land_use::{TendedArea, lobed, tended_at, tended_layer};
 pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
 pub use normal_map::{CHUNK_NORMAL_TEXEL, FAR_NORMAL_TEXELS_PER_STEP, NormalMap};
+pub use region::{
+    REGION_REVISION, RegionContext, RegionId, RegionNode, RegionSample, RegionSettings,
+    RegionSettingsError, RegionStats, RegionTile,
+};
 pub use review::{
     AcceptedArtifact, ArtifactStatus, Candidate, EditReview, ImpactChange, ImpactEntry, PlanEntry,
     REVIEW_LEDGER_VERSION, RegenerationPlan, RegenerationScope, ReviewError, ReviewLedger,
@@ -1029,7 +1034,7 @@ pub(crate) fn lattice_plant(
     let base_z = origin_z + (row as f32 + 0.5) * pitch;
     // The area owning the cell centre chooses the instance (ecology)
     // and its cosmetic rotation and scale (scatter).
-    let [_, _, seed, scatter, _] = surface.field.local(base_x, base_z);
+    let [_, _, seed, scatter, _, _] = surface.field.local(base_x, base_z);
     // One cell hash per stream: its lanes are independent values.
     let [jitter_x, jitter_z, choice, kind] =
         cell_units(world_cell_x, world_cell_z, seed, 0x51ed_270b);
@@ -1513,6 +1518,27 @@ fn fbm(mut x: f32, mut z: f32, key: u64, octaves: u32) -> f32 {
         amplitude *= 0.5;
     }
 
+    total / normalization
+}
+
+/// Ridged multifractal in `0..1` (Musgrave, *Texturing and Modeling*, ch. 16):
+/// sharp crests where the noise crosses zero, each octave weighted by the one
+/// before so detail gathers on the ridges and the valleys stay smooth.
+fn ridged_fbm(mut x: f32, mut z: f32, key: u64, octaves: u32) -> f32 {
+    debug_assert!(octaves as usize <= FBM_OCTAVES);
+    let lattices = octave_lattices(key);
+    let (mut total, mut normalization) = (0.0, 0.0);
+    let (mut amplitude, mut weight) = (0.5, 1.0_f32);
+    for octave in 0..octaves {
+        let crest = 1.0 - value2_f32(&lattices[octave as usize], x, z).abs();
+        let signal = crest * crest * weight;
+        total += signal * amplitude;
+        normalization += amplitude;
+        weight = (signal * 2.0).clamp(0.0, 1.0);
+        x *= 2.03;
+        z *= 2.03;
+        amplitude *= 0.5;
+    }
     total / normalization
 }
 

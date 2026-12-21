@@ -4,7 +4,7 @@
  * `worldgen-core`; the browser reaches them through `seedWasm.ts`.
  */
 
-export const LAYERS = ["terrain", "erosion", "ecology", "scatter", "valley"] as const;
+export const LAYERS = ["terrain", "erosion", "ecology", "scatter", "valley", "region"] as const;
 export type Layer = (typeof LAYERS)[number];
 
 export const SCALES = ["world", "continent", "region", "subregion"] as const;

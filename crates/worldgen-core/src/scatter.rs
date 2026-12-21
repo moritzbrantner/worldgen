@@ -298,6 +298,11 @@ pub struct GrassSettings {
     /// responses (`ScatterWorkbench::grass_species`, #137).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub species: Vec<GrassSpeciesSettings>,
+    /// Scatter species growing through the grass (#173): their coverage per
+    /// sample, merged into up to [`SCATTER_CHANNELS`] channels
+    /// (`ScatterWorkbench::scatter_channels`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scatter: Vec<ScatterSpeciesSettings>,
 }
 
 /// Crowns of placed solids that shade the ground under them (#137): the grass
@@ -364,6 +369,88 @@ impl GrassSpeciesSettings {
 pub struct GrassSpeciesCoverage {
     pub id: String,
     pub coverage: GrassCoverage,
+}
+
+/// How many scatter coverage channels a sample has (#173): render-engine's
+/// `GrassTile::scatter` (`SCATTER_CHANNELS`).
+pub const SCATTER_CHANNELS: usize = 4;
+
+/// One scatter species (#173): small plants or stones growing through the
+/// grass (flowers, ferns, litter, pebbles), by its own responses to the
+/// ground. Its coverage at a sample is its `coverage` times its responses,
+/// times its grass species' coverage when it names one; a channel's coverage
+/// is the largest of its species'. Which kit pieces grow on a channel stays
+/// the consumer's configuration (render-engine's `ScatterSpecies::channel`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScatterSpeciesSettings {
+    pub id: String,
+    /// The coverage channel it grows on, 0 to 3. Species may share one, so a
+    /// channel's habitat may be the union of several (stones on thin soil and
+    /// along the water's edge).
+    pub channel: u8,
+    /// Coverage at full suitability, 0 to 1.
+    #[serde(default = "unit_weight")]
+    pub coverage: f64,
+    /// The grass species (`GrassSettings::species`) it grows within: its
+    /// coverage multiplies by that species' (meadow flowers among the meadow
+    /// grass). Independent of the grass when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grass: Option<String>,
+    #[serde(default)]
+    pub elevation: Band,
+    #[serde(default)]
+    pub slope: Band,
+    #[serde(default)]
+    pub moisture: Band,
+    #[serde(default)]
+    pub water_distance: Band,
+    /// Direct-sun exposure under the canopy's shade.
+    #[serde(default)]
+    pub sun: Band,
+    #[serde(default)]
+    pub soil: Band,
+    /// The canopy's shade, 0 (open) to 1 (`GrassSettings::canopy`; 0
+    /// everywhere without it).
+    #[serde(default)]
+    pub canopy: Band,
+}
+
+impl ScatterSpeciesSettings {
+    /// A species on `channel` at full coverage that responds to nothing until
+    /// its bands are set.
+    pub fn new(id: impl Into<String>, channel: u8) -> Self {
+        Self {
+            id: id.into(),
+            channel,
+            coverage: 1.0,
+            grass: None,
+            elevation: Band::default(),
+            slope: Band::default(),
+            moisture: Band::default(),
+            water_distance: Band::default(),
+            sun: Band::default(),
+            soil: Band::default(),
+            canopy: Band::default(),
+        }
+    }
+}
+
+/// One scatter species' coverage (`ScatterWorkbench::scatter_species`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScatterSpeciesCoverage {
+    pub id: String,
+    pub channel: u8,
+    pub coverage: GrassCoverage,
+}
+
+/// The scatter's coverage channels over the ground lattice (#173), in
+/// render-engine's `GrassTile::scatter` layout: [`SCATTER_CHANNELS`] UNORM8
+/// per sample, columns along +X, rows along +Z.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScatterChannels {
+    pub lattice: SampleLattice,
+    pub channels: Vec<[u8; SCATTER_CHANNELS]>,
 }
 
 /// Everything the scatter reads besides the ground and the guides.
@@ -633,6 +720,7 @@ impl Default for ScatterSettings {
                 soil: Band::default(),
                 canopy: None,
                 species: Vec::new(),
+                scatter: Vec::new(),
             },
         }
     }
@@ -1981,6 +2069,7 @@ impl ScatterWorkbench {
     fn uses_ecology_fields(&self) -> bool {
         let grass = &self.settings.grass;
         !grass.species.is_empty()
+            || !grass.scatter.is_empty()
             || !grass.sun.is_unbounded()
             || !grass.soil.is_unbounded()
             || self.settings.layers.iter().any(|layer| {
@@ -2783,7 +2872,25 @@ impl ScatterWorkbench {
         }
         let l = self.ground.lattice;
         let (values, canopy) = self.grass_values();
-        let mut out: Vec<Vec<u8>> = vec![Vec::with_capacity(l.len()); species.len()];
+        let shares = self.grass_shares(&values, &canopy);
+        species
+            .iter()
+            .zip(shares)
+            .map(|(s, values)| GrassSpeciesCoverage {
+                id: s.id.clone(),
+                coverage: GrassCoverage {
+                    lattice: l,
+                    coverage: values.iter().map(|v| quantize(*v)).collect(),
+                },
+            })
+            .collect()
+    }
+
+    /// Each grass species' coverage before quantization (`grass_species`),
+    /// from the total coverage and the canopy shade per sample.
+    fn grass_shares(&self, values: &[f64], canopy: &[f32]) -> Vec<Vec<f64>> {
+        let species = &self.settings.grass.species;
+        let mut out: Vec<Vec<f64>> = vec![Vec::with_capacity(values.len()); species.len()];
         let mut responses = vec![0.0f64; species.len()];
         for (i, &total) in values.iter().enumerate() {
             let elevation = f64::from(self.ground.heights[i]) / 1000.0;
@@ -2802,23 +2909,107 @@ impl ScatterWorkbench {
             }
             for (k, column) in out.iter_mut().enumerate() {
                 column.push(if sum > 0.0 {
-                    quantize(total * responses[k] / sum)
+                    total * responses[k] / sum
                 } else {
-                    0
+                    0.0
                 });
             }
         }
-        species
+        out
+    }
+
+    /// Each scatter species' coverage (`GrassSettings::scatter`, #173): its
+    /// `coverage` times its responses (elevation, slope, moisture, water
+    /// distance, the shaded sun, soil and the canopy's shade), times its grass
+    /// species' coverage when it names one. None where the grass is excluded
+    /// (water, settlements, exactly protected ground). Empty without scatter
+    /// species. Pointwise like `grass`, so tile-invariant.
+    pub fn scatter_species(&self) -> Vec<ScatterSpeciesCoverage> {
+        let scatter = &self.settings.grass.scatter;
+        if scatter.is_empty() {
+            return Vec::new();
+        }
+        let l = self.ground.lattice;
+        let (values, canopy) = self.grass_values();
+        let shares = if scatter.iter().any(|s| s.grass.is_some()) {
+            self.grass_shares(&values, &canopy)
+        } else {
+            Vec::new()
+        };
+        let columns = l.columns as usize;
+        scatter
             .iter()
-            .zip(out)
-            .map(|(s, coverage)| GrassSpeciesCoverage {
-                id: s.id.clone(),
-                coverage: GrassCoverage {
-                    lattice: l,
-                    coverage,
-                },
+            .map(|s| {
+                let grass = s
+                    .grass
+                    .as_deref()
+                    .and_then(|id| self.settings.grass.species.iter().position(|g| g.id == id));
+                let coverage = (0..l.len())
+                    .map(|i| {
+                        let (c, r) = ((i % columns) as i64, (i / columns) as i64);
+                        if self.bare(l.x(c), l.z(r), i) {
+                            return 0;
+                        }
+                        let elevation = f64::from(self.ground.heights[i]) / 1000.0;
+                        let shade = canopy.get(i).map_or(0.0, |v| f64::from(*v));
+                        let sun = f64::from(self.sun[i]) * (1.0 - shade);
+                        let among = grass.map_or(1.0, |g| shares[g][i]);
+                        quantize(
+                            s.coverage
+                                * among
+                                * s.elevation.response(elevation)
+                                * s.slope.response(f64::from(self.slope[i]))
+                                * s.moisture.response(f64::from(self.moisture[i]))
+                                * s.water_distance.response(f64::from(self.water_distance[i]))
+                                * s.sun.response(sun)
+                                * s.soil.response(f64::from(self.soil[i]))
+                                * s.canopy.response(shade),
+                        )
+                    })
+                    .collect();
+                ScatterSpeciesCoverage {
+                    id: s.id.clone(),
+                    channel: s.channel,
+                    coverage: GrassCoverage {
+                        lattice: l,
+                        coverage,
+                    },
+                }
             })
             .collect()
+    }
+
+    /// The scatter species' coverage merged into render-engine's
+    /// [`SCATTER_CHANNELS`] channels per sample (#173), its
+    /// `GrassTile::scatter`: each channel the largest coverage of its species,
+    /// 0 where none grows on it. Empty without scatter species.
+    pub fn scatter_channels(&self) -> ScatterChannels {
+        let lattice = self.ground.lattice;
+        let species = self.scatter_species();
+        if species.is_empty() {
+            return ScatterChannels {
+                lattice,
+                channels: Vec::new(),
+            };
+        }
+        let mut channels = vec![[0u8; SCATTER_CHANNELS]; lattice.len()];
+        for s in &species {
+            let k = usize::from(s.channel);
+            for (sample, &v) in channels.iter_mut().zip(&s.coverage.coverage) {
+                sample[k] = sample[k].max(v);
+            }
+        }
+        ScatterChannels { lattice, channels }
+    }
+
+    /// Whether the ground at sample `i` (at `x`, `z`) grows neither grass nor
+    /// scatter: water, a settlement or exactly protected ground.
+    fn bare(&self, x: i64, z: i64, i: usize) -> bool {
+        self.ground.water[i]
+            || self.guides.on_settlement(x, z, 0)
+            || [GuideLayer::Scatter, GuideLayer::Cosmetic]
+                .iter()
+                .any(|g| self.guides.protection(*g)[self.nearest_source(x, z)] == Protection::Exact)
     }
 
     /// The grass coverage before quantization, and the canopy shade per sample
@@ -2841,12 +3032,7 @@ impl ScatterWorkbench {
             for c in 0..i64::from(l.columns) {
                 let (x, z) = (l.x(c), l.z(r));
                 let i = r as usize * l.columns as usize + c as usize;
-                if self.ground.water[i]
-                    || self.guides.on_settlement(x, z, 0)
-                    || obeyed.iter().any(|g| {
-                        self.guides.protection(*g)[self.nearest_source(x, z)] == Protection::Exact
-                    })
-                {
+                if self.bare(x, z, i) {
                     coverage.push(0.0);
                     continue;
                 }
@@ -3304,6 +3490,40 @@ fn validate(settings: &ScatterSettings) -> Result<Vec<Layer>, ScatterError> {
                 .map_err(ScatterError::Settings)?;
         }
     }
+    // #173: the scatter species.
+    let mut scatter_ids = BTreeSet::new();
+    for s in &grass.scatter {
+        let label = format!("grass.scatter.{}", s.id);
+        if !valid_id(&s.id) || !scatter_ids.insert(s.id.as_str()) {
+            return error(format!("{label:?} is invalid or repeated"));
+        }
+        if usize::from(s.channel) >= SCATTER_CHANNELS {
+            return error(format!(
+                "{label}.channel {} is not below {SCATTER_CHANNELS}",
+                s.channel
+            ));
+        }
+        if !(0.0..=1.0).contains(&s.coverage) {
+            return error(format!("{label}.coverage {} is not in [0, 1]", s.coverage));
+        }
+        if let Some(id) = &s.grass
+            && !grass_ids.contains(id.as_str())
+        {
+            return error(format!("{label}.grass {id:?} is not a grass species"));
+        }
+        for (name, band) in [
+            ("elevation", s.elevation),
+            ("slope", s.slope),
+            ("moisture", s.moisture),
+            ("waterDistance", s.water_distance),
+            ("sun", s.sun),
+            ("soil", s.soil),
+            ("canopy", s.canopy),
+        ] {
+            band.validate(&format!("{label}.{name}"))
+                .map_err(ScatterError::Settings)?;
+        }
+    }
     Ok(layers)
 }
 
@@ -3453,6 +3673,27 @@ fn hash_settings(hash: &mut StableHash, settings: &ScatterSettings) {
                 &s.water_distance,
                 &s.sun,
                 &s.soil,
+            ] {
+                band(hash, b);
+            }
+        }
+    }
+    if !grass.scatter.is_empty() {
+        hash.str("scatter");
+        hash.u32(grass.scatter.len() as u32);
+        for s in &grass.scatter {
+            hash.str(&s.id);
+            hash.u32(u32::from(s.channel));
+            f(hash, s.coverage);
+            hash.str(s.grass.as_deref().unwrap_or(""));
+            for b in [
+                &s.elevation,
+                &s.slope,
+                &s.moisture,
+                &s.water_distance,
+                &s.sun,
+                &s.soil,
+                &s.canopy,
             ] {
                 band(hash, b);
             }

@@ -64,6 +64,8 @@ apps/wgpu-viewer (winit window, render-engine scene, background generation threa
 
 The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. `worldgen-runtime` decides which chunk/LOD keys are desired, retained, requested, reprioritized, cancelled, cached, or evicted while application adapters execute that work. Application-specific rendering, input, platform execution, worker handles, physics handles, and GPU-resource ownership remain outside the reusable Rust crates. `worldgen-physics-probe` consumes generated snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.
 
+Use `worldgen_core::ChunkCoord::axis_index(position, size)` for chunk ownership on either horizontal axis. A chunk includes its lower edge and excludes its upper edge. For 64 m chunks, the origin owns `[-32, 32)`. Pass the streaming profile's chunk size for other grids. The planner, scenery and settlement placement all use this rule.
+
 ## Local development
 
 Requirements: stable Rust, `wasm-pack`, and Bun.

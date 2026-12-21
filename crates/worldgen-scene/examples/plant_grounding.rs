@@ -100,7 +100,7 @@ fn main() {
             .iter()
             .map(|v| v.pose.position),
     );
-    let chunk_of = |v: f32| ((v + CHUNK_SIZE * 0.5) / CHUNK_SIZE).floor() as i32;
+    let chunk_of = |v: f32| ChunkCoord::axis_index(v, CHUNK_SIZE);
     let mut keys = BTreeSet::new();
     for [x, _, z] in cameras {
         let (cx, cz) = (chunk_of(x), chunk_of(z));

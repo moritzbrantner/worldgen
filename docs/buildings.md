@@ -145,11 +145,20 @@ chain, socles and door steps, which `worldgen-outpost` reads:
   socles is gone (#194).
 - **Steps.** The kit's `steps-1` to `steps-4` at the door, one tread per
   0.25 m of door drop, on `lod0` and `lod1`.
+- **Slate roofs at every level (#161).** A slate building's roof modules take
+  the kit's `slate.lod1`–`slate.lod3` at the coarser levels (asset-tooling
+  #1009). Where a kit has no slate level, the shingle level stands in, drawn
+  in the slate material (`Part::slate`). `--building-shots` adds the slate
+  building nearest the steepest one, seen from 150 and 250 m (`slate-150`,
+  `slate-250`). Buildings are drawn only in the streamed ring, so a house
+  300 m away is not drawn from most directions. Native stills, before (left)
+  and after (right), seed `green hills`:
+
+  ![Slate house at 150 m](acceptance/slate-roofs/slate-150.jpg)
+  ![Slate house at 250 m](acceptance/slate-roofs/slate-250.jpg)
 
 ## Kit gaps (asset-tooling)
 
-- **Coarse roofs are shingle only.** The roofs' `lod1`–`lod3` exist in
-  shingle; slate buildings draw them in the slate material instead.
 - **Seams at module joints.** Adjacent wall modules each end in a post, so
   joints show paired posts with a sliver of plaster between them that runs
   through the beams. On the hearth gable thin vertical lines show beside the

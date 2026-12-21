@@ -1206,7 +1206,7 @@ impl SeededWorld {
                 let config = crate::ChunkConfig::new(crate::ChunkConfig::DEMO.size, 1)
                     .expect("the demo chunk size is valid");
                 let size = config.size;
-                let chunk = |value: i32| ((value as f32 + size * 0.5) / size).floor() as i32;
+                let chunk = |value: i32| crate::ChunkCoord::axis_index(value as f32, size);
                 for cz in chunk(bounds.min[1])..=chunk(bounds.max[1]) {
                     for cx in chunk(bounds.min[0])..=chunk(bounds.max[0]) {
                         let snapshot = self

@@ -410,7 +410,7 @@ impl SettlementPlan {
     /// each house is in exactly one chunk.
     pub fn owned_buildings(&self, coord: ChunkCoord, size: f32) -> Vec<BuildingPlacement> {
         // The chunk owning a coordinate, as the scenery's cells are owned.
-        let owner = |value: f32| ((value + size * 0.5) / size).floor() as i32;
+        let owner = |value: f32| ChunkCoord::axis_index(value, size);
         self.buildings()
             .filter(|b| owner(b.position[0]) == coord.x && owner(b.position[2]) == coord.z)
             .copied()

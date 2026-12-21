@@ -133,6 +133,15 @@ pub struct ChunkCoord {
 impl ChunkCoord {
     pub const ORIGIN: Self = Self { x: 0, z: 0 };
 
+    /// Index owning a finite world position along one axis of a positive,
+    /// finite chunk grid. The lower edge belongs to a chunk, the upper edge
+    /// to its neighbour. Indices saturate at the limits of the grid.
+    pub fn axis_index(position: f32, size: f32) -> i32 {
+        // Adding half a chunk in f32 can round the last interior point up
+        // to the next boundary, even for the 64 m grid.
+        (f64::from(position) / f64::from(size) + 0.5).floor() as i32
+    }
+
     pub const fn new(x: i32, z: i32) -> Self {
         Self { x, z }
     }
@@ -1042,7 +1051,7 @@ impl<'a> PlantLattice<'a> {
 
     /// The chunk owning world coordinate `value` along one axis.
     pub(crate) fn chunk_of(&self, value: f32) -> i32 {
-        ((value + self.config.size * 0.5) / self.config.size).floor() as i32
+        ChunkCoord::axis_index(value, self.config.size)
     }
 
     /// The settlement plan of chunk `coord` and its margin (#259), remembered:
@@ -1528,6 +1537,18 @@ mod tests {
                 &west.normals[west_edge..west_edge + 3],
                 &east.normals[east_edge..east_edge + 3],
             );
+        }
+    }
+
+    #[test]
+    fn chunk_edges_belong_to_the_higher_index() {
+        for size in [0.125_f32, 64.0, 120.0, 240.0] {
+            for index in -128..=128 {
+                let edge = (index as f32 + 0.5) * size;
+                assert_eq!(ChunkCoord::axis_index(edge.next_down(), size), index);
+                assert_eq!(ChunkCoord::axis_index(edge, size), index + 1);
+                assert_eq!(ChunkCoord::axis_index(edge.next_up(), size), index + 1);
+            }
         }
     }
 

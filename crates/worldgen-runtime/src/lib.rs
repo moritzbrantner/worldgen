@@ -304,11 +304,15 @@ impl WorldRuntime {
         }
 
         let previous = self.last_position.replace([x, z]).unwrap_or([x, z]);
-        let movement_x = x - previous[0];
-        let movement_z = z - previous[1];
+        // The difference between two finite f32 positions can exceed f32::MAX.
+        let movement_x = f64::from(x) - f64::from(previous[0]);
+        let movement_z = f64::from(z) - f64::from(previous[1]);
         let movement_length = movement_x.hypot(movement_z);
         let direction = if movement_length > 0.0 {
-            [movement_x / movement_length, movement_z / movement_length]
+            [
+                (movement_x / movement_length) as f32,
+                (movement_z / movement_length) as f32,
+            ]
         } else {
             [0.0, 0.0]
         };
@@ -606,8 +610,8 @@ fn chunk_touches(key: ChunkKey, area: Bounds, chunk_size: f32) -> bool {
 
 fn chunk_coord_for_position(x: f32, z: f32, chunk_size: f32) -> ChunkCoord {
     ChunkCoord::new(
-        ((x + chunk_size / 2.0) / chunk_size).floor() as i32,
-        ((z + chunk_size / 2.0) / chunk_size).floor() as i32,
+        ChunkCoord::axis_index(x, chunk_size),
+        ChunkCoord::axis_index(z, chunk_size),
     )
 }
 
@@ -800,6 +804,38 @@ mod tests {
                 .iter()
                 .any(|request| request.coord == ChunkCoord::new(4, 0))
         );
+    }
+
+    #[test]
+    fn streaming_changes_at_the_boundary() {
+        for chunk_size in [CHUNK_SIZE, 120.0, 0.1] {
+            let mut runtime = WorldRuntime::with_profile(StreamingProfile {
+                chunk_size,
+                ..StreamingProfile::WORLD
+            })
+            .with_boundary_prefetch();
+            let edge = chunk_size * 0.5;
+            let start = runtime.plan_view(0.0, 0.0).unwrap();
+            let inside = runtime.plan_view(edge.next_down(), -edge).unwrap();
+            assert_eq!(inside.center, start.center);
+            assert!(!inside.changed);
+            let across = runtime.plan_view(edge, (-edge).next_down()).unwrap();
+            assert_eq!(across.center, ChunkCoord::new(1, -1));
+            assert!(across.changed);
+        }
+    }
+
+    #[test]
+    fn opposite_finite_positions_keep_priorities_finite() {
+        let mut runtime = previewing();
+        runtime.plan_view(f32::MIN, 0.0).unwrap();
+        let plan = runtime.plan_view(f32::MAX, CHUNK_SIZE).unwrap();
+        assert!(
+            plan.requests
+                .iter()
+                .all(|request| request.priority.is_finite())
+        );
+        assert!(plan.desired.iter().all(|chunk| chunk.priority.is_finite()));
     }
 
     #[test]

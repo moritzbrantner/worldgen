@@ -69,7 +69,7 @@ impl<'a> Scenery<'a> {
     }
 
     fn coord(&self, value: f32) -> i32 {
-        ((value + self.config.size * 0.5) / self.config.size).floor() as i32
+        ChunkCoord::axis_index(value, self.config.size)
     }
 
     /// Every tree, shrub and rock (by kind) within `radius` of `(x, z)`, in

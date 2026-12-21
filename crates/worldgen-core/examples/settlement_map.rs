@@ -100,7 +100,7 @@ fn main() {
         .count();
     eprintln!("{farms} farms, {} roads", plan.roads.len());
     let pixels = (CHUNK / mpp).round() as u32;
-    let first = |value: f32| ((value + CHUNK * 0.5) / CHUNK).floor() as i32;
+    let first = |value: f32| ChunkCoord::axis_index(value, CHUNK);
     let (x0, x1) = (first(area.min[0]), first(area.max[0]));
     let (z0, z1) = (first(area.min[1]), first(area.max[1]));
     let width = (x1 - x0 + 1) as u32 * pixels;

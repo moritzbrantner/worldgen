@@ -57,7 +57,7 @@ past the ring's corners. The coarsest reaches 10.24 km
   inner chunk changing its level of detail changes nothing (#152). Natively, a
   thread of its own builds it, and the main thread only uploads it. Route
   captures wait for the build, so stills are deterministic. In the browser,
-  the generation worker builds it ahead of the next chunk
+  the first generation worker builds it once the chunks it holds are done
   (`FarTerrainBuilder`). A newer request replaces an older one that has not
   started.
 - **Uploaded in parts (#152).** The mesh comes in nine parts: the finest level

@@ -477,7 +477,9 @@ pub(crate) fn roads_near(memo: &Memo, area: Bounds) -> Vec<Arc<Road>> {
             let Some(first) = memo.site(a) else {
                 continue;
             };
-            for bz in az..=max_z {
+            // The lesser end is the lesser by x first, so the other may lie
+            // at a lower z than `az`.
+            for bz in min_z..=max_z {
                 for bx in min_x..=max_x {
                     let b = [bx, bz];
                     // Each pair once, from its lesser end.

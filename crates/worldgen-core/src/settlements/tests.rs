@@ -207,6 +207,37 @@ fn neighbours_are_linked_by_roads_that_follow_the_terrain() {
     }
 }
 
+/// Each linked pair has its road whichever way it runs: a main street's gate
+/// never opens on country without its road.
+#[test]
+fn every_link_of_a_settlement_has_its_road() {
+    for seed in ["green hills", "moor", "same seed"] {
+        let surface = TerrainSurface::new(WorldConfig::from_seed_text(seed));
+        let rules = SettlementRules::MEDIEVAL;
+        let area = Bounds {
+            min: [-1600.0; 2],
+            max: [1600.0; 2],
+        };
+        let plan = SettlementPlan::of_area(&surface, &rules, area);
+        let memo = Memo::of(&surface, &rules);
+        for settlement in larger(&plan) {
+            // One whose outline is in the area has its roads start there.
+            if !area
+                .grow(-settlement.site.radius)
+                .contains(settlement.site.centre)
+            {
+                continue;
+            }
+            let a = settlement.site.cell;
+            for &b in memo.links(a).iter() {
+                let ends = [a.min(b), a.max(b)];
+                let count = plan.roads.iter().filter(|road| road.ends == ends).count();
+                assert_eq!(count, 1, "{seed} {ends:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_village_is_laid_out_top_down_into_streets_blocks_and_plots() {
     let village = village();

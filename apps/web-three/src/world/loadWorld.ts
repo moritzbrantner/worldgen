@@ -9,7 +9,7 @@ import type {
   WorldSnapshot,
   WorldSource,
 } from "./types";
-import { ChunkGenerator } from "./chunkGenerator";
+import { ChunkGenerator, generationWorkers } from "./chunkGenerator";
 import { onPlantFit } from "./plantFit";
 import { reviewViewParam, type ReviewView } from "./reviewView";
 import { centreAboveFeet } from "../player/body";
@@ -19,7 +19,11 @@ type WasmStreamingRuntime = InstanceType<WasmModule["WorldStreamingRuntime"]>;
 
 let modulePromise: Promise<WasmModule> | undefined;
 let plannerPromise: Promise<WorldStreamingPlanner> | undefined;
-const chunks = new ChunkGenerator();
+const chunks = new ChunkGenerator(
+  // The tests import this without a page.
+  generationWorkers(globalThis.location?.search ?? "", navigator.hardwareConcurrency),
+  () => new Worker(new URL("./generation.worker.ts", import.meta.url), { type: "module" }),
+);
 // The forests' kits' fit, once the lane's composition read it (#205).
 onPlantFit((fit) => chunks.setPlantFit(fit));
 

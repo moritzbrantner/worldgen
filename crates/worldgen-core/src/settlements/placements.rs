@@ -221,13 +221,32 @@ pub(crate) fn hedge_at(
     {
         return None;
     }
+    // Most candidates grow nothing by their own value or the fields' borders:
+    // told before the biomes, each a climate, are read.
+    let possible = rules.placements.iter().any(|rule| {
+        matches!(rule.placement, Placement::Hedge { .. })
+            && keep < rule.share
+            && match rule.context {
+                Context::AlongForestEdge { .. } => true,
+                Context::AlongFieldBorders {
+                    field,
+                    hedged,
+                    band,
+                } => field_edge(x, z, key, field, hedged, band),
+                Context::OnPlot(_) | Context::InPart(_) => false,
+            }
+    });
+    if !possible {
+        return None;
+    }
+    let here = biome(x, z);
     for rule in rules.placements {
         let Placement::Hedge { grown } = rule.placement else {
             continue;
         };
         let within = match rule.context {
             Context::AlongForestEdge { reach } => {
-                let other = match biome(x, z) {
+                let other = match here {
                     Biome::Plains => Biome::Forest,
                     Biome::Forest => Biome::Plains,
                     _ => continue,
@@ -240,7 +259,7 @@ pub(crate) fn hedge_at(
                 field,
                 hedged,
                 band,
-            } => biome(x, z) == Biome::Plains && field_edge(x, z, key, field, hedged, band),
+            } => here == Biome::Plains && field_edge(x, z, key, field, hedged, band),
             Context::OnPlot(_) | Context::InPart(_) => continue,
         };
         if within {

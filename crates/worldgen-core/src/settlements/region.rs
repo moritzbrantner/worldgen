@@ -16,7 +16,7 @@ use super::rules::WayLevel;
 use super::rules::{PathRules, SettlementRules, SuitabilityRules};
 use super::ways::{Way, WayKind};
 use super::{Memo, Site};
-use crate::{TerrainSurface, cell_units, smoothstep};
+use crate::{TerrainSurface, WaterMemo, cell_units, smoothstep};
 
 /// How well the land at `(x, z)` suits building, `0` to `1` (#258): flat, low,
 /// dry ground in the open plains, best by a river or lake but not in its
@@ -24,7 +24,8 @@ use crate::{TerrainSurface, cell_units, smoothstep};
 /// the manner of Horizon Zero Dawn's placement maps: a product of factors,
 /// each a field worldgen already has.
 pub fn suitability(surface: &TerrainSurface, rules: &SuitabilityRules, x: f32, z: f32) -> f32 {
-    let sample = surface.sample(x, z);
+    let memo = &mut WaterMemo::default();
+    let sample = surface.sample_with(x, z, memo);
     if sample.water.is_wet() {
         return 0.0;
     }
@@ -33,12 +34,13 @@ pub fn suitability(surface: &TerrainSurface, rules: &SuitabilityRules, x: f32, z
         return 0.0;
     }
     let probe = rules.probe;
-    let dx = surface.height(x + probe, z) - surface.height(x - probe, z);
-    let dz = surface.height(x, z + probe) - surface.height(x, z - probe);
+    let mut height = |x, z| surface.height_with(x, z, memo);
+    let dx = height(x + probe, z) - height(x - probe, z);
+    let dz = height(x, z + probe) - height(x, z - probe);
     let slope = dx.hypot(dz) / (2.0 * probe);
     let flat = 1.0 - smoothstep(rules.flat[0], rules.flat[1], slope);
     let low = 1.0 - smoothstep(rules.low[0], rules.low[1], sample.height);
-    let shore = surface.shore(x, z).outside;
+    let shore = surface.shore_with(x, z, memo).outside;
     let by_water = 1.0 - smoothstep(rules.water_reach[0], rules.water_reach[1], shore);
     let keep = smoothstep(rules.water_keep[0], rules.water_keep[1], shore);
     biome * flat * low * keep * (1.0 + rules.water_bonus * by_water) / (1.0 + rules.water_bonus)
@@ -215,8 +217,9 @@ pub(crate) fn dry_edge(memo: &Memo, centre: [f32; 2], angle: f32, radius: f32) -
     for k in 0..=10 {
         for sign in [1.0, -1.0] {
             let point = at(angle + sign * (k as f32 * 4.0).to_radians());
-            let sample = memo.coarse.sample(point[0], point[1]);
-            if !sample.water.is_wet() && memo.coarse.shore(point[0], point[1]).outside > 2.0 {
+            if !memo.coarse.water(point[0], point[1]).is_wet()
+                && memo.coarse.shore(point[0], point[1]).outside > 2.0
+            {
                 return point;
             }
             if k == 0 {
@@ -271,6 +274,7 @@ pub(crate) fn corridor(rules: &SettlementRules, a: &Site, b: &Site) -> Bounds {
 pub(crate) fn fords(surface: &TerrainSurface, points: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut fords: Vec<[f32; 2]> = Vec::new();
     let mut start = 0.0;
+    let mut memo = WaterMemo::default();
     for pair in points.windows(2) {
         let [a, b] = [pair[0], pair[1]];
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -278,7 +282,7 @@ pub(crate) fn fords(surface: &TerrainSurface, points: &[[f32; 2]]) -> Vec<[f32; 
         for k in 0..=steps {
             let t = k as f32 / steps as f32;
             let [x, z] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            if !surface.sample(x, z).water.is_wet() {
+            if !surface.water_with(x, z, &mut memo).is_wet() {
                 continue;
             }
             let s = start + length * t;
@@ -316,15 +320,29 @@ pub(crate) fn route(
 /// round: the mean of the point and four round it that far away, so a
 /// village's streets follow the land's form, not its ripples finer than
 /// their lattice; the point's own height where `relief` is 0.
+#[cfg(test)]
 pub(crate) fn cell_height(surface: &TerrainSurface, x: f32, z: f32, relief: f32) -> f32 {
+    smoothed_height(surface.height(x, z), x, z, relief, |x, z| {
+        surface.height(x, z)
+    })
+}
+
+/// [`cell_height`] where the point's own height, `middle`, is known.
+fn smoothed_height(
+    middle: f32,
+    x: f32,
+    z: f32,
+    relief: f32,
+    mut height: impl FnMut(f32, f32) -> f32,
+) -> f32 {
     if relief <= 0.0 {
-        return surface.height(x, z);
+        return middle;
     }
-    (surface.height(x, z)
-        + surface.height(x + relief, z)
-        + surface.height(x - relief, z)
-        + surface.height(x, z + relief)
-        + surface.height(x, z - relief))
+    (middle
+        + height(x + relief, z)
+        + height(x - relief, z)
+        + height(x, z + relief)
+        + height(x, z - relief))
         / 5.0
 }
 
@@ -358,17 +376,21 @@ fn route_leg(
     };
     let width = (2 * across + 1) as usize;
     let mut ground: Vec<Option<(f32, f32)>> = vec![None; (steps as usize + 1) * width];
+    let mut memo = WaterMemo::default();
     let mut ground_at = |node: [i32; 2]| -> (f32, f32) {
         let index = node[0] as usize * width + (node[1] + across) as usize;
         *ground[index].get_or_insert_with(|| {
             let [x, z] = point(node);
-            let sample = surface.sample(x, z);
+            let sample = surface.sample_with(x, z, &mut memo);
             let depth = if sample.water.is_wet() {
                 sample.water_depth().max(0.01)
             } else {
                 0.0
             };
-            (cell_height(surface, x, z, rules.relief), depth)
+            let height = smoothed_height(sample.height, x, z, rules.relief, |x, z| {
+                surface.height_with(x, z, &mut memo)
+            });
+            (height, depth)
         })
     };
     const MOVES: [[i32; 2]; 16] = [

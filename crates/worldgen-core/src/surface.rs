@@ -305,7 +305,7 @@ impl TerrainSurface {
             Relief::SeedDemo => river_banks(
                 x,
                 z,
-                RiverRow::at(z, &self.field),
+                RiverRow::near(x, z, &self.field),
                 self.upland(x, z, terrain_height(x, z, &self.field)),
             ),
             Relief::GeologicalValley => valley::sample(x, z, &self.field).height,
@@ -365,7 +365,7 @@ impl TerrainSurface {
             Relief::SeedDemo => river_banks(
                 x,
                 z,
-                RiverRow::at(z, &self.field),
+                RiverRow::near(x, z, &self.field),
                 self.upland(
                     x,
                     z,
@@ -425,7 +425,7 @@ impl TerrainSurface {
         let natural = river_banks(
             x,
             z,
-            memo.row(z, &self.field),
+            memo.row(x, z, &self.field),
             self.upland(x, z, terrain_height(x, z, &self.field)),
         );
         let (channel, slot) = memo.channel(x, z, &self.field);
@@ -449,7 +449,7 @@ impl TerrainSurface {
             Relief::SeedDemo => river_banks(
                 x,
                 z,
-                memo.row(z, &self.field),
+                memo.row(x, z, &self.field),
                 self.upland(
                     x,
                     z,
@@ -772,6 +772,10 @@ fn lake_region(x: f32, z: f32) -> [i32; 2] {
 // Keep the river and the nearest standing lake separated even at a bend.
 const RIVER_LIMIT: f32 = 127.;
 const LAKE_LIMIT: f32 = 130.;
+/// No river bank reaches farther from `x = 0`: [`RIVER_LIMIT`] plus the
+/// banks' 52 m and a margin. Beyond it nothing needs a river row, which
+/// costs half a terrain height.
+const RIVER_REACH: f32 = 182.;
 
 impl Lake {
     /// Signed distance used by the wet mask, terrain and ground materials.
@@ -877,11 +881,11 @@ pub(super) fn river_grade(z: f32) -> f32 {
 
 /// Build banks up to the waterline even across low terrain. Alternating
 /// bluffs leave a walkable shore opposite the exposed ledges.
-fn river_banks(x: f32, z: f32, river: RiverRow, upland: f32) -> f32 {
+fn river_banks(x: f32, z: f32, river: Option<RiverRow>, upland: f32) -> f32 {
     use crate::smoothstep;
-    if x.abs() > 182.0 {
+    let Some(river) = river else {
         return upland;
-    }
+    };
     let centre = river.centre_x;
     let across = x - centre;
     let distance = river_section(across, z, river.width).0;
@@ -911,13 +915,16 @@ fn river_centre_x(z: f32, field: &SeedField) -> f32 {
 impl WaterChannel {
     fn at(x: f32, z: f32, field: &SeedField) -> Self {
         let lake = Lake::of_region(lake_region(x, z), field);
-        Self::nearer(x, z, lake, RiverRow::at(z, field))
+        Self::nearer(x, z, lake, RiverRow::near(x, z, field))
     }
 
-    /// The deeper of the region's lake and the river at `(x, z)`.
-    fn nearer(x: f32, z: f32, lake: Lake, river: RiverRow) -> Self {
+    /// The deeper of the region's lake and the river at `(x, z)`, `None`
+    /// beyond [`RIVER_REACH`].
+    fn nearer(x: f32, z: f32, lake: Lake, river: Option<RiverRow>) -> Self {
         let lake_depth = (-lake.outside(x, z) / lake.radius).clamp(0.0, 1.0) * 3.2;
-        let river_depth = river_section(x - river.centre_x, z, river.width).1 * 2.3;
+        let river_depth = river.map_or(0.0, |river| {
+            river_section(x - river.centre_x, z, river.width).1 * 2.3
+        });
         if lake_depth > river_depth {
             Self {
                 centre: lake.centre,
@@ -927,7 +934,8 @@ impl WaterChannel {
             }
         } else {
             Self {
-                centre: [river.centre_x, z],
+                // Its level reads z alone, dry ground beyond its reach too.
+                centre: [river.map_or(x, |river| river.centre_x), z],
                 below_centre: RIVER_BELOW_CENTRE,
                 depth: river_depth,
                 lake: false,
@@ -984,6 +992,11 @@ pub(super) fn channel_width(z: f32, centre: f32, minimum: f32, axis: impl Fn(f32
 }
 
 impl RiverRow {
+    /// The row at `z` where the river can reach `x` ([`RIVER_REACH`]).
+    fn near(x: f32, z: f32, field: &SeedField) -> Option<Self> {
+        (x.abs() <= RIVER_REACH).then(|| Self::at(z, field))
+    }
+
     fn at(z: f32, field: &SeedField) -> Self {
         let centre_x = river_centre_x(z, field);
         let width = channel_width(z, centre_x, RIVER_HALF_WIDTH, |row| {
@@ -1010,6 +1023,8 @@ struct LakeEntry {
 enum WaterSlot {
     River(usize),
     Lake(usize),
+    /// None: the river's level beyond [`RIVER_REACH`], a formula of `z`.
+    Beyond,
 }
 
 impl WaterMemo {
@@ -1021,24 +1036,28 @@ impl WaterMemo {
         })
     }
 
-    fn row(&mut self, z: f32, field: &SeedField) -> RiverRow {
-        let index = self
-            .rivers
-            .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
-        *self.rivers.value(index)
+    /// The slot of [`RiverRow::near`]'s row.
+    fn near_row(&mut self, x: f32, z: f32, field: &SeedField) -> Option<usize> {
+        (x.abs() <= RIVER_REACH).then(|| {
+            self.rivers
+                .find_or_insert(z.to_bits(), || RiverRow::at(z, field))
+        })
+    }
+
+    fn row(&mut self, x: f32, z: f32, field: &SeedField) -> Option<RiverRow> {
+        self.near_row(x, z, field)
+            .map(|index| *self.rivers.value(index))
     }
 
     fn channel(&mut self, x: f32, z: f32, field: &SeedField) -> (WaterChannel, WaterSlot) {
         let lake = self.lake(x, z, field);
-        let river = self
-            .rivers
-            .find_or_insert(z.to_bits(), || RiverRow::at(z, field));
-        let channel =
-            WaterChannel::nearer(x, z, self.lakes.value(lake).lake, *self.rivers.value(river));
+        let river = self.near_row(x, z, field);
+        let row = river.map(|index| *self.rivers.value(index));
+        let channel = WaterChannel::nearer(x, z, self.lakes.value(lake).lake, row);
         let slot = if channel.is_lake() {
             WaterSlot::Lake(lake)
         } else {
-            WaterSlot::River(river)
+            river.map_or(WaterSlot::Beyond, WaterSlot::River)
         };
         (channel, slot)
     }
@@ -1048,6 +1067,7 @@ impl WaterMemo {
         let cached = match slot {
             WaterSlot::River(index) => &mut self.rivers.value_mut(index).surface,
             WaterSlot::Lake(index) => &mut self.lakes.value_mut(index).surface,
+            WaterSlot::Beyond => return channel.surface(field),
         };
         *cached.get_or_insert_with(|| channel.surface(field))
     }

@@ -479,7 +479,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1904,7 +1904,7 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#8bee81c53713e50420129a25bd233cc30a6c0784"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#b27241fcfd3a49cd3c0e8a012e68059c78116d96"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -1923,7 +1923,7 @@ dependencies = [
 [[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#8bee81c53713e50420129a25bd233cc30a6c0784"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#b27241fcfd3a49cd3c0e8a012e68059c78116d96"
 dependencies = [
  "basisu",
  "gltf",
@@ -1935,7 +1935,7 @@ dependencies = [
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#8bee81c53713e50420129a25bd233cc30a6c0784"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#b27241fcfd3a49cd3c0e8a012e68059c78116d96"
 dependencies = [
  "js-sys",
  "render-engine",
@@ -2005,7 +2005,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2811,7 +2811,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

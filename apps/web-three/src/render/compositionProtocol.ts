@@ -86,7 +86,7 @@ export interface KitReader {
  * to the reader, and the reader's `addKitMap`.
  */
 export interface KitMapSource {
-  transcode(bytes: Uint8Array): Promise<KitMap | null>;
+  transcode(release: string, bytes: Uint8Array): Promise<KitMap | null>;
   add(release: string, path: string, map: KitMap): void;
 }
 
@@ -159,7 +159,7 @@ export async function fetchKits(
             failures.set(result + " · " + release, result + " · " + url.pathname);
             reader.kitFileMissing(release, path);
           } else {
-            const map = path.endsWith(".ktx2") ? await maps?.transcode(result) : null;
+            const map = path.endsWith(".ktx2") ? await maps?.transcode(release, result) : null;
             if (stopped()) return;
             if (map) maps?.add(release, path, map);
             reader.addKitFile(release, path, result);

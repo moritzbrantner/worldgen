@@ -25,7 +25,7 @@ use render_engine_kits::{
     Files, Kit, Loader,
     scene::{TextureRef, read_materials},
     surface::SurfaceDetailSet,
-    texture::{self, Encoding},
+    texture::Encoding,
 };
 
 use worldgen_core::{NormalMap, settlements::WaySurface};
@@ -451,6 +451,10 @@ pub struct GroundLayers {
     pub way_means: [Vec3; 4],
 }
 
+/// What the ground's maps are transcoded to on every lane: texture arrays, which WebGL 2 draws in
+/// RGBA8 only, and ARM maps whose smallest mip is read here.
+pub const GROUND_ENCODING: Encoding = Encoding::Rgba8;
+
 impl GroundLayers {
     /// Grass, forest litter, gravel and rock ([`TERRAIN_LAYERS`]' order), their textures layers
     /// of `library`; no way layers.
@@ -515,9 +519,8 @@ impl GroundLayers {
                 .find(|m| m.base_color_texture.is_some())
                 .ok_or_else(|| format!("{key}: no colour map"))?;
             let decode = |t: &TextureRef| -> Result<TextureData, String> {
-                let bytes = kit.read(&t.path).map_err(|e| e.to_string())?;
-                texture::decode(&bytes, t.srgb, t.sampler, Encoding::Rgba8)
-                    .map_err(|e| format!("{}: {e}", t.path))
+                kit.texture_data(t, GROUND_ENCODING)
+                    .map_err(|e| e.to_string())
             };
             let color = colors.len() as u32;
             colors.push(decode(
@@ -533,9 +536,9 @@ impl GroundLayers {
             // The ARM map's mean roughness (its smallest mip's green).
             let roughness = match &material.metallic_roughness_texture {
                 Some(arm) => {
-                    let bytes = kit.read(&arm.path).map_err(|e| e.to_string())?;
-                    let arm = texture::decode(&bytes, false, arm.sampler, Encoding::Rgba8)
-                        .map_err(|e| format!("{}: {e}", arm.path))?;
+                    let arm = kit
+                        .texture_data(arm, GROUND_ENCODING)
+                        .map_err(|e| e.to_string())?;
                     mean_channel(&arm.levels, 1)
                 }
                 None => material.material.perceptual_roughness,

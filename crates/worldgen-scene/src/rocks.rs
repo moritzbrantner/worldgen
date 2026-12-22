@@ -23,7 +23,7 @@ use render_engine::{
 use render_engine_kits::{
     Files, Kit,
     scene::{KitMaterial, TextureRef},
-    texture::{self, Encoding},
+    texture::Encoding,
 };
 use worldgen_forest::{LevelState, levels_at};
 
@@ -102,8 +102,12 @@ fn cap(mut data: TextureData, edge: u32) -> TextureData {
 impl RockKit {
     /// Every piece of `kits`' rock releases, and the pieces or kits that could not be read,
     /// with why: those rocks are not drawn (#194), and the consumer reports them as errors.
-    pub fn load(kits: &Kits) -> (Self, Vec<String>) {
-        let mut loader = RockLoader::default();
+    /// Their KTX2 maps are transcoded to `encoding`.
+    pub fn load(kits: &Kits, encoding: Encoding) -> (Self, Vec<String>) {
+        let mut loader = RockLoader {
+            encoding,
+            ..RockLoader::default()
+        };
         let mut failed = Vec::new();
         for name in KitName::ALL {
             let Some(kit) = kits.get(name.release()) else {
@@ -128,6 +132,7 @@ impl RockKit {
 #[derive(Default)]
 struct RockLoader {
     kit: RockKit,
+    encoding: Encoding,
     texture_paths: BTreeMap<(KitName, String, bool), usize>,
 }
 
@@ -178,9 +183,9 @@ impl RockLoader {
         if let Some(&index) = self.texture_paths.get(&key) {
             return Ok(Some(index));
         }
-        let bytes = kit.read(&t.path).map_err(|e| e.to_string())?;
-        let data = texture::decode(&bytes, t.srgb, t.sampler, Encoding::Rgba8)
-            .map_err(|e| format!("{}: {e}", t.path))?;
+        let data = kit
+            .texture_data(t, self.encoding)
+            .map_err(|e| e.to_string())?;
         self.kit.textures.push(cap(data, MAX_EDGE));
         let index = self.kit.textures.len() - 1;
         self.texture_paths.insert(key, index);

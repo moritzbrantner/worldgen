@@ -114,8 +114,8 @@ export async function startWebGpuLane(
         () => disposed,
         publishPlantFit,
         {
-          transcode: async (bytes) => {
-            const encoding = renderer.kitEncoding();
+          transcode: async (release, bytes) => {
+            const encoding = renderer.kitEncoding(release);
             return encoding ? workers.transcode(bytes, encoding) : null;
           },
           add: (release, path, map) =>

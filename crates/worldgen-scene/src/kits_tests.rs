@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use render_engine::{headless::Headless, material::NormalMapSpace, world::World};
-use render_engine_kits::{Files, Kit, Loader};
+use render_engine_kits::{Files, Kit, Loader, texture::Encoding};
 use worldgen_forest::{KitName as ForestKitName, Model, PlantFit};
 use worldgen_meadow::Species;
 use worldgen_rocks::{KitName as RockKitName, PIECES};
@@ -117,8 +117,8 @@ fn the_page_fetches_what_the_layers_read() {
         }
         match layer {
             KitLayer::Rocks => {
-                let (a, failed_a) = RockKit::load(&from_dirs);
-                let (b, failed_b) = RockKit::load(&fetched);
+                let (a, failed_a) = RockKit::load(&from_dirs, Encoding::Rgba8);
+                let (b, failed_b) = RockKit::load(&fetched, Encoding::Rgba8);
                 assert_eq!((failed_a, failed_b), (vec![], vec![]));
                 assert_eq!(a.pieces.len(), b.pieces.len());
                 assert_eq!(a.textures.len(), b.textures.len());
@@ -238,7 +238,7 @@ fn the_fetched_rock_kits_load() {
     let Some(kits) = kits(KitLayer::Rocks) else {
         return;
     };
-    let (kit, failed) = RockKit::load(&kits);
+    let (kit, failed) = RockKit::load(&kits, Encoding::Rgba8);
     assert_eq!(failed, Vec::<String>::new());
     assert_eq!(kit.pieces.len(), PIECES.len());
     for (&index, piece) in &kit.pieces {
@@ -341,11 +341,8 @@ fn the_fetched_meadow_kit_loads() {
         }
     }
     assert!(kit.atlas.levels.len() > 1);
-    let compressed = MeadowKit::read_with_encoding(
-        kits.get(MEADOW).unwrap(),
-        render_engine_kits::texture::Encoding::Bc7,
-    )
-    .unwrap();
+    let compressed =
+        MeadowKit::read_with_encoding(kits.get(MEADOW).unwrap(), Encoding::Bc7).unwrap();
     assert_eq!(kit.triangles(), compressed.triangles());
     assert_eq!(compressed.atlas.levels.len(), kit.atlas.levels.len());
     assert_eq!(

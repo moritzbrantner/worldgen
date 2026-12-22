@@ -138,10 +138,13 @@ mirrored (`World::mirrored`, render-engine#551). The page
   `EXT_texture_compression_bptc`, else RGBA8; on WebGPU it runs on the main
   thread, except the transcoding: two workers (`kitMaps.ts`, one on a machine of four cores or
   fewer; `?kitWorkers=0` for none) run `transcodeKitMap` of the same wasm and the page hands
-  their maps over with `addKitMap` (render-engine#559). On the river route (2026-12-22, Chromium,
-  RTX 3060 Ti shared with Blender, a warm profile, four alternating rounds, medians) the
-  startup's long tasks fell from 2.44 to 1.96 s and the longest from 533 to 475 ms; the flight
-  began 0.1 s later (4.21 against 4.10 s).
+  their maps over with `addKitMap` (render-engine#559). Every layer takes its maps from
+  render-engine's reader (`Kit::texture_data`), so none is transcoded again; the terrain set's
+  are RGBA8 (`GROUND_ENCODING`), the rest BC7 where the device samples it. On the river route
+  (2026-12-22, Chromium already running, RTX 3060 Ti shared with Blender, nine loads each,
+  medians) the startup's long tasks fell from 2.02 s with the rocks and ground still
+  transcoded on the main thread to 1.27 s, and the flight began as early (4.7 s). About 0.46 s
+  of either is the route's own `acceptanceViews`, which the page does not run.
 - **Light and view** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both

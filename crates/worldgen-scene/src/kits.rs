@@ -22,7 +22,7 @@ use worldgen_meadow::{Species, VARIANTS};
 use worldgen_outpost::Compositions;
 use worldgen_rocks::{KitName as RockKitName, PIECES};
 
-use crate::layers::DETAIL_MAPS;
+use crate::layers::{DETAIL_MAPS, GROUND_ENCODING};
 
 /// A kit's files, from wherever the consumer reads them.
 pub struct KitFiles(Box<dyn Files>);
@@ -103,6 +103,16 @@ impl KitLayer {
 pub fn releases(layers: impl IntoIterator<Item = KitLayer>) -> Vec<&'static str> {
     let set: BTreeSet<&'static str> = layers.into_iter().flat_map(KitLayer::releases).collect();
     set.into_iter().collect()
+}
+
+/// What the KTX2 maps of `release` are transcoded to in a scene whose kits are in `encoding`, for
+/// a page that transcodes them ahead of its layers.
+pub fn map_encoding(release: &str, encoding: Encoding) -> Encoding {
+    if release == TERRAIN {
+        GROUND_ENCODING
+    } else {
+        encoding
+    }
 }
 
 /// The kits the scene reads, by release.

@@ -25,7 +25,7 @@ use render_engine_kits::{
     Files, Kit, Loader,
     scene::{TextureRef, read_materials},
     surface::SurfaceDetailSet,
-    texture::{self, Encoding},
+    texture::Encoding,
 };
 
 use worldgen_core::{NormalMap, settlements::WaySurface};
@@ -451,6 +451,10 @@ pub struct GroundLayers {
     pub way_means: [Vec3; 4],
 }
 
+/// What the ground's maps are transcoded to on every lane: texture arrays, which WebGL 2 draws in
+/// RGBA8 only, and ARM maps whose smallest mip is read here.
+pub const GROUND_ENCODING: Encoding = Encoding::Rgba8;
+
 impl GroundLayers {
     /// Grass, forest litter, gravel and rock ([`TERRAIN_LAYERS`]' order), their textures layers
     /// of `library`; no way layers.
@@ -515,9 +519,8 @@ impl GroundLayers {
                 .find(|m| m.base_color_texture.is_some())
                 .ok_or_else(|| format!("{key}: no colour map"))?;
             let decode = |t: &TextureRef| -> Result<TextureData, String> {
-                let bytes = kit.read(&t.path).map_err(|e| e.to_string())?;
-                texture::decode(&bytes, t.srgb, t.sampler, Encoding::Rgba8)
-                    .map_err(|e| format!("{}: {e}", t.path))
+                kit.texture_data(t, GROUND_ENCODING)
+                    .map_err(|e| e.to_string())
             };
             let color = colors.len() as u32;
             colors.push(decode(
@@ -533,9 +536,9 @@ impl GroundLayers {
             // The ARM map's mean roughness (its smallest mip's green).
             let roughness = match &material.metallic_roughness_texture {
                 Some(arm) => {
-                    let bytes = kit.read(&arm.path).map_err(|e| e.to_string())?;
-                    let arm = texture::decode(&bytes, false, arm.sampler, Encoding::Rgba8)
-                        .map_err(|e| format!("{}: {e}", arm.path))?;
+                    let arm = kit
+                        .texture_data(arm, GROUND_ENCODING)
+                        .map_err(|e| e.to_string())?;
                     mean_channel(&arm.levels, 1)
                 }
                 None => material.material.perceptual_roughness,
@@ -720,6 +723,72 @@ mod tests {
     use render_engine::headless::Headless;
 
     use super::*;
+    use crate::supplied_maps::{SuppliedMaps, header};
+
+    /// The ground's colour, normal and ARM maps come from the kit reader in RGBA8, the encoding
+    /// the page asks its workers for.
+    #[test]
+    fn ground_maps_are_taken_as_the_page_supplies_them() {
+        let names: BTreeSet<&str> = TERRAIN_LAYERS
+            .into_iter()
+            .chain(WaySurface::ALL.map(WaySurface::layer))
+            .collect();
+        let mut files = std::collections::HashMap::new();
+        let (mut assets, mut layers) = (Vec::new(), Vec::new());
+        for name in &names {
+            let (key, scene) = (format!("ground.{name}"), format!("{name}.gltf"));
+            let maps = ["color", "arm", "normal"].map(|map| format!("{name}-{map}.ktx2"));
+            let textures = [0, 1, 2].map(
+                |i| serde_json::json!({ "extensions": { "KHR_texture_basisu": { "source": i } } }),
+            );
+            let images = maps.clone().map(|uri| serde_json::json!({ "uri": uri }));
+            files.insert(
+                scene.clone(),
+                serde_json::json!({
+                    "materials": [{
+                        "pbrMetallicRoughness": {
+                            "baseColorTexture": { "index": 0 },
+                            "metallicRoughnessTexture": { "index": 1 },
+                        },
+                        "normalTexture": { "index": 2 },
+                    }],
+                    "textures": textures,
+                    "images": images,
+                })
+                .to_string()
+                .into_bytes(),
+            );
+            files.extend(maps.map(|map| (map, header(16))));
+            assets.push(serde_json::json!({ "key": key, "variant": "default", "path": scene }));
+            layers.push(serde_json::json!({
+                "layer": name, "key": key, "tileMetres": 2.0, "meanColor": [0.5, 0.5, 0.5],
+            }));
+        }
+        assets[0]["attachments"] = serde_json::json!([{
+            "name": "ground-descriptor", "mediaType": "application/json", "path": "ground.json",
+        }]);
+        let json = |value: serde_json::Value| value.to_string().into_bytes();
+        files.insert(
+            "ground.json".into(),
+            json(serde_json::json!({ "layers": layers })),
+        );
+        files.insert(
+            "manifest.json".into(),
+            json(serde_json::json!({ "assets": assets })),
+        );
+        let kit = Kit::open(SuppliedMaps::new(files)).unwrap();
+        let ground = GroundLayers::load(&mut World::mirrored(), &kit).unwrap();
+        // The blank ARM maps' green.
+        let roughness = ground.surface.base.perceptual_roughness;
+        assert!((roughness - 128.0 / 255.0).abs() < 1e-6, "{roughness}");
+        let taken = kit.files().taken.take();
+        assert_eq!(taken.len(), names.len() * 3);
+        let release = crate::kits::TERRAIN;
+        for encoding in Encoding::ALL {
+            let asked = crate::kits::map_encoding(release, encoding);
+            assert!(taken.iter().all(|(_, taken)| *taken == asked));
+        }
+    }
 
     #[test]
     fn every_layer_has_its_own_material() {

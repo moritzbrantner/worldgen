@@ -372,12 +372,15 @@ impl WorldRenderer {
             .with(|page, _| page.composition.add_kit_file(release, path, bytes));
     }
 
-    /// What the kits' KTX2 maps are transcoded to on this device, for `transcodeKitMap` in a
+    /// What `release`'s KTX2 maps are transcoded to on this device, for `transcodeKitMap` in a
     /// worker; `undefined` while there is no device.
     #[wasm_bindgen(js_name = kitEncoding)]
-    pub fn kit_encoding(&self) -> Option<String> {
-        self.running
-            .with(|_, live| live.map(|(_, state)| state.scene.kit_encoding().name().to_owned()))
+    pub fn kit_encoding(&self, release: &str) -> Option<String> {
+        self.running.with(|_, live| {
+            let (_, state) = live?;
+            let encoding = worldgen_scene::kits::map_encoding(release, state.scene.kit_encoding());
+            Some(encoding.name().to_owned())
+        })
     }
 
     /// The map `path` of `release` as `transcodeKitMap` made it, beside its file

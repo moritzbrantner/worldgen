@@ -138,10 +138,18 @@ mirrored (`World::mirrored`, render-engine#551). The page
   `EXT_texture_compression_bptc`, else RGBA8; on WebGPU it runs on the main
   thread, except the transcoding: two workers (`kitMaps.ts`, one on a machine of four cores or
   fewer; `?kitWorkers=0` for none) run `transcodeKitMap` of the same wasm and the page hands
-  their maps over with `addKitMap` (render-engine#559). On the river route (2026-12-22, Chromium,
-  RTX 3060 Ti shared with Blender, a warm profile, four alternating rounds, medians) the
-  startup's long tasks fell from 2.44 to 1.96 s and the longest from 533 to 475 ms; the flight
-  began 0.1 s later (4.21 against 4.10 s).
+  their maps over with `addKitMap` (render-engine#559). Every layer takes its maps from
+  render-engine's reader (`Kit::texture_data`), so none is transcoded again; the terrain set's
+  are RGBA8 (`GROUND_ENCODING`), the rest BC7 where the device samples it. `worldgen-scene`'s tests supply every map
+  and fail when a layer opens a map file itself (`supplied_maps.rs`).
+  `scripts/startup-bench.py` times one build against another: on 2026-12-22 (RTX 3060 Ti shared
+  with Blender, nine loads each, medians) the main thread was blocked for 1.24 s before the
+  river route began (0.84–1.64), against 1.69 s (1.55–2.11) with the rocks, ground and meadow
+  still transcoded there. About 0.46 s of either is the route's own `acceptanceViews`. The route
+  begins after about 3.9 or 4.8 s, at random and with any number of workers:
+  Chromium's teardown of the page before and other processes, not the page (render-engine's
+  `docs/time-tree.md`). `scripts/time-tree-river.mjs` is the route as a time tree, its startup and
+  600 frames by phase with what is unexplained: start there before optimising the page.
 - **Light and view** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both

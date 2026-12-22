@@ -479,7 +479,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
         }
         if layers.contains(&KitLayer::Rocks) {
             if kits.has(KitLayer::Rocks) {
-                let (kit, missing) = RockKit::load(kits);
+                let (kit, missing) = RockKit::load(kits, self.loader.encoding);
                 missing.into_iter().for_each(|m| note(KitLayer::Rocks, m));
                 if !kit.pieces.is_empty() {
                     self.set_rocks(&kit, lod_scale);

@@ -6,18 +6,8 @@ import init, {
   SeededChunkGenerator,
 } from "../generated/worldgen_wasm/worldgen_wasm.js";
 import { chunkBuffers } from "./chunkBuffers";
+import { byUrgency, type GenerateRequest } from "./chunkGenerator";
 import type { ChunkConfig, ChunkCoord, ChunkSnapshot, FarTerrainMesh, WorldSource } from "./types";
-
-type GenerateRequest = {
-  type: "generate";
-  id: number;
-  key: string;
-  revision: number;
-  priority: number;
-  source: WorldSource;
-  coordinate: ChunkCoord;
-  config: ChunkConfig;
-};
 
 type ResetRequest = { type: "reset"; revision: number };
 type CancelRequest = { type: "cancel"; revision: number; keys: string[] };
@@ -51,7 +41,8 @@ type Request =
 // the kits' own sizes (empty: no forests).
 let plantFit: Float32Array | undefined;
 
-// Only the latest far terrain request is built; it goes before the next chunk.
+// Only the latest far terrain request is built, once the chunks held are done: a world's first
+// build is worth some twenty chunks, and every chunk shown asks for another.
 let farRequest: FarRequest | undefined;
 // The far terrain of one world, kept so consecutive builds reuse their samples.
 let farBuilder: { world: string; builder: FarTerrainBuilder } | undefined;
@@ -117,9 +108,50 @@ function send(message: unknown, transfer: Transferable[] = []) {
   ).postMessage(message, transfer);
 }
 
+/** Drops the request at `index`, telling the page this worker has room again. */
+function drop(index: number) {
+  for (const { id } of requests.splice(index, 1)) send({ type: "dropped", id });
+}
+
+// Lets the messages that arrived during a chunk in before the next one: a cancelled chunk, a more
+// urgent one. (Promises alone never leave the current task.)
+const turn = new MessageChannel();
+let turned: (() => void) | undefined;
+turn.port1.onmessage = () => turned?.();
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    turned = resolve;
+    turn.port2.postMessage(null);
+  });
+}
+
+// The requests generated once ahead of the plants' fit.
+const warmed = new WeakSet<GenerateRequest>();
+
+/**
+ * While the plants' fit is on its way: generates each chunk held once without plants, and drops
+ * it. What that planned around it (`worldgen_core::settlements`' memo of sites, roads and farms),
+ * most of a world's first chunk, stays for the chunk itself.
+ */
+function warmUp() {
+  const next = requests.find((request) => !warmed.has(request));
+  if (!next) return;
+  warmed.add(next);
+  processing = true;
+  void wasmReady
+    .then(() => generate(next.source, next.coordinate, next.config, new Float32Array()))
+    // Generating the chunk itself reports what is wrong with it.
+    .catch(() => {})
+    .then(nextTask)
+    .finally(() => {
+      processing = false;
+      processNext();
+    });
+}
+
 function processNext() {
   if (processing) return;
-  if (farRequest) {
+  if (farRequest && !(plantFit && requests.length > 0)) {
     const far = farRequest;
     farRequest = undefined;
     processing = true;
@@ -135,20 +167,21 @@ function processNext() {
     return;
   }
   const fit = plantFit;
-  if (!fit) return;
-  const next = requests
-    .filter((request) => request.revision >= minimumRevision)
-    .sort(
-      (left, right) =>
-        left.priority - right.priority || left.key.localeCompare(right.key) || left.id - right.id,
-    )[0];
+  if (!fit) {
+    warmUp();
+    return;
+  }
+  const next = requests.filter((request) => request.revision >= minimumRevision).sort(byUrgency)[0];
   if (!next) return;
 
   requests.splice(requests.indexOf(next), 1);
   processing = true;
   void wasmReady
     .then(() => {
-      if (next.revision < minimumRevision) return;
+      if (next.revision < minimumRevision) {
+        send({ type: "dropped", id: next.id });
+        return;
+      }
       const startedAt = performance.now();
       // The adapter already returns JS-owned typed arrays (#29): transfer
       // their buffers as they are, no second copy.
@@ -217,6 +250,7 @@ function processNext() {
         message: String(reason),
       });
     })
+    .then(nextTask)
     .finally(() => {
       processing = false;
       processNext();
@@ -241,7 +275,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
     for (let index = requests.length - 1; index >= 0; index -= 1) {
       const request = requests[index];
       if (request && request.revision < minimumRevision) {
-        requests.splice(index, 1);
+        drop(index);
       }
     }
     return;
@@ -252,7 +286,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
     for (let index = requests.length - 1; index >= 0; index -= 1) {
       const request = requests[index];
       if (request && request.revision === data.revision && keys.has(request.key)) {
-        requests.splice(index, 1);
+        drop(index);
       }
     }
     return;

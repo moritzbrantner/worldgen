@@ -1,5 +1,5 @@
 //! Kits whose KTX2 maps are all supplied decoded, as the page's workers supply them
-//! (`apps/web-three/src/render/kitMaps.ts`), and whose map files cannot be read: a layer that
+//! (`apps/web-three/src/render/kitFiles.ts`), and whose map files cannot be read: a layer that
 //! transcodes a map itself, on the page's main thread, fails to load.
 
 use std::{borrow::Cow, cell::RefCell};

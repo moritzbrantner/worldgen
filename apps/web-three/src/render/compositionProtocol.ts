@@ -1,7 +1,6 @@
-import pLimit from "p-limit";
 import type { Capabilities } from "@moritzbrantner/three-lighting/quality";
 import type { FarTerrainPart } from "../world/types";
-import type { KitMap } from "./kitMaps";
+import { pageFiles, type KitFile, type KitFiles, type KitMap } from "./kitFiles";
 
 /**
  * What both lanes hand the wasm composition (`apps/web-render`: `WorldRenderer` on WebGPU,
@@ -74,20 +73,20 @@ export interface KitReader {
   kitReleases(forest: boolean, rocks: boolean, ground: boolean): string[];
   kitNeeds(release: string): string[];
   addKitFile(release: string, path: string, bytes: Uint8Array): void;
+  /** The KTX2 map of a file, where a worker transcoded it (the WebGPU lane). */
+  addKitMap?(
+    release: string,
+    path: string,
+    encoding: string,
+    width: number,
+    height: number,
+    levels: Uint8Array,
+  ): void;
   kitFileMissing(release: string, path: string): void;
   hasForest(): boolean;
   kitErrors(): string[];
   /** The plants' fit the forests' kits declare (#205), `undefined` until it is known. */
   plantFit(): Float32Array | undefined;
-}
-
-/**
- * Kit maps transcoded off the reader's thread (`kitMaps.ts`): a KTX2 file's map, null to leave it
- * to the reader, and the reader's `addKitMap`.
- */
-export interface KitMapSource {
-  transcode(release: string, bytes: Uint8Array): Promise<KitMap | null>;
-  add(release: string, path: string, map: KitMap): void;
 }
 
 /** Which kits to read, each release's directory under `root` (an absolute URL). */
@@ -99,30 +98,24 @@ export type KitRequest = { root: string; forest: boolean; rocks: boolean; ground
  */
 export type KitsRead = { forest: boolean; errors: string[] };
 
-/** Retry interrupted transfers and transient HTTP errors, including a failed body read. */
-async function downloadKitFile(url: URL, stopped: () => boolean): Promise<Uint8Array | string> {
-  let failure = "Network error";
-  for (const delay of [0, 150, 500]) {
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    if (stopped()) break;
-    try {
-      const response = await fetch(url, { cache: delay ? "reload" : "default" });
-      if (response.ok) return new Uint8Array(await response.arrayBuffer());
-      failure = "HTTP " + response.status;
-      await response.body?.cancel();
-      if (response.status < 500 && ![408, 429].includes(response.status)) break;
-    } catch (error) {
-      failure = error instanceof Error ? error.message : "Network error";
-    }
-  }
-  return failure;
+/** Resolves in a task of its own, after what is waiting; not throttled as timers are. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
 }
 
 /**
  * Fetches the kits `choice` asks for into `reader` (#193): per release, the files the composition
  * asks for (its manifest, its descriptor, then those its layers draw) from the release's directory
  * under `root`; the composition reads each kit through render-engine's kit reader and draws each
- * layer once all its kits are here. Resolves with what that gave ({@link KitsRead}).
+ * layer once all its kits are here. Resolves with what that gave ({@link KitsRead}). `load` brings
+ * the files, on this thread unless the lane has workers for it.
  *
  * `onPlantFit` gets the plants' fit the forests' kits declare (#205) once, as soon as their
  * manifests and descriptors are read, before their models: the page's generation worker plants by
@@ -133,10 +126,8 @@ export async function fetchKits(
   choice: KitRequest,
   stopped: () => boolean,
   onPlantFit: (fit: Float32Array) => void,
-  maps?: KitMapSource,
+  load: KitFiles = pageFiles(stopped),
 ): Promise<KitsRead> {
-  // Share the limit across releases. One stage can name hundreds of files.
-  const download = pLimit(16);
   const failures = new Map<string, string>();
   let fitSent = false;
   const sendFit = (whatever: boolean) => {
@@ -146,26 +137,29 @@ export async function fetchKits(
     fitSent = true;
     onPlantFit(fit);
   };
+  const addMap = (release: string, path: string, map: KitMap) =>
+    reader.addKitMap?.(release, path, map.encoding, map.width, map.height, map.levels);
   const read = async (release: string) => {
     const base = new URL(`${release}/`, choice.root);
+    const take = (files: KitFile[]) => {
+      if (stopped()) return;
+      for (const file of files) {
+        if ("failure" in file) {
+          const { pathname } = new URL(file.path, base);
+          failures.set(`${file.failure} · ${release}`, `${file.failure} · ${pathname}`);
+          reader.kitFileMissing(release, file.path);
+          continue;
+        }
+        if (file.map) addMap(release, file.path, file.map);
+        reader.addKitFile(release, file.path, file.bytes);
+      }
+    };
     let need = reader.kitNeeds(release);
     while (need.length > 0 && !stopped()) {
-      await Promise.all(
-        need.map(async (path) => {
-          const url = new URL(path, base);
-          const result = await download(downloadKitFile, url, stopped);
-          if (stopped()) return;
-          if (typeof result === "string") {
-            failures.set(result + " · " + release, result + " · " + url.pathname);
-            reader.kitFileMissing(release, path);
-          } else {
-            const map = path.endsWith(".ktx2") ? await maps?.transcode(release, result) : null;
-            if (stopped()) return;
-            if (map) maps?.add(release, path, map);
-            reader.addKitFile(release, path, result);
-          }
-        }),
-      );
+      await load(release, base.href, need, take);
+      // Reading a whole kit into the world takes tens of milliseconds, and files come in batches:
+      // a task for each kit lets frames run between them.
+      await nextTask();
       if (stopped()) return;
       need = reader.kitNeeds(release);
       sendFit(false);

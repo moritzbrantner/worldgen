@@ -1,4 +1,4 @@
-//! The kits' KTX2 maps transcoded off the main thread (render-engine#559): `kitMaps.worker.ts` runs
+//! The kits' KTX2 maps transcoded off the main thread (render-engine#559): `kitFiles.worker.ts` runs
 //! [`transcode_kit_map`], and the page hands the result to `WorldRenderer.addKitMap`.
 
 use render_engine_kits::texture::{Decoded, Encoding, transcode};

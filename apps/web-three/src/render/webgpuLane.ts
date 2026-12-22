@@ -2,7 +2,7 @@ import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "
 import type { FarTerrainPart } from "../world/types";
 import { composedLane, type CompositionSink } from "./composition";
 import { fetchKits, payloadOf, type RenderModule } from "./compositionProtocol";
-import { KitMaps, kitWorkers } from "./kitMaps";
+import { WorkerFiles, kitWorkers, pageFiles } from "./kitFiles";
 import { publishPlantFit } from "../world/plantFit";
 import { publishSceneryMeshes } from "./scenery";
 import type { LaneReport, LaneState, MeadowChoice, RenderLane } from "./lane";
@@ -101,27 +101,22 @@ export async function startWebGpuLane(
     },
     clearFarTerrain: () => renderer.clearFarTerrain(),
     async readKits(choice) {
-      // render-engine's kit reader reads every kit in the wasm (#193), its KTX2 maps transcoded
-      // in workers (render-engine#559).
-      const count = kitWorkers(window.location.search, navigator.hardwareConcurrency);
-      const workers = new KitMaps(
-        count,
-        () => new Worker(new URL("./kitMaps.worker.ts", import.meta.url), { type: "module" }),
+      // render-engine's kit reader reads every kit in the wasm (#193); workers download its files
+      // and transcode their maps (render-engine#559).
+      const stopped = () => disposed;
+      const files = new WorkerFiles(
+        kitWorkers(window.location.search, navigator.hardwareConcurrency),
+        () => new Worker(new URL("./kitFiles.worker.ts", import.meta.url), { type: "module" }),
+        (release) => renderer.kitEncoding(release),
+        pageFiles(stopped),
       );
       const read = await fetchKits(
         renderer,
         { ...choice, root: choice.root.href },
-        () => disposed,
+        stopped,
         publishPlantFit,
-        {
-          transcode: async (release, bytes) => {
-            const encoding = renderer.kitEncoding(release);
-            return encoding ? workers.transcode(bytes, encoding) : null;
-          },
-          add: (release, path, map) =>
-            renderer.addKitMap(release, path, map.encoding, map.width, map.height, map.levels),
-        },
-      ).finally(() => workers.dispose());
+        files.load,
+      ).finally(() => files.dispose());
       if (!disposed) publishSceneryMeshes(renderer.sceneryCollisions());
       return read;
     },

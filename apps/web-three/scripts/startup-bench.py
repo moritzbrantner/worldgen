@@ -3,13 +3,15 @@ main thread is blocked before the river route begins to fly, and when it begins.
 
     bun run build && cp -r dist /tmp/after        # and the same of the base into /tmp/before
     heavy --gpu bash <render-engine>/scripts/gpu-timing.sh run -- \
-        uv run --with playwright apps/web-three/scripts/startup-bench.py \
+        timeout -k 6 600 uv run --with playwright apps/web-three/scripts/startup-bench.py \
         --dist before=/tmp/before --dist after=/tmp/after
 
 `--dist LABEL=DIR` names a built app, any number of them; `--query` adds to the page's query
 (`kitWorkers=0`). Each round starts Chromium once per build, in alternating order, uses its GPU
 process once so that starting that is not counted, loads the page once to warm its caches and
-then `--loads` times. A long task is one of 50 ms or more (the Long Tasks API).
+then `--loads` times. Frames run at the display's rate, as a player's do: uncapped, the
+page draws as fast as it can while it loads, competes with its own workers and starts a second
+later at random. A long task is one of 50 ms or more (the Long Tasks API).
 
 Prints each load, then per build the medians and the range of the blocked time. The route's own
 `acceptanceViews` (about 0.45 s) is in every figure and in no player's page. Evidence, not a
@@ -34,8 +36,6 @@ GPU_ARGS = [
     "--use-angle=vulkan",
     "--ignore-gpu-blocklist",
     "--enable-gpu",
-    "--disable-gpu-vsync",
-    "--disable-frame-rate-limit",
 ]
 
 # Long tasks until the route leaves its loading and settling phases.

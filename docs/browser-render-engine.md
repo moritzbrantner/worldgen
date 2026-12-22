@@ -146,7 +146,10 @@ mirrored (`World::mirrored`, render-engine#551). The page
   with Blender, nine loads each, medians) the main thread was blocked for 1.24 s before the
   river route began (0.84–1.64), against 1.69 s (1.55–2.11) with the rocks, ground and meadow
   still transcoded there. About 0.46 s of either is the route's own `acceptanceViews`. The route
-  begins after about 3.9 or 4.8 s, at random and with any number of workers (#207).
+  begins after about 3.9 or 4.8 s, at random and with any number of workers:
+  Chromium's teardown of the page before and other processes, not the page (render-engine's
+  `docs/time-tree.md`). `scripts/time-tree-river.mjs` is the route as a time tree, its startup and
+  600 frames by phase with what is unexplained: start there before optimising the page.
 - **Light and view** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both

@@ -586,6 +586,41 @@ mod tests {
     use super::*;
     use glam::{Mat4, Vec2};
     use render_engine::{headless::Headless, mesh::Shape};
+    use std::collections::HashMap;
+
+    use crate::supplied_maps::{SuppliedMaps, header};
+
+    /// A rock's maps come from the kit reader in the scene's encoding, once each: the workers
+    /// transcoded them.
+    #[test]
+    fn rock_maps_are_taken_as_the_page_supplies_them() {
+        let kit = Kit::open(SuppliedMaps::new(HashMap::from([
+            ("manifest.json".to_owned(), br#"{"assets":[]}"#.to_vec()),
+            ("rock.ktx2".to_owned(), header(4096)),
+        ])))
+        .unwrap();
+        for encoding in Encoding::ALL {
+            let mut loader = RockLoader {
+                encoding,
+                ..RockLoader::default()
+            };
+            let map = Some(TextureRef {
+                path: "rock.ktx2".into(),
+                srgb: true,
+                sampler: Default::default(),
+            });
+            for _ in 0..2 {
+                let index = loader.texture(&kit, KitName::ALL[0], &map).unwrap();
+                assert_eq!(index, Some(0));
+            }
+            let loaded = &loader.kit.textures[0];
+            assert_eq!(loaded.format, encoding.format(true));
+            // Capped as before: its finer levels dropped.
+            assert_eq!(loaded.width, MAX_EDGE);
+            let taken = kit.files().taken.take();
+            assert_eq!(taken, [("rock.ktx2".to_owned(), encoding)]);
+        }
+    }
 
     fn kit() -> RockKit {
         let mut fine = MeshData::shape(Shape::Sphere {

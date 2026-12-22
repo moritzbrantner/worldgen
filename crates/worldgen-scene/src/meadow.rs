@@ -18,10 +18,7 @@ use render_engine::{
     world::{Instance, InstanceId, MaterialId, MeshId, ShadowCasting, TextureId, World},
 };
 
-use render_engine_kits::{
-    Files, Kit as ReadKit,
-    texture::{self, Encoding},
-};
+use render_engine_kits::{Files, Kit as ReadKit, texture::Encoding};
 use worldgen_meadow::{
     Ladder, MeadowChunk, Patch, Quality, Species, TINTS, TileView, VARIANTS,
     field::{Cover, FieldSpecies, GrassField, SPECIES},
@@ -78,9 +75,9 @@ impl Kit {
             meshes.push([full, lod1]);
         }
         let atlas = atlas.ok_or("no pieces")?;
-        let bytes = kit.read(&atlas.path).map_err(|e| e.to_string())?;
-        let atlas = texture::decode(&bytes, atlas.srgb, atlas.sampler, encoding)
-            .map_err(|e| format!("{}: {e}", atlas.path))?;
+        let atlas = kit
+            .texture_data(&atlas, encoding)
+            .map_err(|e| e.to_string())?;
         Ok(Self { meshes, atlas })
     }
 

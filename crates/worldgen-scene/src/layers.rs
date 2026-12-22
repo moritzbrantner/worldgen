@@ -723,6 +723,72 @@ mod tests {
     use render_engine::headless::Headless;
 
     use super::*;
+    use crate::supplied_maps::{SuppliedMaps, header};
+
+    /// The ground's colour, normal and ARM maps come from the kit reader in RGBA8, the encoding
+    /// the page asks its workers for.
+    #[test]
+    fn ground_maps_are_taken_as_the_page_supplies_them() {
+        let names: BTreeSet<&str> = TERRAIN_LAYERS
+            .into_iter()
+            .chain(WaySurface::ALL.map(WaySurface::layer))
+            .collect();
+        let mut files = std::collections::HashMap::new();
+        let (mut assets, mut layers) = (Vec::new(), Vec::new());
+        for name in &names {
+            let (key, scene) = (format!("ground.{name}"), format!("{name}.gltf"));
+            let maps = ["color", "arm", "normal"].map(|map| format!("{name}-{map}.ktx2"));
+            let textures = [0, 1, 2].map(
+                |i| serde_json::json!({ "extensions": { "KHR_texture_basisu": { "source": i } } }),
+            );
+            let images = maps.clone().map(|uri| serde_json::json!({ "uri": uri }));
+            files.insert(
+                scene.clone(),
+                serde_json::json!({
+                    "materials": [{
+                        "pbrMetallicRoughness": {
+                            "baseColorTexture": { "index": 0 },
+                            "metallicRoughnessTexture": { "index": 1 },
+                        },
+                        "normalTexture": { "index": 2 },
+                    }],
+                    "textures": textures,
+                    "images": images,
+                })
+                .to_string()
+                .into_bytes(),
+            );
+            files.extend(maps.map(|map| (map, header(16))));
+            assets.push(serde_json::json!({ "key": key, "variant": "default", "path": scene }));
+            layers.push(serde_json::json!({
+                "layer": name, "key": key, "tileMetres": 2.0, "meanColor": [0.5, 0.5, 0.5],
+            }));
+        }
+        assets[0]["attachments"] = serde_json::json!([{
+            "name": "ground-descriptor", "mediaType": "application/json", "path": "ground.json",
+        }]);
+        let json = |value: serde_json::Value| value.to_string().into_bytes();
+        files.insert(
+            "ground.json".into(),
+            json(serde_json::json!({ "layers": layers })),
+        );
+        files.insert(
+            "manifest.json".into(),
+            json(serde_json::json!({ "assets": assets })),
+        );
+        let kit = Kit::open(SuppliedMaps::new(files)).unwrap();
+        let ground = GroundLayers::load(&mut World::mirrored(), &kit).unwrap();
+        // The blank ARM maps' green.
+        let roughness = ground.surface.base.perceptual_roughness;
+        assert!((roughness - 128.0 / 255.0).abs() < 1e-6, "{roughness}");
+        let taken = kit.files().taken.take();
+        assert_eq!(taken.len(), names.len() * 3);
+        let release = crate::kits::TERRAIN;
+        for encoding in Encoding::ALL {
+            let asked = crate::kits::map_encoding(release, encoding);
+            assert!(taken.iter().all(|(_, taken)| *taken == asked));
+        }
+    }
 
     #[test]
     fn every_layer_has_its_own_material() {

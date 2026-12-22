@@ -65,10 +65,6 @@ TypeScript kit readers and the WebGL 2 lane's own layers are gone. What is left 
   field and the forests' litter in TypeScript (`GroundTint`, `tintGround`, `tintLitter`), checked
   against `worldgen-meadow`'s and `worldgen-forest`'s fixtures; natively `worldgen-scene` tints it
   (`tint_ground`). Moving the page's tint into the composition would leave one copy.
-- **KTX2 on the WebGPU lane's main thread.** The WebGL 2 lane runs its whole composition in a
-  worker, so its kits are read and transcoded off the main thread; the WebGPU lane's `World` lives
-  with its device on the main thread, and the reader transcodes there until it takes maps
-  transcoded elsewhere (render-engine#559).
 
 ## Compose once in Rust (#193, done 2026-12-13)
 

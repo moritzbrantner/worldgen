@@ -13,9 +13,13 @@ pub mod coverage;
 pub mod scene;
 
 #[cfg(target_arch = "wasm32")]
+mod maps;
+#[cfg(target_arch = "wasm32")]
 mod mirror;
 #[cfg(target_arch = "wasm32")]
 mod page;
+#[cfg(target_arch = "wasm32")]
+pub use maps::{KitMap, transcode_kit_map};
 #[cfg(target_arch = "wasm32")]
 pub use mirror::MirroredWorld;
 #[cfg(target_arch = "wasm32")]

@@ -372,6 +372,32 @@ impl WorldRenderer {
             .with(|page, _| page.composition.add_kit_file(release, path, bytes));
     }
 
+    /// What the kits' KTX2 maps are transcoded to on this device, for `transcodeKitMap` in a
+    /// worker; `undefined` while there is no device.
+    #[wasm_bindgen(js_name = kitEncoding)]
+    pub fn kit_encoding(&self) -> Option<String> {
+        self.running
+            .with(|_, live| live.map(|(_, state)| state.scene.kit_encoding().name().to_owned()))
+    }
+
+    /// The map `path` of `release` as `transcodeKitMap` made it, beside its file
+    /// (`addKitFile`): the main thread then does not transcode it.
+    #[wasm_bindgen(js_name = addKitMap)]
+    pub fn add_kit_map(
+        &self,
+        release: &str,
+        path: &str,
+        encoding: &str,
+        width: u32,
+        height: u32,
+        levels: &[u8],
+    ) -> Result<(), JsValue> {
+        let map = crate::maps::decoded(encoding, width, height, levels)?;
+        self.running
+            .with(|page, _| page.composition.add_kit_map(release, path, map));
+        Ok(())
+    }
+
     /// A file of `release` the page could not fetch: without its manifest the kit is not
     /// there, and its layers draw without it.
     #[wasm_bindgen(js_name = kitFileMissing)]

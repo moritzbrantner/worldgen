@@ -8,11 +8,18 @@
 //! The composition keeps a CPU copy of every shown chunk, the far terrain and the whole kits, so a
 //! new scene (a new WebGPU device) is filled again by [`Composition::fill`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
 use glam::Vec3;
 use render_engine::{grass::GrassInteractor, mesh::MeshData, quality::QualityProfile};
-use render_engine_kits::Kit as ReadKit;
+use render_engine_kits::{
+    Error, Files, Kit as ReadKit,
+    texture::{Decoded, Encoding},
+};
 use worldgen_forest::{KitName as ForestKitName, Model, PieceFit};
 use worldgen_light::SceneLight;
 use worldgen_meadow::Quality as MeadowQuality;
@@ -29,9 +36,31 @@ use crate::scene::{ChunkPayload, ChunkScene, Layer, NormalMap, View};
 #[derive(Default)]
 struct KitStage {
     files: HashMap<String, Vec<u8>>,
+    /// Its KTX2 maps a worker transcoded.
+    maps: HashMap<String, Decoded>,
     /// Files the page could not fetch.
     missing: BTreeSet<String>,
     done: bool,
+}
+
+/// A whole kit's files. The reader takes each transcoded map once and then its texture is the
+/// `World`'s: a new device, or one that samples another encoding, transcodes the file again.
+struct WholeKit {
+    files: HashMap<String, Vec<u8>>,
+    maps: RefCell<HashMap<String, Decoded>>,
+}
+
+impl Files for WholeKit {
+    fn read(&self, path: &str) -> Result<Cow<'_, [u8]>, Error> {
+        self.files.read(path)
+    }
+
+    fn decoded(&self, path: &str, encoding: Encoding) -> Option<Decoded> {
+        let mut maps = self.maps.borrow_mut();
+        (maps.get(path)?.encoding() == encoding)
+            .then(|| maps.remove(path))
+            .flatten()
+    }
 }
 
 /// The meadow (#125): its kit once read, and the qualities the page set.
@@ -316,6 +345,13 @@ impl Composition {
         stage.files.insert(path.to_owned(), bytes);
     }
 
+    /// The KTX2 map `path` of `release` as a worker transcoded it, beside its file
+    /// ([`Self::add_kit_file`]).
+    pub fn add_kit_map(&mut self, release: &str, path: &str, map: Decoded) {
+        let stage = self.kit_files.entry(release.to_owned()).or_default();
+        stage.maps.insert(path.to_owned(), map);
+    }
+
     /// A file of `release` the page could not fetch: without its manifest the kit is not
     /// there, an error ([`Self::kit_errors`]) once its layers are drawn without it.
     pub fn kit_file_missing(&mut self, release: &str, path: &str) {
@@ -400,7 +436,10 @@ impl Composition {
             return next;
         }
         stage.done = true;
-        let files = std::mem::take(&mut stage.files);
+        let files = WholeKit {
+            files: std::mem::take(&mut stage.files),
+            maps: RefCell::new(std::mem::take(&mut stage.maps)),
+        };
         if let Err(error) = self.kits.insert(release, files) {
             warn(error.to_string());
         }
@@ -679,7 +718,6 @@ mod tests {
     #[test]
     fn rebuilding_the_scene_reselects_the_meadow_texture_format() {
         use render_engine::wgpu::TextureFormat;
-        use render_engine_kits::texture::Encoding;
 
         let root =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits");
@@ -703,6 +741,25 @@ mod tests {
                 expected
             );
         }
+    }
+
+    /// A map a worker transcoded is taken once, in the encoding it is in; the file stays for
+    /// the next device.
+    #[test]
+    fn transcoded_maps_are_taken_once() {
+        let map = Decoded::from_bytes(4, 4, Encoding::Bc7, &[7; 16]).unwrap();
+        let mut composition = Composition::new(QualityProfile::High, QualityProfile::Medium, clock);
+        composition.kit_releases(false, true, false);
+        let release = "river-stones";
+        composition.add_kit_map(release, "a.ktx2", map.clone());
+        composition.add_kit_file(release, "a.ktx2", vec![1]);
+        composition.add_kit_file(release, "manifest.json", br#"{"assets":[]}"#.to_vec());
+        assert!(composition.kit_needs(release, None).0.is_empty());
+        let kit = composition.kits.get(release).expect("a whole kit");
+        assert_eq!(kit.files().decoded("a.ktx2", Encoding::Rgba8), None);
+        assert_eq!(kit.files().decoded("a.ktx2", Encoding::Bc7), Some(map));
+        assert_eq!(kit.files().decoded("a.ktx2", Encoding::Bc7), None);
+        assert_eq!(kit.read("a.ktx2").unwrap().as_ref(), [1]);
     }
 
     /// The page's composition fills a mirrored scene as a device's (the WebGL 2 lane's

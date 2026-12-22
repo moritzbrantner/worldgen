@@ -2,6 +2,7 @@ import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "
 import type { FarTerrainPart } from "../world/types";
 import { composedLane, type CompositionSink } from "./composition";
 import { fetchKits, payloadOf, type RenderModule } from "./compositionProtocol";
+import { KitMaps, kitWorkers } from "./kitMaps";
 import { publishPlantFit } from "../world/plantFit";
 import { publishSceneryMeshes } from "./scenery";
 import type { LaneReport, LaneState, MeadowChoice, RenderLane } from "./lane";
@@ -100,14 +101,27 @@ export async function startWebGpuLane(
     },
     clearFarTerrain: () => renderer.clearFarTerrain(),
     async readKits(choice) {
-      // render-engine's kit reader reads every kit in the wasm (#193); KTX2 maps are transcoded
-      // there on the main thread (render-engine#559 would take them decoded in a worker).
+      // render-engine's kit reader reads every kit in the wasm (#193), its KTX2 maps transcoded
+      // in workers (render-engine#559).
+      const count = kitWorkers(window.location.search, navigator.hardwareConcurrency);
+      const workers = new KitMaps(
+        count,
+        () => new Worker(new URL("./kitMaps.worker.ts", import.meta.url), { type: "module" }),
+      );
       const read = await fetchKits(
         renderer,
         { ...choice, root: choice.root.href },
         () => disposed,
         publishPlantFit,
-      );
+        {
+          transcode: async (bytes) => {
+            const encoding = renderer.kitEncoding();
+            return encoding ? workers.transcode(bytes, encoding) : null;
+          },
+          add: (release, path, map) =>
+            renderer.addKitMap(release, path, map.encoding, map.width, map.height, map.levels),
+        },
+      ).finally(() => workers.dispose());
       if (!disposed) publishSceneryMeshes(renderer.sceneryCollisions());
       return read;
     },

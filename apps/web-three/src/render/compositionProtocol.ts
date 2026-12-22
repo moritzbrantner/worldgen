@@ -1,6 +1,7 @@
 import pLimit from "p-limit";
 import type { Capabilities } from "@moritzbrantner/three-lighting/quality";
 import type { FarTerrainPart } from "../world/types";
+import type { KitMap } from "./kitMaps";
 
 /**
  * What both lanes hand the wasm composition (`apps/web-render`: `WorldRenderer` on WebGPU,
@@ -80,6 +81,15 @@ export interface KitReader {
   plantFit(): Float32Array | undefined;
 }
 
+/**
+ * Kit maps transcoded off the reader's thread (`kitMaps.ts`): a KTX2 file's map, null to leave it
+ * to the reader, and the reader's `addKitMap`.
+ */
+export interface KitMapSource {
+  transcode(bytes: Uint8Array): Promise<KitMap | null>;
+  add(release: string, path: string, map: KitMap): void;
+}
+
 /** Which kits to read, each release's directory under `root` (an absolute URL). */
 export type KitRequest = { root: string; forest: boolean; rocks: boolean; ground: boolean };
 
@@ -123,6 +133,7 @@ export async function fetchKits(
   choice: KitRequest,
   stopped: () => boolean,
   onPlantFit: (fit: Float32Array) => void,
+  maps?: KitMapSource,
 ): Promise<KitsRead> {
   // Share the limit across releases. One stage can name hundreds of files.
   const download = pLimit(16);
@@ -148,6 +159,9 @@ export async function fetchKits(
             failures.set(result + " · " + release, result + " · " + url.pathname);
             reader.kitFileMissing(release, path);
           } else {
+            const map = path.endsWith(".ktx2") ? await maps?.transcode(result) : null;
+            if (stopped()) return;
+            if (map) maps?.add(release, path, map);
             reader.addKitFile(release, path, result);
           }
         }),

@@ -136,7 +136,12 @@ mirrored (`World::mirrored`, render-engine#551). The page
   (`rockCollisions`). On WebGL 2 all of it runs in the composition worker
   (below), KTX2 maps transcoded to BC7 where the context has
   `EXT_texture_compression_bptc`, else RGBA8; on WebGPU it runs on the main
-  thread, RGBA8 (render-engine#559 would let a worker transcode them).
+  thread, except the transcoding: two workers (`kitMaps.ts`, one on a machine of four cores or
+  fewer; `?kitWorkers=0` for none) run `transcodeKitMap` of the same wasm and the page hands
+  their maps over with `addKitMap` (render-engine#559). On the river route (2026-12-22, Chromium,
+  RTX 3060 Ti shared with Blender, a warm profile, four alternating rounds, medians) the
+  startup's long tasks fell from 2.44 to 1.96 s and the longest from 533 to 475 ms; the flight
+  began 0.1 s later (4.21 against 4.10 s).
 - **Light and view** (`src/render/sceneLighting.ts`, #128). The page asks
   `worldgen-wasm`'s `scene_light` for the settings' [outdoor light
   preset](outdoor-light.md) at its clock (`?hour=`, `?time=`) and gives both

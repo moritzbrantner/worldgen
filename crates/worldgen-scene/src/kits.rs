@@ -12,7 +12,10 @@ use std::{
     path::Path,
 };
 
-use render_engine_kits::{Dir, Error, Files, Kit};
+use render_engine_kits::{
+    Dir, Error, Files, Kit,
+    texture::{Decoded, Encoding},
+};
 use serde_json::Value as Json;
 use worldgen_forest::{BUSH_SWITCH, KitName as ForestKitName, Model, TREE_SWITCH};
 use worldgen_meadow::{Species, VARIANTS};
@@ -27,6 +30,10 @@ pub struct KitFiles(Box<dyn Files>);
 impl Files for KitFiles {
     fn read(&self, path: &str) -> Result<Cow<'_, [u8]>, Error> {
         self.0.read(path)
+    }
+
+    fn decoded(&self, path: &str, encoding: Encoding) -> Option<Decoded> {
+        self.0.decoded(path, encoding)
     }
 }
 

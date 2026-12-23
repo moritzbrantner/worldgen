@@ -21,6 +21,41 @@ does not follow them yet.
 | Scene composition: which kit, material and layer each generated thing draws with, the chunk lifecycle | worldgen | once, in Rust (below) |
 | Quality choices: shadow range, level scale, tiers | worldgen picks, render-engine offers | the quality profile over render-engine's API |
 
+## Overlaps with procgen-studio
+
+Terrain, streets and scatter can be made both here and in
+[procgen-studio's geometry graphs](https://github.com/moritzbrantner/procgen-studio/blob/main/projects/geometry/README.md)
+(`landforms`, `street`, `hamlet`, `groundcover`). procgen-studio and Blender, through
+asset-tooling, own bounded hero assets: the things published as kits. worldgen owns streamed
+terrain, roads and settlement ways, and the placement of everything it streams (owner-approved
+plan, asset-tooling#1290 L4.4).
+
+| Content | Owner | Where |
+| --- | --- | --- |
+| Streamed terrain and far terrain | worldgen | `worldgen-core`'s `surface.rs` and `far.rs` ([far terrain](far-terrain.md)) |
+| Rivers and lakes | worldgen | `worldgen-core`'s `surface.rs` ([river surfaces](river-surfaces.md)) |
+| Roads, streets, lanes and paths on the ground | worldgen | `worldgen-core`'s `settlements/ways.rs`, drawn by `worldgen-scene`'s `ways.rs` ([settlements](settlements.md)) |
+| Settlement plans: sites, streets, blocks, plots and what fills them | worldgen | `worldgen-core`'s `settlements/` ([settlements](settlements.md)) |
+| Scatter and placement: trees, meadow, rocks, buildings | worldgen | `worldgen-core`, `worldgen-forest` and `worldgen-meadow` ([forests](forests.md), [rocks](rocks.md), [buildings](buildings.md)); `scatter.rs` for an imported geography ([scatter](scatter.md)) |
+| A bounded landform or cliff piece | procgen-studio and asset-tooling | the graph in procgen-studio's `projects/geometry` (`landforms`, `limestone-cliffs`), its generator in asset-tooling's `adapters/blender/` |
+| A hero building or prop | procgen-studio and asset-tooling | the graph under procgen-studio's `projects/` (`geometry`, `outpost`, `settlement`), its generator in asset-tooling |
+| A street or path tile used as a kit piece | procgen-studio and asset-tooling | the graph in procgen-studio's `projects/geometry` (`street`) or `projects/field-path`, its generator in asset-tooling |
+
+- A Studio graph that produces terrain, roads or scatter for a streamed world is a preview or a
+  kit input, not a second generator for the world. worldgen reads only kits from it. The native
+  viewer's [`--studio`](../README.md#inspect-a-procgen-studio-bake) is such a preview, and its
+  [`--landform`](../README.md#grow-a-world-around-a-studio-landform) such an input: one kit's
+  height grid, blended into the terrain worldgen generates.
+- To decide a new case, ask whether the result has to continue across a chunk border. If it
+  does, it belongs here. If it is one piece with its own origin, it belongs in asset-tooling with
+  a Studio graph, and worldgen places it.
+
+procgen-studio's
+[world building field guide](https://github.com/moritzbrantner/procgen-studio/blob/main/docs/domain/world-building.md#find-the-one-owner-of-terrain-roads-scatter-trees-and-rocks)
+states the same split from the Studio side, with the generators for trees and rocks. The opposite
+direction, procgen-studio running worldgen for a minimap, heightfield and routes, is the
+[Studio producer](studio-producer.md): the generation stays here.
+
 ## Rules that follow
 
 - worldgen never parses glTF or KTX2 and never repairs geometry. A wrong asset is fixed in

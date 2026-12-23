@@ -51,10 +51,10 @@ pub use plots::{Content, Part, Piece, PlotBoundary, Segment, fit_run};
 pub use region::{Road, suitability};
 pub use rules::{
     Band, Boundary, BoundaryRule, BoundaryRules, COBBLED_CORE, Context, Depth, DivisionRule, Edge,
-    EdgeKind, Era, FarmRules, Fruit, GreenRules, KindRules, LaneRules, PATH_SURFACE, PartUse,
+    EdgeKind, Era, FarmRules, Fruit, GreenRules, KindRules, LaneRules, List, PATH_SURFACE, PartUse,
     PathRules, Placement, PlacementRule, PlotRules, PlotSize, PlotUse, Profile, Prop, RegionRules,
-    RoadRules, SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind, VacantUse,
-    WayKindRule, WayLevel, WayStyle, WaySurface,
+    RoadRules, RulesError, SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind,
+    VacantUse, WayKindRule, WayLevel, WayStyle, WaySurface,
 };
 pub use ways::{
     Ground, Projection, SHOULDER, STATION, TRANSITION, WAY_FLOATS, Way, WayKind, WayMesh,
@@ -203,7 +203,7 @@ impl Memo {
         if memos.len() >= 4 {
             memos.remove(0);
         }
-        let memo = Arc::new(Self::new(surface.clone(), *rules));
+        let memo = Arc::new(Self::new(surface.clone(), rules.clone()));
         memos.push(memo.clone());
         memo
     }
@@ -240,8 +240,6 @@ pub struct SettlementPlan {
     /// Hamlets and villages by region cell, then farms by farm cell.
     pub settlements: Vec<Arc<Settlement>>,
     pub roads: Vec<Arc<Road>>,
-    /// The lawn rule's fade and the parts it mows, if the rules have one.
-    lawn: Option<(f32, &'static [PartUse])>,
     rules: Option<SettlementRules>,
 }
 
@@ -294,8 +292,7 @@ impl SettlementPlan {
         Self {
             settlements,
             roads: region::roads_near(&memo, area),
-            lawn: rules.lawn(),
-            rules: Some(*rules),
+            rules: Some(rules.clone()),
         }
     }
 
@@ -510,11 +507,11 @@ impl SettlementPlan {
     /// The tended areas the lawn rule lays (#255): every plot of its uses,
     /// tended in full and fading out beyond; the green round.
     pub fn tended_areas(&self) -> Vec<TendedArea> {
-        if self.lawn.is_none() {
+        let Some(lawn) = self.rules().and_then(SettlementRules::lawn) else {
             return Vec::new();
-        }
+        };
         self.plots()
-            .flat_map(|(_, plot)| plot.tended_parts(self.lawn))
+            .flat_map(|(_, plot)| plot.tended_parts(lawn))
             .collect()
     }
 
@@ -548,16 +545,15 @@ impl Plot {
         self.rect.outside(point)
     }
 
-    /// The parts of the plot the lawn rule (`lawn`: its fade and parts) mows
+    /// The parts of the plot the lawn rule (its `fade` and `parts`) mows
     /// (#268), as tended ground: each part's rectangle, the green round.
-    pub fn tended_parts(
-        &self,
-        lawn: Option<(f32, &'static [PartUse])>,
-    ) -> impl Iterator<Item = TendedArea> + '_ {
-        let fade = lawn.map_or(0.0, |(fade, _)| fade);
+    pub fn tended_parts<'a>(
+        &'a self,
+        (fade, parts): (f32, &'a [PartUse]),
+    ) -> impl Iterator<Item = TendedArea> + 'a {
         self.parts
             .iter()
-            .filter(move |part| lawn.is_some_and(|(_, parts)| parts.contains(&part.use_)))
+            .filter(move |part| parts.contains(&part.use_))
             .map(move |part| match self.green {
                 Some(_) => self.tended(fade),
                 None => TendedArea {

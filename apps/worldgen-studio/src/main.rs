@@ -1,6 +1,8 @@
 //! `worldgen-studio REQUEST.json OUT_DIR`: runs worldgen for a request, writes
 //! its files into `OUT_DIR` and prints their manifest to stdout, for a
 //! procgen-studio project adapter to spawn (`docs/studio-producer.md`).
+//! `worldgen-studio --print-default-rules` prints the settlement rules a request
+//! overrides.
 
 mod outputs;
 mod request;
@@ -9,7 +11,7 @@ use std::{error::Error, fs, path::Path, process::ExitCode};
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use worldgen_core::ARTIFACT_REVISION;
+use worldgen_core::{ARTIFACT_REVISION, SettlementRules};
 
 use outputs::{Content, OUTPUTS};
 use request::Request;
@@ -18,13 +20,23 @@ const MANIFEST_VERSION: u32 = 1;
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [request, out] = args.as_slice() else {
-        eprintln!("usage: worldgen-studio REQUEST.json OUT_DIR");
-        return ExitCode::from(2);
+    let printed = match args.as_slice() {
+        [flag] if flag == "--print-default-rules" => {
+            serde_json::to_string_pretty(&SettlementRules::MEDIEVAL).map_err(Into::into)
+        }
+        [request, out] => {
+            produce(Path::new(request), Path::new(out)).map(|manifest| format!("{manifest:#}"))
+        }
+        _ => {
+            eprintln!(
+                "usage: worldgen-studio REQUEST.json OUT_DIR\n       worldgen-studio --print-default-rules"
+            );
+            return ExitCode::from(2);
+        }
     };
-    match produce(Path::new(request), Path::new(out)) {
-        Ok(manifest) => {
-            println!("{manifest:#}");
+    match printed {
+        Ok(text) => {
+            println!("{text}");
             ExitCode::SUCCESS
         }
         Err(error) => {

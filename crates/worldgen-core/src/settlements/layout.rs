@@ -232,7 +232,7 @@ const VERGE: f32 = 1.0;
 /// The hamlet or village of region cell `cell`, laid out (levels 2 to 4).
 pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     let site = memo.site(cell)?;
-    let rules = *memo.rules.kind(site.kind)?;
+    let rules = memo.rules.kind(site.kind)?;
     let centre = site.centre;
     let green = green_of(memo, cell, &rules.green, centre);
     // The main streets' kind (#266), by the settlement's size and era.
@@ -282,7 +282,13 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         .map(|&end| {
             let angle = angle_of(end);
             let start = along(centre, [angle.cos(), angle.sin()], ring(angle));
-            way(memo, &rules.path, &[start, end], street, WayKind::Street)
+            way(
+                memo,
+                &rules.path,
+                &[start, end],
+                street.clone(),
+                WayKind::Street,
+            )
         })
         .collect();
     let main = streets.len();
@@ -297,14 +303,14 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
             })
             .collect::<Vec<_>>();
         let fords = fords(&memo.coarse, &points);
-        streets.push(Way::new(points, street, WayKind::Ring, fords));
+        streets.push(Way::new(points, street.clone(), WayKind::Ring, fords));
     }
     streets.extend(lanes(
         memo,
         cell,
         &site,
-        &rules,
-        street,
+        rules,
+        &street,
         &streets[..main],
         green,
     ));
@@ -352,7 +358,7 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     for (block_index, block) in blocks.iter().enumerate() {
         let way = &streets[block.way];
         for rect in cut(
-            memo, cell, &rules, &site, way, block, &streets, &roads, &plots, &mut index,
+            memo, cell, rules, &site, way, block, &streets, &roads, &plots, &mut index,
         ) {
             plots.push(Plot::new(rect, PlotUse::Garden, Some(block_index)));
         }
@@ -371,7 +377,7 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     let between = |range: [f32; 2], out: f32| range[0] + (range[1] - range[0]) * out;
     for (k, plot) in plots.iter_mut().enumerate() {
         let [draw, garden, wealth, _] = units(memo, cell, k, 0x5e77_0004);
-        let out = outward(&site, &rules, plot.rect.centre);
+        let out = outward(&site, rules, plot.rect.centre);
         // Better off by the green (#268): their boundaries follow.
         let core = memo.rules.plots.boundaries.core_wealth;
         plot.wealth = core * (1.0 - out.clamp(0.0, 1.0)) + (1.0 - core) * wealth;
@@ -388,7 +394,7 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         plot.use_ = if plot.house.is_some() {
             PlotUse::House
         } else {
-            memo.rules.vacant_use(&rules, out, steep, garden)
+            memo.rules.vacant_use(rules, out, steep, garden)
         };
     }
     if let Some(green) = green {
@@ -514,7 +520,7 @@ fn lanes(
     cell: [i32; 2],
     site: &Site,
     rules: &KindRules,
-    style: WayStyle,
+    style: &WayStyle,
     main: &[Way],
     green: Option<Green>,
 ) -> Vec<Way> {

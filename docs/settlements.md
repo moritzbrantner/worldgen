@@ -108,7 +108,9 @@ replaces its known weaknesses.
 
 Every level is decided whole from its parent and only refines it. What each
 level makes comes from one value of data, `SettlementRules::MEDIEVAL`
-(`settlements/rules.rs`): plain Rust structures that a file could fill later.
+(`settlements/rules.rs`): plain Rust structures. They read and write JSON as well (#292): a
+[Studio producer](studio-producer.md#settlement-rules) request may override them. The page and the
+native viewer always use the Rust default.
 
 1. **Region** (`region.rs`). The world is cut into 640 m cells. Each cell's
    site is the most suitable of 4 × 4 candidate spots in its inner 60 %.
@@ -1224,6 +1226,6 @@ the other views and the flight are within it too.
 
 - Should the same rule system also replace `ScatterWorkbench`'s data-driven
   layers for imported worlds, so both profiles share one rule system?
-- How rules are written: Rust data, or files the owner can edit (a JSON or
-  grammar format)?
+- Should the page and the native viewer read rules from files too? The rules are
+  Rust data, and a Studio producer request overrides them as JSON (#292).
 - How a settlement's era is chosen (random per settlement, by region, by size).

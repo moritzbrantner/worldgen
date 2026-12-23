@@ -54,7 +54,7 @@ pub(crate) fn hedge_shrubs(
     let surface = lattice.surface;
     // The geological valley (`docs/geological-valley.md`) has no fields or
     // houses, and its own detail.
-    let Some(rules) = plan.rules().copied() else {
+    let Some(rules) = plan.rules() else {
         return Vec::new();
     };
     if surface.is_geological_valley() || surface.is_regional() {
@@ -111,7 +111,7 @@ pub(crate) fn hedge_shrubs(
 
     // The plots' hedges (#268): the boundary rule's hedged runs, a line of
     // bushes along each.
-    let boundaries = rules.plots.boundaries;
+    let boundaries = &rules.plots.boundaries;
     for (_, plot) in plan.plots() {
         for &[x, z] in &hedge_line(plot, boundaries.hedge_inset, boundaries.spacing) {
             if !inside(x, z) {
@@ -150,7 +150,7 @@ pub(crate) fn hedge_shrubs(
             if !inside(x, z) {
                 continue;
             }
-            let Some(grown) = hedge_at(&rules, plan, [x, z], keep, ecology, &biome) else {
+            let Some(grown) = hedge_at(rules, plan, [x, z], keep, ecology, &biome) else {
                 continue;
             };
             let [size_unit, _, _, _] = cell_units(ix, iz, ecology, 0x6865_6468);
@@ -240,7 +240,7 @@ pub(crate) fn hedge_at(
         return None;
     }
     let here = biome(x, z);
-    for rule in rules.placements {
+    for rule in rules.placements.iter() {
         let Placement::Hedge { grown } = rule.placement else {
             continue;
         };

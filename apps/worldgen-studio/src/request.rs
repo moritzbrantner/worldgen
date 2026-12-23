@@ -61,16 +61,29 @@ struct Area {
 }
 
 /// The settlement rules' settings; the ones left out keep the world's own.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct Settlements {
-    density: f32,
+    /// In place of the rules' own `region.density`.
+    density: Option<f32>,
+    /// What to change of [`SettlementRules::MEDIEVAL`], as the rules' own JSON.
+    rules: Option<Value>,
 }
 
-impl Default for Settlements {
-    fn default() -> Self {
-        Self {
-            density: SettlementRules::MEDIEVAL.region.density,
+impl Settlements {
+    fn rules(&self) -> Result<SettlementRules, String> {
+        let mut rules = SettlementRules::MEDIEVAL;
+        if let Some(overrides) = &self.rules {
+            rules = rules
+                .overridden(overrides)
+                .map_err(|error| error.inside("settlements.rules").to_string())?;
+        }
+        match self.density {
+            Some(density) if density.is_finite() && density >= 0.0 => {
+                Ok(rules.with_density(density))
+            }
+            Some(_) => Err("settlements.density must be 0 or more".into()),
+            None => Ok(rules),
         }
     }
 }
@@ -101,13 +114,9 @@ impl Request {
                 .map_err(|error| format!("seed spec: {error}"))?
                 .surface(),
         };
-        let density = self.settlements.density;
-        if !(density.is_finite() && density >= 0.0) {
-            return Err("settlements.density must be 0 or more".into());
-        }
         Ok(World {
             surface,
-            rules: SettlementRules::MEDIEVAL.with_density(density),
+            rules: self.settlements.rules()?,
             grid: self.grid()?,
         })
     }

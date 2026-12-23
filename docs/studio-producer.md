@@ -32,9 +32,38 @@ writes no file.
   lies within 100 km of the origin; `halfExtent` is at most 4096.
 - `metresPerPixel`: 0.25 to 64, dividing a 64 m chunk into whole pixels (1, 2, 4, …). The picture
   has at most 20 million pixels.
-- `settlements`: optional, as is each field in it. `density` is the settlement rules' density
-  setting ([settlements](settlements.md)): `0` none, `1` the default, more for more. The minimap and
-  the routes follow it. The page and the viewer always draw the default.
+- `settlements`: optional, as is each field in it. The minimap and the routes follow both; the page
+  and the viewer always draw the default.
+  - `rules`: what to change of the settlement rules, below.
+  - `density`: the rules' density setting ([settlements](settlements.md)): `0` none, `1` the
+    default, more for more. It goes before `rules.region.density`.
+
+### Settlement rules
+
+`worldgen-studio --print-default-rules` prints the default rule set as JSON, `SettlementRules::MEDIEVAL`
+in `crates/worldgen-core/src/settlements/rules.rs`. That file documents every field; the JSON names
+are the Rust ones in camelCase. `settlements.rules` takes the whole set or a part of it, laid over
+the default:
+
+```json
+{ "settlements": { "rules": { "roads": { "path": { "maxGrade": 0.12 } } } } }
+```
+
+- An object changes the fields it gives and keeps the others.
+- A list (`kinds`, `ways`, `placements`, a pair of numbers) replaces the whole list. To change one
+  entry, send the default list with that entry changed.
+- A variant with values is an object of its name, `{ "share": 0.55 }`; one without is its name,
+  `"rest"`.
+- `null` as an upper limit of a division's `width`, or as a tree `spacing`, is no limit.
+- Unknown fields and values out of range are refused, naming the field:
+  `settlements.rules.region.cell: must be 240 to 10000`. The ranges (`rules/json.rs`) keep the
+  layout finite and within the margins its chunks look for it in; they do not promise a good
+  village or a quick run.
+
+![The same request with the default rules, and with a village green of 40 m instead of 15 m](images/studio-producer-rules.jpg)
+
+The village at (289, −464) in green hills from one request, 0.5 m per pixel: the default rules on the
+left, `kinds[0].green.radius` 40 instead of 15 on the right.
 
 ## Manifest
 
@@ -82,12 +111,12 @@ Write a function from `World` (the surface, the settlement rules and the grid) t
 and file name. `facts` are the extra fields of its manifest entry. Digests, writing and the manifest
 follow. Generation belongs in `worldgen-core`; the function only encodes what it returns.
 
-A new setting goes into `Settlements` (or `Request`) in `src/request.rs`, and into the rules in
-`Request::world`.
+A new field of the settlement rules is part of the request without further code; give it a range in
+`crates/worldgen-core/src/settlements/rules/json.rs`. Another setting goes into `Request` in
+`src/request.rs`, and is applied in `Request::world`.
 
 ## Limits
 
-- Settlement settings are `density` only. The full rule set and the biome rules as request data are
-  follow-ups.
+- The biome rules are not request data yet.
 - The example (832 × 832 pixels) takes about 10 s in a release build on the development machine; the
   time grows with the area's chunks.

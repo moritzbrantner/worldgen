@@ -365,7 +365,7 @@ impl TerrainSurface {
                 }
             }
             // Its boundaries (#268), each along its edge, gates open.
-            let boundaries = plan.rules().map(|rules| rules.plots.boundaries);
+            let boundaries = plan.rules().map(|rules| &rules.plots.boundaries);
             if let Some(inset) = boundaries.map(|b| b.inset.max(b.hedge_inset * 0.5)) {
                 for boundary in &plot.boundaries {
                     let start = boundary.point(&plot.rect, 0.0, inset);

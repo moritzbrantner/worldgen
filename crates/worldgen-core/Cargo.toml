@@ -18,6 +18,7 @@ hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch 
 noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 point-process-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 graph-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
+serde_path_to_error = "0.1.20"
 
 [dev-dependencies]
 png = "=0.18.1"

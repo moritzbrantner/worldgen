@@ -253,6 +253,21 @@ fn the_printed_default_rules_change_nothing_and_a_changed_rule_the_plan() {
 }
 
 #[test]
+fn parts_too_small_for_their_pieces_stay_without() {
+    let mut request = example();
+    let mut kinds = default_rules()["kinds"].clone();
+    for kind in kinds.as_array_mut().unwrap() {
+        kind["minDepth"] = json!(2);
+        for size in kind["plots"].as_array_mut().unwrap() {
+            size["width"] = json!([2, 2]);
+            size["depth"] = json!([2, 2]);
+        }
+    }
+    request["settlements"]["rules"] = json!({ "kinds": kinds });
+    produce("rules-narrow", &request);
+}
+
+#[test]
 fn the_density_setting_goes_before_the_rules_own() {
     let mut request = example();
     request["settlements"] = json!({ "rules": { "region": { "density": 0 } } });

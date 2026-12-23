@@ -644,13 +644,16 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
                         },
                         Spot::Corner => [-left * (phx - w * 0.5 - 1.0), -phz + d * 0.5 + 1.0],
                     };
-                    let local = [
-                        local[0].clamp(-phx + w * 0.5 + 0.4, phx - w * 0.5 - 0.4),
-                        local[1].clamp(-phz + d * 0.5 + 0.4, phz - d * 0.5 - 0.4),
-                    ];
-                    if phx * 2.0 < w + 0.8 || phz * 2.0 < d + 0.8 {
+                    // How far from the part's middle it fits; a part too small
+                    // for it stays without.
+                    let [reach_x, reach_z] = [phx - w * 0.5 - 0.4, phz - d * 0.5 - 0.4];
+                    if reach_x < 0.0 || reach_z < 0.0 {
                         continue;
                     }
+                    let local = [
+                        local[0].clamp(-reach_x, reach_x),
+                        local[1].clamp(-reach_z, reach_z),
+                    ];
                     let spot_world = part.rect.world(local);
                     if plot
                         .house

@@ -300,8 +300,9 @@ pub struct ChunkScene<K> {
     ways: Option<WayLayer>,
     /// The far terrain (#150), per part (#152).
     far: Vec<Option<FarPart>>,
-    /// Whether [`Self::warmup`] declares the forests' materials before their kits arrive.
-    pub warm_forest: bool,
+    /// Whether [`Self::warmup`] declares the forests' materials and the textured ground before their
+    /// kits arrive.
+    pub warm_kits: bool,
     /// Whether accepted chunks keep their border colours, for a far terrain that meets them
     /// ([`Self::border`]).
     pub keep_borders: bool,
@@ -345,7 +346,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             ground: None,
             ways: None,
             far: Vec::new(),
-            warm_forest: false,
+            warm_kits: false,
             keep_borders: false,
         }
     }
@@ -387,15 +388,19 @@ impl<K: Ord + Copy> ChunkScene<K> {
 
     /// The pipeline variants the scene draws (#157), for `Renderer::warm_up`: the world's
     /// materials, water, the grass field and the dressed ground (#127), declared before its
-    /// maps arrive, so detail maps arriving mid-flight compile nothing on the frame that first
+    /// maps arrive (its layers, with [`Self::warm_kits`]), so detail maps arriving mid-flight
+    /// compile nothing on the frame that first
     /// draws them, and the forests' foliage materials (#155), with their kits or, with
-    /// [`Self::warm_forest`], before them.
+    /// [`Self::warm_kits`], before them.
     pub fn warmup(&self) -> Warmup {
         let mut warmup = Warmup::of(&self.world).materials(&[terrain_material(
             self.dressing.terrain,
             self.ground.as_ref(),
         )]);
-        if self.warm_forest || self.forest.is_some() {
+        if self.warm_kits && self.ground.is_none() {
+            warmup = warmup.layered();
+        }
+        if self.warm_kits || self.forest.is_some() {
             warmup = warmup.materials(&declared_materials());
         }
         Warmup {

@@ -20,6 +20,10 @@ import {
 import { grassSource } from "./render/grassField";
 import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./render/lane";
 import { WorldCanvas, type LaneFailure } from "./render/WorldCanvas";
+import { MainMenu } from "./menu/MainMenu";
+import { startsAtMenu, type LoadSample } from "./menu/readiness";
+import { playerStatus } from "./player/body";
+import { playerControl } from "./player/control";
 import { SeedWorkbench } from "./seeds/SeedWorkbench";
 import { SeedSpecStore } from "./seeds/seedSpecs";
 import { SETTING_IDS, textValue } from "./settings/definitions";
@@ -138,13 +142,22 @@ export function App() {
   const [backend, setBackend] = useState<RendererBackend>("initializing");
   const [attempts, setAttempts] = useState<readonly Attempt[]>([]);
   const [laneFailure, setLaneFailure] = useState<string>();
-  /** The kits that could not be read (#194): required, so an error rather than stand-ins. */
-  const [kitErrors, setKitErrors] = useState<readonly string[]>([]);
+  /**
+   * Once the kits are read, those that could not be (#194): required, so an error rather than
+   * stand-ins.
+   */
+  const [kits, setKits] = useState<readonly string[]>();
+  const kitErrors = kits ?? [];
   /** The lane failed after starting, or WebGPU spoiled the canvas: WebGL 2 for this session. */
   const [fallback, setFallback] = useState<{ reason: string; attempts: readonly Attempt[] }>();
   const [diagnostics, setDiagnostics] = useState<WorldDiagnostics>();
   const [laneFrame, setLaneFrame] = useState<{ work: FrameWork; report: LaneReport }>();
 
+  const [menuOpen, setMenuOpen] = useState(() => startsAtMenu(window.location.search));
+  /** The world was entered from the menu, or never had one. */
+  const [entered, setEntered] = useState(!menuOpen);
+  /** The lane drawing the world the page asks for; none while another world is on its way. */
+  const currentLane = useRef<RenderLane>(undefined);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const latestDiagnostics = useRef<WorldDiagnostics>(undefined);
@@ -240,6 +253,39 @@ export function App() {
     if (diagnosticsEnabled) setDiagnostics(latestDiagnostics.current);
   }, [diagnosticsEnabled]);
 
+  useEffect(() => {
+    playerControl.enabled = !menuOpen;
+    playerControl.turning =
+      menuOpen && !entered && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return () => {
+      playerControl.enabled = true;
+      playerControl.turning = false;
+    };
+  }, [menuOpen, entered]);
+  const openMenu = useCallback(() => {
+    if (document.pointerLockElement) document.exitPointerLock();
+    setMenuOpen(true);
+  }, []);
+  const play = useCallback(() => {
+    setMenuOpen(false);
+    setEntered(true);
+    // The browser gives the mouse away only right after a click or key; otherwise a click on the
+    // world does it.
+    if (navigator.userActivation?.isActive) {
+      document.querySelector<HTMLCanvasElement>("[data-world-canvas] canvas")?.requestPointerLock();
+    }
+  }, []);
+  const chooseSeed = useCallback(
+    (seed: string) => {
+      setSeedInput(seed);
+      setActiveSeed(seed);
+      // A typed or random seed generates the single-seed world again.
+      setActiveSpec("");
+    },
+    [setActiveSpec],
+  );
+  const chooseRandomSeed = useCallback(() => chooseSeed(createRandomSeed()), [chooseSeed]);
+
   const openSettings = useCallback(() => {
     if (document.pointerLockElement) document.exitPointerLock();
     setSettingsOpen(true);
@@ -278,12 +324,35 @@ export function App() {
     };
   }, [sourceKey]);
 
+  useEffect(
+    () => () => {
+      currentLane.current = undefined;
+    },
+    [sourceKey, preference],
+  );
+  const kitsRead = useRef(false);
+  kitsRead.current = kits !== undefined;
+  /** How far the world behind the menu is. */
+  const sampleLoad = useCallback((): LoadSample => {
+    const lane = currentLane.current;
+    const work = lane?.frameWork();
+    return {
+      lane: lane !== undefined,
+      land: work !== undefined && work.triangles > 0 && !playerStatus.holding,
+      kits: kitsRead.current,
+      draws: work?.draws ?? 0,
+      leftOut: work?.leftOut ?? 0,
+    };
+  }, []);
+
   const handleLane = useCallback(
     ({ lane, attempts: tried }: StartedLane) => {
       window.__worldgenLane = {
         lane,
         attempts: fallback ? [...fallback.attempts, ...tried] : tried,
       };
+      currentLane.current = lane;
+      setKits(undefined);
       setBackend(lane.backend);
       setAttempts(fallback ? [...fallback.attempts, ...tried] : tried);
     },
@@ -338,7 +407,7 @@ export function App() {
           preference={preference}
           onLane={handleLane}
           onLaneFailure={handleLaneFailure}
-          onKitErrors={setKitErrors}
+          onKits={setKits}
           benchmark={benchmark}
           riverRoute={riverRoute}
           physicsProbe={physicsProbe}
@@ -351,94 +420,94 @@ export function App() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
       )}
 
-      <section className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-3 p-4">
-        <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/75 p-3 shadow-lg backdrop-blur-md">
-          <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
-            <span>worldgen</span>
-            <span className="rounded-full border border-white/15 px-2 py-0.5 normal-case tracking-normal text-slate-200">
-              {rendererLabel(backend, attempts)}
-            </span>
-          </div>
+      {!menuOpen && (
+        <section className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-3 p-4">
+          <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/75 p-3 shadow-lg backdrop-blur-md">
+            <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
+              <span>worldgen</span>
+              <span className="rounded-full border border-white/15 px-2 py-0.5 normal-case tracking-normal text-slate-200">
+                {rendererLabel(backend, attempts)}
+              </span>
+            </div>
 
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const trimmed = seedInput.trim();
-              if (trimmed) {
-                setActiveSeed(trimmed);
-                // A typed seed generates the single-seed world again.
-                setActiveSpec("");
-              }
-            }}
-          >
-            <label className="sr-only" htmlFor="seed">
-              World seed
-            </label>
-            <input
-              id="seed"
-              value={seedInput}
-              onChange={(event) => setSeedInput(event.currentTarget.value)}
-              className="h-10 w-44 rounded-lg border border-white/15 bg-white/10 px-3 text-sm text-white outline-none transition focus:border-white/40"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button
-              type="submit"
-              disabled={loading}
-              className="h-10 rounded-lg bg-white px-3 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-wait disabled:opacity-60"
-            >
-              Generate
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const seed = createRandomSeed();
-                setSeedInput(seed);
-                setActiveSeed(seed);
-                setActiveSpec("");
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = seedInput.trim();
+                if (trimmed) chooseSeed(trimmed);
               }}
-              className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
             >
-              Random
-            </button>
-            <button
-              type="button"
-              onClick={openSeeds}
-              aria-haspopup="dialog"
-              aria-expanded={seedsOpen}
-              className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
-            >
-              Seeds
-            </button>
-            <button
-              ref={settingsButton}
-              type="button"
-              onClick={openSettings}
-              aria-haspopup="dialog"
-              aria-expanded={settingsOpen}
-              className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
-            >
-              Settings
-            </button>
-          </form>
+              <label className="sr-only" htmlFor="seed">
+                World seed
+              </label>
+              <input
+                id="seed"
+                value={seedInput}
+                onChange={(event) => setSeedInput(event.currentTarget.value)}
+                className="h-10 w-44 rounded-lg border border-white/15 bg-white/10 px-3 text-sm text-white outline-none transition focus:border-white/40"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="submit"
+                disabled={loading}
+                className="h-10 rounded-lg bg-white px-3 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-wait disabled:opacity-60"
+              >
+                Generate
+              </button>
+              <button
+                type="button"
+                onClick={chooseRandomSeed}
+                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+              >
+                Random
+              </button>
+              <button
+                type="button"
+                onClick={openSeeds}
+                aria-haspopup="dialog"
+                aria-expanded={seedsOpen}
+                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+              >
+                Seeds
+              </button>
+              <button
+                type="button"
+                onClick={openMenu}
+                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+              >
+                Menu
+              </button>
+              <button
+                ref={settingsButton}
+                type="button"
+                onClick={openSettings}
+                aria-haspopup="dialog"
+                aria-expanded={settingsOpen}
+                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
+              >
+                Settings
+              </button>
+            </form>
 
-          <p className="mt-2 text-xs text-slate-400">
-            WASD · mouse · Shift sprint · Space jump · M map · Esc unlock
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-white/15 bg-slate-950/70 px-3 py-2 text-right text-xs text-slate-300 backdrop-blur-md">
-          <div>
-            {world
-              ? activeSpec
-                ? `seed spec ${worldLabel}`
-                : `seed ${activeSeed}`
-              : "preparing world"}
+            <p className="mt-2 text-xs text-slate-400">
+              WASD · mouse · Shift sprint · Space jump · M map · Esc unlock
+            </p>
           </div>
-          <div>{world ? "streaming Rust → WASM chunks" : "Rust → WASM"}</div>
-        </div>
-      </section>
+
+          <div className="rounded-xl border border-white/15 bg-slate-950/70 px-3 py-2 text-right text-xs text-slate-300 backdrop-blur-md">
+            <div>
+              {world
+                ? activeSpec
+                  ? `seed spec ${worldLabel}`
+                  : `seed ${activeSeed}`
+                : "preparing world"}
+            </div>
+            <div>{world ? "streaming Rust → WASM chunks" : "Rust → WASM"}</div>
+          </div>
+        </section>
+      )}
 
       {diagnosticsEnabled && diagnostics && (
         <pre className="pointer-events-none absolute bottom-5 left-4 z-10 max-w-[calc(100vw-2rem)] whitespace-pre-wrap break-words rounded-lg border border-white/15 bg-slate-950/80 p-3 text-xs text-slate-200 backdrop-blur">
@@ -446,17 +515,37 @@ export function App() {
         </pre>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-5 z-10 flex justify-center">
-        <div className="rounded-full border border-white/15 bg-slate-950/65 px-4 py-2 text-xs text-slate-200 backdrop-blur-md">
-          Click the world to capture the mouse
+      {!menuOpen && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-5 z-10 flex justify-center">
+          <div className="rounded-full border border-white/15 bg-slate-950/65 px-4 py-2 text-xs text-slate-200 backdrop-blur-md">
+            Click the world to capture the mouse
+          </div>
         </div>
-      </div>
+      )}
 
-      {world && worldMap?.world === sourceKey && (
+      {!menuOpen && world && worldMap?.world === sourceKey && (
         <MapOverlay map={worldMap} worldLabel={worldLabel} />
       )}
 
-      {loading && (
+      {menuOpen && (
+        <MainMenu
+          sample={sampleLoad}
+          worldKey={`${sourceKey}:${preference}`}
+          worldLabel={worldLabel}
+          fromSpec={activeSpec !== undefined}
+          seed={activeSeed}
+          onSeed={chooseSeed}
+          onRandomSeed={chooseRandomSeed}
+          resumed={entered}
+          settings={settings}
+          snapshot={settingsState.snapshot}
+          onOpenSettings={openSettings}
+          onOpenSeeds={openSeeds}
+          onPlay={play}
+        />
+      )}
+
+      {loading && !menuOpen && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">
           <div className="rounded-full border border-white/15 bg-slate-950/80 px-4 py-2 text-sm text-slate-200 backdrop-blur">
             Generating {worldLabel}…

@@ -304,8 +304,8 @@ impl ChunkScene {
     /// The WebGPU lane's: its `World` on `renderer`'s device.
     pub fn new(renderer: &Renderer) -> Self {
         let mut scene = worldgen_scene::chunks::ChunkScene::new(renderer);
-        // The forests' kits arrive after the first frames.
-        scene.warm_forest = true;
+        // The forests' and the ground's kits arrive after the first frames.
+        scene.warm_kits = true;
         Self { scene }
     }
 

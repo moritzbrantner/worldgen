@@ -13,9 +13,9 @@ import {
   DEVELOPER_SETTING_IDS,
   GRAPHICS_SETTING_IDS,
   localize,
-  SETTING_DEFINITIONS,
+  definitionOf,
   SETTING_IDS,
-  SETTING_PRESENTATION,
+  presentationOf,
   textValue,
   WORLD_SETTING_IDS,
   type SettingId,
@@ -56,14 +56,6 @@ function activeBackendLabel(backend: RendererBackend): string {
   if (backend === "webgpu") return "WebGPU";
   if (backend === "webgl2") return "WebGL 2";
   return "initializing";
-}
-
-function definitionOf(id: string): SettingDefinition | undefined {
-  return SETTING_DEFINITIONS.find((definition) => definition.id === id);
-}
-
-function presentationOf(id: string) {
-  return SETTING_PRESENTATION.find((entry) => entry.id === id)?.metadata;
 }
 
 function provenanceLabel(state: SettingState): string {

@@ -238,3 +238,11 @@ export function textValue(value: string): SettingValue {
 export function numberValue(value: number): SettingValue {
   return { type: "number", value };
 }
+
+export function definitionOf(id: string): SettingDefinition | undefined {
+  return SETTING_DEFINITIONS.find((definition) => definition.id === id);
+}
+
+export function presentationOf(id: string) {
+  return SETTING_PRESENTATION.find((entry) => entry.id === id)?.metadata;
+}

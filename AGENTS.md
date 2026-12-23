@@ -9,6 +9,7 @@ This repository is a procedural-world generation tech demo, not a general game e
 - `worldgen-wasm` is an adapter only. Do not put generation rules there.
 - Applications under `apps/` are consumers of shared Rust behavior; reusable crates must not depend on application code.
 - `apps/web-three` consumes generated snapshots. Do not duplicate the Rust generation algorithm in TypeScript.
+- `apps/worldgen-studio` is the headless producer procgen-studio spawns: it reads a request and encodes what `worldgen-core` generates ([Studio producer](docs/studio-producer.md)). Its request and manifest are a contract with that repository's adapter.
 - Rapier owns authoritative interactive runtime physics for the player and generated terrain in the current web application.
 - `worldgen-physics-probe` may run `physics-engine` as an explicitly non-authoritative diagnostic workload over the same near-field terrain Rapier uses (prepared heightfields on the drawn triangulation and overhang meshes, `docs/physics-probe.md`). Probe state must not drive player movement, generation, or collision truth.
 - Do not replace collisions with ad-hoc terrain-height snapping.

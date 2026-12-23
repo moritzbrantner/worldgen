@@ -12,8 +12,9 @@ use serde::Serialize;
 
 use crate::{
     Biome, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant, SettlementPlan,
-    TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, chunk_plan, lattice_plant, mix,
-    settlements::{Boundary, PartUse, Piece, PlotUse, WaySurface},
+    SettlementRules, TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, chunk_origin,
+    lattice_plant, mix,
+    settlements::{Boundary, Bounds, PartUse, Piece, PlotUse, WaySurface, chunk_plan_under},
     shore_color,
     surface::WaterMemo,
     vertex_world_coordinate,
@@ -142,6 +143,74 @@ impl MapTile {
     }
 }
 
+/// The pixels of a picture of an area: the map tiles of every chunk the area
+/// touches, side by side, so it covers whole chunks and at least the area.
+/// Pixel `(0, 0)` is the north-west corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapGrid {
+    first: ChunkCoord,
+    /// Chunks along x and along z.
+    chunks: [u32; 2],
+    size: f32,
+    pixels: u32,
+}
+
+impl MapGrid {
+    /// The grid over `area` on chunks of `size` metres, `pixels` along each
+    /// side of a chunk's tile (at least one).
+    pub fn over(area: Bounds, size: f32, pixels: u32) -> Self {
+        let index = |[x, z]: [f32; 2]| [x, z].map(|value| ChunkCoord::axis_index(value, size));
+        let ([x0, z0], [x1, z1]) = (index(area.min), index(area.max));
+        Self {
+            first: ChunkCoord::new(x0, z0),
+            chunks: [x0.abs_diff(x1) + 1, z0.abs_diff(z1) + 1],
+            size,
+            pixels: pixels.max(1),
+        }
+    }
+
+    pub fn width(&self) -> u32 {
+        self.chunks[0] * self.pixels
+    }
+
+    pub fn height(&self) -> u32 {
+        self.chunks[1] * self.pixels
+    }
+
+    /// The side of a pixel, metres.
+    pub fn metres_per_pixel(&self) -> f32 {
+        self.size / self.pixels as f32
+    }
+
+    /// The ground it covers.
+    pub fn bounds(&self) -> Bounds {
+        let [columns, rows] = self.chunks.map(|count| count as i32);
+        let end = ChunkCoord::new(self.first.x + columns, self.first.z + rows);
+        Bounds {
+            min: chunk_origin(self.first, self.size),
+            max: chunk_origin(end, self.size),
+        }
+    }
+
+    /// The world position (x, z) of pixel `(column, row)`'s centre.
+    pub fn pixel_centre(&self, [column, row]: [u32; 2]) -> [f32; 2] {
+        let coord = self.chunk([column / self.pixels, row / self.pixels]);
+        let within = [column % self.pixels, row % self.pixels];
+        MapTile::pixel_centre(coord, self.size, self.pixels, within)
+    }
+
+    /// Every pixel's centre, row-major from the north-west corner.
+    pub fn pixel_centres(&self) -> impl Iterator<Item = [f32; 2]> + '_ {
+        (0..self.height()).flat_map(move |row| {
+            (0..self.width()).map(move |column| self.pixel_centre([column, row]))
+        })
+    }
+
+    fn chunk(&self, [column, row]: [u32; 2]) -> ChunkCoord {
+        ChunkCoord::new(self.first.x + column as i32, self.first.z + row as i32)
+    }
+}
+
 /// The map tile of chunk `coord` of a single-seed world.
 pub fn map_tile(world: WorldConfig, coord: ChunkCoord, size: f32, pixels: u32) -> MapTile {
     TerrainSurface::new(world).map_tile(coord, size, pixels)
@@ -157,6 +226,42 @@ impl TerrainSurface {
     /// houses' roofs, whichever chunk owns them; the crowns of the chunk's
     /// trees.
     pub fn map_tile(&self, coord: ChunkCoord, size: f32, pixels: u32) -> MapTile {
+        self.map_tile_under(&SettlementRules::MEDIEVAL, coord, size, pixels)
+    }
+
+    /// The map of `grid` with the settlements `rules` plan: its chunks'
+    /// tiles ([`Self::map_tile`]) stitched into one picture, RGB bytes
+    /// row-major from the north-west corner.
+    pub fn map_image(&self, rules: &SettlementRules, grid: &MapGrid) -> Vec<u8> {
+        let (pixels, width) = (grid.pixels as usize, grid.width() as usize);
+        let mut image = vec![0; width * grid.height() as usize * 3];
+        // One row of tiles at a time: a band of the picture.
+        for (row, band) in (0..).zip(image.chunks_exact_mut(width * pixels * 3)) {
+            for column in 0..grid.chunks[0] {
+                let coord = grid.chunk([column, row]);
+                let tile = self.map_tile_under(rules, coord, grid.size, grid.pixels);
+                let left = column as usize * pixels * 3;
+                for (line, source) in band
+                    .chunks_exact_mut(width * 3)
+                    .zip(tile.rgba.chunks_exact(pixels * 4))
+                {
+                    let target = line[left..].as_chunks_mut::<3>().0.iter_mut();
+                    for (target, source) in target.zip(source.as_chunks::<4>().0) {
+                        target.copy_from_slice(&source[..3]);
+                    }
+                }
+            }
+        }
+        image
+    }
+
+    fn map_tile_under(
+        &self,
+        rules: &SettlementRules,
+        coord: ChunkCoord,
+        size: f32,
+        pixels: u32,
+    ) -> MapTile {
         let pixels = pixels.max(1);
         let config = ChunkConfig {
             size,
@@ -166,7 +271,7 @@ impl TerrainSurface {
         let mut rgba = Vec::with_capacity(count * 4);
         let mut cover = Vec::with_capacity(count);
         let mut memo = WaterMemo::default();
-        let plan = chunk_plan(self, coord, size);
+        let plan = chunk_plan_under(self, rules, coord, size);
         let trees = chunk_trees(self, coord, config, &plan, &mut memo);
         // The side of a pixel, metres.
         let pixel = size / pixels as f32;
@@ -360,12 +465,46 @@ fn chunk_trees(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate_chunk;
+    use crate::{chunk_plan, generate_chunk};
 
     const SIZE: f32 = 64.0;
 
     fn world() -> WorldConfig {
         WorldConfig::from_seed_text("green hills")
+    }
+
+    #[test]
+    fn a_map_image_is_its_chunks_tiles_side_by_side() {
+        let area = Bounds {
+            min: [-40.0, 10.0],
+            max: [70.0, 20.0],
+        };
+        let grid = MapGrid::over(area, SIZE, 8);
+        // Chunks -1 to 1 along x, chunk 0 along z.
+        assert_eq!([grid.width(), grid.height()], [24, 8]);
+        assert_eq!(grid.metres_per_pixel(), 8.0);
+        assert_eq!(
+            grid.bounds(),
+            Bounds {
+                min: [-96.0, -32.0],
+                max: [96.0, 32.0]
+            }
+        );
+        let surface = TerrainSurface::new(world());
+        let image = surface.map_image(&SettlementRules::MEDIEVAL, &grid);
+        assert_eq!(image.len(), 24 * 8 * 3);
+        let centres: Vec<_> = grid.pixel_centres().collect();
+        for x in -1..=1 {
+            let coord = ChunkCoord::new(x, 0);
+            let tile = surface.map_tile(coord, SIZE, 8);
+            for (row, column) in (0..8).flat_map(|row| (0..8).map(move |column| (row, column))) {
+                let at = (row * 24 + (x + 1) as u32 * 8 + column) as usize;
+                let from = ((row * 8 + column) * 4) as usize;
+                assert_eq!(image[at * 3..at * 3 + 3], tile.rgba[from..from + 3]);
+                let centre = MapTile::pixel_centre(coord, SIZE, 8, [column, row]);
+                assert_eq!(centres[at], centre);
+            }
+        }
     }
 
     #[test]

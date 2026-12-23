@@ -28,7 +28,8 @@ use super::rules::{WayStyle, WaySurface};
 use crate::{TerrainSurface, smoothstep};
 
 /// What a way is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum WayKind {
     /// A road between two settlements.
     Road,

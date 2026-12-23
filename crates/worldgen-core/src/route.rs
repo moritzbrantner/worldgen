@@ -131,9 +131,13 @@ pub(crate) fn river_axis(surface: &TerrainSurface, from: f32, to: f32) -> Vec<(f
 /// The route's camera pose at each of its [`RIVER_ROUTE_SECONDS`] ×
 /// [`RIVER_ROUTE_FPS`] frames.
 pub fn river_route(world: WorldConfig) -> Vec<RoutePose> {
-    let surface = TerrainSurface::new(world);
+    river_route_over(&TerrainSurface::new(world))
+}
+
+/// [`river_route`] over any surface, such as a seed spec's.
+pub fn river_route_over(surface: &TerrainSurface) -> Vec<RoutePose> {
     let first = KEYS[0].z - 64.0;
-    let axis = river_axis(&surface, first, KEYS[KEYS.len() - 1].z + 64.0);
+    let axis = river_axis(surface, first, KEYS[KEYS.len() - 1].z + 64.0);
     let along = |z: f32| {
         let position = ((z - first) / 8.0).clamp(0.0, (axis.len() - 1) as f32);
         let index = (position.floor() as usize).min(axis.len() - 2);

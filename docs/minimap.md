@@ -29,7 +29,8 @@ canvas and draws nothing in the 3D frame. The native viewer has no map.
   building of the snapshot appears on the tile and a roof only where a house stands, that a
   village's roads, plots and houses appear, and that neighbouring tiles meet without a seam.
   `cargo run --release -p worldgen-core --example settlement_map -- OUT.png` stitches the tiles
-  of a region into one picture ([settlements](settlements.md#first-look-259)).
+  of a region into one picture ([settlements](settlements.md#first-look-259)) through
+  `TerrainSurface::map_image`, as the [Studio producer](studio-producer.md) does.
 - **Explored chunks in the page.** The chunks within two chunks (Chebyshev) of the camera's
   chunk count as explored. That is the 5 × 5 square streamed at resolution 16 or better. The
   page keeps them per world key (`seed:<text>` or `spec:<id>`) in `localStorage`

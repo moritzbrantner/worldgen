@@ -25,7 +25,8 @@ worldgen/
 ├── apps/
 │   ├── web-three/         # React / R3F browser application (input, Rapier, UI)
 │   ├── web-render/        # the browser's WebGPU lane: render-engine through wasm
-│   └── wgpu-viewer/       # native Rust winit + render-engine world viewer
+│   ├── wgpu-viewer/       # native Rust winit + render-engine world viewer
+│   └── worldgen-studio/   # headless producer for procgen-studio
 ├── crates/
 │   ├── worldgen-core/     # deterministic, browser-agnostic world generation
 │   ├── worldgen-runtime/  # renderer-independent streaming/LOD lifecycle policy
@@ -207,6 +208,10 @@ A deterministic, terrain-following meadow of asset-tooling's `greyhaven-meadow` 
 ## Deliberately out of scope for the first slice
 
 Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.
+
+## Run worldgen from ProcGen Studio
+
+`cargo run --release -p worldgen-studio -- REQUEST.json OUT_DIR` writes an area's minimap, 16-bit heightfield and routes for a JSON request and prints a manifest with their digests, without a GPU, browser or kits. See [docs/studio-producer.md](docs/studio-producer.md) for the fields and how to add an output.
 
 ## Grow a world around a Studio landform
 

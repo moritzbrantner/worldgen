@@ -1,5 +1,5 @@
 //! A top-down map of a region's settlement plan (#259): the map tiles the
-//! page's minimap draws (`map_tile`), stitched into one PNG, with the sites
+//! page's minimap draws, stitched into one PNG (`map_image`), with the sites
 //! and roads listed.
 //!
 //! `cargo run --release -p worldgen-core --example settlement_map -- OUT.png
@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use worldgen_core::{
-    ChunkCoord, SettlementPlan, SettlementRules, TerrainSurface, WorldConfig, settlements::Bounds,
+    MapGrid, SettlementPlan, SettlementRules, TerrainSurface, WorldConfig, settlements::Bounds,
 };
 
 const CHUNK: f32 = 64.0;
@@ -99,28 +99,10 @@ fn main() {
         .filter(|s| s.site.kind == worldgen_core::settlements::SettlementKind::Farm)
         .count();
     eprintln!("{farms} farms, {} roads", plan.roads.len());
-    let pixels = (CHUNK / mpp).round() as u32;
-    let first = |value: f32| ChunkCoord::axis_index(value, CHUNK);
-    let (x0, x1) = (first(area.min[0]), first(area.max[0]));
-    let (z0, z1) = (first(area.min[1]), first(area.max[1]));
-    let width = (x1 - x0 + 1) as u32 * pixels;
-    let height = (z1 - z0 + 1) as u32 * pixels;
-    let mut image = vec![0u8; (width * height * 3) as usize];
+    let grid = MapGrid::over(area, CHUNK, (CHUNK / mpp).round() as u32);
+    let (width, height) = (grid.width(), grid.height());
     let started = Instant::now();
-    for cz in z0..=z1 {
-        for cx in x0..=x1 {
-            let tile = surface.map_tile(ChunkCoord::new(cx, cz), CHUNK, pixels);
-            for row in 0..pixels {
-                for column in 0..pixels {
-                    let source = ((row * pixels + column) * 4) as usize;
-                    let x = (cx - x0) as u32 * pixels + column;
-                    let y = (cz - z0) as u32 * pixels + row;
-                    let target = ((y * width + x) * 3) as usize;
-                    image[target..target + 3].copy_from_slice(&tile.rgba[source..source + 3]);
-                }
-            }
-        }
-    }
+    let image = surface.map_image(&SettlementRules::MEDIEVAL, &grid);
     eprintln!("tiles in {:?}", started.elapsed());
     let file = std::fs::File::create(&out).expect("the output file");
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);

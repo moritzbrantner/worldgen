@@ -1,0 +1,93 @@
+# Studio producer
+
+`apps/worldgen-studio` runs worldgen headlessly for a procgen-studio project adapter (#291): one
+command reads a JSON request, writes a minimap, a heightfield and the routes of an area, and prints
+a manifest of them. It needs no GPU, browser or kits. The adapter itself lives in procgen-studio.
+
+```sh
+cargo run --release -p worldgen-studio -- apps/worldgen-studio/examples/green-hills.json OUT_DIR
+```
+
+`OUT_DIR` is created, and files of the same names in it are replaced. stdout holds the manifest and
+nothing else. A failure exits non-zero with one line on stderr; a request the producer refuses
+writes no file.
+
+![The example request's minimap and heightfield](images/studio-producer.jpg)
+
+## Request
+
+```json
+{
+  "version": 1,
+  "seed": "green hills",
+  "area": { "centre": [0, 0], "halfExtent": 800 },
+  "metresPerPixel": 2,
+  "settlements": { "density": 1 }
+}
+```
+
+- `version`: `1`. Other versions and unknown fields are refused.
+- `seed`: the seed text as typed on the page, or a `SeedSpec` object ([seeds](seeds.md)).
+- `area`: its centre, world `[x, z]`, and the distance from it to each side, in metres. The centre
+  lies within 100 km of the origin; `halfExtent` is at most 4096.
+- `metresPerPixel`: 0.25 to 64, dividing a 64 m chunk into whole pixels (1, 2, 4, …). The picture
+  has at most 20 million pixels.
+- `settlements`: optional, as is each field in it. `density` is the settlement rules' density
+  setting ([settlements](settlements.md)): `0` none, `1` the default, more for more. The minimap and
+  the routes follow it. The page and the viewer always draw the default.
+
+## Manifest
+
+- `version`: `1`.
+- `request`: the request as sent.
+- `worldgen`: `commit`, the commit the binary was built from, with `-dirty` after it when the
+  generation sources differed from it, or `null` for a build outside a git checkout; and
+  `artifactRevision` ([seeds](seeds.md#artifacts-fingerprints-and-candidates)).
+- `grid`: the pixels both images share, so pixel `(column, row)` is the same ground in each. `width`
+  and `height` in pixels; `origin`, the world `[x, z]` of the centre of pixel `(0, 0)`, the
+  north-west corner; `spacing`, metres between pixels; `bounds`, the ground covered. Columns run
+  east (+x), rows south (+z). The grid is whole 64 m chunks, so it covers the area and up to a chunk
+  more on each side.
+- `files`: per output its `path` within `OUT_DIR`, `sha256` and `byteLength`, and what else its
+  reader needs.
+
+| Key | File | Content |
+| --- | --- | --- |
+| `minimap` | `minimap.png` | The [map tiles](minimap.md) of the grid's chunks, stitched (`TerrainSurface::map_image`), 8-bit RGB. |
+| `heightfield` | `heightfield.png` | `TerrainSurface::height` at each pixel's centre, 16-bit greyscale. A sample `v` is `minMetres + v / 65535 × (maxMetres − minMetres)`; both are in the manifest entry. |
+| `routes` | `routes.json` | The settlements, ways and river route, below. |
+
+The heightfield is the final ground, with riverbeds and lake beds. It leaves out the levelling under
+the ways, which the chunks add to their own vertices ([settlements](settlements.md)).
+
+`routes.json` (`version` 1), in world metres:
+
+- `settlements`: each site whose settlement reaches the grid: `kind` (`village`, `hamlet`, `farm`),
+  `centre`, `radius`, `score`, `era` and its plan `cell`.
+- `ways`: each road, street and lane that reaches it, whole, so it can run on beyond the grid.
+  `kind` (`road`, `street`, `ring`, `lane`), `width`, `points` (the polyline, `[x, z]`),
+  `surfaces` (`from` and `to` in metres along it, and `gravel`, `earth`, `mud` or `cobble`), and
+  `fords` (spans `[from, to]` through water).
+- `riverRoute`: the fixed camera flight along the world's river (`route.rs`), wherever the area is:
+  `poses` at `framesPerSecond` for `seconds`, each a `position` with `yaw` (from +x towards +z) and
+  `pitch` in radians, and `stills`, the named frames.
+
+The same request gives the same bytes from one build. Across targets the surface's quantization
+boundary applies ([terrain surface](terrain-surface.md)).
+
+## Adding an output
+
+Write a function from `World` (the surface, the settlement rules and the grid) to the file's
+`Content` in `apps/worldgen-studio/src/outputs.rs`, and list it in `OUTPUTS` with its manifest key
+and file name. `facts` are the extra fields of its manifest entry. Digests, writing and the manifest
+follow. Generation belongs in `worldgen-core`; the function only encodes what it returns.
+
+A new setting goes into `Settlements` (or `Request`) in `src/request.rs`, and into the rules in
+`Request::world`.
+
+## Limits
+
+- Settlement settings are `density` only. The full rule set and the biome rules as request data are
+  follow-ups.
+- The example (832 × 832 pixels) takes about 10 s in a release build on the development machine; the
+  time grows with the area's chunks.

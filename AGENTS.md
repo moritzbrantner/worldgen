@@ -23,6 +23,7 @@ What lives where across asset-tooling, render-engine and worldgen, and what does
 - Models, Blender geometry-node workflows, an asset's look and its animation data (`_WIND`, clips) belong to asset-tooling. worldgen never parses glTF or KTX2 and never repairs geometry: fix the asset in asset-tooling and refetch its rolling release.
 - Reading kits, materials and their treatments, wind, skinning and level cross-fades belong to render-engine (`render-engine-kits`, three-lighting's `kits`). A kit convention worldgen needs goes into render-engine's reader, not beside it.
 - Placement, how the world uses an asset, animation state and scene composition belong to worldgen. Compose the scene once, in Rust; do not add per-lane or per-viewer copies of a layer, material or tint.
+- Streamed terrain, roads and settlement ways, and scatter belong to worldgen; bounded hero assets belong to procgen-studio and Blender through asset-tooling: [overlaps with procgen-studio](docs/ownership.md#overlaps-with-procgen-studio).
 - Kits are required (#194). A kit a drawn layer reads that is missing is an error naming its `apps/web-three/scripts/fetch-*.sh` (the native viewer stops, the page shows it), never a stand-in shape. A generated thing with no kit asset gets an asset-tooling issue, not a placeholder. Collision massing and proxies stay collision only; they are not drawn. Tests that need a kit skip with a message where it is absent.
 
 ## Proven techniques

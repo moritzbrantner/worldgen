@@ -170,6 +170,7 @@ export async function startWebGpuLane(
         encodeMs,
         instanceUploads,
         uploadBytes,
+        leftOut = 0,
       ] = renderer.frameWork();
       return {
         cpuMs: renderer.frameCpuMs(),
@@ -181,6 +182,7 @@ export async function startWebGpuLane(
         encodeMs,
         instanceUploads,
         uploadBytes,
+        leftOut,
       };
     },
     settled() {

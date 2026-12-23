@@ -109,6 +109,8 @@ export type FrameWork = {
   draws: number;
   triangles: number;
   shadowTriangles: number | null;
+  /** What the frame should have shown but could not yet: its shaders are still compiling. */
+  leftOut: number;
   /** Sun passes actually rendered on WebGL 2. Bit zero is the nearest cascade. */
   sunCascadeMask?: number;
   /** WebGPU separates scene composition, renderer preparation and encode with submit. */

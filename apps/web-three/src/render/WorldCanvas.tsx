@@ -71,10 +71,10 @@ type WorldCanvasProps = {
   onLane: (started: StartedLane) => void;
   onLaneFailure: (failure: LaneFailure) => void;
   /**
-   * The kits that could not be read, each naming its `scripts/fetch-*.sh` (#194): the kits are
+   * Called once the kits have been read, with those that could not be, each naming its `scripts/fetch-*.sh` (#194): the kits are
    * required and nothing stands in for them, so the page shows them as an error.
    */
-  onKitErrors: (errors: readonly string[]) => void;
+  onKits: (errors: readonly string[]) => void;
   benchmark: BenchmarkRoute | null;
   /** `?route=river`: the camera flies the river route instead of the player walking (#123). */
   riverRoute: boolean;
@@ -129,13 +129,13 @@ function inert(canvas: HTMLCanvasElement) {
 function LaneFrame({
   onFrame,
   onFailure,
-  onKitErrors,
+  onKits,
   grass,
   light,
 }: {
   onFrame?: WorldCanvasProps["onFrame"];
   onFailure: (reason: string) => void;
-  onKitErrors: (errors: readonly string[]) => void;
+  onKits: (errors: readonly string[]) => void;
   grass: GrassSettings;
   light: LightPreset;
 }) {
@@ -160,7 +160,7 @@ function LaneFrame({
       kits.current = lane;
       // The composition reads the kits in the wasm through render-engine's kit reader (#193).
       void lane.readKits(kitChoice(window.location.search)).then((errors) => {
-        if (kits.current === lane && errors.length > 0) onKitErrors(errors);
+        if (kits.current === lane) onKits(errors);
       });
     }
     if (meadow.current?.lane !== lane || meadow.current.grass !== grass) {
@@ -220,7 +220,7 @@ export const WorldCanvas = memo(function WorldCanvas({
   preference,
   onLane,
   onLaneFailure,
-  onKitErrors,
+  onKits,
   benchmark,
   riverRoute,
   physicsProbe,
@@ -248,7 +248,15 @@ export const WorldCanvas = memo(function WorldCanvas({
       }}
       className="absolute inset-0"
       data-world-canvas
-      camera={{ fov: 72, near: 0.1, far: CAMERA_FAR, position: world.spawn }}
+      camera={{
+        fov: 72,
+        near: 0.1,
+        far: CAMERA_FAR,
+        position: world.spawn,
+        // Level with the horizon. Without a rotation R3F looks at the origin, the ground below the
+        // spawn; the benchmark routes keep that start, so their runs stay comparable.
+        ...(benchmark ? {} : { rotation: [0, 0, 0] as const }),
+      }}
       dpr={[1, 1.75]}
       gl={async ({ canvas }) => {
         if (!(canvas instanceof HTMLCanvasElement)) {
@@ -294,7 +302,7 @@ export const WorldCanvas = memo(function WorldCanvas({
           grass={grass}
           light={light}
           onFrame={onFrame}
-          onKitErrors={onKitErrors}
+          onKits={onKits}
           onFailure={(reason) => {
             const lane = holder.lane;
             onLaneFailure({

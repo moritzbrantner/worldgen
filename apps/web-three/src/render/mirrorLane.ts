@@ -370,6 +370,8 @@ export async function startMirrorLane(
         applyMs: stats.applyMs,
         draws: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
+        // Batches the mirror holds back are what is missing from the picture.
+        leftOut: mirror.pending,
         shadowTriangles: null,
         ...lastFrame,
       };

@@ -577,7 +577,8 @@ impl WorldRenderer {
 
     /// The last frame's drawn work: `[draws, main triangles, shadow
     /// triangles, drawn instances, composition ms, GPU preparation ms, encode and submit ms,
-    /// instance writes to the queue, total upload bytes]`. Cheap enough to read every frame.
+    /// instance writes to the queue, total upload bytes, draws left out while their pipelines
+    /// compile]`. Cheap enough to read every frame.
     #[wasm_bindgen(js_name = frameWork)]
     pub fn frame_work(&self) -> Vec<f64> {
         self.running.with(|page, _| {
@@ -592,6 +593,7 @@ impl WorldRenderer {
                 stats.encode_ms,
                 f64::from(stats.prepared.instance_uploads),
                 stats.prepared.upload_bytes as f64,
+                f64::from(stats.encoded.compiling),
             ]
         })
     }

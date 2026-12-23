@@ -130,6 +130,12 @@ render-engine draws the browser's world (#123). render-engine's `selectBackend` 
 
 A north-up minimap in the corner shows the terrain the player has explored, and `M` opens a large map to pan and zoom (`M` or `Esc` closes it). Rust draws its tiles from the same generation the world streams: ground by biome and rock, water, tree crowns, buildings and hillshade. The page remembers the explored chunks per seed in `localStorage`. See [docs/minimap.md](docs/minimap.md).
 
+## Main menu
+
+The page opens at a menu (`apps/web-three/src/menu/`) with the world seed, Outdoor light, Grass quality and the way to all settings and the seed workbench. The world loads behind it from the first moment and becomes its backdrop once the land is drawn. **Play** pressed too soon waits until at most 5 % of the picture is missing (`readiness.ts`, from the lane's `leftOut` draws, whose shaders are still compiling) and then enters by itself; pressed again, it enters at once. **Menu** comes back to it; its keys do not reach the player.
+
+A page opened with any URL switch is a capture, a test or a benchmark and goes straight in; `?menu=on` and `?menu=off` decide. `apps/web-three/scripts/menu-smoke.py` plays through it as a first visit does.
+
 ## Settings
 
 The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.

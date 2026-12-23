@@ -5,6 +5,7 @@ import { CapsuleCollider, RigidBody, useRapier, type RapierRigidBody } from "@re
 import * as THREE from "three";
 import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from "./body";
+import { MENU_TURN, playerControl } from "./control";
 import { reviewViewParam, reviewViewRotation } from "../world/reviewView";
 
 type PlayerProps = {
@@ -118,7 +119,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
 
   useEffect(() => {
     const setKey = (event: KeyboardEvent, pressed: boolean) => {
-      if (pressed && isEditableTarget(event.target)) return;
+      if (pressed && (!playerControl.enabled || isEditableTarget(event.target))) return;
 
       switch (event.code) {
         case "KeyW":
@@ -192,6 +193,11 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       grounded.current = false;
       holding.current = true;
       return;
+    }
+
+    if (playerControl.turning) {
+      camera.rotation.order = "YXZ";
+      camera.rotation.y -= MENU_TURN * Math.min(delta, 0.1);
     }
 
     vectors.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);

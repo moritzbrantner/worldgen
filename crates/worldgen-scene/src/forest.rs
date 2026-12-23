@@ -64,6 +64,7 @@ pub struct ForestKit {
 fn nothing() -> KitScene {
     KitScene {
         parts: Vec::new(),
+        skins: Vec::new(),
         min: Vec3::ZERO,
         max: Vec3::ZERO,
         triangles: 0,
@@ -837,6 +838,7 @@ mod tests {
                     standard: *standard,
                     name: (*name).to_owned(),
                     wind_weights: !mesh.wind.is_empty(),
+                    skin: None,
                     min,
                     max,
                 }
@@ -847,6 +849,7 @@ mod tests {
         KitScene {
             triangles: 0,
             parts,
+            skins: Vec::new(),
             min,
             max,
         }

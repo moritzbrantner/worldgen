@@ -1554,6 +1554,12 @@ mod tests {
             max_shadowed_spot_lights: 4,
             max_anisotropy: 16,
             light_shafts: false,
+            bloom: false,
+            ambient_occlusion: false,
+            water_reflections: false,
+            underwater: false,
+            render_scale: false,
+            overlay: false,
         };
         let mut scene = ChunkScene::<u32>::mirrored();
         for profile in render_engine::quality::QualityProfile::ALL {

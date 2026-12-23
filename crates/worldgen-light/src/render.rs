@@ -197,6 +197,12 @@ mod tests {
             max_shadowed_spot_lights: 4,
             max_anisotropy: 16,
             light_shafts: true,
+            bloom: true,
+            ambient_occlusion: true,
+            water_reflections: true,
+            underwater: true,
+            render_scale: true,
+            overlay: true,
         };
         let camera = Camera {
             eye: Vec3::Y,

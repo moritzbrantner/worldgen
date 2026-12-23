@@ -2,15 +2,24 @@
 //! [`super`] read, in one value per rule set. The code walks the levels; what
 //! it makes at each comes from here, so a new kind of settlement, a new plot
 //! use or a new placement is a new entry, not a new module. The rules are
-//! plain Rust data for now, shaped so they could be read from a file later
-//! (an open owner question, `docs/settlements.md`).
+//! plain Rust data that JSON can fill as well (`rules/json.rs`): the Studio producer
+//! reads overrides of [`SettlementRules::MEDIEVAL`] (`docs/studio-producer.md`).
 
-use serde::Serialize;
+use std::borrow::Cow::{self, Borrowed};
+
+use serde::{Deserialize, Serialize};
+
+mod json;
+pub use json::RulesError;
+use json::limits;
+
+/// A list of rules: the constants' own, or one read from JSON.
+pub type List<T> = Cow<'static, [T]>;
 
 /// A settlement's era (#258): which rules its buildings and streets follow.
 /// Every settlement is medieval in the first look; later milestones vary it
 /// per settlement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Era {
     Medieval,
@@ -18,7 +27,7 @@ pub enum Era {
 
 /// The sizes of settlement: one system at different sizes, a lone farm being
 /// the smallest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettlementKind {
     Farm,
@@ -27,7 +36,7 @@ pub enum SettlementKind {
 }
 
 /// What a plot is used for (level 4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlotUse {
     /// A house at the front, its front garden by the street and its kitchen
@@ -60,7 +69,7 @@ impl PlotUse {
 /// depth into parts, front to back, by the rules' [`DivisionRule`]s, as a
 /// shape grammar's split divides a lot (Müller et al. 2006, CGA's
 /// `Subdiv`), and each part is filled by the placement rules naming it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PartUse {
     /// By the street, round the house: a lawn with flowers.
@@ -89,7 +98,8 @@ impl PartUse {
 }
 
 /// How deep one band of a plot's division reaches (#268), front to back.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Depth {
     /// From the plot's front to this far behind its house's back wall; on a
     /// plot without a house, nothing.
@@ -103,7 +113,8 @@ pub enum Depth {
 }
 
 /// One band of a plot's division (#268).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Band {
     pub part: PartUse,
     pub depth: Depth,
@@ -112,20 +123,24 @@ pub struct Band {
 /// How plots of one use and frontage are divided (level 4, #268): its bands
 /// front to back, `share` of the plots it matches. A band shallower than
 /// [`PlotRules::least_part`] joins the one before it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DivisionRule {
     pub plot: PlotUse,
     /// The plot's frontage (m) this division suits, from and below.
+    #[serde(with = "limits")]
     pub width: [f32; 2],
     pub share: f32,
-    pub bands: &'static [Band],
+    pub bands: List<Band>,
 }
 
 /// What a plot without a house is used for (#268), by how far out it lies:
 /// `share` of them by the green and at the outline. The `steep` uses also
 /// take the plots too steep for a house, so no plot is left empty.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VacantUse {
+    #[serde(rename = "use")]
     pub use_: PlotUse,
     pub share: [f32; 2],
     pub steep: bool,
@@ -134,7 +149,7 @@ pub struct VacantUse {
 /// What a plot's boundary is (#268). Each is built from asset-tooling's
 /// village garden kit (asset-tooling#1187) but the hedge, which is the
 /// shrubs' (`woodland-bushes`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Boundary {
     Hedge,
@@ -169,7 +184,7 @@ impl Boundary {
 
 /// A fruit tree's kind (#268), of asset-tooling's `village-garden` kit
 /// (`village-garden.kit.apple`, `-young`, and so on).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Fruit {
     Apple,
@@ -192,7 +207,7 @@ impl Fruit {
 }
 
 /// What lies beyond one edge of a plot (#268), which decides its boundary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EdgeKind {
     /// A street, lane or road: the plot's front, or a side along a way.
@@ -209,17 +224,18 @@ pub enum EdgeKind {
 /// of `uses`, in `era`, with a wealth within `wealth`, the boundary is drawn
 /// from `kinds` by their shares; what their shares leave of 1 stays open.
 /// The first rule matching an edge decides it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BoundaryRule {
     pub edge: EdgeKind,
     pub era: Era,
-    pub uses: &'static [PlotUse],
+    pub uses: List<PlotUse>,
     pub wealth: [f32; 2],
-    pub kinds: &'static [(Boundary, f32)],
+    pub kinds: List<(Boundary, f32)>,
 }
 
 /// What kind of tree a [`Placement::Trees`] rule plants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TreeKind {
     /// Apple, pear and plum from the garden kit (asset-tooling#1187).
@@ -230,7 +246,7 @@ pub enum TreeKind {
 }
 
 /// A yard's or pasture's piece from the garden kit (asset-tooling#1187).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Prop {
     Woodpile,
@@ -242,7 +258,8 @@ pub enum Prop {
 }
 
 /// Where in its part a [`Placement::Props`] rule stands a piece.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Spot {
     /// Against the house's back wall, else the part's front.
     ByHouse,
@@ -255,7 +272,7 @@ pub enum Spot {
 /// A way's level in the settlements' hierarchy (#266): its kind follows
 /// from its level, the settlement's size and the era
 /// ([`SettlementRules::way_style`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WayLevel {
     /// A road between two settlements, of the lesser one's size.
@@ -268,7 +285,9 @@ pub enum WayLevel {
 
 /// What a way's ground is made of (#266). Each surface draws with one ground
 /// layer of asset-tooling's `greyhaven-terrain` set ([`Self::layer`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum WaySurface {
     /// A gravel road or street.
@@ -324,7 +343,8 @@ impl WaySurface {
 }
 
 /// How a way's surface lies across it (#266).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Profile {
     /// Its whole width.
     Full,
@@ -335,7 +355,8 @@ pub enum Profile {
 
 /// One kind of way (#266): its width, surface, profile and edge, as rule
 /// data.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WayStyle {
     /// Its width, metres: what it keeps clear of plots and scenery, and
     /// levels.
@@ -343,7 +364,7 @@ pub struct WayStyle {
     /// Its surface by how far out it lies: up to each share of the
     /// settlement's outline radius from its centre, the first entry that
     /// reaches; the last beyond it, and along roads.
-    pub surfaces: &'static [(f32, WaySurface)],
+    pub surfaces: List<(f32, WaySurface)>,
     pub profile: Profile,
     /// How far (m) its surface blends into the ground on each side of its
     /// edge.
@@ -384,7 +405,8 @@ impl WayStyle {
 /// One rule of the way kinds (#266): ways of `level` in settlements of
 /// `settlement`'s size and of `era` are of `style`, `share` of them; a way
 /// draws between the rules that match it by their shares.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WayKindRule {
     pub level: WayLevel,
     pub era: Era,
@@ -405,7 +427,8 @@ pub enum Edge {
 }
 
 /// Level 1: where settlements stand.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegionRules {
     /// Side of the region's cells, metres: each cell holds at most one
     /// hamlet or village, so they keep about this far apart.
@@ -424,7 +447,8 @@ pub struct RegionRules {
 /// How well the land suits building, `0` to `1`, from the fields worldgen
 /// already has (#258): a product of factors in the manner of Horizon Zero
 /// Dawn's density layers.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SuitabilityRules {
     /// Per biome (`Biome` order: plains, forest, drylands, alpine, tundra):
     /// open plains suit best, deep forest, drylands and mountains little.
@@ -452,7 +476,8 @@ pub struct SuitabilityRules {
 /// Emilien et al. (2012) lay their villages' streets with. The roads between
 /// settlements and a village's main streets and back lanes read the same
 /// cost, each on its own lattice and corridor.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PathRules {
     /// The lattice step (m) of the least-cost route.
     pub step: f32,
@@ -485,7 +510,8 @@ pub struct PathRules {
 }
 
 /// Level 1: the roads between neighbouring settlements.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RoadRules {
     /// The longest road between two neighbours, metres; farther apart, they
     /// stay unlinked.
@@ -497,7 +523,8 @@ pub struct RoadRules {
 /// Level 2: the village green, a lawn at the centre that follows the
 /// ground: stretched along the slope's level line, where the ground is
 /// flattest, its outline rounded by a few smooth lobes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GreenRules {
     /// Its mean radius, metres; 0 for none.
     pub radius: f32,
@@ -514,7 +541,8 @@ pub struct GreenRules {
 /// neighbouring main streets is deeper than their frontage plots reach does
 /// a lane run out into it, from the green's lane or forking off the nearer
 /// street, and split it into blocks; so lanes never ring the green.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LaneRules {
     /// The least depth (m) of land the two streets' frontage plots leave
     /// unreached between them for a lane to run into it.
@@ -529,7 +557,8 @@ pub struct LaneRules {
 
 /// One size of plot a block is cut into (level 3): a mix of narrow cottages
 /// and wide farmsteads in every block.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlotSize {
     /// The share of plots this size by the green and at the outline (#266):
     /// narrow cottages crowd the core, farmsteads the edge.
@@ -542,7 +571,8 @@ pub struct PlotSize {
 }
 
 /// Levels 2 to 4 for one size of settlement.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KindRules {
     pub kind: SettlementKind,
     /// The site's score from which a settlement is this size.
@@ -558,7 +588,7 @@ pub struct KindRules {
     pub path: PathRules,
     pub lanes: LaneRules,
     /// The sizes the blocks are cut into.
-    pub plots: &'static [PlotSize],
+    pub plots: List<PlotSize>,
     /// The shallowest a plot is kept, metres: where a deeper one would
     /// cross a street or a plot kept before it, it is made shallower, down
     /// to this.
@@ -567,7 +597,7 @@ pub struct KindRules {
     pub house_share: [f32; 2],
     /// What the plots without a house are used for (#268), by how far out
     /// they lie; the plots too steep for a house take the steep uses.
-    pub vacant: &'static [VacantUse],
+    pub vacant: List<VacantUse>,
     /// The steepest rise (m) of the ground across a plot it is kept on.
     pub plot_rise: f32,
 }
@@ -583,7 +613,8 @@ impl KindRules {
 }
 
 /// Lone farms: a settlement of one plot, on a finer grid of its own.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FarmRules {
     /// Side of the farms' cells, metres.
     pub cell: f32,
@@ -604,7 +635,8 @@ pub struct FarmRules {
 }
 
 /// What a placement rule places.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Placement {
     /// A house from the kit's plans, its door to the plot's front, and a
     /// trodden path `path` metres wide from its steps to the street. Its
@@ -637,6 +669,7 @@ pub enum Placement {
     /// orchards are planted in a quincunx.
     Trees {
         kind: TreeKind,
+        #[serde(with = "limits")]
         spacing: [f32; 2],
         margin: f32,
         most: u32,
@@ -652,12 +685,13 @@ pub enum Placement {
 }
 
 /// Where a placement rule places: the context it looks for in the plan.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Context {
     /// On plots of these uses.
-    OnPlot(&'static [PlotUse]),
+    OnPlot(List<PlotUse>),
     /// In parts of plots of these uses (#268).
-    InPart(&'static [PartUse]),
+    InPart(List<PartUse>),
     /// Along the borders between the open country's fields: the cells of a
     /// jittered grid `field` metres wide (a Voronoi pattern), `hedged` of the
     /// borders, within `band` metres of them, outside settlements.
@@ -668,7 +702,8 @@ pub enum Context {
 
 /// One rule of level 5: what to place, where, and the share of the candidate
 /// spots that get it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlacementRule {
     pub placement: Placement,
     pub context: Context,
@@ -679,7 +714,8 @@ pub struct PlacementRule {
 /// gate `gate` metres wide where a path meets one, `field_gate` wide into an
 /// orchard or pasture; a hedge's bushes every `spacing` metres, `share` of
 /// them kept, grown between `grown` of the shrubs' scale range.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BoundaryRules {
     pub inset: f32,
     pub hedge_inset: f32,
@@ -691,14 +727,15 @@ pub struct BoundaryRules {
     /// A plot's wealth (`0` to `1`): this much by the green falling to none
     /// at the outline, and the rest of 1 drawn per plot.
     pub core_wealth: f32,
-    pub rules: &'static [BoundaryRule],
+    pub rules: List<BoundaryRule>,
 }
 
 /// Level 4 within the plots (#268): how plots are divided into parts and
 /// bounded.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlotRules {
-    pub divisions: &'static [DivisionRule],
+    pub divisions: List<DivisionRule>,
     /// The shallowest part (m): a shallower band joins the one before it.
     pub least_part: f32,
     /// A plot whose ground rises more than this (m) across it is steep: it
@@ -708,8 +745,10 @@ pub struct PlotRules {
     pub boundaries: BoundaryRules,
 }
 
-/// A complete rule set.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A complete rule set. As JSON, its fields and variants are in camelCase and
+/// `null` ends an open range ([`Self::overridden`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettlementRules {
     pub era: Era,
     pub region: RegionRules,
@@ -717,13 +756,13 @@ pub struct SettlementRules {
     pub roads: RoadRules,
     /// From the largest size down: a site takes the first whose
     /// [`KindRules::min_score`] it reaches.
-    pub kinds: &'static [KindRules],
+    pub kinds: List<KindRules>,
     /// The way kinds (#266), by level, era and settlement size.
-    pub ways: &'static [WayKindRule],
+    pub ways: List<WayKindRule>,
     pub farm: FarmRules,
     /// The plots' division and boundaries (#268).
     pub plots: PlotRules,
-    pub placements: &'static [PlacementRule],
+    pub placements: List<PlacementRule>,
 }
 
 /// The route of a village's main streets and lanes: Galin et al. 2010's
@@ -782,30 +821,31 @@ pub const COBBLED_CORE: &[(f32, WaySurface)] =
 
 const GRAVEL_ROAD: WayStyle = WayStyle {
     width: 4.0,
-    surfaces: GRAVEL,
+    surfaces: Borrowed(GRAVEL),
     profile: Profile::Full,
     edge: 0.45,
 };
 const DIRT_ROAD: WayStyle = WayStyle {
     width: 3.4,
-    surfaces: EARTH,
+    surfaces: Borrowed(EARTH),
     profile: Profile::Full,
     edge: 0.55,
 };
 const VILLAGE_STREET: WayStyle = WayStyle {
     width: 5.0,
-    surfaces: COBBLED_CORE,
+    surfaces: Borrowed(COBBLED_CORE),
     profile: Profile::Full,
     edge: 0.4,
 };
 const HAMLET_STREET: WayStyle = WayStyle {
     width: 4.0,
-    surfaces: EARTH,
-    ..VILLAGE_STREET
+    surfaces: Borrowed(EARTH),
+    profile: Profile::Full,
+    edge: 0.4,
 };
 const GRASS_TRACK: WayStyle = WayStyle {
     width: 3.0,
-    surfaces: EARTH,
+    surfaces: Borrowed(EARTH),
     profile: Profile::Ruts {
         width: 0.55,
         apart: 1.5,
@@ -814,7 +854,7 @@ const GRASS_TRACK: WayStyle = WayStyle {
 };
 const FOOTPATH: WayStyle = WayStyle {
     width: 1.8,
-    surfaces: EARTH,
+    surfaces: Borrowed(EARTH),
     profile: Profile::Full,
     edge: 0.35,
 };
@@ -893,20 +933,20 @@ const MEDIEVAL_DIVISIONS: &[DivisionRule] = {
             plot: PlotUse::House,
             width: [0.0, 12.5],
             share: 1.0,
-            bands: &[FRONT, band(KitchenGarden, Rest)],
+            bands: Borrowed(&[FRONT, band(KitchenGarden, Rest)]),
         },
         // Houses: a kitchen garden, often an orchard behind it.
         DivisionRule {
             plot: PlotUse::House,
             width: [12.5, 19.0],
             share: 0.55,
-            bands: &[FRONT, band(KitchenGarden, Share(0.55)), band(Orchard, Rest)],
+            bands: Borrowed(&[FRONT, band(KitchenGarden, Share(0.55)), band(Orchard, Rest)]),
         },
         DivisionRule {
             plot: PlotUse::House,
             width: [12.5, 19.0],
             share: 0.45,
-            bands: &[FRONT, band(KitchenGarden, Rest)],
+            bands: Borrowed(&[FRONT, band(KitchenGarden, Rest)]),
         },
         // Farmsteads: a yard behind the house, then a kitchen garden and an
         // orchard, or a paddock.
@@ -914,42 +954,42 @@ const MEDIEVAL_DIVISIONS: &[DivisionRule] = {
             plot: PlotUse::House,
             width: [19.0, f32::INFINITY],
             share: 0.55,
-            bands: &[
+            bands: Borrowed(&[
                 FRONT,
                 band(Yard, Metres(9.0)),
                 band(KitchenGarden, Share(0.45)),
                 band(Orchard, Rest),
-            ],
+            ]),
         },
         DivisionRule {
             plot: PlotUse::House,
             width: [19.0, f32::INFINITY],
             share: 0.45,
-            bands: &[FRONT, band(Yard, Metres(10.0)), band(Pasture, Rest)],
+            bands: Borrowed(&[FRONT, band(Yard, Metres(10.0)), band(Pasture, Rest)]),
         },
         DivisionRule {
             plot: PlotUse::Garden,
             width: [0.0, f32::INFINITY],
             share: 1.0,
-            bands: &[band(KitchenGarden, Rest)],
+            bands: Borrowed(&[band(KitchenGarden, Rest)]),
         },
         DivisionRule {
             plot: PlotUse::Orchard,
             width: [0.0, f32::INFINITY],
             share: 1.0,
-            bands: &[band(Orchard, Rest)],
+            bands: Borrowed(&[band(Orchard, Rest)]),
         },
         DivisionRule {
             plot: PlotUse::Pasture,
             width: [0.0, f32::INFINITY],
             share: 1.0,
-            bands: &[band(Pasture, Rest)],
+            bands: Borrowed(&[band(Pasture, Rest)]),
         },
         DivisionRule {
             plot: PlotUse::Green,
             width: [0.0, f32::INFINITY],
             share: 1.0,
-            bands: &[band(PartUse::Green, Rest)],
+            bands: Borrowed(&[band(PartUse::Green, Rest)]),
         },
     ]
 };
@@ -974,9 +1014,9 @@ const MEDIEVAL_BOUNDARIES: &[BoundaryRule] = {
         BoundaryRule {
             edge,
             era: Era::Medieval,
-            uses,
+            uses: Borrowed(uses),
             wealth,
-            kinds,
+            kinds: Borrowed(kinds),
         }
     }
     &[
@@ -1087,7 +1127,7 @@ impl SettlementRules {
                 ..STREET_PATH
             },
         },
-        kinds: &[
+        kinds: Borrowed(&[
             KindRules {
                 kind: SettlementKind::Village,
                 min_score: 0.5,
@@ -1106,10 +1146,10 @@ impl SettlementRules {
                     most: 1,
                     wander: 4.0,
                 },
-                plots: VILLAGE_PLOTS,
+                plots: Borrowed(VILLAGE_PLOTS),
                 min_depth: 16.0,
                 house_share: [0.97, 0.75],
-                vacant: VILLAGE_VACANT,
+                vacant: Borrowed(VILLAGE_VACANT),
                 plot_rise: 3.5,
             },
             KindRules {
@@ -1130,14 +1170,14 @@ impl SettlementRules {
                     most: 1,
                     wander: 3.0,
                 },
-                plots: VILLAGE_PLOTS,
+                plots: Borrowed(VILLAGE_PLOTS),
                 min_depth: 16.0,
                 house_share: [0.9, 0.6],
-                vacant: VILLAGE_VACANT,
+                vacant: Borrowed(VILLAGE_VACANT),
                 plot_rise: 3.5,
             },
-        ],
-        ways: MEDIEVAL_WAYS,
+        ]),
+        ways: Borrowed(MEDIEVAL_WAYS),
         farm: FarmRules {
             cell: 112.0,
             share: 0.55,
@@ -1148,7 +1188,7 @@ impl SettlementRules {
             gate: 2.5,
         },
         plots: PlotRules {
-            divisions: MEDIEVAL_DIVISIONS,
+            divisions: Borrowed(MEDIEVAL_DIVISIONS),
             least_part: 4.0,
             steep_rise: 2.2,
             boundaries: BoundaryRules {
@@ -1160,16 +1200,16 @@ impl SettlementRules {
                 share: 0.85,
                 grown: [0.45, 1.0],
                 core_wealth: 0.6,
-                rules: MEDIEVAL_BOUNDARIES,
+                rules: Borrowed(MEDIEVAL_BOUNDARIES),
             },
         },
-        placements: &[
+        placements: Borrowed(&[
             PlacementRule {
                 placement: Placement::House {
                     setback: [0.4, 1.5],
                     path: 1.4,
                 },
-                context: Context::OnPlot(&[PlotUse::House]),
+                context: Context::OnPlot(Borrowed(&[PlotUse::House])),
                 share: 1.0,
             },
             // The plots' contents (#268), part by part. Mown where people
@@ -1178,17 +1218,17 @@ impl SettlementRules {
             // meadow. The front gardens' flowers grow on their lawn.
             PlacementRule {
                 placement: Placement::Lawn { fade: 2.5 },
-                context: Context::InPart(&[
+                context: Context::InPart(Borrowed(&[
                     PartUse::FrontGarden,
                     PartUse::KitchenGarden,
                     PartUse::Orchard,
                     PartUse::Green,
-                ]),
+                ])),
                 share: 1.0,
             },
             PlacementRule {
                 placement: Placement::Flowers,
-                context: Context::InPart(&[PartUse::FrontGarden]),
+                context: Context::InPart(Borrowed(&[PartUse::FrontGarden])),
                 share: 1.0,
             },
             PlacementRule {
@@ -1200,7 +1240,7 @@ impl SettlementRules {
                     surface: WaySurface::Mud,
                     crop: 0.45,
                 },
-                context: Context::InPart(&[PartUse::KitchenGarden]),
+                context: Context::InPart(Borrowed(&[PartUse::KitchenGarden])),
                 share: 1.0,
             },
             PlacementRule {
@@ -1210,7 +1250,7 @@ impl SettlementRules {
                     margin: 2.5,
                     most: 32,
                 },
-                context: Context::InPart(&[PartUse::Orchard]),
+                context: Context::InPart(Borrowed(&[PartUse::Orchard])),
                 share: 1.0,
             },
             // A broadleaf tree in a back corner of some kitchen gardens and
@@ -1222,7 +1262,7 @@ impl SettlementRules {
                     margin: 2.2,
                     most: 1,
                 },
-                context: Context::InPart(&[PartUse::KitchenGarden, PartUse::Yard]),
+                context: Context::InPart(Borrowed(&[PartUse::KitchenGarden, PartUse::Yard])),
                 share: 0.35,
             },
             PlacementRule {
@@ -1232,7 +1272,7 @@ impl SettlementRules {
                     margin: 3.5,
                     most: 2,
                 },
-                context: Context::InPart(&[PartUse::Pasture]),
+                context: Context::InPart(Borrowed(&[PartUse::Pasture])),
                 share: 0.7,
             },
             PlacementRule {
@@ -1240,7 +1280,7 @@ impl SettlementRules {
                     surface: WaySurface::Earth,
                     margin: 0.8,
                 },
-                context: Context::InPart(&[PartUse::Yard]),
+                context: Context::InPart(Borrowed(&[PartUse::Yard])),
                 share: 1.0,
             },
             PlacementRule {
@@ -1248,7 +1288,7 @@ impl SettlementRules {
                     prop: Prop::Woodpile,
                     spot: Spot::ByHouse,
                 },
-                context: Context::InPart(&[PartUse::Yard]),
+                context: Context::InPart(Borrowed(&[PartUse::Yard])),
                 share: 1.0,
             },
             PlacementRule {
@@ -1256,7 +1296,7 @@ impl SettlementRules {
                     prop: Prop::ChoppingBlock,
                     spot: Spot::ByHouse,
                 },
-                context: Context::InPart(&[PartUse::Yard]),
+                context: Context::InPart(Borrowed(&[PartUse::Yard])),
                 share: 0.7,
             },
             PlacementRule {
@@ -1264,7 +1304,7 @@ impl SettlementRules {
                     prop: Prop::Handcart,
                     spot: Spot::Corner,
                 },
-                context: Context::InPart(&[PartUse::Yard]),
+                context: Context::InPart(Borrowed(&[PartUse::Yard])),
                 share: 0.6,
             },
             // A trough by every pasture's gate, by some yards'.
@@ -1273,7 +1313,7 @@ impl SettlementRules {
                     prop: Prop::Trough,
                     spot: Spot::ByGate,
                 },
-                context: Context::InPart(&[PartUse::Pasture]),
+                context: Context::InPart(Borrowed(&[PartUse::Pasture])),
                 share: 1.0,
             },
             PlacementRule {
@@ -1281,7 +1321,7 @@ impl SettlementRules {
                     prop: Prop::Trough,
                     spot: Spot::ByGate,
                 },
-                context: Context::InPart(&[PartUse::Yard]),
+                context: Context::InPart(Borrowed(&[PartUse::Yard])),
                 share: 0.5,
             },
             PlacementRule {
@@ -1289,7 +1329,7 @@ impl SettlementRules {
                     prop: Prop::Haystack,
                     spot: Spot::Corner,
                 },
-                context: Context::InPart(&[PartUse::Pasture]),
+                context: Context::InPart(Borrowed(&[PartUse::Pasture])),
                 share: 0.4,
             },
             PlacementRule {
@@ -1297,7 +1337,7 @@ impl SettlementRules {
                     prop: Prop::Barrel,
                     spot: Spot::ByHouse,
                 },
-                context: Context::InPart(&[PartUse::KitchenGarden]),
+                context: Context::InPart(Borrowed(&[PartUse::KitchenGarden])),
                 share: 0.3,
             },
             // A forest's edge before a field's border, as `hedges.rs` had it.
@@ -1315,7 +1355,7 @@ impl SettlementRules {
                 },
                 share: 0.85,
             },
-        ],
+        ]),
     };
 
     /// These rules with the world's density setting at `density`.
@@ -1337,11 +1377,11 @@ impl SettlementRules {
 
     /// The first placement rule placing a lawn: its fade and the parts it
     /// mows (#268).
-    pub(crate) fn lawn(&self) -> Option<(f32, &'static [PartUse])> {
+    pub(crate) fn lawn(&self) -> Option<(f32, &[PartUse])> {
         self.placements
             .iter()
-            .find_map(|rule| match (rule.placement, rule.context) {
-                (Placement::Lawn { fade }, Context::InPart(parts)) => Some((fade, parts)),
+            .find_map(|rule| match (rule.placement, &rule.context) {
+                (Placement::Lawn { fade }, Context::InPart(parts)) => Some((fade, &**parts)),
                 _ => None,
             })
     }
@@ -1452,7 +1492,7 @@ impl SettlementRules {
                 left < 0.0
             })
             .or(matching().last())
-            .map_or(FOOTPATH, |rule| rule.style)
+            .map_or(FOOTPATH, |rule| rule.style.clone())
     }
 
     /// The widest way of any kind, metres.
@@ -1465,12 +1505,12 @@ impl SettlementRules {
 
     /// The first placement rule placing houses: its setback by the green and
     /// at the outline, path width and plot uses.
-    pub(crate) fn house(&self) -> Option<([f32; 2], f32, &'static [PlotUse])> {
+    pub(crate) fn house(&self) -> Option<([f32; 2], f32, &[PlotUse])> {
         self.placements
             .iter()
-            .find_map(|rule| match (rule.placement, rule.context) {
+            .find_map(|rule| match (rule.placement, &rule.context) {
                 (Placement::House { setback, path }, Context::OnPlot(uses)) => {
-                    Some((setback, path, uses))
+                    Some((setback, path, &**uses))
                 }
                 _ => None,
             })

@@ -206,4 +206,78 @@ fn a_request_it_cannot_serve_is_refused_by_name() {
         json!({ "density": -1 }),
         "settlements.density",
     );
+    refused(
+        "settlements",
+        json!({ "rules": { "region": { "cell": 1 } } }),
+        "settlements.rules.region.cell: must be 240 to 10000",
+    );
+}
+
+/// The default settlement rules as the producer prints them.
+fn default_rules() -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_worldgen-studio"))
+        .arg("--print-default-rules")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn the_printed_default_rules_change_nothing_and_a_changed_rule_the_plan() {
+    let mut request = example();
+    let (_, plain) = produce("rules-none", &request);
+    let mut rules = default_rules();
+    request["settlements"]["rules"] = rules.clone();
+    let (_, stated) = produce("rules-default", &request);
+    assert_eq!(plain, stated);
+
+    // A village's green, 15 m, twice as wide.
+    rules["kinds"][0]["green"]["radius"] = json!(30);
+    request["settlements"]["rules"] = json!({ "kinds": rules["kinds"] });
+    let (manifest, wide) = produce("rules-green", &request);
+    assert_eq!(manifest["request"], request);
+    assert_ne!(plain["minimap"], wide["minimap"]);
+    assert_ne!(plain["routes"], wide["routes"]);
+    assert_eq!(plain["heightfield"], wide["heightfield"]);
+
+    // Every edge a dry stone wall: the map draws it, the ways stay.
+    let mut boundaries = rules["plots"]["boundaries"]["rules"].clone();
+    for rule in boundaries.as_array_mut().unwrap() {
+        rule["kinds"] = json!([["dryStoneWall", 1]]);
+    }
+    request["settlements"]["rules"] = json!({ "plots": { "boundaries": { "rules": boundaries } } });
+    let (_, walled) = produce("rules-walls", &request);
+    assert_ne!(plain["minimap"], walled["minimap"]);
+    assert_eq!(plain["routes"], walled["routes"]);
+}
+
+#[test]
+fn parts_too_small_for_their_pieces_stay_without() {
+    let mut request = example();
+    let mut kinds = default_rules()["kinds"].clone();
+    for kind in kinds.as_array_mut().unwrap() {
+        kind["minDepth"] = json!(2);
+        for size in kind["plots"].as_array_mut().unwrap() {
+            size["width"] = json!([2, 2]);
+            size["depth"] = json!([2, 2]);
+        }
+    }
+    request["settlements"]["rules"] = json!({ "kinds": kinds });
+    produce("rules-narrow", &request);
+}
+
+#[test]
+fn the_density_setting_goes_before_the_rules_own() {
+    let mut request = example();
+    request["settlements"] = json!({ "rules": { "region": { "density": 0 } } });
+    let (_, empty) = produce("rules-density", &request);
+    request["settlements"]["density"] = json!(1);
+    let (_, settled) = produce("rules-density-over", &request);
+    let settlements = |files: &BTreeMap<String, Vec<u8>>| -> usize {
+        let routes: Value = serde_json::from_slice(&files["routes"]).unwrap();
+        routes["settlements"].as_array().unwrap().len()
+    };
+    assert_eq!(settlements(&empty), 0);
+    assert!(settlements(&settled) > 0);
 }

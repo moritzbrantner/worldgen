@@ -26,6 +26,8 @@
 //! [`BoundaryRule`]: super::rules::BoundaryRule
 //! [`Settlement::grounds`]: super::Settlement::grounds
 
+use std::borrow::Cow::Borrowed;
+
 use serde::Serialize;
 
 use super::Memo;
@@ -222,7 +224,7 @@ const HOUSE_AT_STREET: f32 = 2.0;
 fn path_style(width: f32) -> WayStyle {
     WayStyle {
         width,
-        surfaces: &[(1.0, PATH_SURFACE)],
+        surfaces: Borrowed(&[(1.0, PATH_SURFACE)]),
         profile: Profile::Full,
         edge: 0.3,
     }
@@ -233,12 +235,12 @@ fn path_style(width: f32) -> WayStyle {
 fn patch_style(width: f32, surface: WaySurface, edge: f32) -> WayStyle {
     WayStyle {
         width,
-        surfaces: match surface {
+        surfaces: Borrowed(match surface {
             WaySurface::Gravel => &[(1.0, WaySurface::Gravel)],
             WaySurface::Earth => &[(1.0, WaySurface::Earth)],
             WaySurface::Mud => &[(1.0, WaySurface::Mud)],
             WaySurface::Cobble => &[(1.0, WaySurface::Cobble)],
-        },
+        }),
         profile: Profile::Full,
         edge,
     }
@@ -333,7 +335,7 @@ fn divide(rules: &SettlementRules, plot: &Plot, draw: f32) -> Vec<Part> {
             mown: lawn.contains(&use_),
             blooms: rules.placements.iter().any(|rule| {
                 rule.placement == Placement::Flowers
-                    && matches!(rule.context, Context::InPart(parts) if parts.contains(&use_))
+                    && matches!(&rule.context, Context::InPart(parts) if parts.contains(&use_))
             }),
         })
         .collect()
@@ -412,7 +414,7 @@ fn bound(
     if plot.use_ == PlotUse::Green {
         return Vec::new();
     }
-    let b = rules.plots.boundaries;
+    let b = &rules.plots.boundaries;
     let [hx, hz] = plot.rect.half;
     let corner = b.hedge_inset.max(b.inset);
     let mut out = Vec::new();
@@ -548,7 +550,7 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
         let at = |x: f32, z: f32| part.rect.world([x, z]);
         // The points first: trees, then the pieces.
         for (r, rule) in rules.placements.iter().enumerate() {
-            let Context::InPart(parts) = rule.context else {
+            let Context::InPart(parts) = &rule.context else {
                 continue;
             };
             if !parts.contains(&part.use_) {
@@ -642,13 +644,16 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
                         },
                         Spot::Corner => [-left * (phx - w * 0.5 - 1.0), -phz + d * 0.5 + 1.0],
                     };
-                    let local = [
-                        local[0].clamp(-phx + w * 0.5 + 0.4, phx - w * 0.5 - 0.4),
-                        local[1].clamp(-phz + d * 0.5 + 0.4, phz - d * 0.5 - 0.4),
-                    ];
-                    if phx * 2.0 < w + 0.8 || phz * 2.0 < d + 0.8 {
+                    // How far from the part's middle it fits; a part too small
+                    // for it stays without.
+                    let [reach_x, reach_z] = [phx - w * 0.5 - 0.4, phz - d * 0.5 - 0.4];
+                    if reach_x < 0.0 || reach_z < 0.0 {
                         continue;
                     }
+                    let local = [
+                        local[0].clamp(-reach_x, reach_x),
+                        local[1].clamp(-reach_z, reach_z),
+                    ];
                     let spot_world = part.rect.world(local);
                     if plot
                         .house
@@ -670,7 +675,7 @@ fn fill(memo: &Memo, cell: [i32; 2], k: usize, plot: &mut Plot, grounds: &mut Ve
         // Then the ground: the beds clear of the trees and pieces, the
         // yards'.
         for (r, rule) in rules.placements.iter().enumerate() {
-            let Context::InPart(parts) = rule.context else {
+            let Context::InPart(parts) = &rule.context else {
                 continue;
             };
             if !parts.contains(&part.use_) {

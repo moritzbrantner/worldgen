@@ -57,7 +57,6 @@ What lives where across asset-tooling, render-engine and worldgen, and what does
 ## Pull requests
 
 - Before considering a pull request green, run every job defined in the repository CI workflow locally.
-- Local job results are the merge metric. Hosted CI status is diagnostic only and must not block a locally verified pull request.
 
 ## GPU timing on the shared machine
 

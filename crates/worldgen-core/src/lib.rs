@@ -65,7 +65,7 @@ pub use imported::{
     ImportedGeography, Protection,
 };
 pub use land_use::{TendedArea, lobed, tended_at, tended_layer};
-pub use map::{MAP_TILE_PIXELS, MapCover, MapTile, map_tile};
+pub use map::{MAP_TILE_PIXELS, MapCover, MapGrid, MapTile, map_tile};
 pub use normal_map::{CHUNK_NORMAL_TEXEL, FAR_NORMAL_TEXELS_PER_STEP, NormalMap};
 pub use region::{
     REGION_REVISION, RegionContext, RegionId, RegionNode, RegionSample, RegionSettings,
@@ -79,7 +79,10 @@ pub use review::{
 pub use rocks::{
     ROCK_CELL, ROCK_CLEARANCE, RockForm, RockKind, RockShape, generate_rocks, rock_extent,
 };
-pub use route::{RIVER_ROUTE_FPS, RIVER_ROUTE_SECONDS, RIVER_ROUTE_STILLS, RoutePose, river_route};
+pub use route::{
+    RIVER_ROUTE_FPS, RIVER_ROUTE_SECONDS, RIVER_ROUTE_STILLS, RoutePose, river_route,
+    river_route_over,
+};
 pub use scatter::{
     Band, CanopySettings, Collision, ConflictKind as ScatterConflictKind, Corridor,
     DEFAULT_SOIL_SCALE, DEFAULT_SUN, DEFAULT_SUN_REACH, GrassCoverage, GrassSettings,

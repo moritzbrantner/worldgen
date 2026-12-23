@@ -1,0 +1,14 @@
+[package]
+name = "worldgen-studio"
+description = "The headless producer procgen-studio spawns: a JSON request in, a minimap, heightfield and routes out (docs/studio-producer.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+png = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+worldgen-core = { path = "../../crates/worldgen-core" }

@@ -592,13 +592,23 @@ impl Plot {
 /// The plan of chunk `coord` of `size` and [`PLAN_MARGIN`] round it, under
 /// the world's rules ([`SettlementRules::MEDIEVAL`]).
 pub fn chunk_plan(surface: &TerrainSurface, coord: ChunkCoord, size: f32) -> SettlementPlan {
+    chunk_plan_under(surface, &SettlementRules::MEDIEVAL, coord, size)
+}
+
+/// [`chunk_plan`] under `rules`.
+pub(crate) fn chunk_plan_under(
+    surface: &TerrainSurface,
+    rules: &SettlementRules,
+    coord: ChunkCoord,
+    size: f32,
+) -> SettlementPlan {
     let [x, z] = chunk_origin(coord, size);
     let area = Bounds {
         min: [x, z],
         max: [x + size, z + size],
     }
     .grow(PLAN_MARGIN);
-    SettlementPlan::of_area(surface, &SettlementRules::MEDIEVAL, area)
+    SettlementPlan::of_area(surface, rules, area)
 }
 
 #[cfg(test)]

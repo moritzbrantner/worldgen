@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "seed": "green hills",
+  "area": { "centre": [0, 0], "halfExtent": 800 },
+  "metresPerPixel": 2,
+  "settlements": { "density": 1 }
+}

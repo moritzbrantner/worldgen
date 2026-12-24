@@ -16,7 +16,7 @@
 //! every area that reaches a point is among its chunk's areas: a chunk gathers the plots of its
 //! ground and a margin by world position (`settlements::chunk_plan`).
 
-use crate::smoothstep;
+use crate::noise::smoothstep;
 
 /// One source of tended ground: an oriented rectangle, tended in full out to [`Self::full`]
 /// beyond its edge and fading out over a further [`Self::fade`].

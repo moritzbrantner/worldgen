@@ -38,7 +38,7 @@ use super::rules::{
     Profile, Prop, SettlementRules, Spot, TreeKind, WayStyle, WaySurface,
 };
 use super::ways::{Way, WayKind};
-use crate::{ATTACHED_REACH, TreeSpecies, cell_units};
+use crate::{ATTACHED_REACH, TreeSpecies, noise::cell_units};
 
 /// One part of a plot (#268): its use and its ground, an oriented rectangle
 /// in the plot's frame and yaw.

@@ -24,8 +24,13 @@
 use super::SettlementPlan;
 use super::rules::{Boundary, Context, Edge, Placement, PlotUse, SettlementRules};
 use crate::{
-    Biome, ChunkCoord, PlantLattice, SHRUB_CLEARANCE, WorldInstance, cell_units, chunk_origin,
-    climate_at, seeds::Layer, smoothstep, surface::WaterMemo,
+    Biome, ChunkCoord, WorldInstance,
+    chunk::chunk_origin,
+    noise::{cell_units, smoothstep},
+    relief::climate_at,
+    scenery::{PlantLattice, SHRUB_CLEARANCE},
+    seeds::Layer,
+    surface::WaterMemo,
 };
 
 /// Candidate cell side in the open country, metres: a hedgerow's bushes

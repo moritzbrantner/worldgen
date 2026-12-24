@@ -34,8 +34,12 @@ use std::sync::Arc;
 
 use crate::{
     Biome, ChunkCoord, FAR_NORMAL_TEXELS_PER_STEP, NormalMap, SettlementPlan, TerrainSurface,
-    chunk_plan, fbm, ground_vertex, settlements::Bounds, smoothstep, surface::WaterMemo,
-    terrain_color, tree_threshold,
+    chunk_plan,
+    ground::{ground_vertex, terrain_color},
+    noise::{fbm, smoothstep},
+    scenery::tree_threshold,
+    settlements::Bounds,
+    surface::WaterMemo,
 };
 
 /// How far (m) from the centre chunk the far terrain draws the ways (#266):
@@ -774,7 +778,7 @@ impl FarTerrain {
                     *key,
                     self.ring,
                 ) {
-                    Some((color, share)) => crate::mix(ground, color, share),
+                    Some((color, share)) => crate::ground::mix(ground, color, share),
                     None => ground,
                 }
             };

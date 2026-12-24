@@ -49,5 +49,5 @@ A procedural-world generation tech demo, not a general game engine. One line per
 
 ## Checks
 
-- Before considering a pull request green, run every job of the CI workflow (`.github/workflows/ci.yml`) locally.
+- Run the formatter and the focused tests of what you changed, then push. The CI workflow (`.github/workflows/ci.yml`) is the full gate: `merge-ready` must pass before a merge.
 - Every GPU timing takes the machine-wide lease, and is reported as contaminated if another compute app ran ([GPU timing on a shared machine](docs/render-bench.md#gpu-timing-on-a-shared-machine)). Renders, builds and tests take no lease.

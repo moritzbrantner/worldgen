@@ -3,52 +3,16 @@
 //! levels make. The rules' own fields are the schema
 //! (`docs/studio-producer.md`).
 
-use std::{fmt, ops::RangeInclusive};
+use std::ops::RangeInclusive;
 
 use serde_json::Value;
 
 use super::*;
+use crate::rules::{Checked, RulesError, overridden, within};
 
 /// The most entries a list of rules may have: the draws of a plot's
 /// placements are numbered so far apart.
 const MOST_ENTRIES: usize = 64;
-
-/// What is wrong with a rule set, and where.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RulesError {
-    /// The field, such as `kinds[0].green.radius`; empty for the whole.
-    pub field: String,
-    pub problem: String,
-}
-
-impl RulesError {
-    fn new(field: impl Into<String>, problem: impl Into<String>) -> Self {
-        Self {
-            field: field.into(),
-            problem: problem.into(),
-        }
-    }
-
-    /// The error with its field named from the document `parent` is in.
-    pub fn inside(mut self, parent: &str) -> Self {
-        self.field = match self.field.as_str() {
-            "" => parent.into(),
-            field => format!("{parent}.{field}"),
-        };
-        self
-    }
-}
-
-impl fmt::Display for RulesError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.field.is_empty() {
-            write!(formatter, "{}: ", self.field)?;
-        }
-        formatter.write_str(&self.problem)
-    }
-}
-
-impl std::error::Error for RulesError {}
 
 /// A lower and an upper limit as JSON, which has no infinity: `null` is none.
 pub(super) mod limits {
@@ -66,34 +30,12 @@ pub(super) mod limits {
     }
 }
 
-/// `over` laid over `value`: objects field by field, anything else, lists
-/// too, whole.
-fn merge(value: &mut Value, over: &Value) {
-    match (value, over) {
-        (Value::Object(fields), Value::Object(over)) => {
-            for (name, over) in over {
-                merge(fields.entry(name).or_insert(Value::Null), over);
-            }
-        }
-        (value, over) => *value = over.clone(),
-    }
-}
-
 impl SettlementRules {
     /// These rules with the fields `overrides` gives in place of their own:
     /// an object is merged field by field, a list replaces the whole list.
     pub fn overridden(&self, overrides: &Value) -> Result<Self, RulesError> {
-        let mut merged = serde_json::to_value(self)
-            .map_err(|error| RulesError::new(String::new(), error.to_string()))?;
-        merge(&mut merged, overrides);
-        let rules: Self = serde_path_to_error::deserialize(merged).map_err(|error| {
-            let field = match error.path().to_string() {
-                root if root == "." => String::new(),
-                field => field,
-            };
-            RulesError::new(field, error.inner().to_string())
-        })?;
-        rules.check()?;
+        let rules = overridden(self, overrides)?;
+        Self::check(&rules)?;
         Ok(rules)
     }
 
@@ -130,21 +72,6 @@ impl SettlementRules {
         self.plots.check().map_err(inside("plots"))?;
         each("placements", &self.placements, PlacementRule::check)
     }
-}
-
-type Checked = Result<(), RulesError>;
-
-fn within(field: &str, value: f32, range: RangeInclusive<f32>) -> Checked {
-    if range.contains(&value) {
-        return Ok(());
-    }
-    let (least, most) = range.into_inner();
-    let problem = if most < f32::MAX {
-        format!("must be {least} to {most}")
-    } else {
-        format!("must be {least} or more")
-    };
-    Err(RulesError::new(field, problem))
 }
 
 fn count(field: &str, value: u32, range: RangeInclusive<u32>) -> Checked {

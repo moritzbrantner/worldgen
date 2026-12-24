@@ -6,6 +6,7 @@ mod acceptance;
 mod amplify;
 mod asset_collision;
 pub use asset_collision::{building_massing, interior_assets, module_pose};
+mod biomes;
 mod buildings;
 mod interiors;
 pub use interiors::{Fixture, Furnishing};
@@ -21,6 +22,7 @@ mod region;
 mod review;
 mod rocks;
 mod route;
+mod rules;
 mod scatter;
 mod seeds;
 pub mod settlements;
@@ -43,6 +45,7 @@ pub use amplify::{
     ContinuityStats, FindingKind, HeightOverride, ProfileOverride, SampleLattice, SampleRect,
     SourceFinding, SourceInfo, TerrainProfile, WaterLevels,
 };
+pub use biomes::{AlpineRules, BiomeRules, DrylandsRules, ForestRules, TundraRules};
 pub use buildings::{
     ATTACHED_REACH, BuildingPlacement, BuildingPlan, CHIMNEY_DEPTH, CHIMNEY_HALF_WIDTH,
     CHIMNEY_TOP, MAX_TREADS, RoofVariant, SOCLE_MIN, STEP_GOING, STEP_LANDING, STEP_RISE,
@@ -83,6 +86,7 @@ pub use route::{
     RIVER_ROUTE_FPS, RIVER_ROUTE_SECONDS, RIVER_ROUTE_STILLS, RoutePose, river_route,
     river_route_over,
 };
+pub use rules::RulesError;
 pub use scatter::{
     Band, CanopySettings, Collision, ConflictKind as ScatterConflictKind, Corridor,
     DEFAULT_SOIL_SCALE, DEFAULT_SUN, DEFAULT_SUN_REACH, GrassCoverage, GrassSettings,
@@ -1282,7 +1286,7 @@ fn terrain_height_with_climate(x: f32, z: f32, field: &SeedField, climate: Clima
     let wx = x + warp_x;
     let wz = z + warp_z;
 
-    let weights = relief_weights(climate);
+    let weights = field.biomes.weights(climate);
     let [broad, detail, ridges, texture] = field.terrain_relief(x, z, |seed| {
         let broad = fbm(wx * 0.008, wz * 0.008, seed, 5) * 8.5;
         let detail = fbm(wx * 0.026, wz * 0.026, stream_key(seed, 0x27d4_eb2f), 4) * 2.6;
@@ -1350,46 +1354,6 @@ fn climate_at(x: f32, z: f32, seed: u64) -> Climate {
             stream_key(seed, 0x27d4_eb2f),
             3,
         ),
-    }
-}
-
-const COLD: f32 = -0.28;
-const CONTINENTAL: f32 = 0.22;
-const RUGGED: f32 = -0.05;
-const DRY: f32 = -0.2;
-const WET: f32 = 0.12;
-
-/// Apply the classifier's priorities with smooth falloff. Each gate takes
-/// a share of the remaining terrain so junctions retain unit total weight.
-/// Alpine relief needs a wider transition because of its taller ridges.
-fn relief_weights(c: Climate) -> [(Biome, f32); 5] {
-    let gate = |value, edge, band| smoothstep(edge - band, edge + band, value);
-    let warm = gate(c.temperature, COLD, 0.065);
-    let alpine =
-        warm * gate(c.continentalness, CONTINENTAL, 0.14) * gate(c.ruggedness, RUGGED, 0.14);
-    let lowland = warm - alpine;
-    let moist = gate(c.moisture, DRY, 0.065);
-    let forest = gate(c.moisture, WET, 0.065);
-    [
-        (Biome::Tundra, 1. - warm),
-        (Biome::Alpine, alpine),
-        (Biome::Drylands, lowland * (1. - moist)),
-        (Biome::Plains, lowland * (moist - forest)),
-        (Biome::Forest, lowland * forest),
-    ]
-}
-
-fn biome_at(climate: Climate) -> Biome {
-    if climate.temperature < COLD {
-        Biome::Tundra
-    } else if climate.continentalness > CONTINENTAL && climate.ruggedness > RUGGED {
-        Biome::Alpine
-    } else if climate.moisture < DRY {
-        Biome::Drylands
-    } else if climate.moisture > WET {
-        Biome::Forest
-    } else {
-        Biome::Plains
     }
 }
 
@@ -1728,40 +1692,70 @@ mod tests {
 
     #[test]
     fn climate_thresholds_do_not_step_the_ground() {
-        let field = SeedField::Uniform(world().seed);
-        let climate = Climate {
-            temperature: 0.,
-            moisture: 0.,
-            continentalness: 0.,
-            ruggedness: 0.,
-        };
-        for d in [-0.28f32, -0.2, 0.12, 0.22, -0.05] {
-            let at = |offset: f32| match d {
-                -0.28 => Climate {
-                    temperature: d + offset,
-                    moisture: -0.4,
-                    ..climate
-                },
-                0.22 => Climate {
-                    continentalness: d + offset,
-                    ..climate
-                },
-                -0.05 => Climate {
-                    ruggedness: d + offset,
-                    continentalness: 0.5,
-                    ..climate
-                },
-                _ => Climate {
-                    moisture: d + offset,
-                    ..climate
-                },
+        for overrides in [
+            serde_json::json!({}),
+            // Each threshold moved.
+            serde_json::json!({
+                "tundra": { "maxTemperature": 0.1 },
+                "alpine": { "minContinentalness": -0.15, "minRuggedness": 0.2 },
+                "drylands": { "maxMoisture": -0.45 },
+                "forest": { "minMoisture": 0.3 },
+            }),
+            // No plains between the drylands and the forest.
+            serde_json::json!({
+                "drylands": { "maxMoisture": 0.05 },
+                "forest": { "minMoisture": 0.05 },
+            }),
+        ] {
+            let rules = BiomeRules::DEFAULT.overridden(&overrides).unwrap();
+            let mut field = SeedField::uniform(world().seed);
+            field.biomes = rules;
+            let cold = rules.tundra.max_temperature;
+            let continental = rules.alpine.min_continentalness;
+            let rugged = rules.alpine.min_ruggedness;
+            let (dry, wet) = (rules.drylands.max_moisture, rules.forest.min_moisture);
+            // Zero in every field under the default rules.
+            let climate = Climate {
+                temperature: cold + 0.28,
+                moisture: dry + 0.2,
+                continentalness: continental - 0.22,
+                ruggedness: rugged + 0.05,
             };
-            let (a, b) = (at(-0.00001), at(0.00001));
-            assert_ne!(biome_at(a), biome_at(b));
-            for (x, z) in [(436., -176.), (-220., 170.), (100., 240.)] {
-                let height = |c| terrain_height_with_climate(x, z, &field, c);
-                let step = (height(a) - height(b)).abs();
-                assert!(step < 0.01, "threshold {d} at {x},{z} steps {step} metres");
+            let across: [(&str, &dyn Fn(f32) -> Climate); 5] = [
+                ("cold", &|offset| Climate {
+                    temperature: cold + offset,
+                    moisture: dry - 0.2,
+                    ..climate
+                }),
+                ("dry", &|offset| Climate {
+                    moisture: dry + offset,
+                    ..climate
+                }),
+                ("wet", &|offset| Climate {
+                    moisture: wet + offset,
+                    ..climate
+                }),
+                ("continental", &|offset| Climate {
+                    continentalness: continental + offset,
+                    ..climate
+                }),
+                ("rugged", &|offset| Climate {
+                    ruggedness: rugged + offset,
+                    continentalness: continental + 0.28,
+                    ..climate
+                }),
+            ];
+            for (threshold, at) in across {
+                let (a, b) = (at(-0.00001), at(0.00001));
+                assert_ne!(rules.biome(a), rules.biome(b), "{threshold} {overrides}");
+                for (x, z) in [(436., -176.), (-220., 170.), (100., 240.)] {
+                    let height = |c| terrain_height_with_climate(x, z, &field, c);
+                    let step = (height(a) - height(b)).abs();
+                    assert!(
+                        step < 0.01,
+                        "{threshold} threshold of {overrides} at {x},{z} steps {step} metres"
+                    );
+                }
             }
         }
     }
@@ -1771,9 +1765,8 @@ mod tests {
         let mut biomes = std::collections::BTreeSet::new();
         for z in -24..=24 {
             for x in -24..=24 {
-                biomes.insert(
-                    biome_at(climate_at(x as f32 * 64.0, z as f32 * 64.0, world().seed)) as u8,
-                );
+                let climate = climate_at(x as f32 * 64.0, z as f32 * 64.0, world().seed);
+                biomes.insert(BiomeRules::DEFAULT.biome(climate) as u8);
             }
         }
         assert!(

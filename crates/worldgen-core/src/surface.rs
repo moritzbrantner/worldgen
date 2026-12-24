@@ -67,8 +67,8 @@ use hash_kernels::stream_key;
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, Climate, RegionContext, RegionSample, RegionSettings, RegionSettingsError,
-    WorldConfig, biome_at, cell_units, climate_at, fbm,
+    Biome, BiomeRules, ChunkConfig, Climate, RegionContext, RegionSample, RegionSettings,
+    RegionSettingsError, WorldConfig, cell_units, climate_at, fbm,
     region::SharedRegion,
     seeds::{LAKE_CELL, Layer, SeedField, SeededWorld},
     terrain_height, terrain_height_with_climate, valley,
@@ -85,7 +85,7 @@ pub const HEIGHT_QUANTUM: f32 = 0.001;
 const CARVE_PER_DEPTH: f32 = 0.7;
 
 /// The final terrain surface of one world, sampled at any world-space point.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TerrainSurface {
     pub(crate) field: SeedField,
     relief: Relief,
@@ -171,7 +171,7 @@ impl TerrainSurface {
     /// The surface of a single-seed world: every layer reads `world.seed`.
     pub const fn new(world: WorldConfig) -> Self {
         Self {
-            field: SeedField::Uniform(world.seed),
+            field: SeedField::uniform(world.seed),
             relief: Relief::SeedDemo,
             landform: None,
             region: None,
@@ -186,6 +186,14 @@ impl TerrainSurface {
             landform: None,
             region: None,
         }
+    }
+
+    /// The same world with its biomes placed by `rules` (#296): their colour,
+    /// scenery and relief move, and with the relief the lakes' levels and
+    /// where people settle. The climate and the river's course stay.
+    pub fn with_biomes(mut self, rules: BiomeRules) -> Self {
+        self.field.biomes = rules;
+        self
     }
 
     /// The same surface read with the world's own seeds only, no area's
@@ -360,7 +368,7 @@ impl TerrainSurface {
     /// Every channel at one point: the reference sampler.
     pub fn sample(&self, x: f32, z: f32) -> SurfaceSample {
         let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
-        let biome = biome_at(climate);
+        let biome = self.field.biomes.biome(climate);
         let natural_height = match self.relief {
             Relief::SeedDemo => river_banks(
                 x,
@@ -444,7 +452,7 @@ impl TerrainSurface {
     /// [`Self::sample`], reusing `memo`'s river rows and lakes.
     pub(crate) fn sample_with(&self, x: f32, z: f32, memo: &mut WaterMemo) -> SurfaceSample {
         let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
-        let biome = biome_at(climate);
+        let biome = self.field.biomes.biome(climate);
         let natural_height = match self.relief {
             Relief::SeedDemo => river_banks(
                 x,

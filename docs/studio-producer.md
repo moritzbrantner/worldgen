@@ -32,11 +32,53 @@ writes no file.
   lies within 100 km of the origin; `halfExtent` is at most 4096.
 - `metresPerPixel`: 0.25 to 64, dividing a 64 m chunk into whole pixels (1, 2, 4, …). The picture
   has at most 20 million pixels.
+- `biomes`: optional: what to change of the [biome rules](#biome-rules). Every output follows it; the
+  page and the viewer always draw the default.
 - `settlements`: optional, as is each field in it. The minimap and the routes follow both; the page
   and the viewer always draw the default.
   - `rules`: what to change of the settlement rules, below.
   - `density`: the rules' density setting ([settlements](settlements.md)): `0` none, `1` the
     default, more for more. It goes before `rules.region.density`.
+
+### Biome rules
+
+Each point has a climate of four noise fields, each -1 to 1 with most ground near 0. The rules are the
+thresholds that turn it into a biome. The first that fits wins, in this order; plains are what is left.
+
+| Field | Default | The biome takes |
+| --- | --- | --- |
+| `tundra.maxTemperature` | -0.28 | colder ground |
+| `alpine.minContinentalness` | 0.22 | ground above both this |
+| `alpine.minRuggedness` | -0.05 | and this |
+| `drylands.maxMoisture` | -0.2 | drier ground |
+| `forest.minMoisture` | 0.12 | wetter ground |
+
+`worldgen-studio --print-default-biomes` prints them as JSON, `BiomeRules::DEFAULT` in
+`crates/worldgen-core/src/biomes.rs`. `biomes` takes the whole set or a part of it, laid over the
+default:
+
+```json
+{ "biomes": { "tundra": { "maxTemperature": -0.05 } } }
+```
+
+Each value is -1 to 1, and `forest.minMoisture` at least `drylands.maxMoisture`; equal values leave no
+plains. Unknown fields and values out of range are refused, naming the field:
+`biomes.tundra.maxTemperature: must be -1 to 1`.
+
+A moved threshold moves:
+
+- `minimap.png`: the ground's colour, its relief and what grows and stands on it.
+- `heightfield.png`: each biome has its own relief, so the heights change where the biome does, and a
+  little way beyond, where the two blend. The lakes' levels follow the ground at their centres.
+- `routes.json`: people settle by biome and slope, so the settlements and ways change. In `riverRoute`
+  only the camera's height can.
+
+The seed, the grid, the climate itself, the lakes' places and the river's course and level stay.
+
+![Green hills with the default rules, with more tundra and with more mountains: minimaps above, heightfields below](images/studio-producer-biomes.jpg)
+
+The example request with the default rules, with `tundra.maxTemperature` -0.05, and with
+`alpine.minContinentalness` -0.1. Each heightfield has its own scale (`minMetres`, `maxMetres`).
 
 ### Settlement rules
 
@@ -111,12 +153,13 @@ Write a function from `World` (the surface, the settlement rules and the grid) t
 and file name. `facts` are the extra fields of its manifest entry. Digests, writing and the manifest
 follow. Generation belongs in `worldgen-core`; the function only encodes what it returns.
 
-A new field of the settlement rules is part of the request without further code; give it a range in
-`crates/worldgen-core/src/settlements/rules/json.rs`. Another setting goes into `Request` in
-`src/request.rs`, and is applied in `Request::world`.
+A new field of the settlement or the biome rules is part of the request without further code; give it
+a range in `crates/worldgen-core/src/settlements/rules/json.rs` or in `BiomeRules::check`. A new rule
+set takes its overrides, ranges and errors from `crates/worldgen-core/src/rules.rs`. Another setting
+goes into `Request` in `src/request.rs`, and is applied in `Request::world`.
 
 ## Limits
 
-- The biome rules are not request data yet.
+- The biome rules place the biomes that exist. Their relief and vegetation are not request data.
 - The example (832 × 832 pixels) takes about 10 s in a release build on the development machine; the
   time grows with the area's chunks.

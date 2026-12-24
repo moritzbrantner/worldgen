@@ -53,8 +53,8 @@ pub use rules::{
     Band, Boundary, BoundaryRule, BoundaryRules, COBBLED_CORE, Context, Depth, DivisionRule, Edge,
     EdgeKind, Era, FarmRules, Fruit, GreenRules, KindRules, LaneRules, List, PATH_SURFACE, PartUse,
     PathRules, Placement, PlacementRule, PlotRules, PlotSize, PlotUse, Profile, Prop, RegionRules,
-    RoadRules, RulesError, SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind,
-    VacantUse, WayKindRule, WayLevel, WayStyle, WaySurface,
+    RoadRules, SettlementKind, SettlementRules, Spot, SuitabilityRules, TreeKind, VacantUse,
+    WayKindRule, WayLevel, WayStyle, WaySurface,
 };
 pub use ways::{
     Ground, Projection, SHOULDER, STATION, TRANSITION, WAY_FLOATS, Way, WayKind, WayMesh,

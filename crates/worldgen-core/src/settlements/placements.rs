@@ -24,8 +24,8 @@
 use super::SettlementPlan;
 use super::rules::{Boundary, Context, Edge, Placement, PlotUse, SettlementRules};
 use crate::{
-    Biome, ChunkCoord, PlantLattice, SHRUB_CLEARANCE, WorldInstance, biome_at, cell_units,
-    chunk_origin, climate_at, seeds::Layer, smoothstep, surface::WaterMemo,
+    Biome, ChunkCoord, PlantLattice, SHRUB_CLEARANCE, WorldInstance, cell_units, chunk_origin,
+    climate_at, seeds::Layer, smoothstep, surface::WaterMemo,
 };
 
 /// Candidate cell side in the open country, metres: a hedgerow's bushes
@@ -67,7 +67,7 @@ pub(crate) fn hedge_shrubs(
     };
     let terrain = surface.field.shared(Layer::Terrain);
     let ecology = surface.field.shared(Layer::Ecology);
-    let biome = |x: f32, z: f32| biome_at(climate_at(x, z, terrain));
+    let biome = |x: f32, z: f32| surface.field.biomes.biome(climate_at(x, z, terrain));
     let mut bushes = Vec::new();
     // A bush at `(x, z)` where the ground and its neighbours allow, grown
     // `grown` of the shrubs' scale range and turned `turn` of a full turn.

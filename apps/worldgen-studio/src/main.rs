@@ -2,7 +2,7 @@
 //! its files into `OUT_DIR` and prints their manifest to stdout, for a
 //! procgen-studio project adapter to spawn (`docs/studio-producer.md`).
 //! `worldgen-studio --print-default-rules` prints the settlement rules a request
-//! overrides.
+//! overrides, `worldgen-studio --print-default-biomes` the biome rules.
 
 mod outputs;
 mod request;
@@ -11,7 +11,7 @@ use std::{error::Error, fs, path::Path, process::ExitCode};
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use worldgen_core::{ARTIFACT_REVISION, SettlementRules};
+use worldgen_core::{ARTIFACT_REVISION, BiomeRules, SettlementRules};
 
 use outputs::{Content, OUTPUTS};
 use request::Request;
@@ -24,12 +24,15 @@ fn main() -> ExitCode {
         [flag] if flag == "--print-default-rules" => {
             serde_json::to_string_pretty(&SettlementRules::MEDIEVAL).map_err(Into::into)
         }
+        [flag] if flag == "--print-default-biomes" => {
+            serde_json::to_string_pretty(&BiomeRules::DEFAULT).map_err(Into::into)
+        }
         [request, out] => {
             produce(Path::new(request), Path::new(out)).map(|manifest| format!("{manifest:#}"))
         }
         _ => {
             eprintln!(
-                "usage: worldgen-studio REQUEST.json OUT_DIR\n       worldgen-studio --print-default-rules"
+                "usage: worldgen-studio REQUEST.json OUT_DIR\n       worldgen-studio --print-default-rules\n       worldgen-studio --print-default-biomes"
             );
             return ExitCode::from(2);
         }

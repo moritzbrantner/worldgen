@@ -10,7 +10,6 @@ use std::borrow::Cow::{self, Borrowed};
 use serde::{Deserialize, Serialize};
 
 mod json;
-pub use json::RulesError;
 use json::limits;
 
 /// A list of rules: the constants' own, or one read from JSON.

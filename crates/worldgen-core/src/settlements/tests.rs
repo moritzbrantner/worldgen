@@ -2,8 +2,8 @@ use super::geometry::{Rect, polyline_distance};
 use super::placements::{field_edge, hedge_at};
 use super::*;
 use crate::{
-    Biome, ChunkConfig, ChunkSnapshot, PlantLattice, SHRUB_CLEARANCE, WorldConfig, biome_at,
-    climate_at, generate_chunk,
+    Biome, ChunkConfig, ChunkSnapshot, PlantLattice, SHRUB_CLEARANCE, WorldConfig, climate_at,
+    generate_chunk,
 };
 
 const SIZE: f32 = 64.0;
@@ -576,7 +576,7 @@ fn hedges_stand_along_garden_edges_field_borders_and_forest_edges() {
     let surface = surface();
     let terrain = surface.field.shared(crate::seeds::Layer::Terrain);
     let ecology = surface.field.shared(crate::seeds::Layer::Ecology);
-    let biome = |x: f32, z: f32| biome_at(climate_at(x, z, terrain));
+    let biome = |x: f32, z: f32| surface.field.biomes.biome(climate_at(x, z, terrain));
     let rules = SettlementRules::MEDIEVAL;
     let config = ChunkConfig::new(SIZE, 16).unwrap();
     let village = village();

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use worldgen_core::{
-    MapGrid, SeedSpec, SeededWorld, SettlementRules, TerrainSurface, WorldConfig,
+    BiomeRules, MapGrid, SeedSpec, SeededWorld, SettlementRules, TerrainSurface, WorldConfig,
     settlements::Bounds,
 };
 
@@ -26,6 +26,8 @@ pub struct Request {
     seed: Seed,
     area: Area,
     metres_per_pixel: f32,
+    /// What to change of [`BiomeRules::DEFAULT`], as the rules' own JSON.
+    biomes: Option<Value>,
     #[serde(default)]
     settlements: Settlements,
 }
@@ -108,12 +110,18 @@ impl Request {
                 self.version
             ));
         }
-        let surface = match &self.seed {
+        let mut surface = match &self.seed {
             Seed::Text(text) => TerrainSurface::new(WorldConfig::from_seed_text(text)),
             Seed::Spec(spec) => SeededWorld::new(spec)
                 .map_err(|error| format!("seed spec: {error}"))?
                 .surface(),
         };
+        if let Some(overrides) = &self.biomes {
+            let rules = BiomeRules::DEFAULT
+                .overridden(overrides)
+                .map_err(|error| error.inside("biomes").to_string())?;
+            surface = surface.with_biomes(rules);
+        }
         Ok(World {
             surface,
             rules: self.settlements.rules()?,

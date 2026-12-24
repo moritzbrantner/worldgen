@@ -211,16 +211,59 @@ fn a_request_it_cannot_serve_is_refused_by_name() {
         json!({ "rules": { "region": { "cell": 1 } } }),
         "settlements.rules.region.cell: must be 240 to 10000",
     );
+    refused(
+        "biomes",
+        json!({ "tundra": { "maxTemperature": 2 } }),
+        "biomes.tundra.maxTemperature: must be -1 to 1",
+    );
+    refused(
+        "biomes",
+        json!({ "tundra": { "temperature": 0 } }),
+        "biomes.tundra.temperature: unknown field `temperature`",
+    );
 }
 
-/// The default settlement rules as the producer prints them.
-fn default_rules() -> Value {
+/// A default rule set as the producer prints it for `flag`.
+fn printed(flag: &str) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_worldgen-studio"))
-        .arg("--print-default-rules")
+        .arg(flag)
         .output()
         .unwrap();
     assert!(output.status.success());
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn default_rules() -> Value {
+    printed("--print-default-rules")
+}
+
+#[test]
+fn the_printed_default_biomes_change_nothing_and_a_moved_threshold_the_world() {
+    let mut request = example();
+    let (_, plain) = produce("biomes-none", &request);
+    request["biomes"] = printed("--print-default-biomes");
+    let (_, stated) = produce("biomes-default", &request);
+    assert_eq!(plain, stated);
+
+    request["biomes"] = json!({ "tundra": { "maxTemperature": 0.2 } });
+    let (manifest, cold) = produce("biomes-cold", &request);
+    assert_eq!(manifest["request"], request);
+    assert_ne!(plain["minimap"], cold["minimap"]);
+    // Each biome has its own relief.
+    assert_ne!(plain["heightfield"], cold["heightfield"]);
+    // The grid is the area's and the river's course the seed's; only the
+    // flight's height follows the ground.
+    let (default, _) = produce("biomes-grid", &example());
+    assert_eq!(manifest["grid"], default["grid"]);
+    let course = |files: &BTreeMap<String, Vec<u8>>| -> Vec<Value> {
+        let routes: Value = serde_json::from_slice(&files["routes"]).unwrap();
+        let poses = routes["riverRoute"]["poses"].as_array().unwrap();
+        poses
+            .iter()
+            .map(|pose| json!([pose["position"][0], pose["position"][2], pose["yaw"]]))
+            .collect()
+    };
+    assert_eq!(course(&plain), course(&cold));
 }
 
 #[test]

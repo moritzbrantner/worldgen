@@ -14,6 +14,8 @@ use std::{collections::BTreeMap, error::Error, fmt, sync::Arc};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::BiomeRules;
+
 /// Format version of [`SeedSpec`]. Unknown versions are rejected.
 pub const SEED_SPEC_VERSION: u32 = 1;
 
@@ -1097,48 +1099,67 @@ impl<'de> Deserialize<'de> for Fingerprint {
     }
 }
 
+/// What the natural field is generated from: the seeds, and the biome rules
+/// that turn its climate into biomes and relief.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SeedField {
+    seeds: Seeds,
+    pub(crate) biomes: BiomeRules,
+}
+
 /// How a surface reads its seeds: one seed for every layer (a plain
 /// [`crate::WorldConfig`]) or a resolved tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SeedField {
+enum Seeds {
     Uniform(u64),
     Tree(Arc<SeedTree>),
 }
 
 impl SeedField {
+    /// One seed for every layer, under the default biome rules.
+    pub(crate) const fn uniform(seed: u64) -> Self {
+        Self {
+            seeds: Seeds::Uniform(seed),
+            biomes: BiomeRules::DEFAULT,
+        }
+    }
+
     /// The world's own seeds with no area's override: the field a coarse,
     /// world-scale plan reads (the settlements' region, #259), so an edit to
     /// an area's seeds reaches it only where it places something locally.
     /// Equal to the field itself when it has no areas.
     pub(crate) fn world_level(&self) -> Self {
-        match self {
-            Self::Uniform(seed) => Self::Uniform(*seed),
-            Self::Tree(tree) if tree.nodes.len() == 1 => Self::Tree(Arc::clone(tree)),
-            Self::Tree(tree) => {
+        let seeds = match &self.seeds {
+            Seeds::Tree(tree) if tree.nodes.len() > 1 => {
                 let mut root = tree.nodes[0].clone();
                 root.children.clear();
                 let index = BTreeMap::from([(root.id.clone(), 0)]);
-                Self::Tree(Arc::new(SeedTree {
+                Seeds::Tree(Arc::new(SeedTree {
                     nodes: vec![root],
                     index,
                 }))
             }
+            seeds => seeds.clone(),
+        };
+        Self {
+            seeds,
+            biomes: self.biomes,
         }
     }
 
     /// The world's seed of `layer`: shared context no area can override.
     pub(crate) fn shared(&self, layer: Layer) -> u64 {
-        match self {
-            Self::Uniform(seed) => *seed,
-            Self::Tree(tree) => tree.nodes[0].layer(layer).value,
+        match &self.seeds {
+            Seeds::Uniform(seed) => *seed,
+            Seeds::Tree(tree) => tree.nodes[0].layer(layer).value,
         }
     }
 
     /// The seeds of the node owning `(x, z)`, indexed like [`Layer::ALL`].
     pub(crate) fn local(&self, x: f32, z: f32) -> [u64; Layer::COUNT] {
-        match self {
-            Self::Uniform(seed) => [*seed; Layer::COUNT],
-            Self::Tree(tree) => tree.nodes[tree.owner_index(x, z)]
+        match &self.seeds {
+            Seeds::Uniform(seed) => [*seed; Layer::COUNT],
+            Seeds::Tree(tree) => tree.nodes[tree.owner_index(x, z)]
                 .layers
                 .map(|seed| seed.value),
         }
@@ -1155,9 +1176,9 @@ impl SeedField {
         z: f32,
         relief: impl Fn(u64) -> [f32; 4],
     ) -> [f32; 4] {
-        match self {
-            Self::Uniform(seed) => relief(*seed),
-            Self::Tree(tree) => tree.blend_terrain(0, x, z, &relief),
+        match &self.seeds {
+            Seeds::Uniform(seed) => relief(*seed),
+            Seeds::Tree(tree) => tree.blend_terrain(0, x, z, &relief),
         }
     }
 }
@@ -1180,7 +1201,10 @@ impl SeededWorld {
     }
 
     pub(crate) fn field(&self) -> SeedField {
-        SeedField::Tree(Arc::clone(&self.tree))
+        SeedField {
+            seeds: Seeds::Tree(Arc::clone(&self.tree)),
+            biomes: BiomeRules::DEFAULT,
+        }
     }
 
     /// A digest of one artifact's generated output over its node's area:

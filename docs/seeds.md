@@ -125,8 +125,9 @@ a crack. Water levels are the natural height at a lake centre or at the river's
 centre line, so a river crossing a border keeps one surface on both sides.
 
 Climate boundaries use a separate blend. The map and ecology still use the
-discrete biome. Terrain uses `relief_weights` to blend both the height scale
-and the small surface features across the same climate thresholds. Cold land
+discrete biome. Terrain uses `BiomeRules::weights` to blend both the height scale
+and the small surface features across the same climate thresholds
+([biome rules](studio-producer.md#biome-rules)). Cold land
 takes its share first, then mountains, then the remaining lowlands split by
 moisture. This keeps the total weight at one even at three-way junctions.
 The falloff is in climate units, so its width in metres follows the local

@@ -11,7 +11,9 @@
 #   apps/web-three/scripts/fetch-rock-kits.sh river-stones     # only the named ones
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=kit-release.sh
+source "$(dirname "$0")/kit-release.sh"
+
 releases=("$@")
 [ ${#releases[@]} -gt 0 ] || releases=(limestone-rocks river-stones crag-kit greyhaven-old-growth)
 
@@ -26,23 +28,8 @@ for release in "${releases[@]}"; do
       exit 2
       ;;
   esac
-  out="$here/public/kits/$release"
-  base="https://github.com/moritzbrantner/asset-tooling/releases/download/$release"
-  tmp="$(mktemp -d)"
-  curl -fsSL -o "$tmp/kit.tar" "$base/$tar"
-  curl -fsSL -o "$tmp/kit.tar.sha256" "$base/$tar.sha256"
-  expected="$(cut -d' ' -f1 "$tmp/kit.tar.sha256")"
-  actual="$(sha256sum "$tmp/kit.tar" | cut -d' ' -f1)"
-  if [ "$expected" != "$actual" ]; then
-    echo "$tar: sha256 $actual, release says $expected" >&2
-    rm -rf "$tmp"
-    exit 1
-  fi
-  rm -rf "$out"
-  mkdir -p "$out"
-  tar -xf "$tmp/kit.tar" -C "$out"
+  fetch_release "$release" "$tar"
   # The descriptor: each piece's levels, switch distances, bounds and collision.
-  curl -fsSL -o "$out/descriptor.json" "$base/descriptor.json" 2>/dev/null || rm -f "$out/descriptor.json"
-  rm -rf "$tmp"
-  echo "$release ($actual, $(du -k "$out" | tail -1 | cut -f1) KiB) in $out"
+  fetch_optional_descriptor
+  report_release "$release"
 done

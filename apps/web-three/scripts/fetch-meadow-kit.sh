@@ -5,23 +5,9 @@
 # and the viewer stops while grass is on (#194).
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")/.." && pwd)"
-out="$here/public/kits/greyhaven-meadow"
-base="https://github.com/moritzbrantner/asset-tooling/releases/download/greyhaven-meadow"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=kit-release.sh
+source "$(dirname "$0")/kit-release.sh"
 
-curl -fsSL -o "$tmp/kit.tar" "$base/greyhaven-meadow.kit.tar"
-curl -fsSL -o "$tmp/kit.tar.sha256" "$base/greyhaven-meadow.kit.tar.sha256"
-expected="$(cut -d' ' -f1 "$tmp/kit.tar.sha256")"
-actual="$(sha256sum "$tmp/kit.tar" | cut -d' ' -f1)"
-if [ "$expected" != "$actual" ]; then
-  echo "greyhaven-meadow.kit.tar: sha256 $actual, release says $expected" >&2
-  exit 1
-fi
-
-rm -rf "$out"
-mkdir -p "$out"
-tar -xf "$tmp/kit.tar" -C "$out"
-curl -fsSL -o "$out/descriptor.json" "$base/descriptor.json"
+fetch_release greyhaven-meadow greyhaven-meadow.kit.tar
+fetch_descriptor
 echo "greyhaven-meadow kit ($actual) in $out"

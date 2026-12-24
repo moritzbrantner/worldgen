@@ -7,24 +7,10 @@
 # naming this script (#194). `--plain-ground` and `?ground=plain` keep the vertex colours instead.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")/.." && pwd)"
-out="$here/public/kits/greyhaven-terrain"
-base="https://github.com/moritzbrantner/asset-tooling/releases/download/greyhaven-terrain"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=kit-release.sh
+source "$(dirname "$0")/kit-release.sh"
 
-curl -fsSL -o "$tmp/set.tar" "$base/greyhaven.terrain.tar"
-curl -fsSL -o "$tmp/set.tar.sha256" "$base/greyhaven.terrain.tar.sha256"
-expected="$(cut -d' ' -f1 "$tmp/set.tar.sha256")"
-actual="$(sha256sum "$tmp/set.tar" | cut -d' ' -f1)"
-if [ "$expected" != "$actual" ]; then
-  echo "greyhaven.terrain.tar: sha256 $actual, release says $expected" >&2
-  exit 1
-fi
-
-rm -rf "$out"
-mkdir -p "$out"
-tar -xf "$tmp/set.tar" -C "$out"
+fetch_release greyhaven-terrain greyhaven.terrain.tar
 # The terrain descriptor ships as the grass scene's attachment; the readers take it from here.
 descriptor="$(find "$out/attachments" -name '*.json' -exec grep -l 'greyhaven-terrain-descriptor-v1' {} + | head -1)"
 if [ -z "$descriptor" ]; then

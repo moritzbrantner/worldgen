@@ -6,24 +6,10 @@
 # shows an error naming this script (#194). Their collision massing is collision only.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")/.." && pwd)"
-out="$here/public/kits/outpost"
-base="https://github.com/moritzbrantner/asset-tooling/releases/download/outpost-kit"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=kit-release.sh
+source "$(dirname "$0")/kit-release.sh"
 
-curl -fsSL -o "$tmp/kit.tar" "$base/outpost.kit.tar"
-curl -fsSL -o "$tmp/kit.tar.sha256" "$base/outpost.kit.tar.sha256"
-expected="$(cut -d' ' -f1 "$tmp/kit.tar.sha256")"
-actual="$(sha256sum "$tmp/kit.tar" | cut -d' ' -f1)"
-if [ "$expected" != "$actual" ]; then
-  echo "outpost.kit.tar: sha256 $actual, release says $expected" >&2
-  exit 1
-fi
-
-rm -rf "$out"
-mkdir -p "$out"
-tar -xf "$tmp/kit.tar" -C "$out"
-curl -fsSL -o "$out/descriptor.json" "$base/descriptor.json"
-bun "$here/scripts/interior-kit.ts" install "$out"
+fetch_release outpost-kit outpost.kit.tar outpost
+fetch_descriptor
+bun "$(dirname "$0")/interior-kit.ts" install "$out"
 echo "outpost kit ($actual) in $out"

@@ -43,8 +43,11 @@ use glam::{Mat4, Quat, Vec3};
 use worldgen_core::{Biome, BuildingPlacement, BuildingPlan, RockKind, TreeSpecies, WorldInstance};
 
 use crate::{
-    Ground, Model, Plant, PlantFit, UNDERSTORY_STEP, entry_of, hash, plant_tree, root, tint,
-    tree_size,
+    Ground, Model, Plant, PlantFit, UNDERSTORY_STEP,
+    entries::entry_of,
+    plant_tree,
+    planting::{hash, tint, tree_size},
+    root,
 };
 
 /// The bark of a grown tree model, measured on its finest level: its radius about the trunk's

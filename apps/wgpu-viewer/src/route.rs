@@ -22,9 +22,8 @@
 
 use std::{
     fs,
-    io::{BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    io::Write,
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -53,30 +52,54 @@ use crate::{
     },
 };
 
+mod images;
+mod path;
+mod report;
+
+pub(crate) use images::{Offscreen, read_png, spawn_video, write_png};
+pub use path::{Pose, landform_pose, valley_route};
+pub(crate) use report::{quality_summary, round, rss_kib, summary, summary_u64};
+
+use path::studio_flight;
+use report::{
+    FrameRecord, gpu_memory_mib, meadow_report, pass_medians, pool_report, views_report,
+    write_frames_csv,
+};
+
 pub const DEFAULT_SEED: &str = "geological valley";
-pub(crate) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
 /// Route frame rate: frame `i` shows route time `i / FPS`.
 pub(crate) const FPS: u32 = 60;
-const ROUTE_SECONDS: f32 = 30.0;
+
 /// Every second route frame goes into the MP4 (30 fps).
 pub(crate) const VIDEO_STRIDE: u32 = 2;
+
 /// Every 30th frame is compared with the reference.
 pub(crate) const QUALITY_STRIDE: u32 = 30;
+
 /// Timed frames at each acceptance view (#129).
 const VIEW_FRAMES: u32 = 120;
+
 /// The ball `--trample` rolls across the review view's grass (#254), as render-engine's
 /// `grass_field --trample` does: 1.2 m wide at 4 m/s, 7 m ahead of the eye from 6 m left to
 /// 6 m right (3 s), kept at these seconds after its start: rolling, just gone, recovering and
 /// stood up again (the plains' 4 s and the dry stalks' 9 s after it passed).
 const TRAMPLE_RADIUS: f32 = 0.6;
+
 const TRAMPLE_SPEED: f32 = 4.0;
+
 const TRAMPLE_AHEAD: f32 = 7.0;
+
 const TRAMPLE_HALF_WIDTH: f32 = 6.0;
+
 pub const TRAMPLE_STILLS: [f32; 4] = [1.5, 3.0, 5.0, 12.0];
+
 /// Far plane and fog distance of both modes, metres.
 pub const VALLEY_FAR: f32 = 2600.0;
+
 /// Ring radius in 240 m chunks: covers [`VALLEY_FAR`].
 pub const VALLEY_RING: i32 = 12;
+
 pub(crate) const STILLS: [(&str, u32); 4] = [
     ("closeup", 150),
     ("transition", 660),
@@ -213,237 +236,6 @@ impl RouteOptions {
 /// (`--no-far`, #150).
 pub const WORLD_FAR: f32 = worldgen_runtime::WORLD_FAR;
 
-#[derive(Debug, Clone, Copy)]
-pub struct Pose {
-    pub position: Vec3,
-    pub yaw: f32,
-    pub pitch: f32,
-}
-
-impl Pose {
-    pub fn forward(&self) -> Vec3 {
-        Vec3::new(
-            self.yaw.cos() * self.pitch.cos(),
-            self.pitch.sin(),
-            self.yaw.sin() * self.pitch.cos(),
-        )
-    }
-}
-
-/// Route key: time, distance along the valley (world z), offset across it
-/// from the valley axis, height above the ground, yaw and pitch.
-struct Key {
-    t: f32,
-    z: f32,
-    across: f32,
-    above: f32,
-    yaw: f32,
-    pitch: f32,
-}
-
-const KEYS: [Key; 6] = [
-    // Close-up: slowly along the foot of the east cliff, looking at it.
-    Key {
-        t: 0.0,
-        z: -1720.0,
-        across: 22.0,
-        above: 3.0,
-        yaw: 0.35,
-        pitch: 0.12,
-    },
-    Key {
-        t: 6.0,
-        z: -1660.0,
-        across: 22.0,
-        above: 3.0,
-        yaw: 0.35,
-        pitch: 0.12,
-    },
-    // Turn down the valley and fly fast over the floor across chunk borders.
-    Key {
-        t: 7.5,
-        z: -1630.0,
-        across: 0.0,
-        above: 12.0,
-        yaw: std::f32::consts::FRAC_PI_2,
-        pitch: -0.05,
-    },
-    Key {
-        t: 18.0,
-        z: -220.0,
-        across: 0.0,
-        above: 14.0,
-        yaw: std::f32::consts::FRAC_PI_2,
-        pitch: -0.05,
-    },
-    // Rise above the rims and look down the valley at the mountains.
-    Key {
-        t: 26.0,
-        z: 80.0,
-        across: -30.0,
-        above: 320.0,
-        yaw: std::f32::consts::FRAC_PI_2 + 0.15,
-        pitch: -0.22,
-    },
-    Key {
-        t: 30.0,
-        z: 140.0,
-        across: -40.0,
-        above: 360.0,
-        yaw: std::f32::consts::FRAC_PI_2 - 0.25,
-        pitch: -0.25,
-    },
-];
-
-/// The route's camera pose at every frame. A pure function of the seed.
-pub fn valley_route(world: WorldConfig) -> Vec<Pose> {
-    let surface = TerrainSurface::new(world).geological_valley();
-    let frames = (ROUTE_SECONDS * FPS as f32) as usize;
-
-    // Valley axis: the lowest point across the valley, every 20 m, smoothed.
-    let axis_z: Vec<f32> = (0..=120).map(|i| -1900.0 + i as f32 * 20.0).collect();
-    let raw: Vec<f32> = axis_z
-        .iter()
-        .map(|&z| {
-            (0..=80)
-                .map(|i| -200.0 + i as f32 * 2.0)
-                .min_by(|a, b| surface.height(*a, z).total_cmp(&surface.height(*b, z)))
-                .expect("samples")
-        })
-        .collect();
-    let axis: Vec<f32> = (0..raw.len())
-        .map(|i| {
-            let window = &raw[i.saturating_sub(4)..(i + 5).min(raw.len())];
-            window.iter().sum::<f32>() / window.len() as f32
-        })
-        .collect();
-    let axis_at = |z: f32| {
-        let position = ((z - axis_z[0]) / 20.0).clamp(0.0, (axis.len() - 1) as f32);
-        let index = (position.floor() as usize).min(axis.len() - 2);
-        let fraction = position - index as f32;
-        axis[index] + (axis[index + 1] - axis[index]) * fraction
-    };
-    // Highest ground around a point: the detail mesh rises up to 2.2 m above
-    // the surface and leans up to 4.4 m out of it.
-    let ground_max = |x: f32, z: f32| {
-        [(0.0, 0.0), (6.0, 0.0), (-6.0, 0.0), (0.0, 6.0), (0.0, -6.0)]
-            .iter()
-            .map(|(dx, dz)| surface.height(x + dx, z + dz))
-            .fold(f32::MIN, f32::max)
-            + 2.2
-    };
-
-    let mut poses: Vec<Pose> = (0..frames)
-        .map(|frame| {
-            let t = frame as f32 / FPS as f32;
-            let segment = KEYS
-                .windows(2)
-                .find(|pair| t <= pair[1].t)
-                .unwrap_or(&KEYS[KEYS.len() - 2..]);
-            let (a, b) = (&segment[0], &segment[1]);
-            let s = ((t - a.t) / (b.t - a.t)).clamp(0.0, 1.0);
-            let lerp = |p: f32, q: f32| p + (q - p) * s;
-            let z = lerp(a.z, b.z);
-            let x = axis_at(z) + lerp(a.across, b.across);
-            Pose {
-                position: Vec3::new(x, ground_max(x, z) + lerp(a.above, b.above), z),
-                yaw: lerp(a.yaw, b.yaw),
-                pitch: lerp(a.pitch, b.pitch),
-            }
-        })
-        .collect();
-    // Smooth the height so the camera does not bob over rubble, then keep
-    // it clear of the ground.
-    let heights: Vec<f32> = poses.iter().map(|pose| pose.position.y).collect();
-    for (index, pose) in poses.iter_mut().enumerate() {
-        let window = &heights[index.saturating_sub(15)..(index + 16).min(heights.len())];
-        let smoothed = window.iter().sum::<f32>() / window.len() as f32;
-        let floor = ground_max(pose.position.x, pose.position.z) + 1.0;
-        pose.position.y = smoothed.max(floor);
-    }
-    poses
-}
-
-pub(crate) struct Offscreen {
-    color: wgpu::Texture,
-    pub(crate) color_view: wgpu::TextureView,
-    readback: wgpu::Buffer,
-    padded_row: u32,
-}
-
-impl Offscreen {
-    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let color = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("route frame"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: COLOR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let padded_row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("route readback"),
-            size: u64::from(padded_row) * u64::from(height),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        Self {
-            color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
-            color,
-            readback,
-            padded_row,
-        }
-    }
-
-    pub(crate) fn copy_out(&self, encoder: &mut wgpu::CommandEncoder) {
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.color,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.padded_row),
-                    rows_per_image: None,
-                },
-            },
-            self.color.size(),
-        );
-    }
-
-    /// Tightly packed RGBA8 of the last copied frame.
-    pub(crate) fn read(&self, device: &wgpu::Device) -> Vec<u8> {
-        let size = self.color.size();
-        self.readback.map_async(wgpu::MapMode::Read, .., |result| {
-            result.expect("map route frame");
-        });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("poll route frame");
-        let mut pixels = Vec::with_capacity((size.width * size.height * 4) as usize);
-        {
-            let view = self.readback.get_mapped_range(..).expect("mapped frame");
-            for row in view.chunks(self.padded_row as usize) {
-                pixels.extend_from_slice(&row[..(size.width * 4) as usize]);
-            }
-        }
-        self.readback.unmap();
-        pixels
-    }
-}
-
 /// Running statistics of the streamed chunks.
 #[derive(Default)]
 struct StreamStats {
@@ -483,85 +275,6 @@ impl StreamStats {
                 }
             }
         }
-    }
-}
-
-struct FrameRecord {
-    frame: u32,
-    cpu_ms: f64,
-    gpu_ms: Option<f64>,
-    gpu_geometry_ms: Option<f64>,
-    /// GPU ms per pass label (#155).
-    gpu_passes: Vec<(String, f64)>,
-    /// Main-view triangles after render-engine's culling.
-    triangles: u64,
-    shadow_triangles: u64,
-    skirt_triangles: u64,
-    shown_chunks: u32,
-    visible_instances: u32,
-    draws: u32,
-    instance_edits: u32,
-    /// Meadow patches shown (before culling) and their instance edits.
-    meadow_patches: u32,
-    meadow_edits: u32,
-    /// Main-thread milliseconds of the meadow update and of render-engine's
-    /// `prepare`.
-    meadow_ms: f64,
-    /// Grass field tiles in view and the candidate blades its placement
-    /// tested (#142).
-    grass_tiles: u32,
-    grass_candidates: u64,
-    prepare_ms: f64,
-    resident_triangles: u64,
-    resident_bytes: u64,
-    missing_chunks: u32,
-    fallback_chunks: u32,
-    absent_chunks: usize,
-    uncovered_chunks: u32,
-    resident_chunks: usize,
-    in_flight: usize,
-    /// Generation jobs waiting for a worker and running.
-    pending: usize,
-    running: usize,
-}
-
-/// Pull back and return at constant relative speed. Climb above the focus
-/// rather than flying outside the streamed ring and unloading its ground.
-fn studio_flight(route: &mut [Pose], center: Vec3, first: f32, last: f32) {
-    let near = first * 0.21;
-    let far = last * 1.1;
-    let end = (route.len() - 1) as f32;
-    for (i, pose) in route.iter_mut().enumerate() {
-        let progress = i as f32 / end;
-        let t = 1.0 - (2.0 * progress - 1.0).abs();
-        let distance = near * (far / near).powf(t);
-        let azimuth = (progress - 0.5) * 1.5;
-        let horizontal = 1.5 * worldgen_runtime::CHUNK_SIZE;
-        let slope = (0.65_f32.powi(2) + (distance / horizontal).powi(2)).sqrt();
-        let direction = -Vec3::new(azimuth.sin(), slope, azimuth.cos()).normalize();
-        *pose = Pose {
-            position: center - direction * distance,
-            yaw: direction.z.atan2(direction.x),
-            pitch: direction.y.asin(),
-        };
-    }
-}
-
-pub fn landform_pose(
-    surface: &TerrainSurface,
-    placement: &crate::landform::Placement,
-    t: f32,
-) -> Pose {
-    let [x, z] = placement.center;
-    let target = Vec3::new(x, surface.height(x, z), z);
-    let angle = -0.8 + 3.2 * t;
-    let radius = placement.scale * (24. + 15. * (t * std::f32::consts::PI).sin());
-    let position = target + Vec3::new(angle.sin() * radius, radius * 0.56, angle.cos() * radius);
-    let forward = (target - position).normalize();
-    Pose {
-        position,
-        yaw: forward.z.atan2(forward.x),
-        pitch: forward.y.asin(),
     }
 }
 
@@ -675,14 +388,14 @@ pub fn run(options: &RouteOptions) -> Result<Value, &'static str> {
     }
     let meadow_load_ms = meadow_started.elapsed().as_secs_f64() * 1000.0;
     let mut preview = options.studio.as_ref().map(|(dir, key)| {
-        let preview = crate::studio_preview(
+        let preview = crate::studio::preview(
             dir,
             &TerrainSurface::new(world),
             &mut chunks,
             options.quality,
         );
         let Some((center, switches @ [first, ..])) = preview.focus(key) else {
-            crate::usage("--focus needs a model with at least two eligible levels");
+            crate::options::usage("--focus needs a model with at least two eligible levels");
         };
         studio_flight(&mut route, center, *first, switches[switches.len() - 1]);
         preview
@@ -1390,154 +1103,6 @@ pub fn run(options: &RouteOptions) -> Result<Value, &'static str> {
     Ok(report)
 }
 
-/// The median GPU ms of each pass label over `frames` (#155): where the
-/// frame goes. A label a frame lacks counts as 0 there.
-fn pass_medians(frames: &[FrameRecord]) -> Value {
-    let timed: Vec<&FrameRecord> = frames.iter().filter(|r| r.gpu_ms.is_some()).collect();
-    let mut labels: Vec<&str> = timed
-        .iter()
-        .flat_map(|r| r.gpu_passes.iter().map(|(label, _)| label.as_str()))
-        .collect();
-    labels.sort_unstable();
-    labels.dedup();
-    labels
-        .into_iter()
-        .map(|label| {
-            let values: Vec<f64> = timed
-                .iter()
-                .map(|r| {
-                    r.gpu_passes
-                        .iter()
-                        .find(|(l, _)| l == label)
-                        .map_or(0.0, |(_, ms)| *ms)
-                })
-                .collect();
-            (label.to_owned(), summary(&values)["median"].clone())
-        })
-        .collect::<serde_json::Map<_, _>>()
-        .into()
-}
-
-/// The acceptance views' timing and what each showed (#129).
-fn views_report(
-    views: &[worldgen_core::AcceptanceView],
-    records: &[Vec<FrameRecord>],
-    levels: &[[u32; worldgen_outpost::LEVELS.len()]],
-    blades: &[Option<GrassCounts>],
-) -> Value {
-    let shown = views
-        .iter()
-        .zip(records)
-        .zip(levels)
-        .zip(blades)
-        .map(|(((view, frames), levels), blades)| {
-            let median = |pick: fn(&FrameRecord) -> u64| summary_u64(frames.iter().map(pick))["median"].clone();
-            json!({
-                "name": view.name,
-                "pose": view.pose,
-                "subject": view.subject,
-                "nearby": { "trees": view.nearby[0], "shrubs": view.nearby[1], "rocks": view.nearby[2] },
-                "settleMs": frames.first().map(|r| round(r.prepare_ms)),
-                "frames": frames.len(),
-                "cpuMs": summary(&frames.iter().map(|r| r.cpu_ms).collect::<Vec<_>>()),
-                "gpuMs": summary(&frames.iter().filter_map(|r| r.gpu_ms).collect::<Vec<_>>()),
-                "gpuGeometryMs": summary(&frames.iter().filter_map(|r| r.gpu_geometry_ms).collect::<Vec<_>>()),
-                "gpuPassMs": pass_medians(frames),
-                "draws": median(|r| u64::from(r.draws)),
-                "visibleInstances": median(|r| u64::from(r.visible_instances)),
-                "triangles": median(|r| r.triangles),
-                "shadowTriangles": median(|r| r.shadow_triangles),
-                "shownChunks": median(|r| u64::from(r.shown_chunks)),
-                "meadowPatches": median(|r| u64::from(r.meadow_patches)),
-                "maxMissingChunks": frames.iter().map(|r| r.missing_chunks).max(),
-                "buildingLevels": worldgen_outpost::LEVELS.iter().zip(levels).map(|(name, n)| (name.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
-                "grassBlades": blades.map(|b| json!({
-                    "near": b.near,
-                    "far": b.far,
-                    "nearShare": round(f64::from(b.near_share)),
-                    "farShare": round(f64::from(b.far_share)),
-                })),
-            })
-        })
-        .collect::<Vec<_>>();
-    json!({
-        "framesPerView": VIEW_FRAMES,
-        "views": shown,
-    })
-}
-
-/// The meadow's quality, source and kit, the patches it showed and edited
-/// per frame, the grass field's tiles and candidate blades (#142), and the
-/// frame cost at each still (#125).
-fn meadow_report(
-    options: &RouteOptions,
-    kit: Option<&worldgen_scene::meadow::Kit>,
-    load_ms: f64,
-    records: &[FrameRecord],
-    stills: &[(&str, u32)],
-) -> Value {
-    let field = options.grass_source == GrassSource::Field;
-    if options.grass.is_none() || (kit.is_none() && !field) {
-        return json!({ "grass": "off" });
-    }
-    let stills: serde_json::Map<String, Value> = stills
-        .iter()
-        .filter_map(|&(name, frame)| {
-            let record = records.get(frame as usize)?;
-            Some((
-                name.to_owned(),
-                json!({
-                    "gpuMs": record.gpu_ms.map(round),
-                    "cpuMs": round(record.cpu_ms),
-                    "meadowPatches": record.meadow_patches,
-                    "grassTiles": record.grass_tiles,
-                    "grassCandidates": record.grass_candidates,
-                    "triangles": record.triangles,
-                    "shadowTriangles": record.shadow_triangles,
-                }),
-            ))
-        })
-        .collect();
-    json!({
-        "loadMs": round(load_ms),
-        "atlasBytes": kit.map(|k| k.atlas.levels.iter().map(Vec::len).sum::<usize>()),
-        "grass": options.grass.map(MeadowQuality::name),
-        "source": options.grass_source.name(),
-        "ladder": format!("{:?}", options.grass.map(MeadowQuality::ladder)),
-        "fieldView": field.then(|| format!("{:?}", options.grass.map(worldgen_scene::meadow::field_view))),
-        "kitTriangles": kit.map(|kit| worldgen_meadow::Species::ALL
-            .iter()
-            .zip(kit.triangles())
-            .map(|(species, triangles)| (species.key().to_owned(), json!(triangles)))
-            .collect::<serde_json::Map<_, _>>()),
-        "grassTiles": summary_u64(records.iter().map(|r| u64::from(r.grass_tiles))),
-        "grassCandidates": summary_u64(records.iter().map(|r| r.grass_candidates)),
-        "patches": summary_u64(records.iter().map(|r| u64::from(r.meadow_patches))),
-        "edits": summary_u64(records.iter().map(|r| u64::from(r.meadow_edits))),
-        "updateMs": summary(&records.iter().map(|r| r.meadow_ms).collect::<Vec<_>>()),
-        "prepareMs": summary(&records.iter().map(|r| r.prepare_ms).collect::<Vec<_>>()),
-        "stills": stills,
-    })
-}
-
-/// The generation pool after the route: queue depth per frame and where the
-/// worker time went (#37).
-fn pool_report(streamer: &ChunkStreamer, records: &[FrameRecord], policy: PoolPolicy) -> Value {
-    let counters = streamer.pool().counters;
-    let worker_ms = counters.accepted_ms + counters.stale_ms + counters.aborted_ms;
-    json!({
-        "policy": policy,
-        "pendingJobs": summary_u64(records.iter().map(|r| r.pending as u64)),
-        "runningJobs": summary_u64(records.iter().map(|r| r.running as u64)),
-        "counters": counters,
-        "wastedWorkerShare": if worker_ms > 0.0 {
-            round((counters.stale_ms + counters.aborted_ms) / worker_ms)
-        } else {
-            0.0
-        },
-    })
-}
-
 /// Desired in-scene chunks with no resident LOD at all.
 fn missing_in_scene(
     chunks: &ChunkScene,
@@ -1562,223 +1127,9 @@ fn settle(chunks: &mut ChunkScene, streamer: &mut ChunkStreamer, stats: &mut Str
     }
 }
 
-pub(crate) fn quality_summary(
-    qualities: &[(u32, FrameQuality)],
-    reference: Option<&Path>,
-) -> Value {
-    let Some(reference) = reference else {
-        return Value::Null;
-    };
-    let off: Vec<f64> = qualities.iter().map(|(_, q)| q.off * 100.0).collect();
-    json!({
-        "reference": reference.display().to_string(),
-        "comparedFrames": qualities.len(),
-        "offPercent": summary(&off),
-        "offThreshold": quality::OFF_THRESHOLD,
-        "holePixels": qualities.iter().map(|(_, q)| q.holes).sum::<u64>(),
-        "framesWithHoles": qualities.iter().filter(|(_, q)| q.holes > 0).count(),
-        "perFrame": qualities
-            .iter()
-            .map(|(frame, q)| json!({"frame": frame, "offPercent": round(q.off * 100.0), "holes": q.holes}))
-            .collect::<Vec<_>>(),
-    })
-}
-
-pub(crate) fn summary(values: &[f64]) -> Value {
-    if values.is_empty() {
-        return Value::Null;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let percentile = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
-    json!({
-        "count": sorted.len(),
-        "median": round(percentile(0.5)),
-        "p95": round(percentile(0.95)),
-        "max": round(percentile(1.0)),
-        "total": round(sorted.iter().sum::<f64>()),
-    })
-}
-
-pub(crate) fn summary_u64(values: impl Iterator<Item = u64>) -> Value {
-    let mut sorted: Vec<u64> = values.collect();
-    if sorted.is_empty() {
-        return Value::Null;
-    }
-    sorted.sort_unstable();
-    let percentile = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
-    json!({
-        "median": percentile(0.5),
-        "p95": percentile(0.95),
-        "max": percentile(1.0),
-    })
-}
-
-pub(crate) fn round(value: f64) -> f64 {
-    (value * 1000.0).round() / 1000.0
-}
-
-/// This process's device memory in MiB as `nvidia-smi` reports it; `None`
-/// without an NVIDIA driver.
-pub(crate) fn gpu_memory_mib() -> Option<u64> {
-    let output = Command::new("nvidia-smi")
-        .args([
-            "--query-compute-apps=pid,used_memory",
-            "--format=csv,noheader,nounits",
-        ])
-        .output()
-        .ok()?;
-    let pid = std::process::id().to_string();
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.split_once(','))
-        .find(|(process, _)| process.trim() == pid)
-        .and_then(|(_, used)| used.trim().parse().ok())
-}
-
-/// Resident set size and its high-water mark in KiB (Linux; zero elsewhere).
-pub(crate) fn rss_kib() -> (u64, u64) {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let field = |name: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(0)
-    };
-    (field("VmRSS:"), field("VmHWM:"))
-}
-
-fn write_frames_csv(path: &Path, records: &[FrameRecord]) {
-    let mut out = BufWriter::new(fs::File::create(path).expect("create frames.csv"));
-    writeln!(
-        out,
-        "frame,cpu_ms,gpu_ms,gpu_geometry_ms,triangles,shadow_triangles,skirt_triangles,shown_chunks,visible_instances,draws,instance_edits,meadow_patches,meadow_edits,meadow_ms,grass_tiles,grass_candidates,prepare_ms,resident_triangles,resident_bytes,missing_chunks,fallback_chunks,in_flight,pending,running,absent_chunks,uncovered_chunks,resident_chunks"
-    )
-    .expect("write frames.csv");
-    let ms = |value: Option<f64>| value.map_or(String::new(), |ms| format!("{ms:.3}"));
-    for r in records {
-        writeln!(
-            out,
-            "{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{:.3},{},{},{},{},{},{},{},{},{},{}",
-            r.frame,
-            r.cpu_ms,
-            ms(r.gpu_ms),
-            ms(r.gpu_geometry_ms),
-            r.triangles,
-            r.shadow_triangles,
-            r.skirt_triangles,
-            r.shown_chunks,
-            r.visible_instances,
-            r.draws,
-            r.instance_edits,
-            r.meadow_patches,
-            r.meadow_edits,
-            r.meadow_ms,
-            r.grass_tiles,
-            r.grass_candidates,
-            r.prepare_ms,
-            r.resident_triangles,
-            r.resident_bytes,
-            r.missing_chunks,
-            r.fallback_chunks,
-            r.in_flight,
-            r.pending,
-            r.running,
-            r.absent_chunks,
-            r.uncovered_chunks,
-            r.resident_chunks,
-        )
-        .expect("write frames.csv");
-    }
-}
-
-pub(crate) fn spawn_video(
-    path: &Path,
-    width: u32,
-    height: u32,
-) -> (Child, std::process::ChildStdin) {
-    let mut child = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgba",
-            "-s",
-        ])
-        .arg(format!("{width}x{height}"))
-        .args(["-r", &(FPS / VIDEO_STRIDE).to_string(), "-i", "-"])
-        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"])
-        .arg(path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("spawn ffmpeg (needed for --capture)");
-    let stdin = child.stdin.take().expect("ffmpeg stdin");
-    (child, stdin)
-}
-
-pub(crate) fn write_png(path: &Path, pixels: &[u8], options: &RouteOptions) {
-    let file = BufWriter::new(fs::File::create(path).expect("create png"));
-    let mut encoder = png::Encoder::new(file, options.width, options.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().expect("png header");
-    writer.write_image_data(pixels).expect("png data");
-}
-
-pub(crate) fn read_png(path: &Path) -> (Vec<u8>, u32, u32) {
-    let file = BufReader::new(
-        fs::File::open(path).unwrap_or_else(|error| panic!("open {}: {error}", path.display())),
-    );
-    let mut reader = png::Decoder::new(file).read_info().expect("png info");
-    let mut pixels = vec![0; reader.output_buffer_size().expect("png size")];
-    let info = reader.next_frame(&mut pixels).expect("png frame");
-    assert_eq!(info.color_type, png::ColorType::Rgba);
-    pixels.truncate(info.buffer_size());
-    (pixels, info.width, info.height)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn studio_sweep_crosses_every_band_in_both_directions() {
-        let center = Vec3::new(32., 12., -51.);
-        let mut route = vec![
-            Pose {
-                position: center,
-                yaw: 0.,
-                pitch: 0.
-            };
-            1800
-        ];
-        studio_flight(&mut route, center, 160., 960.);
-        for leg in route.chunks(900) {
-            for threshold in [160., 320., 960.] {
-                let samples = leg
-                    .iter()
-                    .filter(|pose| {
-                        let distance = pose.position.distance(center);
-                        (threshold * 0.92..threshold).contains(&distance)
-                    })
-                    .count();
-                assert!(samples >= 16);
-                assert!(leg.iter().all(|p| {
-                    let offset = p.position - center;
-                    offset.x.hypot(offset.z) < 1.5 * worldgen_runtime::CHUNK_SIZE
-                }));
-            }
-            assert!(
-                leg.iter()
-                    .all(|p| p.forward().dot((center - p.position).normalize()) > 0.99999)
-            );
-        }
-    }
 
     /// Freeze lighting and the actual camera. Move just the selection eye so the
     /// measured image change excludes camera motion, streaming and animation.
@@ -1790,7 +1141,7 @@ mod tests {
         let gpu = Headless::new().unwrap();
         let mut chunks = ChunkScene::new(gpu.renderer());
         let ground = TerrainSurface::new(WorldConfig::from_seed_text(crate::river::DEFAULT_SEED));
-        let mut preview = crate::studio_preview(&dir, &ground, &mut chunks, QualityProfile::High);
+        let mut preview = crate::studio::preview(&dir, &ground, &mut chunks, QualityProfile::High);
         let (center, switches) = preview.focus(&key).unwrap();
         assert!(!switches.is_empty());
         let mut viewport = Viewport::new(gpu.renderer(), 960, 540);
@@ -1830,25 +1181,5 @@ mod tests {
                 "abrupt transition at {distance}m"
             );
         }
-    }
-
-    #[test]
-    fn route_is_deterministic_and_stays_above_the_ground() {
-        let world = WorldConfig::from_seed_text(DEFAULT_SEED);
-        let route = valley_route(world);
-        assert_eq!(route.len(), (ROUTE_SECONDS * FPS as f32) as usize);
-        let again = valley_route(world);
-        let surface = TerrainSurface::new(world).geological_valley();
-        for (pose, repeat) in route.iter().zip(&again).step_by(37) {
-            assert_eq!(pose.position, repeat.position);
-            assert!(pose.position.y > surface.height(pose.position.x, pose.position.z) + 2.0);
-        }
-        // The route stays in the scene and crosses several chunk rows.
-        let rows: std::collections::BTreeSet<i32> = route
-            .iter()
-            .map(|pose| ((pose.position.z + 120.0) / 240.0).floor() as i32)
-            .collect();
-        assert!(rows.len() >= 7, "{rows:?}");
-        assert!(rows.iter().all(|z| (-8..8).contains(z)));
     }
 }

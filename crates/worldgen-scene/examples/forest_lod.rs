@@ -2,16 +2,16 @@
 use glam::Vec3;
 use render_engine::world::World;
 use render_engine_kits::Loader;
-use std::{path::Path, time::Instant};
+use std::time::Instant;
 use worldgen_core::{ChunkConfig, ChunkCoord, WorldConfig, generate_chunk, river_route};
 use worldgen_forest::{Ground, pack, unpack};
 use worldgen_scene::{
     forest::{Bark, ForestKit, ForestLayer, ShownForest, plant_fit},
-    kits::{KitLayer, Kits},
+    kits::{KitLayer, Kits, fetched_dir},
 };
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits");
+    let dir = fetched_dir();
     let (kits, errors) = Kits::dir(&dir, [KitLayer::Forest]);
     assert!(errors.is_empty(), "{errors:?}");
     let fit = plant_fit(&kits).unwrap();

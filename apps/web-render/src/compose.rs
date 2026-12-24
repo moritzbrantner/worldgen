@@ -719,8 +719,7 @@ mod tests {
     fn rebuilding_the_scene_reselects_the_meadow_texture_format() {
         use render_engine::wgpu::TextureFormat;
 
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits");
+        let root = worldgen_scene::kits::fetched_dir();
         let (kits, missing) = worldgen_scene::kits::Kits::dir(&root, [KitLayer::Meadow]);
         if !missing.is_empty() {
             eprintln!("meadow not fetched: {missing:?}");

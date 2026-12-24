@@ -63,7 +63,7 @@ pub use ways::{
 
 use crate::{
     BuildingPlacement, ChunkCoord, FinalSurface, SurfaceSource, TendedArea, TerrainSurface,
-    chunk_origin, seeds::Layer, smoothstep,
+    chunk::chunk_origin, noise::smoothstep, seeds::Layer,
 };
 
 /// A settlement's site (level 1): where it stands, how large it is and its

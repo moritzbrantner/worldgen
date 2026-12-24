@@ -324,15 +324,15 @@ fn blockers_round(scenery: &mut Scenery, house: crate::BuildingPlacement) -> Vec
     for tree in trees {
         blockers.push(Obstacle {
             base: tree.position,
-            radius: crate::TREE_CLEARANCE,
+            radius: crate::scenery::TREE_CLEARANCE,
             height: f32::INFINITY,
         });
     }
     for shrub in shrubs {
         blockers.push(Obstacle {
             base: shrub.position,
-            radius: crate::SHRUB_CLEARANCE,
-            height: crate::SHRUB_CLEARANCE,
+            radius: crate::scenery::SHRUB_CLEARANCE,
+            height: crate::scenery::SHRUB_CLEARANCE,
         });
     }
     for rock in rocks {

@@ -41,7 +41,10 @@ use std::sync::{Arc, Mutex};
 use hash_kernels::stream_key;
 use serde::{Deserialize, Serialize};
 
-use crate::{fbm, hash_2d, ridged_fbm, seeds::StableHash, smooth, smoothstep};
+use crate::{
+    noise::{fbm, hash_2d, ridged_fbm, smooth, smoothstep},
+    seeds::StableHash,
+};
 
 /// Revision of the regional context algorithm. A change to what the context
 /// generates from the same seed and settings bumps it, which changes every

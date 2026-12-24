@@ -1,6 +1,6 @@
 //! A regular relief grid blended into the upland before the river cuts its banks.
 //! Quantized millimetres keep surface equality exact; clones share the samples.
-use crate::{interpolate_cell, smoothstep};
+use crate::{interpolate_cell, noise::smoothstep};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Landform {

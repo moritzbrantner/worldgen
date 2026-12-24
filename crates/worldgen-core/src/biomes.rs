@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::{
     Biome, Climate,
+    noise::smoothstep,
     rules::{Checked, RulesError, overridden, within},
-    smoothstep,
 };
 
 /// The climate each biome takes, in the units of [`Climate`]. The first that

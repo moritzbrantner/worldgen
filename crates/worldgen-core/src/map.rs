@@ -11,13 +11,13 @@
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, ChunkCoord, LatticePlant, PlantLattice, RoofVariant, SettlementPlan,
-    SettlementRules, TerrainSurface, WorldConfig, WorldInstance, bare_ground_color, chunk_origin,
-    lattice_plant, mix,
+    Biome, ChunkConfig, ChunkCoord, RoofVariant, SettlementPlan, SettlementRules, TerrainSurface,
+    WorldConfig, WorldInstance,
+    chunk::{chunk_origin, vertex_world_coordinate},
+    ground::{bare_ground_color, mix, shore_color},
+    scenery::{LatticePlant, PlantLattice, lattice_plant},
     settlements::{Boundary, Bounds, PartUse, Piece, PlotUse, WaySurface, chunk_plan_under},
-    shore_color,
     surface::WaterMemo,
-    vertex_world_coordinate,
 };
 
 /// Pixels along each side of the page's map tiles: 2 m a pixel on its 64 m

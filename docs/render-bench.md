@@ -90,6 +90,24 @@ desktop exclusions plus Signal Desktop’s GPU process. The exact
 in that filter are reported when comparing. Never exclude another workload.
 The lease cannot detect a job that starts and stops entirely between probes.
 
+## GPU timing on a shared machine
+
+Several agents in different repositories share the development machine's GPU, and timings taken
+while another session renders are not comparable (runs swung by up to 60 % on 2026-12-08). Every
+GPU timing, whether frame times, route timings or an A/B run, therefore takes the machine-wide
+lease that render-engine's `scripts/gpu-timing.sh` takes (render-engine#349). The collector above
+takes it itself. For any other command, build first and then wrap only what is measured:
+
+```sh
+flock "$HOME/.cache/gpu-timing.lock" <command>
+```
+
+- Renders, builds and tests take no lease.
+- Before and after, list the GPU's other compute apps with
+  `nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader`. If any besides the
+  desktop's ran, report the numbers as contaminated.
+- Alternate before and after runs, and quote the fastest of each side with the spread.
+
 ## Review and compare
 
 Keep `inputs.json`, the per-round commands, logs, CSV files and route reports

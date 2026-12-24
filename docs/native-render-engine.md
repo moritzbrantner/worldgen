@@ -80,6 +80,22 @@ reference modes all draw through this scene. The valley's virtual-geometry
 cut (`--cut`, `--cut-source`, `src/cut.rs`) keeps its own `World` of
 cluster hierarchies.
 
+### Materials and handles
+
+`worldgen-scene`'s `chunks` keeps each chunk's mesh handles from acceptance to eviction, and its
+retained instances while it is the LOD shown, for the viewer and both browser lanes alike. Each
+layer keeps one material:
+
+- terrain, water and the far terrain one each, except that a coarse level's terrain and each far
+  part take their own over their object-space normal map (#158);
+- the meadow one per tint;
+- the forests one per kit material and model height;
+- the rocks and buildings one per kit material.
+
+The far terrain beyond the ring is one mesh `worldgen-core` builds (`FarTerrain`, #150); it never
+feeds collision. Material and visual work changes a layer, not the chunk lifecycle. The valley's
+virtual-geometry cut (`cut.rs`) is a render-engine path too, not a second native pipeline.
+
 ## Lighting (`world_scene`)
 
 The ordinary world draws one of the [outdoor light presets](outdoor-light.md)

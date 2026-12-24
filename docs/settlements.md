@@ -68,7 +68,7 @@ direction, and the issues below track the work.
   level is a coarse plan every chunk can read, so a road or plot crossing a
   chunk border is the same from both sides.
 
-References ([techniques](techniques.md#settlements)): Parish & Müller,
+References ([techniques](techniques.md#the-map)): Parish & Müller,
 *Procedural Modeling of Cities* (SIGGRAPH 2001) for road networks; Emilien et
 al., *Procedural Generation of Villages on Arbitrary Terrains* (2012) for
 village layout on terrain; Müller et al., *Procedural Modeling of Buildings*
@@ -397,7 +397,7 @@ of the river are 13–31 m long and about 1.6 m deep, deeper than a ford. They
 are drawn as fords until a bridge kit exists (asset-tooling#1181); no
 placeholder is drawn.
 
-References ([techniques](techniques.md#settlements)): Galin et al.,
+References ([techniques](techniques.md#the-map)): Galin et al.,
 *Procedural Generation of Roads* (2010) for the streets' and lanes' cost,
 curvature included; Emilien et al., *Procedural Generation of Villages on
 Arbitrary Terrains* (2012) for streets and secondary roads laid by that cost;
@@ -1007,7 +1007,7 @@ The fruit trees carry their kit keys (`Fruit::kit_key`).
   `ROAD`. The grass still thins over a lattice cell where a bed or path ends;
   exact clearings need render-engine#600.
 
-References ([techniques](techniques.md#settlements)): Müller et al. 2006
+References ([techniques](techniques.md#the-map)): Müller et al. 2006
 (CGA's `Subdiv`) for the plots' parts; Beresford and Hurst 1971 for the toft
 and croft; Horizon Zero Dawn's placement (GDC 2017) for contents by part and
 footprint; asset-tooling#1187's run fit (`fitRunEdge`) for the boundaries; and,

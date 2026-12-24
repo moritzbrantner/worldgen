@@ -27,7 +27,10 @@
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkCoord, PlantLattice, WorldInstance, cell_units, chunk_origin, smoothstep,
+    Biome, ChunkCoord, WorldInstance,
+    chunk::chunk_origin,
+    noise::{cell_units, smoothstep},
+    scenery::PlantLattice,
     surface::WaterMemo,
 };
 

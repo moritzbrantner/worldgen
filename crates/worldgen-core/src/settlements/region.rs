@@ -16,7 +16,11 @@ use super::rules::WayLevel;
 use super::rules::{PathRules, SettlementRules, SuitabilityRules};
 use super::ways::{Way, WayKind};
 use super::{Memo, Site};
-use crate::{TerrainSurface, WaterMemo, cell_units, smoothstep};
+use crate::{
+    TerrainSurface,
+    noise::{cell_units, smoothstep},
+    surface::WaterMemo,
+};
 
 /// How well the land at `(x, z)` suits building, `0` to `1` (#258): flat, low,
 /// dry ground in the open plains, best by a river or lake but not in its

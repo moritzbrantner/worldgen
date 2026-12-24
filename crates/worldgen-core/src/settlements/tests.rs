@@ -2,8 +2,9 @@ use super::geometry::{Rect, polyline_distance};
 use super::placements::{field_edge, hedge_at};
 use super::*;
 use crate::{
-    Biome, ChunkConfig, ChunkSnapshot, PlantLattice, SHRUB_CLEARANCE, WorldConfig, climate_at,
-    generate_chunk,
+    Biome, ChunkConfig, ChunkSnapshot, WorldConfig, generate_chunk,
+    relief::climate_at,
+    scenery::{PlantLattice, SHRUB_CLEARANCE},
 };
 
 const SIZE: f32 = 64.0;

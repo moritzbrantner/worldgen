@@ -28,8 +28,11 @@ use serde::Serialize;
 
 use crate::{
     ChunkConfig, ChunkCoord, ChunkGenerationError, Layer, TerrainSurface, WaterSample, WorldConfig,
-    fbm, hash_2d, lerp, seeds::SeedField, smooth, surface::carve_wet, terrain_height, value_noise,
-    vertex_world_coordinate,
+    chunk::vertex_world_coordinate,
+    noise::{fbm, hash_2d, lerp, smooth, smoothstep, value_noise},
+    relief::terrain_height,
+    seeds::SeedField,
+    surface::carve_wet,
 };
 
 /// World-space x of the valley axis before meandering. It is the centre line
@@ -84,10 +87,6 @@ pub(super) fn axis_x(z: f32, seed: u64) -> f32 {
     AXIS_X
         + (z * 0.0045 + phase).sin() * 34.0
         + fbm(z * 0.0021, 19.0, stream_key(seed, 0x7a11_0002), 3) * 40.0
-}
-
-fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
-    smooth(((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0))
 }
 
 /// Everything in [`sample`] and [`water`] that depends on `z` alone: the axis,

@@ -36,7 +36,8 @@ use super::ways::{Way, WayKind};
 use super::{Memo, Site};
 use crate::buildings::fit_building;
 use crate::{
-    ATTACHED_REACH, BuildingPlacement, BuildingPlan, RoofVariant, cell_units, lobed, smoothstep,
+    ATTACHED_REACH, BuildingPlacement, BuildingPlan, RoofVariant, lobed,
+    noise::{cell_units, smoothstep},
 };
 
 /// The village green: a lawn at the centre that follows the ground, its

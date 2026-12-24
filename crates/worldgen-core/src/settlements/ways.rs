@@ -25,7 +25,7 @@ use serde::Serialize;
 
 use super::geometry::{Bounds, Rect, polyline_distance};
 use super::rules::{WayStyle, WaySurface};
-use crate::{TerrainSurface, smoothstep};
+use crate::{TerrainSurface, noise::smoothstep};
 
 /// What a way is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]

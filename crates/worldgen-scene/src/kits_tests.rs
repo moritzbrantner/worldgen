@@ -20,14 +20,9 @@ use crate::{
     supplied_maps::SuppliedMaps,
 };
 
-/// Where `apps/web-three/scripts/fetch-*.sh` put the kits.
-fn fetched() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits")
-}
-
 /// Every kit of `layer` from its directory, `None` (with a note) unless all were fetched.
 fn kits(layer: KitLayer) -> Option<Kits> {
-    let (kits, missing) = Kits::dir(&fetched(), [layer]);
+    let (kits, missing) = Kits::dir(&fetched_dir(), [layer]);
     if !missing.is_empty() {
         eprintln!("{layer:?}: skipped ({missing:?})");
         return None;
@@ -44,7 +39,7 @@ fn headless() -> Option<Headless> {
 /// `release` as the page reads it: its manifest, its descriptor and the files [`wanted`] names,
 /// fetched (here: read) from its directory, and nothing else.
 fn as_fetched(release: &str) -> HashMap<String, Vec<u8>> {
-    let dir = Dir(fetched().join(release));
+    let dir = Dir(fetched_dir().join(release));
     let mut files = HashMap::new();
     let manifest = dir.read("manifest.json").unwrap().into_owned();
     for path in Kit::<HashMap<String, Vec<u8>>>::descriptor_paths(&manifest).unwrap() {
@@ -74,7 +69,7 @@ fn generation_is_given_the_fit_the_kits_declare() {
     let fit = plant_fit(&kits).expect("every forest kit declares its fit");
     let mut staged = BTreeMap::new();
     for name in ForestKitName::ALL {
-        let dir = Dir(fetched().join(name.release()));
+        let dir = Dir(fetched_dir().join(name.release()));
         let manifest = dir.read("manifest.json").unwrap().into_owned();
         let mut files = HashMap::new();
         for path in Kit::<HashMap<String, Vec<u8>>>::descriptor_paths(&manifest).unwrap() {
@@ -166,7 +161,7 @@ fn every_layer_takes_the_maps_the_page_supplies() {
         let mut supplied = Kits::default();
         let mut fetched_all = true;
         for release in layer.releases() {
-            let dir = fetched().join(release);
+            let dir = fetched_dir().join(release);
             fetched_all &= dir.join("manifest.json").exists();
             if fetched_all {
                 supplied

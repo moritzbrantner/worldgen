@@ -14,6 +14,19 @@ Ownership still holds ([ownership](ownership.md)): models and their recipes are 
 drawing is render-engine's, placement and composition are worldgen's. A reference names the
 technique; the owner of that part adopts it.
 
+## Design for reuse
+
+Build reusable solutions by default, even when the request names only one example. Before
+implementing, identify the underlying problem and a materially different next use case. Design the
+first implementation so both use the same entry point, core logic and validation. Reuse existing
+tools and contracts. Keep case-specific choices in data, configuration or small, replaceable
+strategies. Adding a related case should not require copying the workflow or rebuilding its
+foundations.
+
+Exercise the shared path on both cases where feasible, document how to extend it and state any
+unverified limits. Avoid speculative frameworks. Only deliver a one-off, proof of concept or
+minimal prototype when the owner explicitly requests that scope.
+
 ## The map
 
 | Feature | Reference technique or tool | Where we are | What to do |

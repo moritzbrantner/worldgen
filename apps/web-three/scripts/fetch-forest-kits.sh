@@ -13,7 +13,9 @@
 #   apps/web-three/scripts/fetch-forest-kits.sh greyhaven-pines   # only the named ones
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=kit-release.sh
+source "$(dirname "$0")/kit-release.sh"
+
 releases=("$@")
 [ ${#releases[@]} -gt 0 ] || releases=(greyhaven-trees greyhaven-pines greyhaven-nature woodland-bushes
   greyhaven-old-growth greyhaven-forest-floor greyhaven-deadwood ivy moss)
@@ -34,29 +36,14 @@ for release in "${releases[@]}"; do
       exit 2
       ;;
   esac
-  out="$here/public/kits/$release"
-  base="https://github.com/moritzbrantner/asset-tooling/releases/download/$release"
-  tmp="$(mktemp -d)"
-  curl -fsSL -o "$tmp/kit.tar" "$base/$tar"
-  curl -fsSL -o "$tmp/kit.tar.sha256" "$base/$tar.sha256"
-  expected="$(cut -d' ' -f1 "$tmp/kit.tar.sha256")"
-  actual="$(sha256sum "$tmp/kit.tar" | cut -d' ' -f1)"
-  if [ "$expected" != "$actual" ]; then
-    echo "$tar: sha256 $actual, release says $expected" >&2
-    rm -rf "$tmp"
-    exit 1
-  fi
-  rm -rf "$out"
-  mkdir -p "$out"
-  tar -xf "$tmp/kit.tar" -C "$out"
+  fetch_release "$release" "$tar"
   # The tree kits' descriptor: individuals, wind weights and each level's switch distance.
-  curl -fsSL -o "$out/descriptor.json" "$base/descriptor.json" 2>/dev/null || rm -f "$out/descriptor.json"
+  fetch_optional_descriptor
   # A release without one (greyhaven-nature): the manifest's descriptor attachment, which
   # render-engine's kit reader reads, so the WebGL 2 lane's loader reads the same.
   if [ ! -f "$out/descriptor.json" ]; then
     attachment=$(jq -r '[.assets[].attachments[]? | select(.mediaType == "application/json") | select(((.name // "") | endswith("descriptor")) or ((.source.kind // "") | endswith("descriptor"))) | .path][0] // empty' "$out/manifest.json")
     if [ -n "$attachment" ]; then cp "$out/$attachment" "$out/descriptor.json"; fi
   fi
-  rm -rf "$tmp"
-  echo "$release ($actual, $(du -k "$out" | tail -1 | cut -f1) KiB) in $out"
+  report_release "$release"
 done

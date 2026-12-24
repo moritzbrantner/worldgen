@@ -9,7 +9,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use render_engine_kits::{
@@ -52,6 +52,13 @@ pub const OUTPOST: &str = "outpost";
 /// The terrain kit's layers the ground blends, in blend order: grass everywhere, then the
 /// forests' litter, the banks' gravel and exposed rock over it ([`crate::layers::GroundLayers`]).
 pub const TERRAIN_LAYERS: [&str; 4] = ["grass", "forest", "gravel", "rock"];
+
+/// Where `apps/web-three/scripts/fetch-*.sh` put the kits in this checkout, one directory per
+/// release (docs/configuration.md): the page serves it, and the native viewer, the examples and
+/// the tests read it.
+pub fn fetched_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits")
+}
 
 /// What the scene draws from the kits; each layer reads its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

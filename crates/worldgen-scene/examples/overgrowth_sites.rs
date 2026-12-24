@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use worldgen_forest::Model;
 use worldgen_scene::{
-    kits::{KitLayer, Kits},
+    kits::{KitLayer, Kits, fetched_dir},
     sites::{self, Surface},
 };
 
@@ -45,9 +45,7 @@ fn main() -> Result<(), String> {
     let root = std::env::args()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits")
-        });
+        .unwrap_or_else(fetched_dir);
     let (kits, missing) = Kits::dir(&root, [KitLayer::Forest, KitLayer::Rocks]);
     if !missing.is_empty() {
         return Err(format!("kits missing: {missing:?}"));

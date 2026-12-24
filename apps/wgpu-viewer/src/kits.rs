@@ -14,7 +14,7 @@ use worldgen_forest::PlantFit;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
     chunks::missing_kit,
-    kits::{KitLayer, Kits, MEADOW},
+    kits::{KitLayer, Kits, MEADOW, fetched_dir},
     meadow::Kit as MeadowKit,
 };
 
@@ -24,7 +24,7 @@ use crate::scene::ChunkScene;
 pub fn root() -> PathBuf {
     std::env::var_os("WORLDGEN_KIT_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../web-three/public/kits"))
+        .unwrap_or_else(fetched_dir)
 }
 
 /// The meadow kit's directory unless `--meadow-kit` names another.

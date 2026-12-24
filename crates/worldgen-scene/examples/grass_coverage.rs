@@ -21,8 +21,7 @@ use worldgen_meadow::{
 /// The plants' fit the fetched forest kits declare (`apps/web-three/scripts/fetch-*.sh`), read
 /// as the native viewer reads it; without them the example stops, naming the fetch script.
 fn fetched_fit() -> worldgen_forest::PlantFit {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-three/public/kits");
+    let root = worldgen_scene::kits::fetched_dir();
     let (kits, _) =
         worldgen_scene::kits::Kits::dir(&root, [worldgen_scene::kits::KitLayer::Forest]);
     worldgen_scene::forest::plant_fit(&kits).unwrap_or_else(|errors| {

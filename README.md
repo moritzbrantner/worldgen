@@ -24,13 +24,21 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 worldgen/
 ├── apps/
 │   ├── web-three/         # React / R3F browser application (input, Rapier, UI)
-│   ├── web-render/        # the browser's WebGPU lane: render-engine through wasm
+│   ├── web-render/        # the browser's composition: render-engine through wasm, for both lanes
 │   ├── wgpu-viewer/       # native Rust winit + render-engine world viewer
 │   └── worldgen-studio/   # headless producer for procgen-studio
 ├── crates/
 │   ├── worldgen-core/     # deterministic, browser-agnostic world generation
 │   ├── worldgen-runtime/  # renderer-independent streaming/LOD lifecycle policy
-│   └── worldgen-wasm/     # thin wasm-bindgen adapter for browser consumers
+│   ├── worldgen-forest/   # the kits' trees, shrubs and undergrowth on the core's placements
+│   ├── worldgen-meadow/   # Grass Lab's meadow over a chunk snapshot
+│   ├── worldgen-rocks/    # the core's rocks as rock-kit pieces
+│   ├── worldgen-outpost/  # the core's buildings as outpost-kit compositions
+│   ├── worldgen-light/    # the outdoor light presets
+│   ├── worldgen-scene/    # the one scene composition both viewers and all lanes draw
+│   ├── worldgen-wasm/     # thin wasm-bindgen adapter for browser consumers
+│   ├── worldgen-physics-probe/       # physics-engine as a diagnostic workload
+│   └── worldgen-physics-probe-wasm/  # its wasm-bindgen adapter
 ├── docs/
 └── Cargo.toml
 ```
@@ -48,9 +56,9 @@ worldgen-wasm (thin wasm-bindgen adapter)
         |
 apps/web-three (React / R3F viewer)
         |
-        +-- render-engine selectBackend
-        |       +-- WebGPU: apps/web-render (wasm) -> render-engine-web -> render-engine
-        |       +-- WebGL 2: three-lighting on three.js WebGLRenderer
+        +-- render-engine selectBackend, both lanes over apps/web-render (wasm) -> worldgen-scene
+        |       +-- WebGPU: render-engine-web -> render-engine
+        |       +-- WebGL 2: a mirrored World -> three-lighting on three.js WebGLRenderer
         +-- Rapier authoritative player/terrain physics
         |
         +-- optional worldgen-physics-probe-wasm (lazy)
@@ -61,7 +69,7 @@ apps/web-three (React / R3F viewer)
 
 worldgen-core + worldgen-runtime (direct Rust dependency, no WASM)
         |
-apps/wgpu-viewer (winit window, render-engine scene, background generation threads)
+apps/wgpu-viewer (winit window, background generation threads) -> worldgen-scene -> render-engine
 ```
 
 The generation boundary is intentional: applications visualize a generated `WorldSnapshot` / `ChunkSnapshot`; they do not contain a second terrain-generation implementation. `worldgen-runtime` decides which chunk/LOD keys are desired, retained, requested, reprioritized, cancelled, cached, or evicted while application adapters execute that work. Application-specific rendering, input, platform execution, worker handles, physics handles, and GPU-resource ownership remain outside the reusable Rust crates. `worldgen-physics-probe` consumes generated snapshots as a diagnostic client and never feeds probe state back into generation or authoritative player collision.
@@ -88,10 +96,12 @@ for script in apps/web-three/scripts/fetch-*.sh; do bash "$script"; done
 
 A kit that is missing is an error naming its script (the native viewer stops, the page shows a "Kits are missing" alert); nothing stands in for it. Tests that need a kit skip with a message where it is absent.
 
+The directory they go to and every environment variable are in [configuration](docs/configuration.md).
+
 Useful checks:
 
 ```bash
-cargo test --workspace
+cargo test --workspace --all-targets
 cargo fmt --all -- --check
 cd apps/web-three
 bun run test
@@ -205,9 +215,9 @@ On the browser's default `green hills` seed, open `?view=-2.126,67.999,180,0` an
 
 A deterministic, terrain-following meadow of asset-tooling's `greyhaven-meadow` kit (#78, #125), drawn through render-engine in the native viewer and in both browser lanes. Its grass is render-engine's procedural grass field (#142 natively, #156 in both browser lanes, from the same per-chunk cover), the kit drawing its flowers; `--grass-source kit` and `?grassSource=kit` draw the kit's grass patches instead. `worldgen-meadow` places the kit's grass, dry grass, tall grass and flower patches over each streamed chunk snapshot: world-space cells with stable identities, coverage from biome, moisture, water and slope, coherent stands and flower drifts, tall grass on the banks, roots on the drawn triangles. Tiles of 16 m show a nested prefix of their patches through near, mid and far fields measured from the camera, and switch to the kit's `lod1` meshes past the detail distance. A quality ladder (low, medium, high: asset-tooling #960's 680M, GTX 1660 and RTX 3060 Ti tiers) sets density, reach and grass shadows. The grass has no colliders. Fetch the kit with `apps/web-three/scripts/fetch-meadow-kit.sh`; it is required, like every kit. The settings menu has Grass and Grass quality, `?grass=off|low|medium|high` pins them for a page load, and the native viewer takes `--grass off|low|medium|high`. See [docs/grass-lab.md](docs/grass-lab.md) for the design, the measured cost per quality and render-engine's capability gaps.
 
-## Deliberately out of scope for the first slice
+## Deliberately out of scope
 
-Infinite chunk streaming, LOD terrain, caves, water simulation, mining/crafting, persistence, NPCs, multiplayer, and WebGPU-only compute generation. Those can be added vertically after the walking slice is stable.
+Water simulation, mining and crafting, persistence, NPCs, multiplayer and WebGPU-only compute generation. [The roadmap](docs/roadmap.md) lists what has been built and what is in progress.
 
 ## Run worldgen from ProcGen Studio
 

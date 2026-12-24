@@ -65,7 +65,7 @@ pub fn surface(world: WorldConfig, placement: Option<&Placement>) -> TerrainSurf
         || TerrainSurface::new(world),
         |p| {
             p.surface(world)
-                .unwrap_or_else(|e| crate::usage(&format!("--landform: {e}")))
+                .unwrap_or_else(|e| crate::options::usage(&format!("--landform: {e}")))
         },
     )
 }

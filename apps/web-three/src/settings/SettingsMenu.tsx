@@ -40,7 +40,7 @@ const SECTIONS: { category: string; ids: readonly SettingId[]; reset: string }[]
   { category: CATEGORY_GRAPHICS, ids: GRAPHICS_SETTING_IDS, reset: "Reset graphics" },
   { category: CATEGORY_WORLD, ids: WORLD_SETTING_IDS, reset: "Reset world" },
   { category: CATEGORY_DEVELOPER, ids: DEVELOPER_SETTING_IDS, reset: "Reset developer settings" },
-  { category: CATEGORY_GRASS, ids: GRASS_SETTING_IDS, reset: "Reset Grass Lab" },
+  { category: CATEGORY_GRASS, ids: GRASS_SETTING_IDS, reset: "Reset grass" },
 ];
 
 const URL_SWITCH: Record<SettingId, string> = {
@@ -55,7 +55,7 @@ const URL_SWITCH: Record<SettingId, string> = {
 function activeBackendLabel(backend: RendererBackend): string {
   if (backend === "webgpu") return "WebGPU";
   if (backend === "webgl2") return "WebGL 2";
-  return "initializing";
+  return "starting";
 }
 
 function provenanceLabel(state: SettingState): string {
@@ -154,7 +154,7 @@ function BoolControl({
       aria-describedby={`${id}-description`}
       disabled={disabled}
       onClick={() => onChange({ type: "bool", value: !checked })}
-      className="group inline-flex items-center gap-2 rounded-full text-xs text-slate-200 outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
+      className="group inline-flex items-center min-h-10 gap-2 rounded-full pr-3 text-xs text-slate-200 outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
     >
       <span
         className={`relative h-5 w-9 rounded-full transition ${checked ? "bg-sky-400" : "bg-white/20"}`}
@@ -238,12 +238,12 @@ function ChoiceControl({
       role="radiogroup"
       aria-labelledby={`${id}-label`}
       aria-describedby={`${id}-description`}
-      className="grid gap-1.5"
+      className="grid"
     >
       {definition.kind.options.map((option) => (
         <label
           key={option}
-          className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-sm text-slate-200 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
+          className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-2 text-sm text-slate-200 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
         >
           <input
             type="radio"
@@ -252,7 +252,7 @@ function ChoiceControl({
             checked={selected === option}
             disabled={disabled}
             onChange={() => onChange({ type: "choice", value: option })}
-            className="accent-sky-400"
+            className="h-4 w-4 accent-sky-400"
           />
           {localize(`${labelPrefix}.choice.${option}`)}
         </label>
@@ -288,7 +288,7 @@ function SeedSpecControl({
         value={selected}
         disabled={disabled}
         onChange={(event) => onChange(textValue(event.currentTarget.value))}
-        className="h-8 max-w-full rounded-md border border-white/15 bg-white/10 px-2 text-sm text-white outline-none focus:border-white/40"
+        className="h-10 max-w-full rounded-md border border-white/15 bg-white/10 px-2 text-sm text-white outline-none focus:border-sky-300"
       >
         <option value="" className="bg-slate-900">
           Text seed “{textSeed}”
@@ -307,7 +307,7 @@ function SeedSpecControl({
       <button
         type="button"
         onClick={onOpenSeeds}
-        className="rounded-md border border-white/15 px-2 py-1 text-xs transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+        className="h-10 rounded-md border border-white/15 px-3 text-xs transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
       >
         Open seed workbench
       </button>
@@ -376,7 +376,7 @@ export function SettingsMenu({
             ref={closeButton}
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/15 px-3 py-1.5 text-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+            className="h-10 rounded-lg border border-white/15 px-3 text-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
           >
             Close
           </button>
@@ -404,7 +404,7 @@ export function SettingsMenu({
                   type="button"
                   onClick={() => settings.reset(ids)}
                   aria-label={reset}
-                  className="shrink-0 rounded-md px-2 py-1 text-xs text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+                  className="h-10 shrink-0 rounded-md px-3 text-xs text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
                 >
                   Reset
                 </button>
@@ -440,8 +440,8 @@ export function SettingsMenu({
                           )}
                           {isRenderer && (
                             <p className="mt-2 text-xs text-slate-400" data-active-backend>
-                              Requested: {localize(`settings.renderer_backend.choice.${requested}`)}
-                              {" · "}Active: {activeBackendLabel(activeBackend)}
+                              Asked for: {localize(`settings.renderer_backend.choice.${requested}`)}
+                              {" · "}Drawing now: {activeBackendLabel(activeBackend)}
                             </p>
                           )}
                         </>
@@ -533,7 +533,7 @@ export function SettingsMenu({
           <button
             type="button"
             onClick={() => settings.resetAll()}
-            className="rounded-lg border border-white/15 px-3 py-1.5 text-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+            className="h-10 rounded-lg border border-white/15 px-3 text-sm transition hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
           >
             Reset all
           </button>

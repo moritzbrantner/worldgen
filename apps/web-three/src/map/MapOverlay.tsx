@@ -29,7 +29,7 @@ function useLowRate(update: (seconds: number) => void, active = true) {
 }
 
 /** The north-up minimap in the corner (#195): explored tiles around the player, a scale. */
-function Minimap({ map }: { map: WorldMap }) {
+function Minimap({ map, onOpen }: { map: WorldMap; onOpen: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLowRate((seconds) => {
     map.tick(mapPose, seconds);
@@ -46,12 +46,17 @@ function Minimap({ map }: { map: WorldMap }) {
     drawMap(fitted.context, map, view, mapPose, fitted.ratio, { scaleMaxPixels: 70, north: true });
   });
   return (
-    <div className="pointer-events-none absolute bottom-5 right-4 z-10 overflow-hidden rounded-xl border border-white/20 bg-slate-950/80 shadow-lg">
-      <canvas ref={canvas} data-minimap className="block h-44 w-44" aria-label="Minimap" />
-      <div className="absolute left-2 top-1.5 text-[10px] font-medium uppercase tracking-[0.16em] text-slate-200 [text-shadow:0_1px_2px_#020617]">
-        M map
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Open the map (M)"
+      className="absolute bottom-5 right-4 z-10 overflow-hidden rounded-xl border border-white/20 bg-slate-950/80 shadow-lg transition hover:border-white/60 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+    >
+      <canvas ref={canvas} data-minimap className="block h-32 w-32 sm:h-44 sm:w-44" />
+      <span className="absolute left-2 top-1.5 text-[11px] font-medium text-white [text-shadow:0_1px_2px_#020617]">
+        Map (M)
+      </span>
+    </button>
   );
 }
 
@@ -182,7 +187,7 @@ function LargeMap({
           <button
             type="button"
             onClick={() => zoomAt(1 / 1.5)}
-            className="h-8 w-8 rounded-lg border border-white/15 bg-white/10 transition hover:bg-white/15"
+            className="h-10 w-10 rounded-lg border border-white/15 bg-white/10 transition hover:bg-white/15"
             aria-label="Zoom in"
           >
             +
@@ -190,7 +195,7 @@ function LargeMap({
           <button
             type="button"
             onClick={() => zoomAt(1.5)}
-            className="h-8 w-8 rounded-lg border border-white/15 bg-white/10 transition hover:bg-white/15"
+            className="h-10 w-10 rounded-lg border border-white/15 bg-white/10 transition hover:bg-white/15"
             aria-label="Zoom out"
           >
             −
@@ -203,14 +208,14 @@ function LargeMap({
                 requestDraw();
               }
             }}
-            className="h-8 rounded-lg border border-white/15 bg-white/10 px-3 transition hover:bg-white/15"
+            className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 transition hover:bg-white/15"
           >
             Centre
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="h-8 rounded-lg bg-white px-3 font-semibold text-slate-950 transition hover:bg-slate-200"
+            className="h-10 rounded-lg bg-white px-3 font-semibold text-slate-950 transition hover:bg-slate-200"
           >
             Close
           </button>
@@ -269,6 +274,14 @@ export function MapOverlay({ map, worldLabel }: { map: WorldMap; worldLabel: str
     relock.current = false;
   }, []);
 
+  const openMap = useCallback(() => {
+    // Not null where there is no pointer lock at all: undefined there.
+    relock.current = document.pointerLockElement != null;
+    // The map pans with the mouse: free it.
+    if (relock.current) document.exitPointerLock();
+    setOpen(true);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const action = mapKeyAction(event, open);
@@ -278,18 +291,15 @@ export function MapOverlay({ map, worldLabel }: { map: WorldMap; worldLabel: str
         close(action === "toggle");
         return;
       }
-      relock.current = document.pointerLockElement !== null;
-      // The map pans with the mouse: free it.
-      if (relock.current) document.exitPointerLock();
-      setOpen(true);
+      openMap();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, close]);
+  }, [open, close, openMap]);
 
   return (
     <>
-      <Minimap map={map} />
+      <Minimap map={map} onOpen={openMap} />
       {open && <LargeMap map={map} worldLabel={worldLabel} onClose={() => close(false)} />}
     </>
   );

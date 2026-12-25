@@ -3,14 +3,102 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // The page's script did not arrive, or this browser cannot read it: say so. Once it runs,
+      // it replaces #boot-status and reports its own errors.
+      addEventListener(
+        "error",
+        function (event) {
+          var status = document.getElementById("boot-status");
+          var script = event.target && event.target.tagName === "SCRIPT";
+          if (!status || !(script || (event.filename || "").indexOf(location.origin) === 0)) return;
+          status.textContent =
+            "The page could not start. Check your connection and reload. If that does not help, open it in a current version of Chrome, Edge, Firefox or Safari.";
+        },
+        true,
+      );
+    </script>
+    <title>worldgen: walk through a generated world</title>
     <meta
       name="description"
-      content="A Rust/WASM procedural world-generation tech demo rendered with WebGPU and explored with Rapier physics."
+      content="Type any word and walk through the landscape it makes: forests, rivers, rocks and houses, generated in your browser with Rust, WebAssembly and WebGPU."
     />
-    <title>worldgen</title>
+    <meta name="theme-color" content="#0b1220" />
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <link rel="canonical" href="https://moritzbrantner.github.io/worldgen/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="worldgen" />
+    <meta property="og:url" content="https://moritzbrantner.github.io/worldgen/" />
+    <meta property="og:title" content="worldgen: walk through a generated world" />
+    <meta
+      property="og:description"
+      content="Type any word and walk through the landscape it makes: forests, rivers, rocks and houses, generated in your browser."
+    />
+    <meta
+      property="og:image"
+      content="https://moritzbrantner.github.io/worldgen/social-preview.jpg"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A generated valley: a river below a rock cliff, between pines and a lake"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      /* What stands here until the page's own styles and script have arrived. */
+      #boot {
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        height: 100vh;
+        max-width: 28rem;
+        padding: 2.5rem 1.5rem;
+        color: #fff;
+        font:
+          14px/1.5 Inter,
+          ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      #boot h1 {
+        margin: 0;
+        font-size: 3rem;
+        line-height: 1;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+      }
+      #boot p {
+        margin: 0.75rem 0 0;
+        color: #cbd5e1;
+      }
+      #boot a {
+        color: #7dd3fc;
+      }
+      @media (min-width: 640px) {
+        #boot {
+          padding-left: 3rem;
+        }
+      }
+    </style>
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="margin: 0; background: #0b1220">
+    <div id="root">
+      <div id="boot">
+        <h1>worldgen</h1>
+        <p>
+          Type any word and walk through the landscape it makes, generated in your browser.
+        </p>
+        <p id="boot-status" role="status">Loading the page…</p>
+        <noscript>
+          <p>This page needs JavaScript. Turn it on in the browser's settings, then reload.</p>
+        </noscript>
+        <p>
+          <a href="https://github.com/moritzbrantner/worldgen">Source code on GitHub</a>
+        </p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -182,41 +182,41 @@ export const SETTING_PRESENTATION: readonly PresentationEntry[] = [
 
 const STRINGS: Record<string, string> = {
   [CATEGORY_GRAPHICS]: "Graphics",
-  [CATEGORY_DEVELOPER]: "Developer / Experiments",
+  [CATEGORY_DEVELOPER]: "Developer",
   [CATEGORY_WORLD]: "World",
   "settings.group.world_generation": "World generation",
   "settings.seed_spec.label": "Seed spec",
   "settings.seed_spec.description":
-    "The saved hierarchical seed spec that generates the world, or the text seed. Specs are edited in the seed workbench.",
+    "What generates the world: the text seed, or a saved seed spec, which can give each region its own seeds. Make and edit specs in the seed workbench.",
   "settings.group.renderer": "Renderer",
   "settings.group.diagnostics": "Diagnostics",
-  "settings.renderer_backend.label": "Renderer backend",
+  "settings.renderer_backend.label": "Renderer",
   "settings.renderer_backend.description":
-    "render-engine draws the world on WebGPU, or its three-lighting port on WebGL 2. Automatic prefers WebGPU and falls back to WebGL 2. Applying a change restarts the renderer.",
-  "settings.renderer_backend.choice.auto": "Automatic (WebGPU, WebGL 2 fallback)",
+    "How the browser draws the world. WebGPU shows the most detail; WebGL 2 works in more browsers. Automatic takes WebGPU where it starts. A change restarts the renderer and puts you back at the start.",
+  "settings.renderer_backend.choice.auto": "Automatic (WebGPU, or WebGL 2 without it)",
   "settings.renderer_backend.choice.webgpu": "WebGPU only",
   "settings.renderer_backend.choice.webgl2": "WebGL 2",
   "settings.group.light": "Light",
   "settings.light_preset.label": "Outdoor light",
-  "settings.light_preset.description":
-    "Physically based sun, sky and exposure. Clear presets draw render-engine's atmosphere; overcast is an even cloud deck without direct sun.",
-  "settings.light_preset.choice.daylight": "Daylight: clear morning, sun high",
-  "settings.light_preset.choice.golden-hour": "Golden hour: clear afternoon, sun 6° up",
-  "settings.light_preset.choice.overcast": "Overcast: thick even cloud, no direct sun",
+  "settings.light_preset.description": "The sun and the sky. Changes at once.",
+  "settings.light_preset.choice.daylight": "Daylight: clear morning, high sun",
+  "settings.light_preset.choice.golden-hour":
+    "Golden hour: clear evening, low sun and long shadows",
+  "settings.light_preset.choice.overcast": "Overcast: grey sky, no shadows from the sun",
   "settings.diagnostics.label": "Diagnostics overlay",
   "settings.diagnostics.description":
-    "Frame time, streaming counts and renderer details. This session only.",
-  [CATEGORY_GRASS]: "Grass Lab",
+    "Shows frame time (ms), loaded terrain and renderer details over the world. Off again after a reload.",
+  [CATEGORY_GRASS]: "Grass",
   "settings.group.grass_lab": "Meadow",
-  "settings.grass_enabled.label": "Grass",
+  "settings.grass_enabled.label": "Show grass and flowers",
   "settings.grass_enabled.description":
-    "render-engine's grass field over the streamed chunks (meadow, short, dry and bank grass) with the greyhaven-meadow kit's flowers. This session only.",
+    "Turn it off for a faster picture. On again after a reload.",
   "settings.grass_quality.label": "Grass quality",
   "settings.grass_quality.description":
-    "How dense the grass is near you and how far it reaches: the field thins with distance to 60, 90 or 120 m, the kit's flowers to 28, 42 or 60 m.",
-  "settings.grass_quality.choice.low": "Low: integrated GPUs, 720p/30",
-  "settings.grass_quality.choice.medium": "Medium: GTX 1660 class, 1080p/60",
-  "settings.grass_quality.choice.high": "High: RTX 3060 Ti class, 1080p/60",
+    "How dense the grass is and how far it reaches: 60 m on low, 90 m on medium, 120 m on high. Lower is faster.",
+  "settings.grass_quality.choice.low": "Low: for integrated graphics",
+  "settings.grass_quality.choice.medium": "Medium: for a mid-range card (GTX 1660 class)",
+  "settings.grass_quality.choice.high": "High: for a fast card (RTX 3060 Ti class)",
 };
 
 export function localize(key: string): string {

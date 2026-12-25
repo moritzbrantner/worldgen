@@ -13,20 +13,25 @@ import { WorldMap } from "./map/worldMap";
 import { parseBenchmarkRoute } from "./player/benchmarkRoutes";
 import {
   attemptsText,
-  backendFailureText,
+  backendFailure,
   retryOnFreshCanvas,
   type Attempt,
+  type BackendFailure,
 } from "./render/backend";
 import { grassSource } from "./render/grassField";
 import type { FrameWork, LaneReport, RenderLane, StartedLane } from "./render/lane";
 import { WorldCanvas, type LaneFailure } from "./render/WorldCanvas";
 import { MainMenu } from "./menu/MainMenu";
+import { PageFailure } from "./menu/PageFailure";
+import { useLoadStep } from "./menu/useLoadStep";
+import { WorldHud } from "./menu/WorldHud";
 import { startsAtMenu, type LoadSample } from "./menu/readiness";
 import { playerStatus } from "./player/body";
 import { playerControl } from "./player/control";
+import { useCanWalk } from "./player/input";
 import { SeedWorkbench } from "./seeds/SeedWorkbench";
 import { SeedSpecStore } from "./seeds/seedSpecs";
-import { SETTING_IDS, textValue } from "./settings/definitions";
+import { choiceValue, SETTING_IDS, textValue } from "./settings/definitions";
 import { SettingsMenu } from "./settings/SettingsMenu";
 import { useWorldgenSettings } from "./settings/useWorldgenSettings";
 import { browserStorage, isBenchmark } from "./settings/worldgenSettings";
@@ -57,16 +62,6 @@ declare global {
     /** The camera's ground position and heading the maps draw (#195). */
     __worldgenMapPose?: MapPoseState;
   }
-}
-
-function rendererLabel(backend: RendererBackend, attempts: readonly Attempt[]): string {
-  if (backend === "initializing") {
-    return "renderer initializing";
-  }
-  if (backend === "webgpu") {
-    return "render-engine · WebGPU";
-  }
-  return attempts.length > 0 ? "render-engine · WebGL 2 fallback" : "render-engine · WebGL 2";
 }
 
 /** The lane's backend, device and work, for the diagnostics overlay. */
@@ -138,10 +133,9 @@ export function App() {
   const [activeSeed, setActiveSeed] = useState(seedInput);
   const [world, setWorld] = useState<WorldSnapshot>();
   const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(true);
   const [backend, setBackend] = useState<RendererBackend>("initializing");
   const [attempts, setAttempts] = useState<readonly Attempt[]>([]);
-  const [laneFailure, setLaneFailure] = useState<string>();
+  const [laneFailure, setLaneFailure] = useState<BackendFailure>();
   /**
    * Once the kits are read, those that could not be (#194): required, so an error rather than
    * stand-ins.
@@ -159,11 +153,15 @@ export function App() {
   /** The lane drawing the world the page asks for; none while another world is on its way. */
   const currentLane = useRef<RenderLane>(undefined);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const settingsButton = useRef<HTMLButtonElement>(null);
+  /** What had the focus before a dialog opened; it gets the focus back. */
+  const opener = useRef<Element>(null);
   const latestDiagnostics = useRef<WorldDiagnostics>(undefined);
 
   const physicsProbe = query.get("physics") === "probe";
   const benchmark = parseBenchmarkRoute(query.get("benchmark"));
+  const canWalk = useCanWalk();
+  /** A route or a fixed view (`?view=`, `?look=`) has the camera. */
+  const scripted = riverRoute || benchmark !== null || query.has("view") || query.has("look");
   // URL switches (?renderer=webgl2, ?diagnostics=1, …) are command-line
   // overlays inside the settings session, above saved and session values.
   const settingsState = useWorldgenSettings();
@@ -234,6 +232,7 @@ export function App() {
   }, []);
   const openSeeds = useCallback(() => {
     if (document.pointerLockElement) document.exitPointerLock();
+    opener.current ??= document.activeElement;
     setSettingsOpen(false);
     setSeedsOpen(true);
   }, []);
@@ -255,13 +254,15 @@ export function App() {
 
   useEffect(() => {
     playerControl.enabled = !menuOpen;
+    // Without a mouse the view keeps turning: nothing else would.
     playerControl.turning =
-      menuOpen && !entered && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      ((menuOpen && !entered) || (!canWalk && !scripted)) &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     return () => {
       playerControl.enabled = true;
       playerControl.turning = false;
     };
-  }, [menuOpen, entered]);
+  }, [menuOpen, entered, canWalk, scripted]);
   const openMenu = useCallback(() => {
     if (document.pointerLockElement) document.exitPointerLock();
     setMenuOpen(true);
@@ -271,10 +272,10 @@ export function App() {
     setEntered(true);
     // The browser gives the mouse away only right after a click or key; otherwise a click on the
     // world does it.
-    if (navigator.userActivation?.isActive) {
+    if (canWalk && navigator.userActivation?.isActive) {
       document.querySelector<HTMLCanvasElement>("[data-world-canvas] canvas")?.requestPointerLock();
     }
-  }, []);
+  }, [canWalk]);
   const chooseSeed = useCallback(
     (seed: string) => {
       setSeedInput(seed);
@@ -288,16 +289,19 @@ export function App() {
 
   const openSettings = useCallback(() => {
     if (document.pointerLockElement) document.exitPointerLock();
+    opener.current ??= document.activeElement;
     setSettingsOpen(true);
   }, []);
-  const closeSettings = useCallback(() => {
-    setSettingsOpen(false);
-    settingsButton.current?.focus();
-  }, []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const dialogOpen = settingsOpen || seedsOpen;
+  useEffect(() => {
+    if (dialogOpen) return;
+    if (opener.current instanceof HTMLElement) opener.current.focus();
+    opener.current = null;
+  }, [dialogOpen]);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     setError(undefined);
 
     void loadWorld(sourceKey, latestSource.current)
@@ -312,11 +316,6 @@ export function App() {
           return;
         }
         setError(reason instanceof Error ? reason.message : String(reason));
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
       });
 
     return () => {
@@ -344,6 +343,8 @@ export function App() {
       leftOut: work?.leftOut ?? 0,
     };
   }, []);
+
+  const load = useLoadStep(`${sourceKey}:${preference}`, sampleLoad, menuOpen || !scripted);
 
   const handleLane = useCallback(
     ({ lane, attempts: tried }: StartedLane) => {
@@ -373,13 +374,28 @@ export function App() {
         return;
       }
       setLaneFailure(
-        failure.attempts.length > 0
-          ? backendFailureText(failure.preference, failure.attempts)
-          : failure.reason,
+        backendFailure(
+          fallback ? "auto" : failure.preference,
+          fallback ? [...fallback.attempts, ...failure.attempts] : failure.attempts,
+          failure.reason,
+          currentLane.current !== undefined,
+        ),
       );
     },
-    [rendererBackend],
+    [rendererBackend, fallback],
   );
+  /** Leaves a renderer chosen in the settings or the address for the automatic one. */
+  const chooseAutomatic = () => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("renderer") || !settings) {
+      url.searchParams.delete("renderer");
+      window.location.assign(url);
+      return;
+    }
+    settings.stage(SETTING_IDS.rendererBackend, choiceValue("auto"));
+    settings.applyStaged();
+  };
+  const failed = error !== undefined || laneFailure !== undefined || kitErrors.length > 0;
   const diagnosticsVisible = useRef(diagnosticsEnabled);
   diagnosticsVisible.current = diagnosticsEnabled;
   const handleDiagnostics = useCallback((next: WorldDiagnostics) => {
@@ -420,93 +436,20 @@ export function App() {
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_#1e3a5f_0%,_#0b1220_65%)]" />
       )}
 
-      {!menuOpen && (
-        <section className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-3 p-4">
-          <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/75 p-3 shadow-lg backdrop-blur-md">
-            <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-slate-300">
-              <span>worldgen</span>
-              <span className="rounded-full border border-white/15 px-2 py-0.5 normal-case tracking-normal text-slate-200">
-                {rendererLabel(backend, attempts)}
-              </span>
-            </div>
-
-            <form
-              className="flex flex-wrap items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const trimmed = seedInput.trim();
-                if (trimmed) chooseSeed(trimmed);
-              }}
-            >
-              <label className="sr-only" htmlFor="seed">
-                World seed
-              </label>
-              <input
-                id="seed"
-                value={seedInput}
-                onChange={(event) => setSeedInput(event.currentTarget.value)}
-                className="h-10 w-44 rounded-lg border border-white/15 bg-white/10 px-3 text-sm text-white outline-none transition focus:border-white/40"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <button
-                type="submit"
-                disabled={loading}
-                className="h-10 rounded-lg bg-white px-3 text-sm font-semibold text-slate-950 transition hover:bg-slate-200 disabled:cursor-wait disabled:opacity-60"
-              >
-                Generate
-              </button>
-              <button
-                type="button"
-                onClick={chooseRandomSeed}
-                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
-              >
-                Random
-              </button>
-              <button
-                type="button"
-                onClick={openSeeds}
-                aria-haspopup="dialog"
-                aria-expanded={seedsOpen}
-                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
-              >
-                Seeds
-              </button>
-              <button
-                type="button"
-                onClick={openMenu}
-                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
-              >
-                Menu
-              </button>
-              <button
-                ref={settingsButton}
-                type="button"
-                onClick={openSettings}
-                aria-haspopup="dialog"
-                aria-expanded={settingsOpen}
-                className="h-10 rounded-lg border border-white/15 bg-white/10 px-3 text-sm font-medium transition hover:bg-white/15"
-              >
-                Settings
-              </button>
-            </form>
-
-            <p className="mt-2 text-xs text-slate-400">
-              WASD · mouse · Shift sprint · Space jump · M map · Esc unlock
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-white/15 bg-slate-950/70 px-3 py-2 text-right text-xs text-slate-300 backdrop-blur-md">
-            <div>
-              {world
-                ? activeSpec
-                  ? `seed spec ${worldLabel}`
-                  : `seed ${activeSeed}`
-                : "preparing world"}
-            </div>
-            <div>{world ? "streaming Rust → WASM chunks" : "Rust → WASM"}</div>
-          </div>
-        </section>
+      {!menuOpen && !failed && (
+        <WorldHud
+          worldLabel={worldLabel}
+          load={scripted ? null : load}
+          canWalk={canWalk}
+          inert={dialogOpen}
+          seedInput={seedInput}
+          onSeedInput={setSeedInput}
+          onSeed={chooseSeed}
+          onRandomSeed={chooseRandomSeed}
+          onOpenSeeds={openSeeds}
+          onOpenMenu={openMenu}
+          onOpenSettings={openSettings}
+        />
       )}
 
       {diagnosticsEnabled && diagnostics && (
@@ -515,22 +458,15 @@ export function App() {
         </pre>
       )}
 
-      {!menuOpen && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-5 z-10 flex justify-center">
-          <div className="rounded-full border border-white/15 bg-slate-950/65 px-4 py-2 text-xs text-slate-200 backdrop-blur-md">
-            Click the world to capture the mouse
-          </div>
-        </div>
-      )}
-
-      {!menuOpen && world && worldMap?.world === sourceKey && (
+      {!menuOpen && !failed && world && worldMap?.world === sourceKey && (
         <MapOverlay map={worldMap} worldLabel={worldLabel} />
       )}
 
-      {menuOpen && (
+      {menuOpen && !failed && (
         <MainMenu
-          sample={sampleLoad}
-          worldKey={`${sourceKey}:${preference}`}
+          load={load}
+          canWalk={canWalk}
+          inert={dialogOpen}
           worldLabel={worldLabel}
           fromSpec={activeSpec !== undefined}
           seed={activeSeed}
@@ -545,62 +481,39 @@ export function App() {
         />
       )}
 
-      {loading && !menuOpen && (
-        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-slate-950/25">
-          <div className="rounded-full border border-white/15 bg-slate-950/80 px-4 py-2 text-sm text-slate-200 backdrop-blur">
-            Generating {worldLabel}…
-          </div>
-        </div>
-      )}
-
-      {kitErrors.length > 0 && !laneFailure && !error && (
-        <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/90 p-6">
-          <div
-            role="alert"
-            data-kit-failure
-            className="max-w-2xl rounded-2xl border border-red-400/30 bg-red-950/30 p-5"
-          >
-            <h1 className="font-semibold text-red-100">Some assets could not load</h1>
-            <p className="mt-2 text-sm text-red-200/80">
-              Reload to retry the downloads. If you run Worldgen locally, use the commands below to
-              restore missing kits.
-            </p>
-            <button
-              type="button"
-              className="mt-3 rounded bg-red-100 px-3 py-1 text-slate-950"
-              onClick={() => window.location.reload()}
-            >
-              Reload world
-            </button>
-            <ul className="mt-3 max-h-60 space-y-1 overflow-y-auto font-mono text-xs break-words text-red-100/90">
-              {kitErrors.map((kitError) => (
-                <li key={kitError}>{kitError}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {laneFailure && !error && (
-        <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/90 p-6">
-          <div
-            role="alert"
-            data-render-failure
-            className="max-w-lg rounded-2xl border border-red-400/30 bg-red-950/30 p-5"
-          >
-            <h1 className="font-semibold text-red-100">The world cannot be drawn</h1>
-            <p className="mt-2 break-words text-sm text-red-200/80">{laneFailure}</p>
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/90 p-6">
-          <div className="max-w-lg rounded-2xl border border-red-400/30 bg-red-950/30 p-5">
-            <h1 className="font-semibold text-red-100">World generation failed</h1>
-            <p className="mt-2 break-words text-sm text-red-200/80">{error}</p>
-          </div>
-        </div>
+      {error !== undefined ? (
+        <PageFailure
+          kind="generation"
+          title="The world could not be generated"
+          text="The world generator did not load or did not finish."
+          steps={[
+            "Check your connection, then reload.",
+            "If it fails again, open the page in a current version of Chrome, Edge, Firefox or Safari.",
+          ]}
+          details={[error]}
+        />
+      ) : laneFailure ? (
+        <PageFailure
+          kind="render"
+          title={laneFailure.title}
+          text={laneFailure.text}
+          steps={laneFailure.steps}
+          details={laneFailure.details}
+          action={
+            rendererBackend === "auto"
+              ? undefined
+              : { label: "Use the automatic renderer", run: chooseAutomatic }
+          }
+        />
+      ) : (
+        kitErrors.length > 0 && (
+          <PageFailure
+            kind="kit"
+            title="Some of the world did not download"
+            text="Models or textures the world needs are missing. Check your connection, then reload."
+            details={kitErrors}
+          />
+        )
       )}
 
       {settingsOpen && settings && settingsState.snapshot && (

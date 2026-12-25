@@ -220,7 +220,7 @@ function AreaForm({
           Add area
         </button>
       </div>
-      <p className="text-[11px] text-slate-500">
+      <p className="text-[11px] text-slate-400">
         Area inside {parent.id}, in whole world units (min inclusive, max exclusive).
         {taken && " That id is taken."}
       </p>
@@ -310,7 +310,7 @@ function ImpactReview({
             ))}
           </ul>
         )}
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[11px] text-slate-400">
           Only chunks touching these areas are generated again; the rest of the world is kept.
         </p>
       </Section>
@@ -700,7 +700,7 @@ export function SeedWorkbench({
                       style={{ paddingLeft: `${0.5 + (depth.get(node.id) ?? 0) * 0.9}rem` }}
                     >
                       <span className="truncate font-mono">{node.id}</span>
-                      <span className="text-[10px] text-slate-500">{node.scale}</span>
+                      <span className="text-[10px] text-slate-400">{node.scale}</span>
                       <span className="ml-auto flex gap-1 text-[10px]">
                         {touched && (
                           <span className="text-amber-300" title="Changed by the pending edit">
@@ -730,11 +730,11 @@ export function SeedWorkbench({
                     <div className="flex flex-wrap items-baseline gap-2">
                       <h3 className="font-mono text-sm font-semibold">{current.id}</h3>
                       <span className="text-xs text-slate-400">{current.scale}</span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-400">
                         {current.bounds ? describeArea(current.bounds) : "unbounded"}
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
+                    <p className="mt-1 text-[11px] text-slate-400">
                       Pins fix a seed; locks protect accepted output. A pinned area can still change
                       when shared world context changes, and locked output is never replaced without
                       unlocking it.
@@ -755,7 +755,7 @@ export function SeedWorkbench({
                         }
                       />
                     </div>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-400">
                       Without layer pins, every layer of this area and the areas inside it derives
                       from this seed.
                     </p>
@@ -763,7 +763,7 @@ export function SeedWorkbench({
 
                   <Section title="Layers">
                     <table className="w-full text-xs">
-                      <thead className="text-left text-[10px] uppercase tracking-wider text-slate-500">
+                      <thead className="text-left text-[10px] uppercase tracking-wider text-slate-400">
                         <tr>
                           <th className="py-1 font-medium">Layer</th>
                           <th className="font-medium">Effective seed</th>
@@ -828,7 +828,7 @@ export function SeedWorkbench({
                                   )}
                                 </div>
                               ) : (
-                                <span className="text-[11px] text-slate-500">not applied yet</span>
+                                <span className="text-[11px] text-slate-400">not applied yet</span>
                               )}
                             </td>
                           </tr>
@@ -909,7 +909,7 @@ export function SeedWorkbench({
           </div>
         )}
 
-        <footer className="border-t border-white/10 px-4 py-2 text-[11px] text-slate-500">
+        <footer className="border-t border-white/10 px-4 py-2 text-[11px] text-slate-400">
           {snapshot.persistent
             ? "Seed specs are saved on this device in the docs/seeds.md format; settings keep only which one is active."
             : "Seed specs are not saved: browser storage is unavailable."}

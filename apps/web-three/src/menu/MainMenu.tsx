@@ -8,20 +8,14 @@ import {
   type SettingId,
 } from "../settings/definitions";
 import type { SettingsSnapshot, WorldgenSettings } from "../settings/worldgenSettings";
-import {
-  nextStep,
-  progress,
-  showsWorld,
-  STEP_TEXT,
-  type LoadSample,
-  type LoadStep,
-} from "./readiness";
-
-/** How often the menu asks how far the world is (ms). */
-const SAMPLE_MS = 200;
+import { progress, showsWorld, STEP_TEXT } from "./readiness";
+import { Keys } from "./Keys";
+import type { Load } from "./useLoadStep";
 
 /** The settings worth a choice before playing; the settings menu has the rest. */
 const QUICK_SETTINGS: readonly SettingId[] = [SETTING_IDS.lightPreset, SETTING_IDS.grassQuality];
+
+const SOURCE_URL = "https://github.com/moritzbrantner/worldgen";
 
 const button =
   "h-11 rounded-lg border border-white/15 bg-white/10 px-4 text-sm font-medium transition hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none";
@@ -52,7 +46,7 @@ function QuickChoice({
         disabled={fixed}
         onChange={(event) => settings.set(id, choiceValue(event.currentTarget.value))}
         data-quick-setting={id}
-        className="h-10 w-full rounded-lg border border-white/15 bg-white/10 px-2 text-sm text-white outline-none focus:border-white/40 disabled:opacity-50"
+        className="h-10 w-full rounded-lg border border-white/15 bg-white/10 px-2 text-sm text-white outline-none focus:border-sky-300 disabled:opacity-50"
       >
         {definition.kind.options.map((option) => (
           <option key={option} value={option} className="bg-slate-900">
@@ -65,10 +59,12 @@ function QuickChoice({
 }
 
 type MainMenuProps = {
-  /** How far the world is, asked a few times a second. */
-  sample: () => LoadSample;
-  /** The world shown behind the menu; a new one loads from the first step. */
-  worldKey: string;
+  /** How far the world shown behind the menu is. */
+  load: Load;
+  /** The device has the mouse and keys the player needs. */
+  canWalk: boolean;
+  /** A dialog is open over the menu. */
+  inert: boolean;
   worldLabel: string;
   /** A saved seed spec makes the world, so there is no text seed to type. */
   fromSpec: boolean;
@@ -90,8 +86,9 @@ type MainMenuProps = {
  * at once.
  */
 export function MainMenu({
-  sample,
-  worldKey,
+  load,
+  canWalk,
+  inert,
   worldLabel,
   fromSpec,
   seed,
@@ -104,29 +101,13 @@ export function MainMenu({
   onOpenSeeds,
   onPlay,
 }: MainMenuProps) {
-  const [load, setLoad] = useState<{ key: string; step: LoadStep }>({
-    key: worldKey,
-    step: "world",
-  });
+  const { step, slow } = load;
   const [waiting, setWaiting] = useState(false);
   const [draft, setDraft] = useState(seed);
   const play = useRef<HTMLButtonElement>(null);
-  const step = load.key === worldKey ? load.step : "world";
 
   useEffect(() => setDraft(seed), [seed]);
   useEffect(() => play.current?.focus(), []);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setLoad((current) => {
-        const before = current.key === worldKey ? current.step : "world";
-        const after = nextStep(before, sample());
-        return current.key === worldKey && after === before
-          ? current
-          : { key: worldKey, step: after };
-      });
-    }, SAMPLE_MS);
-    return () => window.clearInterval(timer);
-  }, [worldKey, sample]);
   useEffect(() => {
     if (waiting && step === "ready") onPlay();
   }, [waiting, step, onPlay]);
@@ -150,6 +131,7 @@ export function MainMenu({
   return (
     <div
       data-main-menu
+      inert={inert}
       data-load-step={step}
       className="absolute inset-0 z-20 overflow-y-auto text-white"
     >
@@ -177,14 +159,14 @@ export function MainMenu({
           <p className="mt-2 text-sm text-slate-300">
             {fromSpec
               ? `A world from the seed spec “${worldLabel}”.`
-              : "Every seed is a world of its own. Pick one and walk in."}
+              : "Type any word and walk through the landscape it makes: forests, rivers, rocks and houses, generated in your browser."}
           </p>
         </header>
 
         {!fromSpec && (
           <div>
             <label htmlFor="menu-seed" className="text-xs text-slate-300">
-              World seed
+              World seed: the same word always makes the same world
             </label>
             <div className="mt-1 flex gap-2">
               <input
@@ -194,7 +176,7 @@ export function MainMenu({
                 onBlur={commitSeed}
                 autoComplete="off"
                 spellCheck={false}
-                className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-white/10 px-3 text-sm outline-none focus:border-white/40"
+                className="h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-white/10 px-3 text-sm outline-none focus:border-sky-300"
               />
               <button type="button" onClick={onRandomSeed} className={button}>
                 Random
@@ -210,7 +192,7 @@ export function MainMenu({
             data-play
             className="h-14 w-full rounded-xl bg-white text-lg font-semibold text-slate-950 transition hover:bg-slate-200 focus-visible:ring-4 focus-visible:ring-sky-300 focus-visible:outline-none"
           >
-            {waiting ? "Enter now" : resumed ? "Continue" : "Play"}
+            {waiting ? "Enter now" : resumed ? "Continue" : canWalk ? "Play" : "View the world"}
           </button>
           <div
             role="progressbar"
@@ -229,6 +211,28 @@ export function MainMenu({
             {STEP_TEXT[step]}
             {step === "ready" ? "" : waiting ? "… you enter as soon as it is ready." : "…"}
           </p>
+          {slow ? (
+            <p role="status" className="mt-1 text-xs text-amber-200">
+              This takes longer than usual. Slow connections and older graphics cards need more
+              time; reload the page if nothing changes.
+            </p>
+          ) : (
+            step !== "ready" &&
+            !resumed && (
+              <p className="mt-1 text-xs text-slate-300">
+                The first visit downloads about 20 MB and takes around half a minute.
+              </p>
+            )
+          )}
+          {!canWalk && (
+            <p
+              data-no-walking
+              className="mt-3 rounded-lg border border-amber-300/40 bg-amber-950/60 p-3 text-sm text-amber-100"
+            >
+              Walking needs a computer with a keyboard and a mouse. On this device you can look at
+              the world, try other seeds and open the map.
+            </p>
+          )}
         </div>
 
         {settings && snapshot && (
@@ -239,18 +243,35 @@ export function MainMenu({
           </div>
         )}
 
-        <div className="flex gap-2">
-          <button type="button" onClick={onOpenSettings} aria-haspopup="dialog" className={button}>
-            All settings
-          </button>
-          <button type="button" onClick={onOpenSeeds} aria-haspopup="dialog" className={button}>
-            Seed workbench
-          </button>
+        <div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-haspopup="dialog"
+              className={button}
+            >
+              All settings
+            </button>
+            <button type="button" onClick={onOpenSeeds} aria-haspopup="dialog" className={button}>
+              Seed workbench
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-slate-300">
+            The seed workbench gives each region of the world its own seeds.
+          </p>
         </div>
 
-        <p className="text-xs text-slate-400">
-          WASD to walk · mouse to look · Shift to sprint · Space to jump · M for the map · Esc frees
-          the mouse
+        {canWalk && <Keys />}
+
+        <p className="text-xs text-slate-300">
+          A demo of procedural world generation in Rust and WebAssembly, drawn with WebGPU.{" "}
+          <a
+            href={SOURCE_URL}
+            className="rounded text-sky-300 underline underline-offset-2 hover:text-sky-200 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none"
+          >
+            Source code on GitHub
+          </a>
         </p>
       </form>
     </div>

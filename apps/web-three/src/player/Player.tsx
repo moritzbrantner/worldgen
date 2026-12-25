@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from "./body";
 import { MENU_TURN, playerControl } from "./control";
+import { useCanWalk } from "./input";
 import { reviewViewParam, reviewViewRotation } from "../world/reviewView";
 
 type PlayerProps = {
@@ -47,6 +48,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) {
   const rigidBody = useRef<RapierRigidBody>(null);
+  /** Without a keyboard, a tap must not take a pointer that only Esc gives back. */
+  const canWalk = useCanWalk();
   const { world: physics, rapier } = useRapier();
   /**
    * Held at the spawn, without gravity, until Rapier has collision under it (#200). Let go before
@@ -265,7 +268,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
           restitution={0}
         />
       </RigidBody>
-      <PointerLockControls makeDefault selector="[data-world-canvas] canvas" />
+      {canWalk && <PointerLockControls makeDefault selector="[data-world-canvas] canvas" />}
     </>
   );
 }

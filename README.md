@@ -129,7 +129,9 @@ Controls: hold a mouse button and drag to look, `WASD` to move, `E`/`Space` up, 
 - Mouse: look
 - `Shift`: sprint
 - `Space`: jump
-- `Esc`: release pointer lock
+- `Esc`: free the mouse; the seed, menu and settings buttons come back with it
+
+There are no touch controls: a device without a mouse is told so, and its view turns by itself.
 
 ## Rendering and fallback
 
@@ -145,15 +147,17 @@ A north-up minimap in the corner shows the terrain the player has explored, and 
 
 The page opens at a menu (`apps/web-three/src/menu/`) with the world seed, Outdoor light, Grass quality and the way to all settings and the seed workbench. The world loads behind it from the first moment and becomes its backdrop once the land is drawn. **Play** pressed too soon waits until at most 5 % of the picture is missing (`readiness.ts`, from the lane's `leftOut` draws, whose shaders are still compiling) and then enters by itself; pressed again, it enters at once. **Menu** comes back to it; its keys do not reach the player.
 
+Until the script arrives, `index.html` says what the page is, and says so if the script fails. When the graphics, the generator or the kits cannot start, `PageFailure.tsx` covers the page with what happened, what to try and the errors.
+
 A page opened with any URL switch is a capture, a test or a benchmark and goes straight in; `?menu=on` and `?menu=off` decide. `apps/web-three/scripts/menu-smoke.py` plays through it as a first visit does.
 
 ## Settings
 
 The **Settings** button opens the ordinary settings menu, built on the shared settings foundation (`@moritzbrantner/settings-browser`, followed from its `browser-dist` branch; `bun.lock` records the exact commit). The foundation validates values and owns provenance, overlays and the persisted snapshot; `src/settings/` only declares Worldgen's definitions and maps the effective values to the renderer and world.
 
-- **Graphics → Renderer backend**: Automatic (WebGPU with the WebGL 2 fallback), WebGPU only, or WebGL 2. A device preference saved in `localStorage`; applying it restarts the renderer. The menu shows the requested and the active backend.
-- **Developer / Experiments**: the diagnostics overlay. It lasts for the session and is never saved.
-- **Grass Lab**: the meadow's settings and presets ([docs/grass-lab.md](docs/grass-lab.md)): Grass, and Grass quality, which also picks the grass field's view. They last for the session and are never saved.
+- **Graphics → Renderer**: Automatic (WebGPU with the WebGL 2 fallback), WebGPU only, or WebGL 2. A device preference saved in `localStorage`; applying it restarts the renderer. The menu shows the requested and the active backend.
+- **Developer**: the diagnostics overlay. It lasts for the session and is never saved.
+- **Grass**: the meadow's settings and presets ([docs/grass-lab.md](docs/grass-lab.md)): Show grass and flowers, and Grass quality, which also picks the grass field's view. They last for the session and are never saved.
 
 The URL switches below still apply. They are command-line overlays, so they win over saved and session values for that page load and the menu marks those controls "Set by URL". Section and global resets remove saved and session values but keep URL switches. A benchmark route (`?benchmark=1`, `square`, `walk`, `reverse` or `orbit`) neither loads nor saves preferences. Without usable storage, or with an unreadable saved snapshot, the menu says so and uses defaults.
 

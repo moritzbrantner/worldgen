@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  backendFailureText,
+  backendFailure,
   backendOrder,
   NoGraphicsBackendError,
   retryOnFreshCanvas,
@@ -81,7 +81,23 @@ describe("backend selection (#123)", () => {
     expect(failure).toBeInstanceOf(NoGraphicsBackendError);
     const attempts = (failure as NoGraphicsBackendError).attempts;
     expect(attempts.map((attempt) => attempt.backend)).toEqual(["webgpu"]);
-    expect(backendFailureText("webgpu", attempts)).toContain("?renderer=webgl2");
+    const shown = backendFailure("webgpu", attempts, "", false);
+    expect(shown.title).toBe("WebGPU did not start");
+    expect(shown.steps.join()).toContain("automatic renderer");
+    expect(shown.details.join()).toContain(attempts[0]!.reason);
+  });
+
+  test("a failure tells a browser without graphics from graphics lost while drawing", () => {
+    const attempts = [
+      { backend: "webgpu" as const, reason: "no WebGPU adapter" },
+      { backend: "webgl2" as const, reason: "no WebGL 2 context" },
+    ];
+    const none = backendFailure("auto", attempts, "", false);
+    expect(none.steps.join()).toContain("hardware acceleration");
+    expect(none.details).toEqual(["WebGPU: no WebGPU adapter; WebGL 2: no WebGL 2 context"]);
+    const lost = backendFailure("auto", [], "context lost", true);
+    expect(lost.title).not.toBe(none.title);
+    expect(lost.details).toEqual(["context lost"]);
   });
 
   test("a spoiled canvas asks for a fresh one on auto only", () => {

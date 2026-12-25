@@ -64,16 +64,51 @@ export function attemptsText(attempts: readonly Attempt[]): string {
     .join("; ");
 }
 
-/** What the player reads when no backend started: what was tried, why, and what to do. */
-export function backendFailureText(
+/** What the visitor reads when the world cannot be drawn. */
+export type BackendFailure = {
+  title: string;
+  text: string;
+  steps: readonly string[];
+  details: readonly string[];
+};
+
+/**
+ * Says why nothing draws and what to try. `drew`: the world was drawn before, so the browser can
+ * draw it and lost its graphics.
+ */
+export function backendFailure(
   preference: RendererPreference,
   attempts: readonly Attempt[],
-): string {
-  const advice =
-    preference === "webgpu"
-      ? "Retry, or choose WebGL 2 or Automatic in the settings (?renderer=webgl2)."
-      : "Turn on hardware acceleration in the browser settings, or restart the browser, then retry.";
-  return `This browser could not start the world's graphics. ${attemptsText(attempts)}. ${advice}`;
+  reason: string,
+  drew: boolean,
+): BackendFailure {
+  const details = attempts.length > 0 ? [attemptsText(attempts)] : [reason];
+  if (drew) {
+    return {
+      title: "The world stopped drawing",
+      text: "The browser lost its graphics. This can follow a graphics driver reset, or too little graphics memory.",
+      steps: ["Close other tabs and programs that use the graphics card, then reload."],
+      details,
+    };
+  }
+  if (preference !== "auto") {
+    return {
+      title: `${BACKEND_LABELS[preference]} did not start`,
+      text: `The settings or the address ask for ${BACKEND_LABELS[preference]} alone, and this browser cannot start it.`,
+      steps: ["Use the automatic renderer: it takes whichever of WebGPU and WebGL 2 works here."],
+      details,
+    };
+  }
+  return {
+    title: "This browser cannot draw the world",
+    text: "The world needs WebGPU or WebGL 2, and neither started here.",
+    steps: [
+      "Turn on hardware acceleration (also called graphics acceleration) in the browser's settings, then restart the browser.",
+      "Or open the page in a current version of Chrome, Edge, Firefox or Safari.",
+      "If it still fails, update the graphics driver or try another device.",
+    ],
+    details,
+  };
 }
 
 /**

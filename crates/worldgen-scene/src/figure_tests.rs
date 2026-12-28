@@ -10,6 +10,8 @@ fn seconds(clip: &str) -> f32 {
         "Sprint_Loop" => 0.6667,
         "Run_Fwd_Loop" => 0.6,
         "Jump_Land" => 1.2667,
+        "Climb_Up_Loop" | "Climb_Down_Loop" => 0.6,
+        "Climb_Left_Loop" | "Climb_Right_Loop" => 1.0,
         _ => 2.5,
     }
 }
@@ -19,6 +21,7 @@ fn walker(velocity: Vec3, grounded: bool) -> Walker {
         feet: Vec3::ZERO,
         velocity,
         grounded,
+        climbing: None,
     }
 }
 
@@ -35,29 +38,23 @@ fn names(gait: &Gait) -> Vec<&'static str> {
 #[test]
 fn walkers_unpack_and_broken_ones_are_left_out() {
     let packed = [
-        1.0,
-        2.0,
-        3.0,
-        4.0,
-        5.0,
-        6.0,
-        1.0, //
-        0.0,
-        0.0,
-        0.0,
-        f32::NAN,
-        0.0,
-        0.0,
-        1.0, //
-        9.0,
-        9.0,
-    ];
-    let expected = Walker {
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+        [9.0; WALKER_FLOATS],
+    ]
+    .concat();
+    let walks = Walker {
         feet: Vec3::new(1.0, 2.0, 3.0),
         velocity: Vec3::new(4.0, 5.0, 6.0),
         grounded: true,
+        climbing: None,
     };
-    assert_eq!(unpack_walkers(&packed), [expected]);
+    let climbs = Walker {
+        climbing: Some(Vec3::X),
+        ..walker(Vec3::ZERO, false)
+    };
+    assert_eq!(unpack_walkers(&packed[..packed.len() - 1]), [walks, climbs]);
     assert!(unpack_walkers(&[]).is_empty());
 }
 
@@ -133,6 +130,87 @@ fn a_step_is_no_fall_and_a_jump_is() {
     assert!(!names(&gait).contains(&LAND) && gait.fall == 0.0);
 }
 
+/// On a face of 75 degrees that rises towards +x.
+fn climber(up: f32, left: f32) -> (Walker, Vec3) {
+    let (sin, cos) = 75_f32.to_radians().sin_cos();
+    let rise = Vec3::new(cos, sin, 0.0);
+    // Facing +x, its left is -z.
+    let walker = Walker {
+        climbing: Some(Vec3::new(-sin, cos, 0.0)),
+        ..walker(rise * up - Vec3::Z * left, false)
+    };
+    (walker, rise)
+}
+
+#[test]
+fn a_climber_lies_along_the_face_and_plays_its_way() {
+    for (up, left, clips) in [
+        (0.0, 0.0, vec![HANG]),
+        (1.5, 0.0, vec!["Climb_Up_Loop"]),
+        (-1.5, 0.0, vec!["Climb_Down_Loop"]),
+        (0.0, 1.5, vec!["Climb_Left_Loop"]),
+        (0.0, -1.5, vec!["Climb_Right_Loop"]),
+        (1.0, 1.0, vec!["Climb_Up_Loop", "Climb_Left_Loop"]),
+    ] {
+        let mut gait = Gait::default();
+        run(&mut gait, &walker(Vec3::X * 8.0, true), 1.0);
+        let (walker, rise) = climber(up, left);
+        run(&mut gait, &walker, 2.0);
+        let played = gait.plays(seconds);
+        let heavy: Vec<_> = played.iter().filter(|(.., w)| *w > 0.01).collect();
+        let names: Vec<_> = heavy.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(names, clips, "{up} up, {left} left");
+        let weights: f32 = played.iter().map(|(.., w)| w).sum();
+        assert!((weights - 1.0).abs() < 1e-5);
+        // Upright along the face, looking into it, and as far off as the clips are made for.
+        let placed = gait.placed();
+        assert!(placed.transform_vector3(Vec3::Y).distance(rise) < 1e-3);
+        let normal = walker.climbing.unwrap();
+        assert!(placed.transform_vector3(Vec3::Z).distance(-normal) < 1e-3);
+        assert!(placed.transform_point3(Vec3::Z * FACE).length() < 1e-3);
+    }
+}
+
+/// A round of the hands covers the clip's own distance, however fast it climbs.
+#[test]
+fn holds_stay_put() {
+    for (up, left, metres) in [(1.6, 0.0, 0.54), (-0.9, 0.0, 0.54), (0.0, 1.6, 0.75)] {
+        let mut gait = Gait::default();
+        let (walker, _) = climber(up, left);
+        run(&mut gait, &walker, 2.0);
+        let (mut rounds, mut last) = (0.0, gait.reach);
+        for _ in 0..600 {
+            gait.advance(&walker, FRAME, seconds);
+            rounds += (gait.reach - last).rem_euclid(1.0);
+            last = gait.reach;
+        }
+        let covered = up.abs().max(left) * 600.0 * FRAME / rounds;
+        assert!((covered - metres).abs() < 0.01, "{covered} m, not {metres}");
+    }
+}
+
+/// Taking hold and letting go move the figure over, they do not throw it there.
+#[test]
+fn it_takes_hold_and_walks_on_smoothly() {
+    let mut gait = Gait::default();
+    let ahead = walker(Vec3::X * 8.0, true);
+    let (climbs, _) = climber(1.5, 0.0);
+    run(&mut gait, &ahead, 1.0);
+    for walker in [climbs, ahead] {
+        for _ in 0..120 {
+            let before = gait.root;
+            gait.advance(&walker, FRAME, seconds);
+            assert!(gait.root.distance(before) < 0.08);
+        }
+        assert!(gait.drift.length() < 1e-3);
+    }
+    assert!(gait.climb == 0.0 && gait.lean.abs() < 1e-3);
+    // From a face into the air it falls, and lands no landing on a face.
+    run(&mut gait, &walker(-Vec3::Y * 8.0, false), 0.6);
+    run(&mut gait, &climbs, 1.0);
+    assert!(!names(&gait).contains(&LAND) && gait.fall == 0.0);
+}
+
 fn layer(world: &mut World) -> Option<FigureLayer> {
     let (kits, missing) = Kits::dir(&fetched_dir(), [KitLayer::Figures]);
     if !missing.is_empty() {
@@ -201,5 +279,44 @@ fn planted_feet_go_at_the_clips_speeds() {
             (planted / speed - 1.0).abs() < 0.08,
             "{name}: {planted} m/s, not {speed}"
         );
+    }
+}
+
+/// The kit's climbing cycles do keep their holds at the speeds [`CLIMBS`] names, on a face
+/// [`FACE`] before the figure: while a hand holds, it goes back along the face that fast, and its
+/// fingers reach the face.
+#[test]
+fn holds_go_at_the_clips_speeds() {
+    let Some(layer) = layer(&mut World::mirrored()) else {
+        return;
+    };
+    let skeleton = &layer.model.skins[0].skeleton;
+    let hand = skeleton.joint("hand_l").expect("the left hand");
+    let bind = skeleton.joints()[hand].inverse_bind.inverse();
+    let ways = [Vec3::Y, -Vec3::Y, Vec3::X, -Vec3::X];
+    for ((name, speed), way) in CLIMBS.into_iter().zip(ways) {
+        let clip = layer.clips.iter().find(|c| c.name() == name).unwrap();
+        let steps = 120;
+        let dt = clip.duration() / steps as f32;
+        let path: Vec<Vec3> = (0..=steps)
+            .map(|i| {
+                let mut pose = layer.rest.clone();
+                clip.sample(i as f32 * dt, &mut pose).unwrap();
+                (skeleton.palette(&pose)[hand] * bind).transform_point3(Vec3::ZERO)
+            })
+            .collect();
+        let mut speeds: Vec<f32> = path
+            .windows(2)
+            .map(|step| (step[0] - step[1]).dot(way) / dt)
+            .collect();
+        speeds.sort_by(f32::total_cmp);
+        // It holds for more than half of the cycle.
+        let held = speeds[speeds.len() * 6 / 10];
+        assert!(
+            (held / speed - 1.0).abs() < 0.08,
+            "{name}: {held} m/s, not {speed}"
+        );
+        let nearest = path.iter().map(|p| FACE - p.z).fold(f32::MAX, f32::min);
+        assert!((0.0..0.12).contains(&nearest), "{name}: {nearest} m off");
     }
 }

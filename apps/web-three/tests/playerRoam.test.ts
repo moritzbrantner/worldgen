@@ -33,7 +33,9 @@ describe("the stuck watch", () => {
       return watch.events[0]?.kind;
     };
     expect(held([contact([-1, 0, 0])])).toBe("wall");
-    expect(held([contact([-0.95, 0.3, 0])])).toBe("cliff");
+    // Ground at 72 degrees is there to climb, a roof is not.
+    expect(held([contact([-0.95, 0.3, 0], "ground")])).toBe("climb");
+    expect(held([contact([-0.95, 0.3, 0], "building")])).toBe("wall");
     expect(held([contact([-1, 0, 0])], 0.2)).toBe("step");
     // The ground under it does not stand against it.
     expect(held([contact([0, 1, 0], "ground")])).toBe("snag");
@@ -97,7 +99,11 @@ describe("the player's figure", () => {
     expect(walkers().length).toBe(0);
     playerStatus.holding = false;
     expect(walkers().length).toBe(WALKER_FLOATS);
-    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 1]);
+    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 1, 0, 0, 0]);
+    playerStatus.grounded = false;
+    playerStatus.climbing = [0, 0.25, -1];
+    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 0, 0, 0.25, -1]);
+    playerStatus.climbing = null;
     playerStatus.seen = false;
     expect(walkers().length).toBe(0);
   });

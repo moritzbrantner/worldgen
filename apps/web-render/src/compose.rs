@@ -606,7 +606,7 @@ impl Composition {
     }
 
     /// The people walking from the next frame on (`docs/player.md`): packed
-    /// [`worldgen_scene::figure::WALKER_FLOATS`] floats each (feet, velocity, grounded); empty for
+    /// [`worldgen_scene::figure::WALKER_FLOATS`] floats each (feet, velocity, grounded, the face it climbs); empty for
     /// none, as while the player looks through its own eyes.
     pub fn set_walkers(&mut self, packed: &[f32]) {
         self.walkers = worldgen_scene::figure::unpack_walkers(packed);

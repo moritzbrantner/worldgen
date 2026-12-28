@@ -1,9 +1,9 @@
 const KEYS: readonly (readonly [keys: string, does: string])[] = [
-  ["W A S D", "run"],
+  ["W A S D", "run, and climb a cliff"],
   ["Mouse", "look around"],
   ["Shift", "run faster"],
   ["C", "stroll"],
-  ["Space", "jump"],
+  ["Space", "jump, or let go of a cliff"],
   ["V", "own eyes or from behind"],
   ["B", "collision shapes"],
   ["M", "map"],

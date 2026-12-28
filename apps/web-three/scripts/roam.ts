@@ -6,7 +6,8 @@
 //       [--out report.json] [SEED...]
 //
 // Prints a table of what held the player and exits non-zero when it was trapped, fell out of the
-// world, did not take a step or was held by nothing; walls, trunks and cliffs are as they should be.
+// world, did not take a step or a climb, or was held by nothing; walls and trunks are as they
+// should be.
 import { parseArgs } from "node:util";
 import {
   initSync,
@@ -19,7 +20,7 @@ import { fetchKits } from "../src/render/compositionProtocol";
 import type { RockTable } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { centreAboveFeet } from "../src/player/body";
-import { playerCapsule, WalkingBody, type SolidData } from "../src/player/movement";
+import { climbSpeed, playerCapsule, WalkingBody, type SolidData } from "../src/player/movement";
 import { Roamer } from "../src/player/roam";
 import { StuckWatch, type StuckEvent } from "../src/player/stuck";
 import { rockColliders, treeColliders, type PlacedCollider } from "../src/world/sceneryColliders";
@@ -174,6 +175,7 @@ function roam(seed: string) {
   stand(startX, startZ);
 
   let [falls, metres, asked, floated, farthest] = [0, 0, 0, 0, 0];
+  let [climbed, climbs, drops] = [0, 0, 0];
   let stuck: StuckEvent | null = null;
   let last = walker.position;
   const steps = Math.round(Number(values.seconds) / STEP);
@@ -197,12 +199,34 @@ function roam(seed: string) {
       continue;
     }
     if (drive.x !== 0 || drive.z !== 0) asked += drive.speed * STEP;
-    if (!walker.grounded) floated += STEP;
+    if (walker.climbing) climbed += STEP;
+    else if (!walker.grounded) floated += STEP;
+    const before = walker.climbing;
     walker.drive(drive, STEP);
-    stuck = watch.step(drive, STEP, walker.position, walker.contacts, (way) => walker.rise(way));
+    if (!before && walker.climbing) climbs += 1;
+    if (before && !walker.climbing && !walker.grounded) drops += 1;
+    stuck = watch.step(
+      drive,
+      STEP,
+      walker.position,
+      walker.contacts,
+      (way) => walker.rise(way),
+      walker.climbing ? climbSpeed(drive.speed) : 0,
+    );
   }
   world.free();
-  return { seed, metres, asked, floated, farthest, falls, ...roamer.report, stuck: watch.events };
+  const climbing = { climbed, climbs, drops };
+  return {
+    seed,
+    metres,
+    asked,
+    floated,
+    farthest,
+    falls,
+    ...climbing,
+    ...roamer.report,
+    stuck: watch.events,
+  };
 }
 
 /** What held it and what that was: `wall tree:3:1`. */
@@ -220,6 +244,7 @@ const reports = seeds.map((seed) => {
     `\n${seed}: ${report.metres.toFixed(0)} m of ${report.asked.toFixed(0)} m asked, ` +
       `${report.reached} waypoints reached, ${report.missed.length} missed, ` +
       `${report.traps.length} traps, ${report.falls} falls, ` +
+      `${report.climbs} climbs in ${report.climbed.toFixed(0)} s (${report.drops} let go in the air), ` +
       `${report.floated.toFixed(0)} s in the air, ${report.farthest.toFixed(0)} m from the start (${((performance.now() - started) / 1000).toFixed(0)} s)`,
   );
   for (const [name, count] of [...counts].sort((a, b) => b[1] - a[1])) {
@@ -233,6 +258,6 @@ const reports = seeds.map((seed) => {
 if (values.out) await Bun.write(values.out, JSON.stringify(reports, null, 1));
 const bad = reports.some(
   ({ traps, falls, stuck }) =>
-    traps.length > 0 || falls > 0 || stuck.some(({ kind }) => kind === "step" || kind === "snag"),
+    traps.length > 0 || falls > 0 || stuck.some(({ kind }) => kind !== "wall"),
 );
 process.exit(bad ? 1 : 0);

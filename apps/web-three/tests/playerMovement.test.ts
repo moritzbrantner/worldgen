@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { dirname } from "node:path";
 import { CENTRE_ABOVE_FEET } from "../src/player/body";
 import {
+  climbSpeed,
   playerCapsule,
   solidOf,
   STEP_HEIGHT,
@@ -51,7 +52,14 @@ function course(x: number, ...solids: { desc: unknown; data?: SolidData }[]) {
       walker.drive(drive, STEP);
       world.step();
       walker.sense();
-      watch.step(drive, STEP, walker.position, walker.contacts, (way) => walker.rise(way));
+      watch.step(
+        drive,
+        STEP,
+        walker.position,
+        walker.contacts,
+        (way) => walker.rise(way),
+        walker.climbing ? climbSpeed(drive.speed) : 0,
+      );
     }
     return walker;
   };
@@ -64,14 +72,18 @@ const block = (height: number) => ({
   data: { solid: "building" } as SolidData,
 });
 
-/** A slope of `degrees` rising from x = 2 on, 30 m along it. */
-function slope(degrees: number) {
+/** A slope of `degrees` rising from x = 2 on, `long` metres along it, level ground on top. */
+function slope(degrees: number, long = 30, solid: SolidData["solid"] = "ground") {
   const angle = (degrees * Math.PI) / 180;
-  const [x, y] = [2 + 30 * Math.cos(angle), 30 * Math.sin(angle)];
-  const points = [2, 0, -20, 2, 0, 20, x, y, -20, x, y, 20, x, -1, -20, x, -1, 20];
+  const [x, y] = [2 + long * Math.cos(angle), long * Math.sin(angle)];
+  const end = x + 30;
+  const points = [2, 0, x, y, end, y, end, -1, 2, -1];
+  const sides = [-20, 20].flatMap((z) =>
+    [0, 2, 4, 6, 8].flatMap((i) => [points[i] ?? 0, points[i + 1] ?? 0, z]),
+  );
   return {
-    desc: R.ColliderDesc.convexHull(new Float32Array(points)),
-    data: { solid: "ground" } as SolidData,
+    desc: R.ColliderDesc.convexHull(new Float32Array(sides)),
+    data: { solid } as SolidData,
   };
 }
 
@@ -98,15 +110,72 @@ describe("the player's body", () => {
     expect(Math.hypot(position[0] - from[0]!, position[1] - from[1]!)).toBeLessThan(0.02);
   });
 
-  test("goes up what it can stand on, at its speed along the ground, and no cliff", () => {
+  test("goes up what it can stand on, at its speed along the ground", () => {
     const climb = course(0, slope(45));
     climb.go(EAST, 1);
     const before = feet(climb.walker);
     expect(feet(climb.go(EAST, 1)) - before).toBeCloseTo(8 * Math.SQRT1_2, 0);
+  });
 
-    const cliff = course(0, slope(75));
-    expect(feet(cliff.go(EAST, 3))).toBeLessThan(0.3);
-    expect(cliff.watch.events.map(({ kind }) => kind)).toContain("cliff");
+  test("climbs a cliff at its own pace and walks on over its edge", () => {
+    for (const degrees of [65, 75, 80]) {
+      const { go, watch } = course(0, slope(degrees, 6));
+      go(EAST, 1);
+      const face = go(EAST, 1).climbing!;
+      expect((Math.acos(face[1]) * 180) / Math.PI).toBeCloseTo(degrees, 0);
+      const before = [...go(EAST, STEP).position];
+      const { position } = go(EAST, 1);
+      const went = Math.hypot(position[0] - before[0]!, position[1] - before[1]!);
+      expect(went).toBeCloseTo(climbSpeed(8), 1);
+      const top = go(EAST, 3);
+      expect(top.climbing).toBeNull();
+      expect(top.grounded).toBe(true);
+      expect(feet(top)).toBeCloseTo(6 * Math.sin((degrees * Math.PI) / 180), 1);
+      expect(watch.events).toEqual([]);
+    }
+  });
+
+  test("hangs on a cliff, goes across it, and down it to the ground", () => {
+    const { go, walker } = course(0, slope(75, 12));
+    go(EAST, 4);
+    const hung = [...go(STILL, 0.5).position];
+    const still = go(STILL, 2);
+    expect(still.climbing).not.toBeNull();
+    expect(Math.hypot(...still.position.map((v, i) => v - hung[i]!))).toBeLessThan(0.02);
+    // The figure's feet are on the face, a leg's length down it.
+    const [x, y] = still.feet;
+    const angle = (75 * Math.PI) / 180;
+    expect((x - 2) * Math.sin(angle) - y * Math.cos(angle)).toBeCloseTo(0, 1);
+    expect(y).toBeLessThan(hung[1]! - 0.7);
+
+    go({ x: 0, z: 1, speed: 8, jump: false }, 1);
+    expect(walker.climbing).not.toBeNull();
+    expect(walker.position[2] - hung[2]!).toBeCloseTo(climbSpeed(8), 0);
+    expect(walker.position[1]).toBeCloseTo(hung[1]!, 1);
+
+    const back = go({ x: -1, z: 0, speed: 8, jump: false }, 6);
+    expect(back.climbing).toBeNull();
+    expect(back.position[0]).toBeLessThan(1);
+    expect(feet(back)).toBeCloseTo(0, 1);
+  });
+
+  test("lets go of a cliff with a jump", () => {
+    const { go } = course(0, slope(75, 12));
+    const high = go(EAST, 4).position[1];
+    const off = go({ ...STILL, jump: true }, STEP);
+    expect(off.climbing).toBeNull();
+    expect(off.velocity[0]).toBeLessThan(-2);
+    const down = go(STILL, 2);
+    expect(down.position[1]).toBeLessThan(high - 2);
+    expect(down.climbing).toBeNull();
+  });
+
+  test("climbs no wall, no roof and no trunk", () => {
+    for (const solid of [slope(86, 6), slope(75, 6, "building"), slope(75, 6, "tree")]) {
+      const { go, watch } = course(0, solid);
+      expect(feet(go(EAST, 3))).toBeLessThan(0.3);
+      expect(watch.events.map(({ kind }) => kind)).toEqual(["wall"]);
+    }
   });
 
   test("does not take off over a crest", () => {

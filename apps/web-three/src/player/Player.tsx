@@ -21,7 +21,7 @@ import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from 
 import { CollisionView } from "./CollisionView";
 import { MENU_TURN, playerControl } from "./control";
 import { useCanWalk } from "./input";
-import { WalkingBody, type Drive } from "./movement";
+import { climbSpeed, WalkingBody, type Drive } from "./movement";
 import { Roamer } from "./roam";
 import { StuckWatch, type StuckEvent } from "./stuck";
 import { CameraBoom, EYES, playerView } from "./view";
@@ -237,8 +237,13 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       wanted.current = roaming;
     }
     walker.drive(drive, timestep);
-    lastStuck.current = watch.step(drive, timestep, walker.position, walker.contacts, (way) =>
-      walker.rise(way),
+    lastStuck.current = watch.step(
+      drive,
+      timestep,
+      walker.position,
+      walker.contacts,
+      (way) => walker.rise(way),
+      walker.climbing ? climbSpeed(drive.speed) : 0,
     );
   });
 
@@ -253,6 +258,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     playerStatus.velocity = walker.pace;
     playerStatus.grounded = walker.grounded;
     playerStatus.feet = walker.feet;
+    playerStatus.climbing = walker.climbing;
     playerStatus.contacts = walker.contacts;
     playerStatus.holding = holding.current;
 
@@ -292,7 +298,9 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       camera.rotation.y -= MENU_TURN * Math.min(delta, 0.1);
     }
 
-    vectors.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    // On a cliff the keys go by it, not by the camera: up, down and across.
+    if (walker.climbing) vectors.forward.set(...walker.climbing).negate();
+    else vectors.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     vectors.forward.y = 0;
     vectors.forward.normalize();
     vectors.right.crossVectors(vectors.forward, vectors.up).normalize();

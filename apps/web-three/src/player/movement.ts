@@ -51,6 +51,16 @@ const RESPONSE = 14;
  * Games stop at 45 to 50, but the generated valleys have walls of 50 to 60 all round.
  */
 export const STANDS_ON = Math.cos((60 * Math.PI) / 180);
+/**
+ * The steepest face it climbs, hands and feet: 82 degrees, as its normal's upward share. Next to
+ * no generated ground is steeper than 80, and two more keep one steep triangle from ending a climb.
+ */
+export const CLIMBS_ON = Math.cos((82 * Math.PI) / 180);
+/**
+ * Ground flat enough for a climber to walk on again: 50 degrees. Less than it can walk up, so that
+ * a slope about that limit is not climbed and run by turns.
+ */
+const WALKS_AGAIN = Math.cos((50 * Math.PI) / 180);
 /** A rise people step up without thinking (m): a stair's tread, a kerb, a door sill. */
 export const STEP_HEIGHT = 0.35;
 /**
@@ -67,6 +77,23 @@ const SNAP = 10;
 const PACE = 15;
 /** Hung between steep surfaces this long (s), it can push off again as from the ground. */
 const PROPPED = 0.25;
+/**
+ * How long it presses against a face before it takes hold, and climbs over ground flat enough to
+ * walk on before it does (s): a lip in a slope is no climb, a ledge in a face no walk.
+ */
+const GRIP = 0.15;
+/** How squarely it must head for a face to take hold of it: within 60 degrees. */
+const HEADS_FOR = 0.5;
+/** How far before the capsule a face may be to hold on to (m), and how fast it closes in (m/s). */
+const ARM = 0.4;
+const CLOSE_IN = 1.5;
+/** Pushing off a face: away from it and up (m/s), and how long before it takes hold again (s). */
+const PUSH_OFF = 3.5;
+const LET_GO = 0.5;
+/** Where a climber's hands and feet are along the face from the capsule's centre, and aside (m). */
+const HOLDS = { hands: 0.45, feet: -0.65, aside: 0.2 };
+/** How quickly the figure takes the slope of the face under its holds (1/s). */
+const SETTLE = 10;
 /** How far below the capsule the figure's feet reach for the ground, as on a slope (m). */
 const FEET_REACH = 0.3;
 
@@ -75,6 +102,31 @@ const DOWN = { x: 0, y: -1, z: 0 };
 const UP = { x: 0, y: 1, z: 0 };
 
 type Vector = [number, number, number];
+
+const dot = (a: Readonly<Vector>, b: Readonly<Vector>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** `a`, `share` of `b` on. */
+const plus = (a: Readonly<Vector>, b: Readonly<Vector>, share = 1): Vector => [
+  a[0] + b[0] * share,
+  a[1] + b[1] * share,
+  a[2] + b[2] * share,
+];
+const unit = (a: Vector): Vector => plus([0, 0, 0], a, 1 / Math.hypot(...a));
+
+/** Along a face with this normal: straight up it, and level across it. */
+function faceWays([x, y, z]: Readonly<Vector>): { up: Vector; across: Vector } {
+  const flat = Math.max(Math.hypot(x, z), 1e-6);
+  return { up: [(-x * y) / flat, flat, (-z * y) / flat], across: [z / flat, 0, -x / flat] };
+}
+
+/** Whether a surface is one it climbs: ground and rock too steep to walk up, no wall or trunk. */
+export function climbable({ solid, normal }: Pick<Contact, "solid" | "normal">): boolean {
+  return (solid === "ground" || solid === "rock") && normal[1] < STANDS_ON && normal[1] > CLIMBS_ON;
+}
+
+/** How fast it climbs (m/s) at a drive's speed: 0.9 at a stroll, 1.6 at a run, 2.1 at a sprint. */
+export function climbSpeed(speed: number): number {
+  return Math.min(speed, 0.73 + 0.105 * speed);
+}
 
 /**
  * The player's collider. It slides: Rapier averages two colliders' friction by default, so the
@@ -116,8 +168,13 @@ export class WalkingBody {
   pace: Vector = [0, 0, 0];
   /** Standing on something it can stand on. */
   grounded = false;
+  /** The face it climbs, by its normal under the hands and feet; null while it does not. */
+  climbing: Vector | null = null;
   contacts: Contact[] = [];
-  /** Where the figure's feet go: the ground under the capsule when it stands, else its foot. */
+  /**
+   * Where the figure's feet go: the ground under the capsule when it stands, the foot of its length
+   * along the face when it climbs, else the capsule's foot.
+   */
   feet: Vector = [0, 0, 0];
   /** The ground it stands on: its normal, and how far under the capsule it is (m). */
   #ground: { normal: Vector; gap: number } | null = null;
@@ -125,6 +182,15 @@ export class WalkingBody {
   #rising = false;
   /** How long it has hung between surfaces too steep to stand on (s). */
   #propped = 0;
+  /** The surface it climbs on, as it touches it, and how far before the capsule it is (m). */
+  #hold: { normal: Vector; gap: number } | null = null;
+  /** From the capsule's centre to the figure's feet on the face. */
+  #foot: Vector = [0, 0, 0];
+  /** How long it has pressed against a face, or climbed ground flat enough to walk on (s). */
+  #pressed = 0;
+  #walkable = 0;
+  /** How long until it can take hold again (s). */
+  #letGo = 0;
   /** Where it was when last driven. */
   #was: Vector | null = null;
   readonly #sole: InstanceType<Rapier["Ball"]>;
@@ -151,8 +217,13 @@ export class WalkingBody {
     if (velocity.y < JUMP_SPEED / 4) this.#rising = false;
     const ground = this.#rising ? null : this.#standsOn(x, y, z);
     if (ground) this.#propped = 0;
-    this.grounded = ground !== null || this.#propped > PROPPED;
     this.#ground = ground;
+    if (this.climbing) {
+      this.grounded = false;
+      this.feet = plus(this.position, this.#foot);
+      return;
+    }
+    this.grounded = ground !== null || this.#propped > PROPPED;
     this.feet = [x, ground ? this.#groundAt(x, y, z, sole) : sole, z];
   }
 
@@ -161,10 +232,15 @@ export class WalkingBody {
    * controllers do (Unity's and Unreal's slope limit, step offset and ground snapping). On ground
    * it can stand on it goes along the ground, without gravity, so it neither creeps down a slope
    * nor flies off a crest. It does not push into what is steeper: pushed at 8 m/s, a cliff would
-   * send it up. A rise no higher than {@link STEP_HEIGHT} lifts it.
+   * send it up. A rise no higher than {@link STEP_HEIGHT} lifts it, and a face it heads for up to
+   * {@link CLIMBS_ON} it climbs.
    */
   drive(drive: Drive, seconds: number): void {
     this.#measure(seconds);
+    if (this.#takesHold(drive, seconds)) {
+      this.#climb(drive, seconds);
+      return;
+    }
     const jumps = drive.jump && this.grounded;
     const stands = this.grounded && !jumps;
     let [x, z] = [drive.x * drive.speed, drive.z * drive.speed];
@@ -198,6 +274,160 @@ export class WalkingBody {
     }
     this.body.setGravityScale(stands ? 0 : 1, false);
     this.body.setLinvel({ x, y, z }, true);
+  }
+
+  /** Whether it climbs in this step: takes hold of the face it heads for, or keeps its hold. */
+  #takesHold(drive: Drive, seconds: number): boolean {
+    this.#letGo = Math.max(0, this.#letGo - seconds);
+    if (!this.climbing) {
+      const face = this.#letGo > 0 || drive.speed <= 0 ? null : this.#facing(drive, HEADS_FOR);
+      // A contact comes and goes from step to step.
+      this.#pressed = Math.max(0, this.#pressed + (face ? seconds : -seconds));
+      if (!face || this.#pressed < GRIP || this.rise(drive) > 0) return false;
+      this.#hold = { normal: face, gap: 0 };
+      this.#walkable = 0;
+      this.#settle(1);
+      return true;
+    }
+    if (drive.jump) {
+      const [x, , z] = this.climbing;
+      const flat = Math.hypot(x, z);
+      const away = PUSH_OFF / flat;
+      this.body.setLinvel({ x: x * away, y: PUSH_OFF, z: z * away }, true);
+      this.#release(LET_GO);
+      this.grounded = false;
+      return false;
+    }
+    const last = this.#hold?.normal ?? this.climbing;
+    const touched = this.#facing(drive, Number.NEGATIVE_INFINITY, last);
+    this.#hold = touched ? { normal: touched, gap: 0 } : this.#reachFor(last);
+    const normal = this.#hold?.normal;
+    const walkable = normal !== undefined && normal[1] >= WALKS_AGAIN;
+    this.#walkable = walkable ? this.#walkable + seconds : 0;
+    // Down at the foot of it, or up over its edge, it walks on.
+    const flat = (this.#ground?.normal[1] ?? 0) >= WALKS_AGAIN;
+    const down = flat && drive.x * last[0] + drive.z * last[2] >= 0;
+    if (!normal || down || this.#walkable > GRIP) {
+      this.#release(0);
+      return false;
+    }
+    this.#settle(1 - Math.exp(-SETTLE * seconds));
+    return true;
+  }
+
+  #release(wait: number): void {
+    this.climbing = null;
+    this.#hold = null;
+    this.#pressed = 0;
+    this.#letGo = wait;
+    this.grounded = this.#ground !== null;
+  }
+
+  /**
+   * The normal of the climbable surface it touches that is most in `drive`'s way, by at least
+   * `squarely`; between two alike, the one most like `last`.
+   */
+  #facing(drive: Pick<Drive, "x" | "z">, squarely: number, last?: Vector): Vector | null {
+    let best: { normal: Vector; score: number } | null = null;
+    for (const contact of this.contacts) {
+      if (!climbable(contact)) continue;
+      const { normal } = contact;
+      const flat = Math.hypot(normal[0], normal[2]);
+      const against = -(normal[0] * drive.x + normal[2] * drive.z) / flat;
+      if (against < squarely) continue;
+      const score = against + (last ? dot(normal, last) / 2 : 0);
+      if (!best || score > best.score) best = { normal, score };
+    }
+    return best?.normal ?? null;
+  }
+
+  /** What is before it within arm's length where it touches no face, as over an edge. */
+  #reachFor(last: Vector): { normal: Vector; gap: number } | null {
+    const [x, y, z] = this.position;
+    const way = { x: -last[0], y: -last[1], z: -last[2] };
+    const hit = this.#cast({ x, y, z }, way, ARM);
+    if (!hit) return null;
+    const { x: nx, y: ny, z: nz } = hit.normal1;
+    const side = Math.sign(nx * last[0] + ny * last[1] + nz * last[2]) || 1;
+    const normal: Vector = [nx * side, ny * side, nz * side];
+    const gap = Math.max(0, hit.time_of_impact - CAPSULE_RADIUS * 0.05);
+    // Too steep, or no slope at all to climb along: it stays on what it had.
+    const climbs = normal[1] > CLIMBS_ON && Math.hypot(normal[0], normal[2]) > 0.05;
+    return { normal: climbs ? normal : last, gap };
+  }
+
+  /** Goes along the face without gravity: up it for the way into it, across it for the rest. */
+  #climb(drive: Drive, seconds: number): void {
+    if (!this.#hold) return;
+    const { normal, gap } = this.#hold;
+    const { up, across } = faceWays(normal);
+    const flat = Math.hypot(normal[0], normal[2]);
+    const into = -(drive.x * normal[0] + drive.z * normal[2]) / flat;
+    const aside = drive.x * across[0] + drive.z * across[2];
+    const speed = climbSpeed(drive.speed);
+    let wanted = plus(plus([0, 0, 0], up, into * speed), across, aside * speed);
+    // Walls, trunks and what is steeper stop it; pushed into them, it would slide up them.
+    for (const contact of this.contacts) {
+      if (contact.normal[1] >= STANDS_ON || climbable(contact)) continue;
+      const against = dot(wanted, contact.normal);
+      if (against >= -0.1) continue;
+      wanted = plus(wanted, contact.normal, -against);
+      wanted[1] = Math.min(wanted[1], 0);
+    }
+    wanted = plus(wanted, normal, -Math.min(gap / seconds, CLOSE_IN));
+    const velocity = this.body.linvel();
+    this.body.setGravityScale(0, false);
+    this.body.setLinvel(
+      {
+        x: damp(velocity.x, wanted[0], seconds),
+        y: damp(velocity.y, wanted[1], seconds),
+        z: damp(velocity.z, wanted[2], seconds),
+      },
+      true,
+    );
+    this.#propped = 0;
+    this.#rising = false;
+    this.grounded = false;
+  }
+
+  /**
+   * Takes `share` of the way to the face as the figure's hands and feet find it: the plane through
+   * four rays, or, where one finds nothing (over an edge), the one it touches.
+   */
+  #settle(share: number): void {
+    if (!this.#hold) return;
+    const { position } = this;
+    let { normal } = this.#hold;
+    const { up, across } = faceWays(normal);
+    const reach = CENTRE_ABOVE_FEET + ARM;
+    const at = (along: number, aside: number): Vector | null => {
+      const [x, y, z] = plus(plus(position, up, along), across, aside);
+      const way = { x: -normal[0], y: -normal[1], z: -normal[2] };
+      const ray = new this.rapier.Ray({ x, y, z }, way);
+      const hit = this.world.castRay(ray, reach, true, undefined, undefined, undefined, this.body);
+      return hit && hit.timeOfImpact > 0 ? plus([x, y, z], normal, -hit.timeOfImpact) : null;
+    };
+    const { hands, feet, aside } = HOLDS;
+    const [a, b, c, d] = [at(hands, -aside), at(hands, aside), at(feet, -aside), at(feet, aside)];
+    // The capsule's lowest ball lies against the face.
+    let away = CAPSULE_RADIUS + CAPSULE_HALF_HEIGHT * normal[1];
+    if (a && b && c && d) {
+      const rise = plus(plus(a, b), plus(c, d), -1);
+      const wide = plus(plus(b, d), plus(a, c), -1);
+      const fitted = unit([
+        rise[1] * wide[2] - rise[2] * wide[1],
+        rise[2] * wide[0] - rise[0] * wide[2],
+        rise[0] * wide[1] - rise[1] * wide[0],
+      ]);
+      const facing = Math.sign(dot(fitted, normal)) || 1;
+      const middle = plus(plus(plus(a, b), c), d);
+      normal = plus([0, 0, 0], fitted, facing);
+      away = dot(plus(position, middle, -1 / 4), normal);
+    }
+    const foot = plus(plus([0, 0, 0], normal, -away), faceWays(normal).up, -CENTRE_ABOVE_FEET);
+    const from = this.climbing ?? normal;
+    this.climbing = unit(plus(from, plus(normal, from, -1), share));
+    this.#foot = plus(this.#foot, plus(foot, this.#foot, -1), share);
   }
 
   #measure(seconds: number): void {

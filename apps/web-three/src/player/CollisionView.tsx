@@ -116,7 +116,7 @@ const round = (value: number, digits = 2) => value.toFixed(digits);
 
 /** What the player feels, in words. */
 function lines(): string[] {
-  const { velocity, grounded, contacts, stuck } = playerStatus;
+  const { velocity, grounded, climbing, contacts, stuck } = playerStatus;
   const touched = contacts
     .filter(({ solid, normal }) => solid !== "ground" || normal[1] < 0.7)
     .slice(0, 4)
@@ -125,8 +125,14 @@ function lines(): string[] {
         `touches ${model ?? solid} ${round(height)} m up, normal ${normal.map((n) => round(n, 1)).join(" ")}, ${round(depth * 100, 1)} cm deep`,
     );
   const last = stuck.at(-1);
+  const pace = climbing ? Math.hypot(...velocity) : Math.hypot(velocity[0], velocity[2]);
+  const how = climbing
+    ? `climbing ${round((Math.acos(climbing[1]) * 180) / Math.PI, 0)}°`
+    : grounded
+      ? "standing"
+      : "in the air";
   return [
-    `${round(Math.hypot(velocity[0], velocity[2]), 1)} m/s, ${grounded ? "standing" : "in the air"}`,
+    `${round(pace, 1)} m/s, ${how}`,
     ...touched,
     ...(last
       ? [

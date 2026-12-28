@@ -11,11 +11,12 @@
 //! ground speed with one shared stride phase (Unity's 1D blend tree, Unreal's blend space with
 //! sync markers; Rune Skovbo Johansen, *Automated Semi-Procedural Animation for Character
 //! Locomotion*, 2009), the stride rate following the speed so that planted feet stay planted, and a
-//! fall and a landing over it.
+//! fall and a landing over it. On a cliff it plays the kit's climbing cycles instead, by the way it
+//! goes along the face, turned and leant to lie against it.
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use render_engine::world::{Instance, InstanceId, SkinId, World};
 use render_engine_animation::{BlendWorkspace, ClipSample, Transform};
 use render_engine_kits::{
@@ -27,9 +28,12 @@ use render_engine_kits::{
 pub const BODY: &str = "humanoid-body-male";
 /// asset-tooling's garment library for that rig.
 pub const CLOTHING: &str = "humanoid-clothing";
-/// The body's entry in [`BODY`], and its clips' ([`GAITS`], [`FALL`] and [`LAND`] are in `base`).
+/// The body's entry in [`BODY`], and its clips': the gaits, the fall and the landing, and climbing.
 const FIGURE: (&str, &str) = ("humanoid.body.male", "default");
-const CLIPS: (&str, &str) = ("humanoid.body.male.clips", "base");
+const CLIPS: [(&str, &str); 2] = [
+    ("humanoid.body.male.clips", "base"),
+    ("humanoid.body.male.clips", "traversal"),
+];
 
 const fn look(
     zone: &'static str,
@@ -73,24 +77,26 @@ const HOOD: &[ZoneLook<'static>] = &[look("cloth", "wool", "madder")];
 pub(crate) fn reads<F: Files>(release: &str, kit: &Kit<F>) -> Vec<(String, String)> {
     let entry = |(key, variant): (&str, &str)| (key.to_owned(), variant.to_owned());
     match release {
-        BODY => vec![entry(FIGURE), entry(CLIPS)],
+        BODY => [FIGURE].into_iter().chain(CLIPS).map(entry).collect(),
         CLOTHING => render_engine_kits::dress::reads(kit, OUTFIT),
         _ => Vec::new(),
     }
 }
 
 /// Floats per packed walker ([`unpack_walkers`]): the feet's x, y and z, the velocity's x, y and
-/// z, and 1 where it stands on something.
-pub const WALKER_FLOATS: usize = 7;
+/// z, 1 where it stands on something, and the normal of the face it climbs, or zeros.
+pub const WALKER_FLOATS: usize = 10;
 
 /// A body as the figure that stands for it needs it this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walker {
-    /// Where it stands (m).
+    /// Where it stands (m); climbing, the foot of its length on the face.
     pub feet: Vec3,
     /// How it really moves (m/s): against a wall, not at all.
     pub velocity: Vec3,
     pub grounded: bool,
+    /// The face it climbs, by its normal.
+    pub climbing: Option<Vec3>,
 }
 
 /// Walkers packed [`WALKER_FLOATS`] floats each. A trailing partial one and one not finite are
@@ -103,6 +109,7 @@ pub fn unpack_walkers(packed: &[f32]) -> Vec<Walker> {
             feet: Vec3::new(w[0], w[1], w[2]),
             velocity: Vec3::new(w[3], w[4], w[5]),
             grounded: w[6] > 0.5,
+            climbing: Vec3::new(w[7], w[8], w[9]).try_normalize(),
         })
         .collect()
 }
@@ -121,6 +128,27 @@ const GAITS: [(&str, f32); 3] = [
 /// In the air, and coming down.
 const FALL: &str = "Jump_Loop";
 const LAND: &str = "Jump_Land";
+
+/// Hanging on a face.
+const HANG: &str = "Climb_Idle_Loop";
+/// The climbing cycles, up, down, and to its left and right: the clip and the speed along the face
+/// its holds stay put at (m/s; a test holds them to the kit).
+const CLIMBS: [(&str, f32); 4] = [
+    ("Climb_Up_Loop", 0.9),
+    ("Climb_Down_Loop", 0.9),
+    ("Climb_Left_Loop", 0.75),
+    ("Climb_Right_Loop", 0.75),
+];
+/// How far before the figure's middle those clips have the face (m).
+const FACE: f32 = 0.36;
+/// The fade between walking and climbing (s), and the speed along the face from which it no longer
+/// hangs (m/s).
+const CLIMB_FADE: f32 = 0.2;
+const CLIMB_MOVES: f32 = 0.4;
+/// How quickly the figure makes up for the jump of its place where it takes hold or lets go (1/s),
+/// and beyond what jump it was put somewhere else (m).
+const CATCH_UP: f32 = 10.0;
+const ELSEWHERE: f32 = 2.0;
 
 /// How long a body is off the ground before it counts as falling (s): a step down a stair or a
 /// bump at a run is not a jump.
@@ -150,6 +178,19 @@ pub struct Gait {
     pub clock: f32,
     /// How much it falls, 0 to 1.
     pub fall: f32,
+    /// How much it climbs, 0 to 1.
+    pub climb: f32,
+    /// How far it leans forward to lie along the face (radians).
+    pub lean: f32,
+    /// How fast it goes up the face and to its left on it (m/s).
+    along: Vec2,
+    /// The climbing cycles' phase, 0 to 1.
+    reach: f32,
+    /// Where the figure is, and how far that still is from where its walker has it (m).
+    root: Vec3,
+    drift: Vec3,
+    /// Whether it climbed when last advanced; none before that.
+    held: Option<bool>,
     /// Seconds off the ground.
     aloft: f32,
     /// Seconds since it landed, while the landing shows.
@@ -177,10 +218,19 @@ impl Gait {
     /// The gait `dt` seconds on, as `walker` moves. `seconds` is each clip's length.
     pub fn advance(&mut self, walker: &Walker, dt: f32, seconds: impl Fn(&str) -> f32) {
         let ease = |rate: f32| 1.0 - (-rate * dt).exp();
-        let ground = glam::Vec2::new(walker.velocity.x, walker.velocity.z);
+        // On a face it faces that, and none of its way is a walk.
+        let ground = match walker.climbing {
+            Some(_) => Vec2::ZERO,
+            None => Vec2::new(walker.velocity.x, walker.velocity.z),
+        };
         self.speed += (ground.length() - self.speed) * ease(SPEED_RATE);
-        if ground.length() > TURN_SPEED {
-            let heading = ground.x.atan2(ground.y);
+        let ahead = match walker.climbing {
+            Some(normal) => Vec2::new(-normal.x, -normal.z),
+            None if ground.length() > TURN_SPEED => ground,
+            None => Vec2::ZERO,
+        };
+        if ahead != Vec2::ZERO {
+            let heading = ahead.x.atan2(ahead.y);
             let turn = (heading - self.facing + PI).rem_euclid(TAU) - PI;
             self.facing = (self.facing + turn * ease(TURN_RATE) + PI).rem_euclid(TAU) - PI;
         }
@@ -192,13 +242,14 @@ impl Gait {
         let metres = stride(slow) + (stride(fast) - stride(slow)) * share;
         self.stride = (self.stride + self.speed * dt / metres).fract();
         self.clock += dt;
+        self.climb(walker, dt, &seconds);
 
         self.landed = self
             .landed
             .map(|since| since + dt)
             .filter(|since| *since < LANDING[0]);
-        if walker.grounded {
-            if self.fall > 0.5 {
+        if walker.grounded || walker.climbing.is_some() {
+            if self.fall > 0.5 && walker.grounded {
                 self.landed = Some(0.0);
             }
             self.aloft = 0.0;
@@ -208,6 +259,70 @@ impl Gait {
         let falls = self.aloft > ALOFT || (self.aloft > 0.0 && walker.velocity.y > LEAP);
         let step = dt / FALL_FADE;
         self.fall = (self.fall + if falls { step } else { -step }).clamp(0.0, 1.0);
+    }
+
+    /// Follows the face `walker` climbs, if it does, and the figure's place along with it.
+    fn climb(&mut self, walker: &Walker, dt: f32, seconds: impl Fn(&str) -> f32) {
+        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
+        let step = dt / CLIMB_FADE;
+        let (lean, target) = match walker.climbing {
+            Some(normal) => {
+                // Its left is +x where it faces +z, as the kit's figure does.
+                let left = Vec3::Y.cross(-normal).normalize_or_zero();
+                let up = (-normal).cross(left);
+                let along = Vec2::new(walker.velocity.dot(up), walker.velocity.dot(left));
+                self.along += (along - self.along) * ease(SPEED_RATE);
+                let cycle: f32 = self
+                    .climbs()
+                    .map(|(i, weight)| weight * CLIMBS[i].1 * seconds(CLIMBS[i].0))
+                    .iter()
+                    .sum();
+                if cycle > 0.0 {
+                    self.reach = (self.reach + self.along.length() * dt / cycle).fract();
+                }
+                self.climb = (self.climb + step).min(1.0);
+                (
+                    normal.y.clamp(-1.0, 1.0).asin(),
+                    walker.feet + normal * FACE,
+                )
+            }
+            None => {
+                self.climb = (self.climb - step).max(0.0);
+                (0.0, walker.feet)
+            }
+        };
+        self.lean += (lean - self.lean) * ease(TURN_RATE);
+        let holds = walker.climbing.is_some();
+        if self.held.is_some_and(|held| held != holds) {
+            self.drift = self.root - target;
+            if self.drift.length() > ELSEWHERE {
+                self.drift = Vec3::ZERO;
+            }
+        }
+        self.held = Some(holds);
+        self.drift *= 1.0 - ease(CATCH_UP);
+        self.root = target + self.drift;
+    }
+
+    /// The climbing cycles for the way it goes along the face (indices into [`CLIMBS`]) and their
+    /// shares: up or down, and left or right.
+    fn climbs(&self) -> [(usize, f32); 2] {
+        let square = self.along.length_squared();
+        let upright = if square > 0.0 {
+            self.along.x * self.along.x / square
+        } else {
+            0.0
+        };
+        [
+            (usize::from(self.along.x < 0.0), upright),
+            (2 + usize::from(self.along.y < 0.0), 1.0 - upright),
+        ]
+    }
+
+    /// Where the figure is and how it is turned.
+    pub fn placed(&self) -> Mat4 {
+        let turned = Quat::from_rotation_y(self.facing) * Quat::from_rotation_x(self.lean);
+        Mat4::from_rotation_translation(turned, self.root)
     }
 
     /// What the gait plays now, weights summing to one; clips of no weight are left out.
@@ -225,16 +340,27 @@ impl Gait {
             (clip, self.stride * seconds(clip), ground * moving * weight)
         };
         let land = self.landed.unwrap_or_default().min(seconds(LAND));
-        [
+        let off = 1.0 - self.climb;
+        let walks = [
             (IDLE, looped(IDLE), ground * (1.0 - moving)),
             cycle(slow, 1.0 - share),
             cycle(fast, share),
             (LAND, land, (1.0 - self.fall) * landing),
             (FALL, looped(FALL), self.fall),
         ]
-        .into_iter()
-        .filter(|(_, _, weight)| *weight > 0.0)
-        .collect()
+        .map(|(clip, time, weight)| (clip, time, weight * off));
+        let climbing = (self.along.length() / CLIMB_MOVES).min(1.0);
+        let [upright, sideways] = self.climbs().map(|(i, weight)| {
+            let clip = CLIMBS[i].0;
+            let time = self.reach * seconds(clip);
+            (clip, time, self.climb * climbing * weight)
+        });
+        let hangs = (HANG, looped(HANG), self.climb * (1.0 - climbing));
+        walks
+            .into_iter()
+            .chain([hangs, upright, sideways])
+            .filter(|(_, _, weight)| *weight > 0.0)
+            .collect()
     }
 }
 
@@ -269,16 +395,19 @@ impl FigureLayer {
             .dressed(world, (body, FIGURE.0, FIGURE.1), clothing, OUTFIT)
             .map_err(|e| e.to_string())?;
         let skeleton = &model.skins.first().ok_or("the body has no skin")?.skeleton;
-        let played = [IDLE, FALL, LAND]
+        let played = [IDLE, FALL, LAND, HANG]
             .into_iter()
-            .chain(GAITS.map(|(clip, _)| clip));
-        let mut read = body
-            .clips(CLIPS.0, CLIPS.1, skeleton)
-            .map_err(|e| e.to_string())?;
+            .chain(GAITS.map(|(clip, _)| clip))
+            .chain(CLIMBS.map(|(clip, _)| clip));
+        let mut read = Vec::new();
+        for (key, family) in CLIPS {
+            let clips = body.clips(key, family, skeleton);
+            read.extend(clips.map_err(|e| e.to_string())?);
+        }
         read.retain(|clip| played.clone().any(|name| name == clip.name()));
         for name in played {
             if !read.iter().any(|clip| clip.name() == name) {
-                return Err(format!("{} {}: no clip {name}", CLIPS.0, CLIPS.1));
+                return Err(format!("{BODY}: no clip {name}"));
             }
         }
         let rest = skeleton.rest_pose();
@@ -334,10 +463,7 @@ impl FigureLayer {
                 skin.skeleton.palette_into(&self.pose, &mut self.palette);
                 world.set_skin(*id, &self.palette);
             }
-            let placed = Mat4::from_rotation_translation(
-                Quat::from_rotation_y(shown.gait.facing),
-                walker.feet,
-            );
+            let placed = shown.gait.placed();
             for id in &shown.instances {
                 let instance = world.instance(*id);
                 if instance.world_from_local != placed {

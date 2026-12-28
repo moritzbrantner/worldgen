@@ -3,6 +3,7 @@ import { ConvexHullCollider, RigidBody, TrimeshCollider } from "@react-three/rap
 import { rockTable, type RockTable } from "../render/rocks";
 import { onSceneryMeshes, type SceneryMeshes } from "../render/scenery";
 import { rockColliders, treeColliders, type PlacedCollider } from "./sceneryColliders";
+import type { SolidData } from "../player/movement";
 import type { ChunkSnapshot } from "./types";
 
 function useShapes(): { table: RockTable | null; collisions: SceneryMeshes | null } {
@@ -34,27 +35,52 @@ function Collider({ collider }: { collider: PlacedCollider }) {
   );
 }
 
-/** No provisional geometry while the kit reader is loading. */
-export function SceneryColliders({ world }: { world: ChunkSnapshot }) {
-  const { table, collisions } = useShapes();
-  const colliders = useMemo(
-    () =>
-      !collisions
-        ? []
-        : [
-            ...(world.rockPlacements && table
-              ? rockColliders(world.rockPlacements, table, collisions)
-              : []),
-            ...(world.plants ? treeColliders(world.plants, collisions) : []),
-          ],
-    [world, table, collisions],
+/**
+ * One kind's colliders on a body of their own, which says what each of them is. The physics adapter
+ * builds a collider only when it mounts, so its key is what it stands for, not its place in the
+ * list.
+ */
+function Solids({
+  solid,
+  colliders,
+}: {
+  solid: SolidData["solid"];
+  colliders: readonly PlacedCollider[];
+}) {
+  const data = useMemo<SolidData>(
+    () => ({ solid, models: colliders.map(({ model }) => model) }),
+    [solid, colliders],
   );
   if (!colliders.length) return null;
   return (
-    <RigidBody type="fixed" colliders={false}>
-      {colliders.map((collider, i) => (
-        <Collider key={i} collider={collider} />
+    <RigidBody type="fixed" colliders={false} userData={data}>
+      {colliders.map((collider) => (
+        <Collider key={`${collider.model}#${collider.instance}`} collider={collider} />
       ))}
     </RigidBody>
+  );
+}
+
+const NONE: readonly PlacedCollider[] = [];
+
+/** No provisional geometry while the kit reader is loading. */
+export function SceneryColliders({ world }: { world: ChunkSnapshot }) {
+  const { table, collisions } = useShapes();
+  const rocks = useMemo(
+    () =>
+      collisions && table && world.rockPlacements
+        ? rockColliders(world.rockPlacements, table, collisions)
+        : NONE,
+    [world, table, collisions],
+  );
+  const trees = useMemo(
+    () => (collisions && world.plants ? treeColliders(world.plants, collisions) : NONE),
+    [world, collisions],
+  );
+  return (
+    <>
+      <Solids solid="rock" colliders={rocks} />
+      <Solids solid="tree" colliders={trees} />
+    </>
   );
 }

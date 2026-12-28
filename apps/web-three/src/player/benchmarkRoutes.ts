@@ -10,18 +10,26 @@
  * - `orbit`: standing still while the camera turns a full circle every 8 s.
  *   The fields follow the player, so nothing drawn may change.
  *
- * Inputs are relative to the camera's view direction, as with the keys.
+ * - `roam`: a bot (`roam.ts`) runs a spiral round the spawn and reports where
+ *   the player gets stuck (`docs/player.md`). It picks its own way, so
+ *   {@link benchmarkInput} has none for it.
+ *
+ * The others' inputs are relative to the camera's view direction, as with the keys.
  */
-export type BenchmarkRoute = "square" | "walk" | "reverse" | "orbit";
+export type BenchmarkRoute = "square" | "walk" | "reverse" | "orbit" | "roam";
 
 export const WALK_SPEED = 8;
 export const SPRINT_SPEED = 13;
+/** A stroll, as people walk (`C`): the walk cycle's own pace, where the others run. */
+export const STROLL_SPEED = 1.6;
 /** Camera turn rate of the orbit route (radians per second). */
 export const ORBIT_RATE = (Math.PI * 2) / 8;
 
 export function parseBenchmarkRoute(value: string | null): BenchmarkRoute | null {
   if (value === "1" || value === "square") return "square";
-  if (value === "walk" || value === "reverse" || value === "orbit") return value;
+  if (value === "walk" || value === "reverse" || value === "orbit" || value === "roam") {
+    return value;
+  }
   return null;
 }
 
@@ -41,9 +49,10 @@ const SQUARE: ReadonlyArray<readonly [number, number]> = [
   [0, -1],
 ];
 
-/** The route's input `seconds` after it started. */
+/** The route's input `seconds` after it started; standing still for the roam. */
 export function benchmarkInput(route: BenchmarkRoute, seconds: number): BenchmarkInput {
   if (route === "orbit") return { forward: 0, right: 0, speed: 0, yaw: seconds * ORBIT_RATE };
+  if (route === "roam") return { forward: 0, right: 0, speed: 0, yaw: 0 };
   if (route === "reverse") {
     const forward = Math.floor(seconds / 6) % 2 === 0 ? 1 : -1;
     return { forward, right: 0, speed: SPRINT_SPEED, yaw: 0 };

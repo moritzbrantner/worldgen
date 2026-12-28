@@ -1,6 +1,6 @@
 # worldgen
 
-A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, drawn by [render-engine](https://github.com/moritzbrantner/render-engine) in the browser (WebGPU, with its three.js port on WebGL 2), with Rapier-authoritative first-person physics and an optional `physics-engine` open-world stress probe.
+A static-first procedural 3D world-generation tech demo: deterministic Rust generation compiled to WebAssembly, drawn by [render-engine](https://github.com/moritzbrantner/render-engine) in the browser (WebGPU, with its three.js port on WebGL 2), with a player that walks it as an animated person on Rapier-authoritative physics and an optional `physics-engine` open-world stress probe.
 
 ## MVP
 
@@ -10,7 +10,7 @@ A static-first procedural 3D world-generation tech demo: deterministic Rust gene
 - Automatic WebGL 2 fallback through render-engine's three-lighting port, chosen by render-engine's `selectBackend`, plus `?renderer=webgl2|webgpu|auto` overrides.
 - Rapier rigid-body physics remains authoritative for player and terrain collision.
 - Optional `physics-engine` shadow workload over streamed near-field terrain for open-world scaling diagnostics.
-- WASD movement, mouse look, sprint, jump, and automatic respawn after falling out of the world.
+- [A player seen as an animated person](docs/player.md): WASD movement, mouse look, stroll, sprint, jump, own eyes or from behind, and automatic respawn after falling out of the world.
 - Deterministic instanced trees, and rocks from asset-tooling's rock kits placed by geology ([rocks](docs/rocks.md)).
 - Optional geological valley surface source with high-density visual detail meshes and 1M/10M/100M source-triangle benchmark tiers ([docs](docs/geological-valley.md)).
 - Optional regional landscape profile: lazily streamed, bounded regional context with ridges, basins, uplift, dipping strata and fracture orientation for the streamed-landscape campaign ([docs](docs/regional-context.md)).
@@ -128,7 +128,10 @@ Controls: hold a mouse button and drag to look, `WASD` to move, `E`/`Space` up, 
 - `WASD`: move
 - Mouse: look
 - `Shift`: sprint
+- `C`: stroll
 - `Space`: jump
+- `V`: own eyes or from behind
+- `B`: the collision shapes round the player ([player](docs/player.md#finding-where-the-player-gets-stuck))
 - `Esc`: free the mouse; the seed, menu and settings buttons come back with it
 
 There are no touch controls: a device without a mouse is told so, and its view turns by itself.
@@ -159,7 +162,7 @@ The **Settings** button opens the ordinary settings menu, built on the shared se
 - **Developer**: the diagnostics overlay. It lasts for the session and is never saved.
 - **Grass**: the meadow's settings and presets ([docs/grass-lab.md](docs/grass-lab.md)): Show grass and flowers, and Grass quality, which also picks the grass field's view. They last for the session and are never saved.
 
-The URL switches below still apply. They are command-line overlays, so they win over saved and session values for that page load and the menu marks those controls "Set by URL". Section and global resets remove saved and session values but keep URL switches. A benchmark route (`?benchmark=1`, `square`, `walk`, `reverse` or `orbit`) neither loads nor saves preferences. Without usable storage, or with an unreadable saved snapshot, the menu says so and uses defaults.
+The URL switches below still apply. They are command-line overlays, so they win over saved and session values for that page load and the menu marks those controls "Set by URL". Section and global resets remove saved and session values but keep URL switches. A benchmark route (`?benchmark=1`, `square`, `walk`, `reverse`, `orbit` or `roam`) neither loads nor saves preferences. Without usable storage, or with an unreadable saved snapshot, the menu says so and uses defaults.
 
 ## Diagnostics and traversal benchmark
 
@@ -167,7 +170,7 @@ Run the [rendering and gameplay benchmarks](docs/render-bench.md) for a repeatab
 
 Use `?diagnostics=1` to show the active and requested backend, each backend that did not start and why, the device (WebGPU adapter, canvas format and timestamp support, or the WebGL 2 renderer string) and the quality profile with what the device could not give it, the lane's CPU time, draws and triangles, chunk uploads, frame time, player chunk, visible/desired/cache/queue counts, worker generation and main-thread integration time, triangle approximation, and terrain collider count. `apps/web-three/scripts/backend-smoke.py` checks the fallback in Chromium.
 
-Chunks become visible independently as their generation completes; overlapping active chunks keep their existing renderer resources while new edge chunks are still pending. Use `?benchmark=1&diagnostics=1` (or `benchmark=square`) to run the repeatable square traversal route at sprint speed for the current seed; `benchmark=walk` runs it at walking speed, `benchmark=reverse` sprints back and forth over one line, and `benchmark=orbit` stands still while the camera turns. `?route=river` flies the native viewer's river route instead, paced at 60 frames per second, then times its four stills; `apps/web-three/scripts/river-route.py` runs it on both lanes. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise. How chunk buffers cross from WASM to the worker and the scene, and which copies remain, is in [docs/browser-transfer.md](docs/browser-transfer.md). What #29 measured and removed across generation, transfer, collision and rendering is summarised in [docs/hot-paths.md](docs/hot-paths.md).
+Chunks become visible independently as their generation completes; overlapping active chunks keep their existing renderer resources while new edge chunks are still pending. Use `?benchmark=1&diagnostics=1` (or `benchmark=square`) to run the repeatable square traversal route at sprint speed for the current seed; `benchmark=walk` runs it at walking speed, `benchmark=reverse` sprints back and forth over one line, `benchmark=orbit` stands still while the camera turns, and `benchmark=roam` sends a bot to find where the player [gets stuck](docs/player.md#finding-where-the-player-gets-stuck). `?route=river` flies the native viewer's river route instead, paced at 60 frames per second, then times its four stills; `apps/web-three/scripts/river-route.py` runs it on both lanes. The reference budget is a bounded 7×7 active ring, no more than 96 cached mesh snapshots, 9 near-field terrain colliders, and no sustained generation queue growth. Compare frame time and worker/integration timings on the same browser, seed, and renderer backend; this is a development diagnostic, not a hardware-independent FPS promise. How chunk buffers cross from WASM to the worker and the scene, and which copies remain, is in [docs/browser-transfer.md](docs/browser-transfer.md). What #29 measured and removed across generation, transfer, collision and rendering is summarised in [docs/hot-paths.md](docs/hot-paths.md).
 
 Add `?physics=probe` to run the same streamed near-field chunks through `physics-engine` as a non-authoritative diagnostic workload. Each of the 9 near-field chunks is admitted as the geometry Rapier collides with: its generated lattice as a prepared heightfield split along the same triangle diagonal as the drawn mesh, and its overhang as a prepared triangle mesh, under stable per-chunk keys, with preparations reused while a chunk is unchanged. The probe runs 48 sphere and box bodies and 4 capsule characters walking through the engine's character controller, and reports heightfield/overhang/triangle counts, dynamic/sleeping bodies, grounded characters, pair and narrow-phase tests, contact points, swept contacts, preparations and reuses, and advisory step time. Use `?benchmark=1&physics=probe` for the repeatable traversal comparison. Rays agree with Rapier's terrain within 1 mm, capsule sweeps within 2 cm and character traversal within 5 cm; see [docs/physics-probe.md](docs/physics-probe.md) for the comparison, measurements and remaining gaps. Rapier stays authoritative.
 

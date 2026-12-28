@@ -1,12 +1,30 @@
 import { useEffect, useMemo, useRef } from "react";
 import { PointerLockControls } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { CapsuleCollider, RigidBody, useRapier, type RapierRigidBody } from "@react-three/rapier";
+import {
+  CapsuleCollider,
+  CoefficientCombineRule,
+  RigidBody,
+  useBeforePhysicsStep,
+  useRapier,
+  type RapierRigidBody,
+} from "@react-three/rapier";
 import * as THREE from "three";
-import { benchmarkInput, WALK_SPEED, SPRINT_SPEED, type BenchmarkRoute } from "./benchmarkRoutes";
+import {
+  benchmarkInput,
+  SPRINT_SPEED,
+  STROLL_SPEED,
+  WALK_SPEED,
+  type BenchmarkRoute,
+} from "./benchmarkRoutes";
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from "./body";
+import { CollisionView } from "./CollisionView";
 import { MENU_TURN, playerControl } from "./control";
 import { useCanWalk } from "./input";
+import { WalkingBody, type Drive } from "./movement";
+import { Roamer } from "./roam";
+import { StuckWatch, type StuckEvent } from "./stuck";
+import { CameraBoom, EYES, playerView } from "./view";
 import { reviewViewParam, reviewViewRotation } from "../world/reviewView";
 
 type PlayerProps = {
@@ -26,6 +44,7 @@ type KeyState = {
   left: boolean;
   right: boolean;
   sprint: boolean;
+  stroll: boolean;
 };
 
 const INITIAL_KEYS: KeyState = {
@@ -34,7 +53,11 @@ const INITIAL_KEYS: KeyState = {
   left: false,
   right: false,
   sprint: false,
+  stroll: false,
 };
+
+/** How far the roam's camera looks down on it (radians). */
+const ROAM_PITCH = -0.25;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   return (
@@ -82,7 +105,6 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       playerStatus.holding = true;
     };
   }, []);
-  const grounded = useRef(false);
   const jumpQueued = useRef(false);
   const keys = useRef<KeyState>({ ...INITIAL_KEYS });
   /** The camera's yaw when the orbit route started. */
@@ -141,8 +163,19 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
         case "ShiftRight":
           keys.current.sprint = pressed;
           break;
+        case "KeyC":
+          keys.current.stroll = pressed;
+          break;
         case "Space":
           if (pressed && !event.repeat) jumpQueued.current = true;
+          break;
+        case "KeyV":
+          if (pressed && !event.repeat) {
+            playerView.view = playerView.view === "behind" ? "eyes" : "behind";
+          }
+          break;
+        case "KeyB":
+          if (pressed && !event.repeat) playerView.collision = !playerView.collision;
           break;
       }
     };
@@ -165,22 +198,78 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     };
   }, []);
 
+  /** Where the keys or the route send it from this frame on. */
+  const wanted = useRef<Drive>({ x: 0, z: 0, speed: 0, jump: false });
+  /** The bot of the roam, which picks its own way every physics step. */
+  const roamer = useRef<Roamer | null>(null);
+  /** What the roam ran into in the last step. */
+  const lastStuck = useRef<StuckEvent | null>(null);
+  /** The body as Rapier leaves it, the camera behind it, and what holds it up. */
+  const walking = useRef<{ walker: WalkingBody; boom: CameraBoom; watch: StuckWatch } | null>(null);
+  const walk = (body: RapierRigidBody) => {
+    if (walking.current?.walker.body !== body) {
+      const watch = new StuckWatch();
+      walking.current = {
+        walker: new WalkingBody(rapier, physics, body),
+        boom: new CameraBoom(rapier, physics),
+        watch,
+      };
+      playerStatus.stuck = watch.events;
+    }
+    return walking.current;
+  };
+
+  // Once a physics step, not once a frame: the same walk at every frame rate.
+  useBeforePhysicsStep(({ timestep }) => {
+    const body = rigidBody.current;
+    if (!body || holding.current) return;
+    const { walker, watch } = walk(body);
+    walker.sense();
+    let drive = { ...wanted.current, jump: jumpQueued.current };
+    jumpQueued.current = false;
+    if (benchmark === "roam") {
+      roamer.current ??= new Roamer([spawn[0], spawn[2]], WALK_SPEED);
+      playerStatus.roam = roamer.current.report;
+      const roaming = roamer.current.step(walker.position, lastStuck.current, timestep);
+      // Out of a trap it goes on from where it started.
+      if (roaming.trapped) holding.current = true;
+      drive = roaming;
+      wanted.current = roaming;
+    }
+    walker.drive(drive, timestep);
+    lastStuck.current = watch.step(drive, timestep, walker.position, walker.contacts, (way) =>
+      walker.rise(way),
+    );
+  });
+
   useFrame((state, delta) => {
     const body = rigidBody.current;
     if (!body) return;
-
-    const position = body.translation();
-    onPosition([position.x, position.y, position.z]);
-    playerStatus.position = [position.x, position.y, position.z];
+    const { walker, boom } = walk(body);
+    walker.sense();
+    const position = walker.position;
+    onPosition(position);
+    playerStatus.position = position;
+    playerStatus.velocity = walker.pace;
+    playerStatus.grounded = walker.grounded;
+    playerStatus.feet = walker.feet;
+    playerStatus.contacts = walker.contacts;
     playerStatus.holding = holding.current;
-    const velocity = body.linvel();
+
+    /** Puts the camera where the player is seen from. */
+    const look = () => {
+      playerStatus.seen = playerView.view === "behind" && boom.place(camera, position, body, delta);
+      if (playerView.view === "eyes") {
+        camera.position.set(position[0], position[1] + EYES, position[2]);
+      }
+    };
 
     if (holding.current) {
       const [x, y, z] = spawn;
       body.setGravityScale(0, false);
       body.setTranslation({ x, y, z }, true);
       body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      camera.position.set(x, y + 0.55, z);
+      look();
       // Anything solid below the spawn, the player's own capsule aside.
       const ray = new rapier.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
       if (physics.castRay(ray, GROUND_PROBE, true, undefined, undefined, undefined, body)) {
@@ -190,10 +279,10 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       return;
     }
 
-    if (position.y < -35) {
+    if (position[1] < -35) {
+      playerStatus.falls += 1;
       body.setTranslation({ x: spawn[0], y: spawn[1], z: spawn[2] }, true);
       body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      grounded.current = false;
       holding.current = true;
       return;
     }
@@ -207,6 +296,26 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     vectors.forward.y = 0;
     vectors.forward.normalize();
     vectors.right.crossVectors(vectors.forward, vectors.up).normalize();
+
+    if (benchmark === "roam") {
+      const { x, z } = wanted.current;
+      if (x !== 0 || z !== 0) {
+        // The camera comes round behind it.
+        const yaw = Math.atan2(-x, -z);
+        const turn = THREE.MathUtils.euclideanModulo(
+          yaw - camera.rotation.y + Math.PI,
+          2 * Math.PI,
+        );
+        camera.rotation.set(
+          ROAM_PITCH,
+          camera.rotation.y + (turn - Math.PI) * (1 - Math.exp(-3 * delta)),
+          0,
+          "YXZ",
+        );
+      }
+      look();
+      return;
+    }
 
     const route = benchmark ? benchmarkInput(benchmark, state.clock.getElapsedTime()) : null;
     if (route && benchmark === "orbit") {
@@ -225,23 +334,14 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
 
     if (vectors.movement.lengthSq() > 1) vectors.movement.normalize();
 
-    const speed = route ? route.speed : keys.current.sprint ? SPRINT_SPEED : WALK_SPEED;
-    const targetX = vectors.movement.x * speed;
-    const targetZ = vectors.movement.z * speed;
-    const nextX = THREE.MathUtils.damp(velocity.x, targetX, 14, delta);
-    const nextZ = THREE.MathUtils.damp(velocity.z, targetZ, 14, delta);
-    let nextY = velocity.y;
-
-    if (jumpQueued.current) {
-      if (grounded.current) {
-        nextY = 8.8;
-        grounded.current = false;
-      }
-      jumpQueued.current = false;
-    }
-
-    body.setLinvel({ x: nextX, y: nextY, z: nextZ }, true);
-    camera.position.set(position.x, position.y + 0.55, position.z);
+    const { sprint, stroll } = keys.current;
+    wanted.current = {
+      x: vectors.movement.x,
+      z: vectors.movement.z,
+      speed: route ? route.speed : sprint ? SPRINT_SPEED : stroll ? STROLL_SPEED : WALK_SPEED,
+      jump: false,
+    };
+    look();
   });
 
   return (
@@ -255,19 +355,15 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
         ccd
         lockRotations
         linearDamping={0.15}
-        onCollisionEnter={() => {
-          grounded.current = true;
-        }}
-        onCollisionExit={() => {
-          grounded.current = false;
-        }}
       >
         <CapsuleCollider
           args={[CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS]}
           friction={0}
+          frictionCombineRule={CoefficientCombineRule.Min}
           restitution={0}
         />
       </RigidBody>
+      <CollisionView />
       {canWalk && <PointerLockControls makeDefault selector="[data-world-canvas] canvas" />}
     </>
   );

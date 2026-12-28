@@ -60,6 +60,10 @@ jobs:
       - name: Fetch the forest kits
         working-directory: apps/web-three
         run: bash scripts/fetch-forest-kits.sh
+      # The player's figure (docs/player.md): asset-tooling's humanoid body and garments, served from public/.
+      - name: Fetch the figure kits
+        working-directory: apps/web-three
+        run: bash scripts/fetch-figure-kits.sh
       - name: Build
         working-directory: apps/web-three
         env:

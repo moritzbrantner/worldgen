@@ -82,6 +82,7 @@ function run(call: CompositionCall, world: MirroredWorld): void {
         call.near,
         call.time,
         call.bodies,
+        call.walkers,
       ) as {
         commands: string;
         data: Uint8Array;

@@ -142,7 +142,13 @@ export async function startWebGpuLane(
     readKits: composed.readKits,
     setMeadow: composed.setMeadow,
     setLighting: composed.setLighting,
-    frame(_scene, camera: PerspectiveCamera, seconds: number, bodies: Float32Array): LaneState {
+    frame(
+      _scene,
+      camera: PerspectiveCamera,
+      seconds: number,
+      bodies: Float32Array,
+      walkers: Float32Array,
+    ): LaneState {
       camera.getWorldDirection(forward);
       const eye = camera.position;
       const state = renderer.frame(
@@ -156,6 +162,7 @@ export async function startWebGpuLane(
         camera.near,
         seconds,
         bodies,
+        walkers,
       );
       return STATES[state] ?? "drawing";
     },

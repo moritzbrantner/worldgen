@@ -7,6 +7,8 @@ export type PlacedCollider = {
   vertices: Float32Array;
   indices: Uint32Array;
   instance: number;
+  /** Which kit model it is, as the composition keys its meshes (`rock:12`, `tree:3:1`). */
+  model: string;
 };
 
 // Keep kit data immutable. Rapier and the renderer receive the same placement,
@@ -28,6 +30,7 @@ function place(
       vertices,
       indices: mesh.triangles,
       instance,
+      model: key,
     },
   ];
 }

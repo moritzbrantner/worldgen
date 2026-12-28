@@ -7,6 +7,8 @@ Rapier is the authoritative collision of the web demo. Each near-field chunk (th
   `worldgen-core/data/collision.json`. The placement applies each plan,
   footing, approach and fixture transform to producer meshes. The existing
   `CaveCollider` consumes the resulting trimesh. See [buildings](buildings.md).
+- **The player** is a capsule with movement rules of its own: see [the player](player.md), whose
+  collision view (`B`) draws all of these over the picture.
 - **Trees and solid rocks** use the enabled kits' `collisionMesh` values
   through `SceneryColliders`. Both rendering lanes forward the same meshes.
   Each trunk uses the individual and matrix in `worldgen_forest::pack`.

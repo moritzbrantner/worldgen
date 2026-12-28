@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { initSync, generate_chunk } from "../src/generated/worldgen_wasm/worldgen_wasm";
 import { terrainHeightfield } from "../src/world/terrainHeightfield";
-import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, CENTRE_ABOVE_FEET } from "../src/player/body";
+import { CENTRE_ABOVE_FEET } from "../src/player/body";
+import { playerCapsule } from "../src/player/movement";
 
 const { default: R } = await import(
   Bun.resolveSync(
@@ -44,11 +45,20 @@ if (process.argv.includes("--house-view")) {
   }
   throw new Error("No generated house near spawn");
 }
+type Chunk = ReturnType<typeof generate_chunk>;
+const chunks = new Map<string, Chunk>();
+const chunkAt = (x: number, z: number): Chunk => {
+  const key = `${x},${z}`;
+  const chunk =
+    chunks.get(key) ?? generate_chunk("green hills", { x, z }, { size: 64, resolution: 32 }, []);
+  chunks.set(key, chunk);
+  return chunk;
+};
 const plans = new Set<string>();
 let walked = 0;
 for (let z = -5; z <= 5; z++)
   for (let x = -5; x <= 5; x++) {
-    const c = generate_chunk("green hills", { x, z }, { size: 64, resolution: 32 }, []);
+    const c = chunkAt(x, z);
     for (const b of c.buildings) {
       const [cx, cy, cz] = b.position;
       const angle = b.yaw,
@@ -61,22 +71,23 @@ for (let z = -5; z <= 5; z++)
         z: cz - sin * u + cos * v,
       });
       const world = new R.World({ x: 0, y: -9.81, z: 0 });
-      const hf = terrainHeightfield(c);
-      world.createCollider(
-        R.ColliderDesc.heightfield(hf.rows, hf.columns, hf.heights, hf.scale).setTranslation(
-          ...hf.position,
-        ),
-      );
+      // With the ground round its chunk: a doorstep can lie past the edge.
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const hf = terrainHeightfield(chunkAt(x + dx, z + dz));
+          world.createCollider(
+            R.ColliderDesc.heightfield(hf.rows, hf.columns, hf.heights, hf.scale).setTranslation(
+              ...hf.position,
+            ),
+          );
+        }
       world.createCollider(R.ColliderDesc.trimesh(c.cavePositions, c.caveIndices));
       const body = world.createRigidBody(
         R.RigidBodyDesc.dynamic()
           .setTranslation(...Object.values(local(0, front + 2, 1.3)))
           .lockRotations(),
       );
-      world.createCollider(
-        R.ColliderDesc.capsule(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS).setFriction(0),
-        body,
-      );
+      world.createCollider(playerCapsule(R), body);
       const move = (speed: number, frames: number, side = 0) => {
         for (let i = 0; i < frames; i++) {
           body.setLinvel(

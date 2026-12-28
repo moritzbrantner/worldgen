@@ -39,6 +39,7 @@ use worldgen_outpost::{BuildingPlacement, Tier};
 use worldgen_rocks::Rock;
 
 use crate::{
+    figure::{BODY, CLOTHING, FigureLayer, Walker},
     forest::{ForestKit, ForestLayer, ForestWork, ShownForest, declared_materials},
     kits::{KitLayer, Kits},
     layers::{
@@ -288,6 +289,8 @@ pub struct ChunkScene<K> {
     /// The rock kits' pieces (`docs/rocks.md`), once they are here; until then no rock is
     /// drawn.
     rocks: Option<RockLayer>,
+    /// The people, once their kits are here.
+    figures: Option<FigureLayer>,
     /// The detail maps the ground, rocks and trunks draw with (#127).
     dressing: Dressing,
     /// render-engine's kit reader in this world: each kit texture uploaded once.
@@ -341,6 +344,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
             building_tier: Tier::High,
             forest: None,
             rocks: None,
+            figures: None,
             dressing: Dressing::default(),
             loader: Loader::default(),
             ground: None,
@@ -493,7 +497,43 @@ impl<K: Ord + Copy> ChunkScene<K> {
                 note(KitLayer::Rocks, "not fetched".into());
             }
         }
+        if layers.contains(&KitLayer::Figures) {
+            let loaded = match (kits.get(BODY), kits.get(CLOTHING)) {
+                (Some(body), Some(clothing)) => self.load_figures(body, clothing),
+                _ => Err("not fetched".into()),
+            };
+            if let Err(error) = loaded {
+                note(KitLayer::Figures, error);
+            }
+        }
         failed
+    }
+
+    /// Draws the people from the humanoid kits ([`FigureLayer::load`]).
+    pub fn load_figures<B: Files, F: Files>(
+        &mut self,
+        body: &Kit<B>,
+        clothing: &Kit<F>,
+    ) -> Result<(), String> {
+        if let Some(layer) = self.figures.take() {
+            layer.remove(&mut self.world);
+        }
+        let layer = FigureLayer::load(&mut self.world, &mut self.loader, body, clothing)?;
+        self.figures = Some(layer);
+        Ok(())
+    }
+
+    /// Shows a figure for each of `walkers`, animated `dt` seconds on ([`crate::figure`]); none
+    /// until their kits are here.
+    pub fn update_figures(&mut self, walkers: &[Walker], dt: f32) {
+        if let Some(layer) = &mut self.figures {
+            layer.update(&mut self.world, walkers, dt);
+        }
+    }
+
+    /// The people, once their kits are here.
+    pub fn figures(&self) -> Option<&FigureLayer> {
+        self.figures.as_ref()
     }
 
     /// Draws the buildings from the outpost kit (#126), at `tier`'s levels of detail (#146).

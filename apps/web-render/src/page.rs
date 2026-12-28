@@ -131,7 +131,8 @@ impl App for Page {
             &state.quality,
         );
         let started = now();
-        self.composition.update(&mut state.scene, &self.view);
+        self.composition
+            .update(&mut state.scene, &self.view, self.time);
         apply_view(state);
         let composed = now();
         gpu.renderer
@@ -519,7 +520,8 @@ impl WorldRenderer {
 
     /// The next frame's camera (metres, radians), presentation time (s) and the bodies moving
     /// through the grass field (#254): packed `worldgen_scene::trample::BODY_FLOATS` floats each,
-    /// the player's Rapier capsule.
+    /// the player's Rapier capsule. `walkers` are the people walking: packed
+    /// `worldgen_scene::figure::WALKER_FLOATS` floats each.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &self,
@@ -533,9 +535,11 @@ impl WorldRenderer {
         near: f32,
         time: f32,
         bodies: &[f32],
+        walkers: &[f32],
     ) -> LaneState {
         self.running.with(|page, _| {
             page.composition.set_bodies(bodies);
+            page.composition.set_walkers(walkers);
             page.view = view(
                 [eye_x, eye_y, eye_z],
                 [forward_x, forward_y, forward_z],

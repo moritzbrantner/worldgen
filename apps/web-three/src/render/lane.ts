@@ -48,9 +48,17 @@ export interface RenderLane {
    * Draws (WebGL 2) or hands the camera to the next animation frame (WebGPU), with the bodies
    * moving through the grass field (#254): packed `worldgen_scene::trample::BODY_FLOATS` floats
    * each (`src/player/body.ts`'s `grassBodies`), which the composition hands render-engine. They
-   * push the blades aside and leave a trail; rendering only, nothing feeds back into Rapier.
+   * push the blades aside and leave a trail. `walkers` are the people walking, packed
+   * `worldgen_scene::figure::WALKER_FLOATS` floats each (`walkers`), drawn as animated figures.
+   * Rendering only: nothing feeds back into Rapier.
    */
-  frame(scene: Scene, camera: PerspectiveCamera, seconds: number, bodies: Float32Array): LaneState;
+  frame(
+    scene: Scene,
+    camera: PerspectiveCamera,
+    seconds: number,
+    bodies: Float32Array,
+    walkers: Float32Array,
+  ): LaneState;
   /** The last frame's work; cheap enough to read every frame. */
   frameWork(): FrameWork;
   /**

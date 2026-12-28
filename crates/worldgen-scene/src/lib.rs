@@ -12,7 +12,9 @@
 //! - [`sites`]: where the ivy and moss fit on the trees and rocks, measured on the kits' meshes
 //!   until those kits declare it (a bridge, `docs/ivy-and-moss.md`);
 //! - [`trample`]: the bodies that push the grass field aside and leave a trail (#254), handed to
-//!   the `World` once a frame ([`chunks::ChunkScene::set_grass_interactors`]).
+//!   the `World` once a frame ([`chunks::ChunkScene::set_grass_interactors`]);
+//! - [`figure`]: the people walking the world, the player first: a dressed humanoid per walker,
+//!   posed from how its body moves ([`chunks::ChunkScene::update_figures`], `docs/player.md`).
 //!
 //! The kits are required (#194): trees, shrubs, rocks and buildings are drawn from them alone,
 //! and a kit that is not there is an error naming its fetch script
@@ -23,6 +25,7 @@
 //! render-engine; this crate owns no generation rules.
 
 pub mod chunks;
+pub mod figure;
 pub mod forest;
 pub mod kits;
 pub mod layers;

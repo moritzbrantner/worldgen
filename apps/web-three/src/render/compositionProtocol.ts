@@ -213,6 +213,8 @@ export type CompositionCall = { seq: number } & (
       time: number;
       /** The bodies moving through the grass field (#254, `RenderLane.frame`). */
       bodies: Float32Array;
+      /** The people walking (`RenderLane.frame`). */
+      walkers: Float32Array;
       /** Whether the reply carries the composition's report. */
       report: boolean;
     }

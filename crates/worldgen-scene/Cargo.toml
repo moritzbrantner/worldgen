@@ -12,6 +12,8 @@ glam = "0.34"
 render-engine = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
 # render-engine's kit reader: the foliage treatment (#172) and the kits' conventions.
 render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
+# The figures' clips, blended into poses.
+render-engine-animation = { git = "https://github.com/moritzbrantner/render-engine", branch = "main" }
 worldgen-core = { path = "../worldgen-core" }
 worldgen-forest = { path = "../worldgen-forest" }
 worldgen-meadow = { path = "../worldgen-meadow" }

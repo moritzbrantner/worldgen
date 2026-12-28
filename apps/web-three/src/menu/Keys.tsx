@@ -1,8 +1,11 @@
 const KEYS: readonly (readonly [keys: string, does: string])[] = [
-  ["W A S D", "walk"],
+  ["W A S D", "run"],
   ["Mouse", "look around"],
-  ["Shift", "run"],
+  ["Shift", "run faster"],
+  ["C", "stroll"],
   ["Space", "jump"],
+  ["V", "own eyes or from behind"],
+  ["B", "collision shapes"],
   ["M", "map"],
   ["Esc", "free the mouse"],
 ];

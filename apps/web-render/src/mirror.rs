@@ -220,6 +220,8 @@ impl MirroredWorld {
     /// environment, the frame's `Scene` and, when they changed, its view settings.
     /// `bodies` move through the grass field (#254): packed
     /// `worldgen_scene::trample::BODY_FLOATS` floats each, the player's Rapier capsule.
+    /// `walkers` are the people walking: packed `worldgen_scene::figure::WALKER_FLOATS` floats
+    /// each.
     #[allow(clippy::too_many_arguments)]
     pub fn frame(
         &mut self,
@@ -233,16 +235,18 @@ impl MirroredWorld {
         near: f32,
         time: f32,
         bodies: &[f32],
+        walkers: &[f32],
     ) -> js_sys::Object {
         let started = now();
         self.composition.set_bodies(bodies);
+        self.composition.set_walkers(walkers);
         self.view = view(
             [eye_x, eye_y, eye_z],
             [forward_x, forward_y, forward_z],
             fov_y,
             near,
         );
-        self.composition.update(&mut self.scene, &self.view);
+        self.composition.update(&mut self.scene, &self.view, time);
         let updated = now();
         let scene = frame_scene(self.view, &self.composition.light, time, &self.quality);
         let settings = self.scene.view_settings(&self.quality, true);

@@ -12,6 +12,7 @@ use worldgen_rocks::{KitName as RockKitName, PIECES};
 
 use super::*;
 use crate::{
+    figure::{BODY, CLOTHING, FigureLayer},
     forest::{ForestKit, fit_of, kit_footprints, plant_fit},
     layers::{Dressing, GroundLayers},
     meadow::Kit as MeadowKit,
@@ -142,6 +143,10 @@ fn the_page_fetches_what_the_layers_read() {
                         KitLayer::Ground => {
                             GroundLayers::load(&mut world, kit(TERRAIN)).unwrap();
                         }
+                        KitLayer::Figures => {
+                            let (body, clothing) = (kit(BODY), kit(CLOTHING));
+                            FigureLayer::load(&mut world, &mut loader, body, clothing).unwrap();
+                        }
                         _ => {
                             Dressing::load(&mut world, &mut loader, kit(SURFACE_DETAIL)).unwrap();
                         }
@@ -193,6 +198,9 @@ fn every_layer_takes_the_maps_the_page_supplies() {
             }
             KitLayer::SurfaceDetail => {
                 Dressing::load(world, loader, kit(SURFACE_DETAIL)).unwrap();
+            }
+            KitLayer::Figures => {
+                FigureLayer::load(world, loader, kit(BODY), kit(CLOTHING)).unwrap();
             }
         }
     }
@@ -435,7 +443,6 @@ fn the_fetched_ground_detail_and_buildings_load() {
                 render_engine::material::Stochastic::None => {
                     assert_eq!(surface, worldgen_core::settlements::WaySurface::Cobble)
                 }
-                other => panic!("unexpected sampling: {other:?}"),
             }
         }
     }

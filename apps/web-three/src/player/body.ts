@@ -1,3 +1,7 @@
+import type { Contact } from "./movement";
+import type { RoamReport } from "./roam";
+import type { StuckEvent } from "./stuck";
+
 /** The player's capsule: half the length of its straight part, and its radius (metres). */
 export const CAPSULE_HALF_HEIGHT = 0.55;
 export const CAPSULE_RADIUS = 0.35;
@@ -24,6 +28,20 @@ export type PlayerStatus = {
   spawn: [number, number, number];
   /** How many players have spawned on this page: one more for each new world. */
   spawns: number;
+  /** How it moves (m/s), whether it stands, and where its figure's feet are. */
+  velocity: [number, number, number];
+  grounded: boolean;
+  feet: [number, number, number];
+  /** What the capsule touches now. */
+  contacts: readonly Contact[];
+  /** Whether its figure is drawn: seen from behind, and not too near. */
+  seen: boolean;
+  /** Where it did not get on, each place once (`stuck.ts`). */
+  stuck: readonly StuckEvent[];
+  /** Falls out of the world. */
+  falls: number;
+  /** The roam's waypoints and traps (`?benchmark=roam`). */
+  roam: RoamReport | null;
 };
 
 export const playerStatus: PlayerStatus = {
@@ -31,6 +49,14 @@ export const playerStatus: PlayerStatus = {
   holding: true,
   spawn: [0, 0, 0],
   spawns: 0,
+  velocity: [0, 0, 0],
+  grounded: false,
+  feet: [0, 0, 0],
+  contacts: [],
+  seen: false,
+  stuck: [],
+  falls: 0,
+  roam: null,
 };
 
 /** Floats per body the composition takes (`worldgen_scene::trample::BODY_FLOATS`). */
@@ -50,6 +76,25 @@ export function grassBodies(): Float32Array {
   const [x, y, z] = playerStatus.position;
   playerBody.set([x, y, z, CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS]);
   return playerBody;
+}
+
+/** Floats per walker the composition takes (`worldgen_scene::figure::WALKER_FLOATS`). */
+export const WALKER_FLOATS = 7;
+const NO_WALKERS = new Float32Array(0);
+const playerWalker = new Float32Array(WALKER_FLOATS);
+
+/**
+ * The people walking this frame (`docs/player.md`): the player, packed as
+ * `worldgen_scene::figure::unpack_walkers` reads it (feet, velocity, grounded), while it is seen
+ * from outside; none while it is held at its spawn or looks through its own eyes. The composition
+ * draws and animates a figure for each; nothing feeds back into Rapier. The buffer is reused every
+ * call.
+ */
+export function walkers(): Float32Array {
+  const { holding, seen, feet, velocity, grounded } = playerStatus;
+  if (holding || !seen) return NO_WALKERS;
+  playerWalker.set([...feet, ...velocity, grounded ? 1 : 0]);
+  return playerWalker;
 }
 
 declare global {

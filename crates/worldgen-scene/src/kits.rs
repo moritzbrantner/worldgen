@@ -69,16 +69,19 @@ pub enum KitLayer {
     Buildings,
     Ground,
     SurfaceDetail,
+    /// The people ([`crate::figure`]).
+    Figures,
 }
 
 impl KitLayer {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Forest,
         Self::Rocks,
         Self::Meadow,
         Self::Buildings,
         Self::Ground,
         Self::SurfaceDetail,
+        Self::Figures,
     ];
 
     /// The releases it reads.
@@ -90,6 +93,7 @@ impl KitLayer {
             Self::Buildings => vec![OUTPOST],
             Self::Ground => vec![TERRAIN],
             Self::SurfaceDetail => vec![SURFACE_DETAIL],
+            Self::Figures => vec![crate::figure::BODY, crate::figure::CLOTHING],
         }
     }
 
@@ -102,6 +106,7 @@ impl KitLayer {
             Self::Buildings => "fetch-outpost-kit.sh",
             Self::Ground => "fetch-terrain-kit.sh",
             Self::SurfaceDetail => "fetch-surface-detail.sh",
+            Self::Figures => "fetch-figure-kits.sh",
         }
     }
 }
@@ -438,6 +443,7 @@ pub fn reads<F: Files>(layer: KitLayer, release: &str, kit: &Kit<F>) -> Vec<(Str
             .filter(|m| m["map"].as_str().is_some_and(|n| DETAIL_MAPS.contains(&n)))
             .filter_map(|m| Some((m["key"].as_str()?.to_owned(), "default".to_owned())))
             .collect(),
+        KitLayer::Figures => crate::figure::reads(release, kit),
         _ => Vec::new(),
     }
 }

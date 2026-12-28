@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Physics } from "@react-three/rapier";
 import type { Group, PerspectiveCamera } from "three";
 import type { BenchmarkRoute } from "../player/benchmarkRoutes";
-import { grassBodies } from "../player/body";
+import { grassBodies, walkers } from "../player/body";
 import { MapPose } from "../map/MapPose";
 import { World } from "../world/World";
 import type {
@@ -175,6 +175,7 @@ function LaneFrame({
       holder.stillSeconds ?? state.clock.elapsedTime,
       // The player's capsule pushes the grass aside (#254); the player moved it this frame.
       grassBodies(),
+      walkers(),
     );
     if (laneState === "failed" && !failed.current) {
       failed.current = true;

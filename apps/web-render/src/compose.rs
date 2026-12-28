@@ -25,6 +25,7 @@ use worldgen_light::SceneLight;
 use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
     chunks::missing_kit,
+    figure::Walker,
     kits::{KitLayer, Kits},
     meadow::{Kit, MeadowWork},
 };
@@ -127,6 +128,10 @@ pub struct Composition {
     /// The bodies moving through the grass field (#254): the page's player, handed to the scene
     /// every frame ([`Self::update`]).
     bodies: Vec<GrassInteractor>,
+    /// The people walking, drawn as figures ([`Self::update`]).
+    walkers: Vec<Walker>,
+    /// The last frame's time (s).
+    time: f32,
     pub stats: Stats,
     /// The page's clock (ms): `performance.now()` in the browser.
     now: fn() -> f64,
@@ -160,6 +165,8 @@ impl Composition {
             kit_errors: BTreeSet::new(),
             forest_footprints: BTreeMap::new(),
             bodies: Vec::new(),
+            walkers: Vec::new(),
+            time: 0.0,
             stats: Stats::default(),
             now,
         }
@@ -302,7 +309,7 @@ impl Composition {
     }
 
     /// The kit releases the scene reads (`docs/ownership.md`: render-engine's kit reader reads
-    /// them in the wasm): the buildings, surface detail, meadow and, as asked, the forests
+    /// them in the wasm): the buildings, surface detail, meadow, people and, as asked, the forests
     /// (`?forest=off` draws none), the rocks (`?rocks=off` draws none) and the textured ground
     /// (`?ground=plain` keeps the vertex colours). The page fetches each one's files as
     /// [`Self::kit_needs`] asks; every one is required (#194).
@@ -311,6 +318,7 @@ impl Composition {
             KitLayer::Buildings,
             KitLayer::SurfaceDetail,
             KitLayer::Meadow,
+            KitLayer::Figures,
         ];
         layers.extend(forest.then_some(KitLayer::Forest));
         layers.extend(rocks.then_some(KitLayer::Rocks));
@@ -597,10 +605,21 @@ impl Composition {
         self.bodies = worldgen_scene::trample::unpack_bodies(packed);
     }
 
-    /// The frame's updates as seen from `view`: per tile the meadow patches its distance keeps,
-    /// the buildings', forests' and rocks' levels of detail, and the bodies pushing the grass
-    /// field aside (#254).
-    pub fn update(&mut self, scene: &mut ChunkScene, view: &View) {
+    /// The people walking from the next frame on (`docs/player.md`): packed
+    /// [`worldgen_scene::figure::WALKER_FLOATS`] floats each (feet, velocity, grounded); empty for
+    /// none, as while the player looks through its own eyes.
+    pub fn set_walkers(&mut self, packed: &[f32]) {
+        self.walkers = worldgen_scene::figure::unpack_walkers(packed);
+    }
+
+    /// The updates of the frame at `time` (s) as seen from `view`: per tile the meadow patches its
+    /// distance keeps, the buildings', forests' and rocks' levels of detail, the bodies pushing
+    /// the grass field aside (#254) and the people's poses.
+    pub fn update(&mut self, scene: &mut ChunkScene, view: &View, time: f32) {
+        // A long or backward step (a hidden tab, a still's held clock) moves no legs.
+        let dt = (time - self.time).clamp(0.0, 0.1);
+        self.time = time;
+        scene.update_figures(&self.walkers, dt);
         scene.set_grass_interactors(&self.bodies);
         self.stats.meadow = scene.update_meadow(view.eye);
         scene.update_buildings(view.eye, view.fov_y);
@@ -639,6 +658,17 @@ impl Composition {
                 "levels": scene.rock_levels().0,
                 "hidden": scene.rock_levels().1,
                 "edits": self.stats.rock_edits,
+            },
+            // The people (`docs/player.md`): from the kits or none, and what each plays now.
+            "figures": {
+                "source": if scene.figures().is_some() { "kits" } else { "none" },
+                "walkers": scene.figures().map_or_else(Vec::new, |figures| {
+                    figures.gaits().enumerate().map(|(i, gait)| serde_json::json!({
+                        "speed": gait.speed,
+                        "facing": gait.facing,
+                        "plays": figures.plays(i),
+                    })).collect()
+                }),
             },
         })
     }
@@ -797,6 +827,7 @@ mod tests {
             "fetch-outpost-kit.sh",
             "fetch-surface-detail.sh",
             "fetch-meadow-kit.sh",
+            "fetch-figure-kits.sh",
         ] {
             assert!(
                 errors.iter().any(|e| e.contains(script)),

@@ -48,5 +48,8 @@ pub use levels::{
 };
 pub use overgrowth::overgrowth;
 pub use packed::{PLANT_FLOATS, Source, pack, unpack};
-pub use planting::{ANCIENT_SHARE, ANCIENT_SIZE, Plant, YOUNG, plant_shrub, plant_tree, plants};
+pub use planting::{
+    ANCIENT_SHARE, ANCIENT_SIZE, DEAD_SHARE, DEAD_SIZE, Plant, SAPLING, YOUNG, plant_shrub,
+    plant_tree, plants,
+};
 pub use understory::{FLOOR_CLEARING, UNDERSTORY_STEP, floor_clearings, understory};

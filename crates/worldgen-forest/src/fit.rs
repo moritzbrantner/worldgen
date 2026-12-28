@@ -13,7 +13,10 @@ pub struct PieceFit {
     /// column's `radius` (`column-wrap`), a corner's `front` (`corner-wrap`) and the `halfWidth`
     /// of the stone or trunk a foot ring rings (`foot-ring`); 0 for every other piece.
     pub fitted: f32,
-    /// Bark radii at foot and middle, then the signed local X/Z offset.
+    /// A tree's bark (`assets[].trunk`): its radius about the trunk's axis at the foot
+    /// (0.15–0.25 m up) and at 0.8–1.6 m, and the axis' offset (x, z) there (m, unscaled).
+    /// `None` where the kit declares none: no one trunk stands free there, as on a spruce whose
+    /// boughs reach the ground, so neither ivy nor moss is fitted to it.
     pub trunk: Option<[f32; 4]>,
 }
 
@@ -33,7 +36,7 @@ pub struct PlantFit {
 /// ground ([`PlantFit::reach`]).
 const TRUNK_FLARE: f32 = 0.45;
 
-/// An ancient tree's flare (m, unscaled): its buttresses.
+/// An ancient or giant tree's flare (m, unscaled): its buttresses.
 const ANCIENT_FLARE: f32 = 1.0;
 
 /// The narrowest piece of the understory (the wider side of its footprint, m, unscaled) that
@@ -122,6 +125,7 @@ impl PlantFit {
     pub fn reach(&self, model: Model) -> f32 {
         match (model.role(), model.entry().kit) {
             (Role::Tree, KitName::OldGrowth) => ANCIENT_FLARE,
+            (Role::Tree, _) if model.entry().key.ends_with("-giant") => ANCIENT_FLARE,
             (Role::Tree, _) => TRUNK_FLARE,
             (Role::Bush, _) => self.half_width(model),
             (Role::Cover | Role::Wood | Role::Climber | Role::Mat, _) => 0.0,

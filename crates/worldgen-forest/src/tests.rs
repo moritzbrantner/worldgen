@@ -72,7 +72,16 @@ pub(crate) fn fit() -> PlantFit {
             // Hart's-tongue and mushrooms: too small to clear grass.
             _ => [0.8, 0.8],
         };
-        fitted([width, depth, 1.0], 0.0)
+        // The grown broadleaves', Scots pines', snags' and giants' kits declare a trunk.
+        let trunk = match piece {
+            "oak" | "beech" | "birch" | "alder" | "scots-pine" | "pine-dead"
+            | "scots-pine-giant" | "spruce-giant" => Some([0.36, 0.26, 0.05, -0.04]),
+            _ => None,
+        };
+        PieceFit {
+            trunk,
+            ..fitted([width, depth, 1.0], 0.0)
+        }
     })
 }
 
@@ -126,6 +135,47 @@ fn a_plant_fit_goes_over_as_floats_and_reads_its_footprints() {
     }
 }
 
+/// A wood holds every age, and each piece stands for its own species and size.
+#[test]
+fn trees_are_drawn_by_their_age() {
+    let key = |plant: Plant| plant.model.entry().key.rsplit('.').next().unwrap();
+    let keys = |species, size: f32| -> std::collections::BTreeMap<&str, usize> {
+        let mut found = std::collections::BTreeMap::new();
+        for i in 0..2000 {
+            let position = [i as f32 * 1.7, 0.0, i as f32 * -0.9];
+            let tree = instance(position, 0.58 + size * 1.2, Some(species));
+            *found.entry(key(plant_tree(&tree).unwrap())).or_default() += 1;
+        }
+        found
+    };
+    let only = |species, size| keys(species, size).into_keys().collect::<Vec<_>>();
+    use TreeSpecies::{Alder, Beech, Birch, Oak, ScotsPine, Spruce};
+    for species in [Oak, Beech, Birch, Alder] {
+        assert_eq!(only(species, 0.03), ["sapling"]);
+    }
+    assert_eq!(only(ScotsPine, 0.03), ["pine-sapling"]);
+    assert_eq!(only(Spruce, 0.03), ["spruce-young"]);
+    assert_eq!(only(Oak, 0.3), ["oak"]);
+    assert_eq!(only(Oak, 0.6), ["dead-oak", "oak"]);
+    assert_eq!(only(Birch, 0.9), ["birch"]);
+    assert_eq!(
+        only(Beech, 0.9),
+        ["ancient-beech", "ancient-yew", "beech", "dead-oak"]
+    );
+    assert_eq!(
+        only(ScotsPine, 0.9),
+        ["pine-dead", "scots-pine", "scots-pine-giant"]
+    );
+    let spruces = keys(Spruce, 0.9);
+    let share = |key: &str| spruces[key] as f32 / 2000.0;
+    assert!(
+        (share("spruce-giant") - ANCIENT_SHARE).abs() < 0.03,
+        "{spruces:?}"
+    );
+    let dead = DEAD_SHARE * (1.0 - ANCIENT_SHARE);
+    assert!((share("pine-dead") - dead).abs() < 0.02, "{spruces:?}");
+}
+
 fn instance(position: [f32; 3], scale: f32, species: Option<TreeSpecies>) -> WorldInstance {
     WorldInstance {
         position,
@@ -149,12 +199,12 @@ fn every_species_maps_to_entries_of_the_tree_kits() {
             assert_eq!(kit, expected, "{species:?}");
         }
     }
-    // Ten tree entries of three individuals, then one each: the nature kit's three bushes,
+    // Sixteen tree entries of three individuals, then one each: the nature kit's three bushes,
     // twelve woodland bushes, three ancient trees, four old-growth, seven forest-floor and
     // eight deadwood pieces, five ivy and six moss pieces.
     assert_eq!(
         Model::all().count(),
-        10 * 3 + 3 + 12 + 3 + 4 + 7 + 8 + 5 + 6
+        16 * 3 + 3 + 12 + 3 + 4 + 7 + 8 + 5 + 6
     );
     let model = Model {
         entry: 0,

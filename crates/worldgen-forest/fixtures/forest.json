@@ -347,6 +347,42 @@
       "key": "moss.kit.scatter",
       "kit": "moss",
       "role": "mat"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.sapling",
+      "kit": "greyhaven-trees",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.dead-oak",
+      "kit": "greyhaven-trees",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.pine-sapling",
+      "kit": "greyhaven-pines",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.pine-dead",
+      "kit": "greyhaven-pines",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.scots-pine-giant",
+      "kit": "greyhaven-pines",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.spruce-giant",
+      "kit": "greyhaven-pines",
+      "role": "tree"
     }
   ],
   "fade": {

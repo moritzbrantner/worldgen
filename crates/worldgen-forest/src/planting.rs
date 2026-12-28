@@ -59,38 +59,75 @@ pub const ANCIENT_SIZE: f32 = 0.8;
 /// The share of those that are: about one oak or beech in thirty is ancient.
 pub const ANCIENT_SHARE: f32 = 0.16;
 
+/// Below this size (0..1 of worldgen-core's tree scale range) a tree is a sapling, two to three
+/// metres high; a spruce that small is its young entry.
+pub const SAPLING: f32 = 0.07;
+
+/// From this size (0..1 of worldgen-core's tree scale range) an oak, beech or conifer may stand
+/// dead, and the share of those that do: about one in thirty.
+pub const DEAD_SIZE: f32 = 0.35;
+pub const DEAD_SHARE: f32 = 0.05;
+
 /// worldgen-core's tree size, 0..1: its scale is 0.58 + size · 1.2 in the forests, · 0.72
 /// elsewhere.
 pub(crate) fn tree_size(tree: &WorldInstance) -> f32 {
     ((tree.scale - 0.58) / 1.2).clamp(0.0, 1.0)
 }
 
-/// A tree's plant, or `None` without a species (#155). A few of the largest oaks are the
-/// old-growth kit's ancient oak, and of the largest beeches its ancient beech or, in their
-/// shade, an ancient yew ([`ANCIENT_SIZE`], [`ANCIENT_SHARE`]); they are drawn a little smaller
-/// than the kit's 16–25 m so their crowns stand among their neighbours'.
+/// The entry of an old tree of `species` and its smallest scale: the old-growth kit's ancient oak,
+/// of beeches its ancient beech or, in their shade, an ancient yew, and the conifers' giants. The
+/// kits' are 12 to 40 m high; drawn smaller, they stand over their neighbours, not out of them.
+fn old_tree(species: TreeSpecies, position: [f32; 3]) -> Option<(&'static str, f32)> {
+    Some(match species {
+        TreeSpecies::Oak => ("greyhaven-old-growth.kit.ancient-oak", 0.62),
+        TreeSpecies::Beech if hash(position, 8) < 0.3 => {
+            ("greyhaven-old-growth.kit.ancient-yew", 0.62)
+        }
+        TreeSpecies::Beech => ("greyhaven-old-growth.kit.ancient-beech", 0.62),
+        TreeSpecies::ScotsPine => ("greyhaven-pines.kit.scots-pine-giant", 0.72),
+        TreeSpecies::Spruce => ("greyhaven-pines.kit.spruce-giant", 0.6),
+        TreeSpecies::Alder | TreeSpecies::Birch => return None,
+    })
+}
+
+/// A tree's plant, or `None` without a species (#155), by its age as a wood that is left alone
+/// has them (Oliver and Larson, *Forest Stand Dynamics*): saplings ([`SAPLING`]), young trees
+/// ([`YOUNG`]), grown ones, a few of the largest old ([`ANCIENT_SIZE`], [`ANCIENT_SHARE`],
+/// [`old_tree`]), and a few standing dead ([`DEAD_SIZE`], [`DEAD_SHARE`]).
 pub fn plant_tree(tree: &WorldInstance) -> Option<Plant> {
     let species = tree.species?;
     let size = tree_size(tree);
-    if size >= ANCIENT_SIZE && hash(tree.position, 7) < ANCIENT_SHARE {
-        let key = match species {
-            TreeSpecies::Oak => Some("greyhaven-old-growth.kit.ancient-oak"),
-            TreeSpecies::Beech if hash(tree.position, 8) < 0.3 => {
-                Some("greyhaven-old-growth.kit.ancient-yew")
-            }
-            TreeSpecies::Beech => Some("greyhaven-old-growth.kit.ancient-beech"),
-            _ => None,
-        };
-        if let Some(key) = key {
-            let scale = 0.62 + 0.2 * (size - ANCIENT_SIZE) / (1.0 - ANCIENT_SIZE);
+    let position = tree.position;
+    if size >= ANCIENT_SIZE && hash(position, 7) < ANCIENT_SHARE {
+        if let Some((key, least)) = old_tree(species, position) {
+            let scale = least + 0.2 * (size - ANCIENT_SIZE) / (1.0 - ANCIENT_SIZE);
             return Some(place(tree, entry_of(key), scale));
         }
+    }
+    let grown_scale = 0.8 + size * 0.35;
+    if size >= DEAD_SIZE && hash(position, 11) < DEAD_SHARE {
+        let dead = match species {
+            TreeSpecies::Oak | TreeSpecies::Beech => Some("greyhaven-trees.kit.dead-oak"),
+            TreeSpecies::ScotsPine | TreeSpecies::Spruce => Some("greyhaven-pines.kit.pine-dead"),
+            TreeSpecies::Alder | TreeSpecies::Birch => None,
+        };
+        if let Some(key) = dead {
+            return Some(place(tree, entry_of(key), grown_scale));
+        }
+    }
+    if size < SAPLING && species != TreeSpecies::Spruce {
+        let key = if species == TreeSpecies::ScotsPine {
+            "greyhaven-pines.kit.pine-sapling"
+        } else {
+            "greyhaven-trees.kit.sapling"
+        };
+        return Some(place(tree, entry_of(key), 0.8 + 0.5 * hash(position, 12)));
     }
     let [grown, young] = species_entries(species);
     let (entry, scale) = if size < YOUNG && young != grown {
         (young, 0.85 + size * 0.75)
     } else {
-        (grown, 0.8 + size * 0.35)
+        (grown, grown_scale)
     };
     Some(place(tree, entry, scale))
 }

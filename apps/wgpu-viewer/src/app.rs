@@ -344,6 +344,7 @@ impl App {
         display.chunks.update_buildings(eye);
         display.chunks.update_forest(eye);
         display.chunks.update_rocks(eye);
+        display.set_water_volume(eye);
         // A ball at the camera's ground point pushes the grass field aside (#254): fly low to
         // walk a trail through it.
         let ball = self

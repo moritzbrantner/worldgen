@@ -157,12 +157,19 @@ trees then show in the water.
 | --- | --- | --- | --- |
 | Flow, waves, foam, caustics | yes | yes | yes (three-lighting's port) |
 | Local reflections | yes | yes | no: three-lighting reports them unsupported; the environment reflects |
-| Underwater view | not used | not used | not used |
+| Underwater view | yes (window, not the routes) | yes | fog in the water's colour, no sky: three-lighting has no view from inside water |
 
-**Underwater.** render-engine's water volume is an axis-aligned box with a
-flat top. The river's level follows its centre line down the valley, so a box
-would not match it. The routes never go under water, so the volume is not
-set.
+**Underwater** (`worldgen_scene::water`). When the camera goes under, one sees
+the murk, the bed with its caustics, the surface from below and the bank
+through it. render-engine draws that once it knows the body of water, a box
+with a flat top. The river's level follows the valley, so the box takes the
+level straight over the eye, looked up in the shown chunks' water meshes each
+frame, and moves with the camera. Over the few metres one sees under water a
+river is level. From inside, the water takes 40 % of the light it takes seen
+from above (`MURK`): at the full share a fifth of the blue light and next to no
+red would reach the camera from the player 3.4 m before it.
+
+![Under water: level, up, to the shore, and the camera just over it](acceptance/player-view-fixes/under-water.jpg)
 
 ## Evidence
 

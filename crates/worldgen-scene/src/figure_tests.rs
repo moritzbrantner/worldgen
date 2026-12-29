@@ -320,3 +320,38 @@ fn holds_go_at_the_clips_speeds() {
         assert!((0.0..0.12).contains(&nearest), "{name}: {nearest} m off");
     }
 }
+
+/// A climber's palms lie towards the face and its fingers close towards its palms. Which side of
+/// a hand its palm is on follows from the order of its fingers.
+#[test]
+fn palms_hold_the_face() {
+    let Some(layer) = layer(&mut World::mirrored()) else {
+        return;
+    };
+    let skeleton = &layer.model.skins[0].skeleton;
+    for name in CLIMBS.map(|(name, _)| name).into_iter().chain([HANG]) {
+        let clip = layer.clips.iter().find(|c| c.name() == name).unwrap();
+        for i in 0..12 {
+            let mut pose = layer.rest.clone();
+            clip.sample(clip.duration() * i as f32 / 12.0, &mut pose)
+                .unwrap();
+            let palette = skeleton.palette(&pose);
+            let at = |joint: String| {
+                let joint = skeleton.joint(&joint).unwrap();
+                let bind = skeleton.joints()[joint].inverse_bind.inverse();
+                (palette[joint] * bind).transform_point3(Vec3::ZERO)
+            };
+            for (side, sign) in [("l", 1.0), ("r", -1.0)] {
+                let joint = |name: &str| at(format!("{name}_{side}"));
+                let knuckles = joint("middle_01") - joint("hand");
+                let across = joint("index_01") - joint("pinky_01");
+                let palm = (knuckles.cross(across) * sign).normalize();
+                assert!(palm.z > 0.5, "{name} {i}: the {side} palm faces {palm}");
+                let closes = (joint("middle_03") - joint("middle_01"))
+                    .normalize()
+                    .dot(palm);
+                assert!(closes > 0.0, "{name} {i}: the {side} fingers bend {closes}");
+            }
+        }
+    }
+}

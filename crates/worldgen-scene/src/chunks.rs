@@ -25,6 +25,7 @@ use std::{
 use glam::{Mat4, Vec3, Vec4};
 use render_engine::{
     grass::{GrassInteractor, GrassTile, GrassView},
+    material::WaterVolume,
     mesh::MeshData,
     quality::ResolvedQuality,
     renderer::{Renderer, ViewSettings, Warmup},
@@ -52,6 +53,7 @@ use crate::{
     },
     outpost::{BuildingLayer, LodView, ShownBuildings},
     rocks::{RockKit, RockLayer, RockWork, ShownRocks},
+    water::{WaterSurface, water_volume},
     ways::WayLayer,
 };
 
@@ -201,6 +203,8 @@ struct Resident {
     border: Vec<([i32; 2], Vec4)>,
     /// Its terrain's own material over its normal map, and the map (#158).
     mapped: Option<(MaterialId, TextureId)>,
+    /// Its water, to look up the level the camera is under ([`ChunkScene::water_volume`]).
+    water: Option<WaterSurface>,
 }
 
 impl Resident {
@@ -409,6 +413,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
         }
         Warmup {
             water: true,
+            underwater: true,
             // The grass field's placement and blades, declared while it is on, before the first
             // tile arrives.
             grass: warmup.grass || self.field.is_some(),
@@ -784,6 +789,17 @@ impl<K: Ord + Copy> ChunkScene<K> {
         view
     }
 
+    /// The water `eye` is in or just over (`crate::water`): what a device's viewport draws the
+    /// view from inside it with (`Viewport::set_water_volume`), every frame. WebGL 2 has no such
+    /// view and takes [`crate::water::murk`].
+    pub fn water_volume(&self, eye: Vec3) -> Option<WaterVolume> {
+        self.chunks
+            .values()
+            .filter(|resident| resident.shown.is_some())
+            .find_map(|resident| resident.water.as_ref()?.level(eye.x, eye.z))
+            .and_then(|level| water_volume(eye, level))
+    }
+
     /// The grass field's quality, when it draws the grass.
     pub fn grass_field(&self) -> Option<MeadowQuality> {
         self.field
@@ -991,6 +1007,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
                 rocks_shown: ShownRocks::default(),
                 border,
                 mapped: mapped_terrain,
+                water: chunk.water.as_ref().map(WaterSurface::new),
             },
         );
         stats

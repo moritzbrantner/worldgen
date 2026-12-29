@@ -690,20 +690,53 @@ fn the_overgrowth_sites_are_the_fetched_meshes() {
     }
 }
 
+/// Every tree the forests plant collides: as its kit's convex pieces, or as the trunk's mesh of a
+/// kit from before those.
 #[test]
-fn the_fetched_trees_supply_trunk_meshes() {
+fn the_fetched_trees_say_what_they_collide_as() {
     let Some(kits) = kits(KitLayer::Forest) else {
         return;
     };
-    let meshes = tree_collisions(&kits);
+    let collisions = tree_collisions(&kits);
     for model in Model::all().filter(|m| m.is_tree()) {
-        let (_, v, t, convex) = meshes
+        let (_, collision) = collisions
             .iter()
-            .find(|(m, ..)| *m == model)
-            .unwrap_or_else(|| panic!("no trunk proxy for {}", model.key()));
-        assert!(v.len() >= 12 && t.len() >= 12);
-        if *convex {
-            assert_eq!((v.len(), t.len()), (36, 60));
+            .find(|(m, _)| *m == model)
+            .unwrap_or_else(|| panic!("{}: no collision", model.key()));
+        match collision {
+            TreeCollision::Pieces { vertices, pieces } => {
+                assert_eq!(vertices.len() % 3, 0, "{}", model.key());
+                assert!(!pieces.is_empty(), "{}", model.key());
+            }
+            TreeCollision::Trunk {
+                vertices,
+                triangles,
+                convex,
+            } => {
+                assert!(vertices.len() >= 12 && triangles.len() >= 12);
+                if *convex {
+                    assert_eq!((vertices.len(), triangles.len()), (36, 60));
+                }
+            }
         }
     }
+}
+
+/// A kit's convex pieces are read whole or not at all, so a tree without them, or with one that
+/// names a vertex that is not there, falls back to its trunk's mesh.
+#[test]
+fn collision_pieces_are_read_whole_or_not_at_all() {
+    let read = |pieces: serde_json::Value| {
+        read_pieces(&serde_json::json!({
+            "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1.5], [1, 1, 1]],
+            "pieces": pieces,
+        }))
+    };
+    let (vertices, pieces) = read(serde_json::json!([[0, 1, 2, 3], [1, 2, 3, 4]])).unwrap();
+    assert_eq!(vertices[9..12], [0.0, 0.0, 1.5]);
+    assert_eq!(pieces, [[0, 1, 2, 3], [1, 2, 3, 4]]);
+    assert_eq!(read(serde_json::json!([[0, 1, 2, 5]])), None);
+    assert_eq!(read(serde_json::json!([[0, 1, 2]])), None);
+    assert_eq!(read(serde_json::json!([])), None);
+    assert_eq!(read_pieces(&serde_json::Value::Null), None);
 }

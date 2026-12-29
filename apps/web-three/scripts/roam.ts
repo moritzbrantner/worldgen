@@ -20,10 +20,10 @@ import { fetchKits } from "../src/render/compositionProtocol";
 import type { RockTable } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { centreAboveFeet } from "../src/player/body";
-import { climbSpeed, playerCapsule, WalkingBody, type SolidData } from "../src/player/movement";
+import { climbSpeed, playerCapsule, WalkingBody, type Solid } from "../src/player/movement";
 import { Roamer } from "../src/player/roam";
 import { StuckWatch, type StuckEvent } from "../src/player/stuck";
-import { rockColliders, treeColliders, type PlacedCollider } from "../src/world/sceneryColliders";
+import { addSolids, NearTrees, rockColliders } from "../src/world/sceneryColliders";
 import { terrainHeightfield } from "../src/world/terrainHeightfield";
 import type { ChunkSnapshot } from "../src/world/types";
 
@@ -76,9 +76,11 @@ const SIZE = 64;
 const RESOLUTION = 32;
 const STEP = 1 / 60;
 
+type Built = { bodies: unknown[]; trees: NearTrees };
+
 /** The chunks round the player as Rapier bodies, as `ChunkColliders` mounts them. */
 class Ground {
-  readonly #chunks = new Map<string, unknown[]>();
+  readonly #chunks = new Map<string, Built>();
   constructor(
     readonly world: InstanceType<typeof R.World>,
     readonly seed: string,
@@ -91,8 +93,9 @@ class Ground {
       const [kx = 0, kz = 0] = key.split(":").map(Number);
       return Math.max(Math.abs(kx - cx), Math.abs(kz - cz)) <= 1;
     };
-    for (const [key, bodies] of this.#chunks) {
+    for (const [key, { bodies, trees }] of this.#chunks) {
       if (near(key)) continue;
+      trees.free();
       for (const body of bodies) this.world.removeRigidBody(body as never);
       this.#chunks.delete(key);
     }
@@ -102,45 +105,38 @@ class Ground {
         if (!this.#chunks.has(key)) this.#chunks.set(key, this.#build(cx + dx, cz + dz));
       }
     }
+    for (const { trees } of this.#chunks.values()) trees.around(x, z);
   }
 
-  #build(x: number, z: number): unknown[] {
+  #build(x: number, z: number): Built {
     const config = { size: SIZE, resolution: RESOLUTION };
     const chunk = generate_chunk(this.seed, { x, z }, config, fit) as ChunkSnapshot;
     const bodies: unknown[] = [];
-    const fixed = (data: SolidData, colliders: unknown[]) => {
-      if (!colliders.length) return;
+    const fixed = (solid: Solid, collider: unknown) => {
       const body = this.world.createRigidBody(R.RigidBodyDesc.fixed());
-      body.userData = data;
-      for (const collider of colliders) this.world.createCollider(collider as never, body);
+      body.userData = { solid };
+      this.world.createCollider(collider as never, body);
       bodies.push(body);
     };
     const field = terrainHeightfield(chunk);
-    fixed({ solid: "ground" }, [
+    fixed(
+      "ground",
       R.ColliderDesc.heightfield(
         field.rows,
         field.columns,
         field.heights,
         field.scale,
       ).setTranslation(...field.position),
-    ]);
+    );
     if (chunk.caveIndices.length) {
-      fixed({ solid: "building" }, [
-        R.ColliderDesc.trimesh(chunk.cavePositions, chunk.caveIndices),
-      ]);
+      fixed("building", R.ColliderDesc.trimesh(chunk.cavePositions, chunk.caveIndices));
     }
-    const scenery = (solid: "rock" | "tree", placed: PlacedCollider[]) =>
-      fixed(
-        { solid, models: placed.map(({ model }) => model) },
-        placed.map(({ shape, vertices, indices }) =>
-          shape === "hull"
-            ? R.ColliderDesc.convexHull(vertices)
-            : R.ColliderDesc.trimesh(vertices, indices),
-        ),
-      );
-    if (chunk.rockPlacements) scenery("rock", rockColliders(chunk.rockPlacements, table, meshes));
-    if (chunk.plants) scenery("tree", treeColliders(chunk.plants, meshes));
-    return bodies;
+    if (chunk.rockPlacements) {
+      const rocks = rockColliders(chunk.rockPlacements, table, meshes);
+      if (rocks.length) bodies.push(addSolids(R, this.world, "rock", rocks));
+    }
+    const plants = chunk.plants ?? new Float32Array();
+    return { bodies, trees: new NearTrees(R, this.world, meshes, plants) };
   }
 }
 

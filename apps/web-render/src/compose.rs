@@ -493,36 +493,41 @@ impl Composition {
         true
     }
 
-    /// The producer meshes keyed by model IDs from the packed scene.
+    /// What the scenery collides as, keyed by model IDs from the packed scene: `rock:<piece>`,
+    /// `tree:<entry>:<individual>` and `wood:<entry>:<individual>`.
     pub fn scenery_collisions(&self) -> String {
         use serde_json::json;
-        use worldgen_scene::kits::{TreeCollision, rock_collisions, tree_collisions};
+        use worldgen_scene::kits::{Collision, rock_collisions, tree_collisions, wood_collisions};
         let rocks = rock_collisions(&self.kits)
             .into_iter()
-            .map(|(i, vertices, triangles)| {
-                (
-                    format!("rock:{i}"),
-                    json!({"vertices": vertices, "triangles": triangles, "convex": false}),
-                )
-            });
-        let trees = tree_collisions(&self.kits)
-            .into_iter()
-            .map(|(model, collision)| {
-                let shape = match collision {
-                    TreeCollision::Pieces { vertices, pieces } => {
-                        json!({"vertices": vertices, "pieces": pieces})
-                    }
-                    TreeCollision::Trunk {
-                        vertices,
-                        triangles,
-                        convex,
-                    } => {
-                        json!({"vertices": vertices, "triangles": triangles, "convex": convex})
-                    }
-                };
-                (format!("tree:{}:{}", model.entry, model.individual), shape)
-            });
-        serde_json::Value::Object(rocks.chain(trees).collect()).to_string()
+            .map(|(i, collision)| (format!("rock:{i}"), collision));
+        let plants = [
+            ("tree", tree_collisions(&self.kits)),
+            ("wood", wood_collisions(&self.kits)),
+        ]
+        .into_iter()
+        .flat_map(|(kind, models)| {
+            models.into_iter().map(move |(model, collision)| {
+                let key = format!("{kind}:{}:{}", model.entry, model.individual);
+                (key, collision)
+            })
+        });
+        let shapes = rocks.chain(plants).map(|(key, collision)| {
+            let shape = match collision {
+                Collision::Pieces { vertices, pieces } => {
+                    json!({"vertices": vertices, "pieces": pieces})
+                }
+                Collision::Mesh {
+                    vertices,
+                    triangles,
+                    convex,
+                } => {
+                    json!({"vertices": vertices, "triangles": triangles, "convex": convex})
+                }
+            };
+            (key, shape)
+        });
+        serde_json::Value::Object(shapes.collect()).to_string()
     }
 
     /// Shows `payload` under `id`, replacing what `id` showed; uploaded at once into `scene`.

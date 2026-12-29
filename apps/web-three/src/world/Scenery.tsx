@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBeforePhysicsStep, useRapier } from "@react-three/rapier";
 import { rockTable, type RockTable } from "../render/rocks";
 import { onSceneryMeshes, type SceneryMeshes } from "../render/scenery";
-import { addSolids, NearTrees, rockColliders } from "./sceneryColliders";
+import { NearSolids, plantPlacements, rockPlacements } from "./sceneryColliders";
 import { playerStatus } from "../player/body";
 import type { ChunkSnapshot } from "./types";
+
+const NONE = new Float32Array();
 
 function useShapes(): { table: RockTable | null; collisions: SceneryMeshes | null } {
   const [table, setTable] = useState<RockTable | null>(null);
@@ -26,41 +28,28 @@ function useShapes(): { table: RockTable | null; collisions: SceneryMeshes | nul
 }
 
 /**
- * A chunk's rocks and trees as Rapier takes them: no provisional geometry while the kit reader is
- * loading.
+ * A chunk's rocks, trees and dead wood as Rapier takes them: no provisional geometry while the kit
+ * reader is loading.
  */
 export function SceneryColliders({ world: chunk }: { world: ChunkSnapshot }) {
   const { table, collisions } = useShapes();
   const { rapier, world } = useRapier();
-  const rocks = useMemo(
-    () =>
-      collisions && table && chunk.rockPlacements
-        ? rockColliders(chunk.rockPlacements, table, collisions)
-        : [],
-    [chunk, table, collisions],
-  );
+  const solids = useRef<NearSolids | null>(null);
   useEffect(() => {
-    if (!rocks.length) return;
-    const body = addSolids(rapier, world, "rock", rocks);
-    return () => {
-      // The whole physics world may be gone before its chunks.
-      if (world.getRigidBody(body.handle)) world.removeRigidBody(body);
-    };
-  }, [rapier, world, rocks]);
-
-  const trees = useRef<NearTrees | null>(null);
-  useEffect(() => {
-    if (!collisions || !chunk.plants) return;
-    const near = new NearTrees(rapier, world, collisions, chunk.plants);
-    trees.current = near;
+    if (!collisions || !table) return;
+    const near = new NearSolids(rapier, world, [
+      ...rockPlacements(chunk.rockPlacements ?? NONE, table, collisions),
+      ...plantPlacements(chunk.plants ?? NONE, collisions),
+    ]);
+    solids.current = near;
     return () => {
       near.free();
-      trees.current = null;
+      solids.current = null;
     };
-  }, [rapier, world, chunk, collisions]);
+  }, [rapier, world, chunk, table, collisions]);
   useBeforePhysicsStep(() => {
     const [x, , z] = playerStatus.position;
-    trees.current?.around(x, z);
+    solids.current?.around(x, z);
   });
   return null;
 }

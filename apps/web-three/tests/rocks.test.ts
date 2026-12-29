@@ -11,7 +11,12 @@ import {
 } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { solidOf } from "../src/player/movement";
-import { NearTrees, rockColliders, treeColliders } from "../src/world/sceneryColliders";
+import {
+  colliders,
+  NearSolids,
+  plantPlacements,
+  rockPlacements,
+} from "../src/world/sceneryColliders";
 
 /** `worldgen-rocks`' values, which its own test keeps in step with the Rust. */
 const fixture = JSON.parse(
@@ -46,7 +51,7 @@ describe("rocks", () => {
   });
 
   test("missing and disabled kits never spawn substitute geometry", () => {
-    expect(rockColliders(new Float32Array(fixture.packed), fixture.table, new Map())).toEqual([]);
+    expect(rockPlacements(new Float32Array(fixture.packed), fixture.table, new Map())).toEqual([]);
     // Debris has none.
     for (const piece of fixture.table.pieces) {
       expect(piece.collider === "none").toBe(!piece.solid);
@@ -70,9 +75,11 @@ describe("rocks", () => {
     stop();
     expect(read.length).toBe(1);
     const collisions = read[0]!;
-    const collider = rockColliders(packed, fixture.table, collisions).find(
+    const placement = rockPlacements(packed, fixture.table, collisions).find(
       (c) => c.instance === fixture.solid.rock,
-    );
+    )!;
+    expect([placement.solid, placement.model]).toEqual(["rock", `rock:${piece}`]);
+    const [collider] = colliders(placement);
     expect(collider?.shape).toBe(
       fixture.table.pieces[piece]?.collider === "mesh" ? "mesh" : "hull",
     );
@@ -84,8 +91,23 @@ describe("rocks", () => {
     );
     const origin = rock ? rockOrigin(packed, rock) : [NaN, NaN, NaN];
     origin.forEach((v, i) => expect(collider?.vertices[i] ?? NaN).toBeCloseTo(v, 4));
+    // Convex pieces are hulls, whatever the piece's one mesh would be.
+    const pieces = [new Uint32Array([0, 1, 2, 3])];
+    const solid = new Map([[`rock:${piece}`, { ...collisions.get(`rock:${piece}`)!, pieces }]]);
+    const cut = rockPlacements(packed, fixture.table, solid).find(
+      (c) => c.instance === fixture.solid.rock,
+    )!;
+    expect(colliders(cut)).toEqual([
+      { shape: "hull", vertices: collider!.vertices, indices: new Uint32Array() },
+    ]);
   });
 });
+
+/** What the plants' placements become in Rapier's world, with each one's model. */
+const plantColliders = (plants: Float32Array, meshes: SceneryMeshes) =>
+  plantPlacements(plants, meshes).flatMap((placement) =>
+    colliders(placement).map((collider) => ({ ...collider, model: placement.model })),
+  );
 
 test("trunks use the selected individual and the complete rendering transform", () => {
   const plants = new Float32Array([
@@ -93,17 +115,17 @@ test("trunks use the selected individual and the complete rendering transform", 
   ]);
   const vertices = new Float32Array([1, 2, 3, 0, 0, 0, 0, 1, 0]);
   const mesh = { vertices, triangles: new Uint32Array([0, 1, 2]) };
-  expect(treeColliders(plants, new Map([["tree:4:1", mesh]]))).toHaveLength(0);
-  const placed = treeColliders(plants, new Map([["tree:4:2", mesh]]));
+  expect(plantColliders(plants, new Map([["tree:4:1", mesh]]))).toHaveLength(0);
+  const placed = plantColliders(plants, new Map([["tree:4:2", mesh]]));
   expect([...placed[0]!.vertices]).toEqual([9, 11, 7, 3, 7, 9, 3, 9, 9]);
   expect(placed[0]!.shape).toBe("mesh");
-  const hull = treeColliders(plants, new Map([["tree:4:2", { ...mesh, convex: true }]]));
+  const hull = plantColliders(plants, new Map([["tree:4:2", { ...mesh, convex: true }]]));
   expect(hull[0]!.shape).toBe("hull");
   expect(hull[0]!.vertices).toEqual(placed[0]!.vertices);
   expect(vertices[0]).toBe(1);
   // Convex pieces share the kit's vertices; each becomes a hull of its own under the same matrix.
   const pieces = [new Uint32Array([0, 1]), new Uint32Array([1, 2])];
-  const parts = treeColliders(plants, new Map([["tree:4:2", { ...mesh, pieces }]]));
+  const parts = plantColliders(plants, new Map([["tree:4:2", { ...mesh, pieces }]]));
   expect(parts.map(({ shape, model }) => [shape, model])).toEqual([
     ["hull", "tree:4:2"],
     ["hull", "tree:4:2"],
@@ -114,7 +136,24 @@ test("trunks use the selected individual and the complete rendering transform", 
   ]);
 });
 
-test("trees are solid near the player only", async () => {
+test("dead wood lies where it is drawn, and is solid only where its kit has pieces for it", () => {
+  // A log of the understory, a shrub and a climber of the same entry.
+  const row = (source: number) =>
+    [source, 7, 36, 1, 1, 1, 1, 1, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 2, 8, 1] as const;
+  const plants = new Float32Array([...row(2), ...row(1), ...row(3)]);
+  const vertices = new Float32Array([0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const pieces = [new Uint32Array([0, 1, 2, 3])];
+  const log = { vertices, triangles: new Uint32Array(), pieces };
+  const placed = plantPlacements(plants, new Map([["wood:36:1", log]]));
+  expect(placed.map(({ solid, model, instance }) => [solid, model, instance])).toEqual([
+    ["tree", "wood:36:1", 7],
+  ]);
+  expect([...colliders(placed[0]!)[0]!.vertices]).toEqual([5, 2, 8, 5, 2, 6, 5, 3, 8, 6, 2, 8]);
+  // A kit from before the pieces: the composition hands nothing over for it.
+  expect(plantPlacements(plants, new Map([["tree:36:1", log]]))).toEqual([]);
+});
+
+test("rocks, trees and logs are solid near the player only", async () => {
   const wrapper = dirname(Bun.resolveSync("@react-three/rapier", import.meta.dir));
   const R = (await import(Bun.resolveSync("@dimforge/rapier3d-compat", wrapper))).default;
   await R.init();
@@ -126,7 +165,7 @@ test("trees are solid near the player only", async () => {
   const vertices = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
   const pieces = [new Uint32Array([0, 1, 2, 3]), new Uint32Array([1, 2, 3, 4])];
   const read = new Map([["tree:4:1", { vertices, triangles: new Uint32Array(), pieces }]]);
-  const trees = new NearTrees(R, world, read, plants);
+  const trees = new NearSolids(R, world, plantPlacements(plants, read));
   const at = () => {
     const xs: number[] = [];
     world.forEachCollider((c: any) => xs.push(Math.round(c.shape.vertices[0] / 50) * 50));

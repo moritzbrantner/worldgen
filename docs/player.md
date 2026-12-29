@@ -83,7 +83,7 @@ comes from the water on the near chunks' lattice (`src/world/waterLevel.ts`).
 ## Finding where the player gets stuck
 
 **The collision view** (`B`) draws every collider within 12 m over the picture: ground blue,
-buildings yellow, trees green, rocks pink. It also draws the capsule, its contacts (red), the places
+buildings yellow, trees and dead wood green, rocks pink. It also draws the capsule, its contacts (red), the places
 it got stuck (orange), and what it touches in words. It draws on a canvas of its own; the scene
 never draws collision.
 
@@ -101,7 +101,7 @@ It says what held the player and exits non-zero for what should not have:
 
 | Kind | Meaning |
 | --- | --- |
-| `wall` | a building, a trunk, or what is too steep to climb: as it should be |
+| `wall` | a building, a trunk, a log, what is too steep to climb, or a roof over a climb: as it should be |
 | `climb` | a face it should have climbed |
 | `step` | a rise it should have stepped up |
 | `snag` | nothing that stands against it |
@@ -128,8 +128,16 @@ With the trees' [convex pieces](terrain-collision.md#trees), 2026-12-29, 15 minu
 five starts and in the densest wood (`--start 192,384 "green hills"`, 7.1 of 7.1 km): still no trap,
 fall, `climb`, `step` or `snag`.
 
+With the rocks' and the dead wood's [convex pieces](terrain-collision.md#rocks-and-dead-wood),
+2026-12-29, 15 minutes each on the same six starts: again none of them. The player makes 4.8 to 7.0
+of 7.1 km, 3.6 in the village, as before the pieces but on `green hills` (5.3 km, before 6.3): there
+the bot looks for two minutes for a way past an upright ledge on a steep bank, and misses seven
+waypoints. Four more starts on the rockiest ground of each seed gave no trap and no fall, one `snag`
+on bare ground that was there before, and one `climb` in the corner between a cliff and the upright
+side of a crag.
+
 The bot does not plan a way round the village's houses. `worldgen` spawns in a pit 14 to 22 m deep,
 which the player now climbs out of.
 
-Shrubs, hedges and fallen logs have [no collision](terrain-collision.md): the player walks through
-them.
+Shrubs, hedges and piles of branches have [no collision](terrain-collision.md): the player walks
+through them.

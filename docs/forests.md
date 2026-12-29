@@ -132,9 +132,9 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
   so it takes neither the tiling bark detail nor the material's moss. Both cast into the near cascades only. A scatter piece
   whose kit gives a `maxDistance` (60 m) ends there: an empty last level takes over, so it
   dissolves over the cross-fade band and is not drawn beyond (`KitModel::end_at`, `endAt`).
-- **Collision.** None; the trees have theirs ([terrain collision](terrain-collision.md#trees)). The
-  deadwood kit's `collisionMesh`es are hollow, concave meshes: tried on the player's body, a stump
-  held it up to 28 cm inside. Logs and stumps wait for convex pieces like the trees'.
+- **Collision.** Logs, stumps and root plates are solid, from their kit's convex pieces
+  ([terrain collision](terrain-collision.md#rocks-and-dead-wood)). The ground cover, branch piles and
+  scattered branches are walk-through.
 
 ## Ivy and moss
 

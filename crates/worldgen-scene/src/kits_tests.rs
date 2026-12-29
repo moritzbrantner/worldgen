@@ -334,8 +334,24 @@ fn the_fetched_rock_kits_load() {
     );
 }
 
-/// Every solid rock piece's kit declares the closed collision mesh the page's Rapier colliders
-/// take (`docs/rocks.md`), read from the descriptor alone (as the page has it before any map).
+/// Something a Rapier collider can be made of.
+fn assert_solid(key: &str, collision: &Collision) {
+    let (vertices, few) = match collision {
+        Collision::Pieces { vertices, pieces } => (vertices, pieces.is_empty()),
+        Collision::Mesh {
+            vertices,
+            triangles,
+            ..
+        } => (vertices, triangles.len() < 12 || triangles.len() % 3 != 0),
+    };
+    assert!(
+        vertices.len() >= 12 && vertices.len() % 3 == 0 && !few,
+        "{key}"
+    );
+}
+
+/// Every solid rock piece's kit declares what the page's Rapier colliders take (`docs/rocks.md`),
+/// read from the descriptor alone (as the page has it before any map).
 #[test]
 fn the_fetched_rock_kits_declare_their_collision() {
     let Some(kits) = kits(KitLayer::Rocks) else {
@@ -346,19 +362,10 @@ fn the_fetched_rock_kits_declare_their_collision() {
         if piece.collider() == worldgen_rocks::Collider::None {
             continue;
         }
-        let Some((_, vertices, triangles)) = collisions.iter().find(|(i, ..)| *i == index) else {
-            panic!("{}: no collisionMesh", piece.key);
+        let Some((_, collision)) = collisions.iter().find(|(i, _)| *i == index) else {
+            panic!("{}: no collision", piece.key);
         };
-        assert!(
-            vertices.len() >= 12 && vertices.len() % 3 == 0,
-            "{}",
-            piece.key
-        );
-        assert!(
-            triangles.len() >= 12 && triangles.len() % 3 == 0,
-            "{}",
-            piece.key
-        );
+        assert_solid(piece.key, collision);
     }
     // As the page reads it: the descriptor without the scenes and maps.
     let release = RockKitName::Limestone.release();
@@ -691,7 +698,7 @@ fn the_overgrowth_sites_are_the_fetched_meshes() {
 }
 
 /// Every tree the forests plant collides: as its kit's convex pieces, or as the trunk's mesh of a
-/// kit from before those.
+/// kit from before those. Dead wood does as pieces or not at all, and branch piles never do.
 #[test]
 fn the_fetched_trees_say_what_they_collide_as() {
     let Some(kits) = kits(KitLayer::Forest) else {
@@ -703,22 +710,12 @@ fn the_fetched_trees_say_what_they_collide_as() {
             .iter()
             .find(|(m, _)| *m == model)
             .unwrap_or_else(|| panic!("{}: no collision", model.key()));
-        match collision {
-            TreeCollision::Pieces { vertices, pieces } => {
-                assert_eq!(vertices.len() % 3, 0, "{}", model.key());
-                assert!(!pieces.is_empty(), "{}", model.key());
-            }
-            TreeCollision::Trunk {
-                vertices,
-                triangles,
-                convex,
-            } => {
-                assert!(vertices.len() >= 12 && triangles.len() >= 12);
-                if *convex {
-                    assert_eq!((vertices.len(), triangles.len()), (36, 60));
-                }
-            }
-        }
+        assert_solid(&model.key(), collision);
+    }
+    for (model, collision) in wood_collisions(&kits) {
+        assert_solid(&model.key(), &collision);
+        assert!(matches!(collision, Collision::Pieces { .. }));
+        assert!(!model.key().contains("branch"), "{}", model.key());
     }
 }
 

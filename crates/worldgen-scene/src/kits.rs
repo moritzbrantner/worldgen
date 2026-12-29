@@ -17,7 +17,7 @@ use render_engine_kits::{
     texture::{Decoded, Encoding},
 };
 use serde_json::Value as Json;
-use worldgen_forest::{BUSH_SWITCH, KitName as ForestKitName, Model, TREE_SWITCH};
+use worldgen_forest::{BUSH_SWITCH, KitName as ForestKitName, Model, Role, TREE_SWITCH};
 use worldgen_meadow::{Species, VARIANTS};
 use worldgen_outpost::Compositions;
 use worldgen_rocks::{KitName as RockKitName, PIECES};
@@ -313,7 +313,7 @@ fn rows_of_three(rows: &Json) -> Option<Vec<f64>> {
     Some(flat)
 }
 
-/// The closed collision mesh a rock kit declares for `key` (its descriptor entry's
+/// The closed collision mesh a kit declares for `key` (its descriptor entry's
 /// `collisionMesh`: `vertices` as `[x, y, z]` rows, `triangles` as `[a, b, c]` rows), flat, in
 /// the piece's frame; `None` without one or with an index past its vertices.
 pub fn piece_collision<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Vec<u32>)> {
@@ -354,63 +354,83 @@ fn read_pieces(declared: &Json) -> Option<(Vec<f32>, Vec<Vec<u32>>)> {
         .then_some((vertices, pieces))
 }
 
-/// Every collision mesh the rock kits in `kits` declare ([`piece_collision`]), by index into
-/// [`PIECES`]: what the browser's Rapier world collides with (`docs/terrain-collision.md`), read
-/// from the same kits the rock layer draws.
-pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Vec<f32>, Vec<u32>)> {
-    PIECES
-        .iter()
-        .enumerate()
-        .filter_map(|(index, piece)| {
-            let kit = kits.get(piece.kit.release())?;
-            let (vertices, triangles) = piece_collision(kit, piece.key)?;
-            Some((index, vertices, triangles))
-        })
-        .collect()
-}
-
-/// What a tree collides as, in its kit's frame.
+/// What a kit piece collides as in the browser's Rapier world (`docs/terrain-collision.md`), in the
+/// piece's frame.
 #[derive(Debug, Clone, PartialEq)]
-pub enum TreeCollision {
-    /// Convex solids along the trunk and the thick limbs ([`collision_pieces`]).
+pub enum Collision {
+    /// Convex solids fitted to the drawn model ([`collision_pieces`]).
     Pieces {
         vertices: Vec<f32>,
         pieces: Vec<Vec<u32>>,
     },
-    /// The one mesh round the trunk of a kit from before those ([`piece_collision`]), and whether
-    /// it is convex.
-    Trunk {
+    /// The one closed mesh of a piece without those ([`piece_collision`]), and whether the kit calls
+    /// it convex.
+    Mesh {
         vertices: Vec<f32>,
         triangles: Vec<u32>,
         convex: bool,
     },
 }
 
-/// What each forest individual collides as, from the same kit entry as the renderer's.
-pub fn tree_collisions(kits: &Kits) -> Vec<(Model, TreeCollision)> {
+impl Collision {
+    /// What `key` of `kit` declares: its convex pieces, or else its mesh.
+    pub fn read<F: Files>(kit: &Kit<F>, key: &str) -> Option<Self> {
+        if let Some((vertices, pieces)) = collision_pieces(kit, key) {
+            return Some(Self::Pieces { vertices, pieces });
+        }
+        let (vertices, triangles) = piece_collision(kit, key)?;
+        let convex = kit.piece(key)?.json["collisionMesh"]["convex"].as_bool();
+        Some(Self::Mesh {
+            vertices,
+            triangles,
+            convex: convex.unwrap_or(false),
+        })
+    }
+}
+
+/// What the rocks of the kits in `kits` collide as, by index into [`PIECES`], read from the same
+/// kits the rock layer draws.
+pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Collision)> {
+    PIECES
+        .iter()
+        .enumerate()
+        .filter_map(|(index, piece)| {
+            let kit = kits.get(piece.kit.release())?;
+            Some((index, Collision::read(kit, piece.key)?))
+        })
+        .collect()
+}
+
+/// The kit entry the renderer draws `model` from.
+fn drawn_key(kit: &Kit<KitFiles>, model: Model) -> String {
+    if kit.has(&model.key(), "default") {
+        model.key()
+    } else {
+        model.first().key()
+    }
+}
+
+/// What each forest tree collides as, from the same kit entry as the renderer's.
+pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Collision)> {
     Model::all()
         .filter(|model| model.is_tree())
         .filter_map(|model| {
             let kit = kits.get(model.entry().kit.release())?;
-            let key = if kit.has(&model.key(), "default") {
-                model.key()
-            } else {
-                model.first().key()
-            };
-            let collision = if let Some((vertices, pieces)) = collision_pieces(kit, &key) {
-                TreeCollision::Pieces { vertices, pieces }
-            } else {
-                let (vertices, triangles) = piece_collision(kit, &key)?;
-                let convex = kit.piece(&key)?.json["collisionMesh"]["convex"]
-                    .as_bool()
-                    .unwrap_or(false);
-                TreeCollision::Trunk {
-                    vertices,
-                    triangles,
-                    convex,
-                }
-            };
-            Some((model, collision))
+            Some((model, Collision::read(kit, &drawn_key(kit, model))?))
+        })
+        .collect()
+}
+
+/// What the fallen logs, stumps and root plates collide as: their convex pieces only. A body gets
+/// into the hollow `collisionMesh` of a kit from before those and stays there, so its dead wood is
+/// walk-through, as branch piles are.
+pub fn wood_collisions(kits: &Kits) -> Vec<(Model, Collision)> {
+    Model::all()
+        .filter(|model| model.role() == Role::Wood)
+        .filter_map(|model| {
+            let kit = kits.get(model.entry().kit.release())?;
+            let (vertices, pieces) = collision_pieces(kit, &drawn_key(kit, model))?;
+            Some((model, Collision::Pieces { vertices, pieces }))
         })
         .collect()
 }

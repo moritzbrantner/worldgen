@@ -23,7 +23,7 @@ import { centreAboveFeet } from "../src/player/body";
 import { freeSpeed, playerCapsule, WalkingBody, type Solid } from "../src/player/movement";
 import { Roamer } from "../src/player/roam";
 import { StuckWatch, type StuckEvent } from "../src/player/stuck";
-import { addSolids, NearTrees, rockColliders } from "../src/world/sceneryColliders";
+import { NearSolids, plantPlacements, rockPlacements } from "../src/world/sceneryColliders";
 import { terrainHeightfield } from "../src/world/terrainHeightfield";
 import type { ChunkSnapshot } from "../src/world/types";
 import { waterLevelIn } from "../src/world/waterLevel";
@@ -77,7 +77,7 @@ const SIZE = 64;
 const RESOLUTION = 32;
 const STEP = 1 / 60;
 
-type Built = { bodies: unknown[]; trees: NearTrees; chunk: ChunkSnapshot };
+type Built = { bodies: unknown[]; solids: NearSolids; chunk: ChunkSnapshot };
 
 /** The chunks round the player as Rapier bodies, as `ChunkColliders` mounts them. */
 class Ground {
@@ -94,9 +94,9 @@ class Ground {
       const [kx = 0, kz = 0] = key.split(":").map(Number);
       return Math.max(Math.abs(kx - cx), Math.abs(kz - cz)) <= 1;
     };
-    for (const [key, { bodies, trees }] of this.#chunks) {
+    for (const [key, { bodies, solids }] of this.#chunks) {
       if (near(key)) continue;
-      trees.free();
+      solids.free();
       for (const body of bodies) this.world.removeRigidBody(body as never);
       this.#chunks.delete(key);
     }
@@ -106,7 +106,7 @@ class Ground {
         if (!this.#chunks.has(key)) this.#chunks.set(key, this.#build(cx + dx, cz + dz));
       }
     }
-    for (const { trees } of this.#chunks.values()) trees.around(x, z);
+    for (const { solids } of this.#chunks.values()) solids.around(x, z);
   }
 
   water(x: number, z: number): number | null {
@@ -136,12 +136,12 @@ class Ground {
     if (chunk.caveIndices.length) {
       fixed("building", R.ColliderDesc.trimesh(chunk.cavePositions, chunk.caveIndices));
     }
-    if (chunk.rockPlacements) {
-      const rocks = rockColliders(chunk.rockPlacements, table, meshes);
-      if (rocks.length) bodies.push(addSolids(R, this.world, "rock", rocks));
-    }
-    const plants = chunk.plants ?? new Float32Array();
-    return { bodies, trees: new NearTrees(R, this.world, meshes, plants), chunk };
+    const none = new Float32Array();
+    const solids = new NearSolids(R, this.world, [
+      ...rockPlacements(chunk.rockPlacements ?? none, table, meshes),
+      ...plantPlacements(chunk.plants ?? none, meshes),
+    ]);
+    return { bodies, solids, chunk };
   }
 }
 

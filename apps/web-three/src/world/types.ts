@@ -102,9 +102,17 @@ export type ChunkSnapshot = {
   rockPlacements?: Float32Array;
   /**
    * The chunk's building, if it has one (#126): where it stands (footprint centre on its base),
-   * its quarter turns, plan, roof and foundation. `caveIndices` is its collision massing.
+   * its quarter turns, plan, roof and foundation. `caveIndices` is its collision as a hollow mesh,
+   * which the physics probe reads.
    */
   buildings: BuildingPlacement[];
+  /**
+   * What Rapier collides with of `buildings` and their furniture, in their order: the corners of
+   * convex solids in each plan's frame (`worldgen_core::building_solids`), and for each house how
+   * many solids it has, then how many corners each.
+   */
+  houseCorners?: Float32Array;
+  houseSolids?: Uint32Array;
   /**
    * Grass Lab's meadow patches (#125), packed `PATCH_FLOATS` floats each by
    * `worldgen-meadow` in the generation worker; empty for chunks too coarse

@@ -3,10 +3,8 @@
 Rapier is the authoritative collision of the web demo. Each near-field chunk (the 3 × 3 chunks the runtime plans with `collision`) gets:
 
 - **Ground: a Rapier heightfield** (`terrainHeightfield`, `TerrainCollider` in `Terrain.tsx`). The chunk's lattice heights in Rapier's column-major order (z varies fastest), scaled to the extent between the chunk's first and last border vertices and centred between them. Rapier (parry) splits each cell along the diagonal from `(x0, z1)` to `(x1, z0)`, which is the `b`–`c` diagonal of the chunk's `indices` (`docs/terrain-surface.md`), so the collision surface is the drawn surface. The drawn LOD skirts have no collision.
-- **Buildings and interiors** use the Asset Tooling catalog in
-  `worldgen-core/data/collision.json`. The placement applies each plan,
-  footing, approach and fixture transform to producer meshes. The existing
-  `CaveCollider` consumes the resulting trimesh. See [buildings](buildings.md).
+- **Houses and furniture**: [convex solids](#houses-and-furniture) from Asset Tooling's catalog in
+  `worldgen-core/data/collision.json`, placed by each plan. See [buildings](buildings.md).
 - **The player** is a capsule with movement rules of its own: see [the player](player.md), whose
   collision view (`B`) draws all of these over the picture.
 - **Trees, rocks and dead wood** use their kits' `collisionPieces`: convex solids fitted to the
@@ -15,8 +13,8 @@ Rapier is the authoritative collision of the web demo. Each near-field chunk (th
   stones and the mossy boulder are compact: one hull of their `collisionMesh`.
 
 Walk-through plants, branch piles and debris have no shapes. The rest goes through
-`SceneryColliders`, the same on both rendering lanes, and has no collision until its kit data
-arrives.
+`SceneryColliders`, the same on both rendering lanes. The houses' solids come with the chunk;
+trees, rocks and wood have no collision until their kit data arrives.
 
 Before #29 the ground was the auto trimesh `@react-three/rapier` built from a clone of the drawn geometry, skirts included.
 
@@ -87,9 +85,61 @@ asset-tooling#1513).
 
 ![Cross-sections of two rocks and the hollow log: the drawn model, the old mesh and the new pieces](acceptance/rock-log-collision/sections.png)
 
+## Houses and furniture
+
+A chunk's houses used to collide as one hollow triangle mesh. A sprinting body got up to 63 cm in
+and stayed there. The roof's mesh had no eaves, and a chair was one box as high as its back.
+
+- **Shapes.** asset-tooling bakes `solids` beside the meshes of the catalog
+  ([kit standard](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/kit-standard.md#baking-local-collision-for-consumers)):
+  the kit's boxes, with the modules of a wall joined into one so that nobody catches on a joint. The
+  roof, chimney, hearth, chairs, benches and the sofa have parts of their own, cut from the drawn
+  models by `interior-kit/collision-recipe.json`. Most of a house is boxes, so it needs no CoACD.
+- **Place.** `worldgen_core::building_solids` lays them out in the plan's frame, about 40 to 65 for a
+  house with its furniture, and adds what depends on the plan: the floor as one 40 cm slab, the
+  door's ramp over the edges of the drawn steps, and boxes in the gaps under 70 cm between furniture
+  and a wall, where a jump would wedge the body.
+- **The attic** is solid, so a body on the roof stays on it. Nobody fits under a table or a seat, so
+  that room is filled too.
+- **`cave_*`** keeps the old mesh and its digests, for the physics probe.
+- **Not covered.** Potted plants and flowers are leaves only and stay walk-through. Window frames and
+  shutters stand up to 7 cm out of the wall's box.
+
+![A house from outside, its table and its sofa in the collision view, before and after](acceptance/building-collision/before-after.jpg)
+
+How far the player's capsule stops from where the drawn model would stop it, 19 in 20 casts,
+measured 2026-12-29. The first number is how far it gets into what is drawn, the second how far
+short of it it stops:
+
+| | Old mesh | Solids |
+| --- | ---: | ---: |
+| Walls from outside | 25 / 10 cm | 7 / 4 cm |
+| Eaves and gables | 44 / 36 cm | 0 / 4 cm |
+| Onto the roof | 231 / 9 cm | 0 / 10 cm |
+| Rooms, unfurnished | 0 / 4 cm | 0 / 4 cm |
+| Onto a chair or a bench | 0 / 55 cm | 3 / 2 cm |
+| Onto the sofa | 49 / 53 cm | 2 / 3 cm |
+| Against a table | 0 / 5 cm | 0 / 5 cm |
+
+`worldgen-scene`'s `the_houses_solids_cover_what_is_drawn` holds the first of the two against the
+fetched kit.
+
+The village at 289, −464 on `green hills`, the player running through it for two minutes, median of
+five runs under Bun, 2026-12-29:
+
+| | One mesh a chunk | Solids near the player |
+| --- | ---: | ---: |
+| Colliders of all kinds, at most | 82 | 221 |
+| Putting up the first nine chunks | 23 ms | 7 ms |
+| `world.step`, median | 0.020 ms | 0.036 ms |
+| `WalkingBody.drive`, median | 0.003 ms | 0.023 ms |
+
+All 26 houses there at once would be 1 308 colliders and take 21 ms. One house takes 1 ms. A chunk
+carries up to 42 KB of them. Not measured: the browser's frame time.
+
 ## Near the player only
 
-`NearSolids` puts up a tree, a rock or a log when the player comes within 14 m of its outermost
+`NearSolids` puts up a house, a tree, a rock or a log when the player comes within 14 m of its outermost
 part and takes it down past 20 m. `B` draws 12 m round the player, less than that. In one physics
 step a chunk puts up one of them, and at once whatever is nearer than 3 m.
 
@@ -117,6 +167,15 @@ wood. It exits non-zero when the middle of the body gets in, when the body stays
 for 0.2 s, when the wood does not let it out, when it ends where it can go neither back nor to a
 side, and when it cannot jump over a log. How near the pieces are to the drawn model is the kits'
 test in asset-tooling.
+
+It does the same at a generated house of each plan with its furniture, and pushes the player eight
+ways from every free place of a 60 cm grid over it, inside and out. Where the grid lies in a wall or
+a chair the body starts in it, and has to get out. A tenth of those starts may end between two parts
+that push against each other, as a wall and the chimney on it do; nobody walks in there.
+
+2026-12-29, the houses: none of the three fails. A body is at most 15 cm deep, on the edge of a step
+or landing, and for 0.1 s at most. With the old meshes and rules it got 63 cm deep, stayed deep for
+up to 4.7 s and was trapped after 51 to 301 pushes. 13 of 336 starts end between two parts.
 
 2026-12-29, over eleven rocks, six pieces of dead wood and 63 trees and stones: none fails. With the
 meshes all eleven rocks failed: the body stayed deep for up to 4.8 s. The pieces are climbed and run

@@ -58,6 +58,11 @@ and ground snapping, as in Unity's and Unreal's):
 - **Ground.** On ground it can stand on it has no gravity and follows the surface, so it neither
   creeps down a slope nor takes off over a crest.
 - **Steps** up to 35 cm lift it.
+- **Walls and ceilings** stop it where they stand. A step of a sprint is 22 cm, and Rapier lets a body
+  end that deep in a wall before it pushes it out. So the body looks ahead along its next step and
+  goes no faster than to the wall. Ground it can walk up and faces it can climb it runs into all the
+  same, and keeps its speed. Rapier's soft CCD did this too, but took up to two fifths of the speed on
+  bumpy slopes.
 
 The camera behind casts a ball back from the shoulders and stays in front of walls and ground. Tree
 trunks do not stop it.
@@ -135,6 +140,18 @@ the bot looks for two minutes for a way past an upright ledge on a steep bank, a
 waypoints. Four more starts on the rockiest ground of each seed gave no trap and no fall, one `snag`
 on bare ground that was there before, and one `climb` in the corner between a cliff and the upright
 side of a crag.
+
+With the houses' [solids](terrain-collision.md#houses-and-furniture) and the look ahead at walls,
+2026-12-29, 15 minutes each on the four seeds' starts and in four villages, there at a run and a
+sprint: no trap, fall, `climb`, `step` or `snag`. At a run the villages went, against the old meshes
+and rules on the same kits:
+
+| Village | Waypoints reached / missed, before | After |
+| --- | --- | --- |
+| `green hills` at 289, −464 | 77 / 32 | 208 / 20 |
+| `river valley` at −392, −336 | 193 / 21 | 344 / 6 |
+| `worldgen` at −203, −370 | 152 / 24 | 169 / 22 |
+| `seed 7` at −421, 157 | 408 / 0 | 408 / 0 |
 
 The bot does not plan a way round the village's houses. `worldgen` spawns in a pit 14 to 22 m deep,
 which the player now climbs out of.

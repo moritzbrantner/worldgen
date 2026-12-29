@@ -59,13 +59,16 @@ The renderers own the kit and fit its compositions to the placement.
   its hedge stood before. The snapshot carries the value per vertex
   (`ChunkSnapshot::tended`); the grass grows a mown lawn there
   ([grass lab](grass-lab.md#mown-lawns-in-house-gardens-255)).
-- **Collision.** Rapier receives closed solids in the existing `cave_*`
-  trimesh for the floor, walls, lintel, gable, chimney, open door leaf,
-  farmhouse partition and furniture. The 1.2 × 2.2 m entrance has a smooth
-  ramp across the visible steps. Furniture uses conservative boxes, so the
-  player cannot walk under a table. Hinged doors stay open.
+- **Collision.** `building_solids` gives a house as convex solids: walls,
+  lintel, gables, roof, chimney, open door leaf, partition, floor and
+  furniture ([houses and furniture](terrain-collision.md#houses-and-furniture)).
+  The 1.2 × 2.2 m entrance has a smooth ramp over the edges of the drawn
+  steps. Nobody walks under a table. Hinged doors stay open.
 - **Snapshot.** `ChunkSnapshot.buildings` lists the houses whose centre lies
-  in the chunk (#259); `cave_*` holds their massings. It crosses to the browser with the trees in the chunk's header.
+  in the chunk (#259). It crosses to the browser with the trees in the chunk's
+  header, and the solids as two arrays beside it. `cave_*` holds the same
+  houses as one closed mesh (`building_massing`), which the physics probe and
+  the digests read.
 
 ## Rooms and verification
 
@@ -85,9 +88,12 @@ This verifies the checked-in producer output and adds it to the same kit
 manifest consumed by the native and browser lanes.
 
 From `apps/web-three`, run `bun run build:wasm && bun scripts/walk-interiors.ts`.
-It drives the actual player capsule with Rapier across the generated terrain
-and building meshes on seed `green hills`. It enters and exits every building
-in an 11 × 11 chunk sample and checks solid walls and tables. With the built app running, use
+It drives the page's own player with Rapier over the generated terrain and
+into every house of an 11 × 11 chunk sample on `green hills`, or on the seeds
+it is given: in and out at a stroll, a run and a sprint, along both jambs,
+through the farmhouse's inner door, and against a wall and a table.
+`bun scripts/check-solids.ts house farmhouse smithy` pushes, drops and starts
+it all over each plan ([the push check](terrain-collision.md#the-push-check)). With the built app running, use
 `heavy --gpu uv run --with playwright scripts/walk-smoke.py --house` for
 a keyboard walk through the east entrance on WebGPU and WebGL 2. For a visual check,
 build the native viewer and use `--view 90,0.1,161,-7,2.8` outside and

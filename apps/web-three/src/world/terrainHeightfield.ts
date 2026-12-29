@@ -7,8 +7,7 @@ import type { ChunkSnapshot } from "./types";
  * Rapier (parry) splits every heightfield cell along the diagonal from
  * `(x0, z1)` to `(x1, z0)`, the `b`–`c` diagonal of the chunk's `indices`
  * (`docs/terrain-surface.md`), so the collision surface is the drawn surface.
- * Overhangs keep their trimesh (`Caves.tsx`); the drawn LOD skirts are
- * visual only and get no collision.
+ * The drawn LOD skirts are visual only and get no collision.
  */
 export type TerrainHeightfield = {
   /** Cells along z (Rapier's rows) and along x (its columns). */

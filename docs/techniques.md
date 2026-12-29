@@ -126,6 +126,8 @@ bun apps/web-three/scripts/interior-kit.ts install apps/web-three/public/kits/ou
 
 The importer selects the producer variants and verifies their SHA-256 digests.
 For a new furnishing, include its workflow key and selected variant there,
-declare its shape strategy and axis in `collision-recipe.json`, then add its
+declare its shape strategy, axis and, where a box is too rough, the parts of
+its [solids](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/kit-standard.md#baking-local-collision-for-consumers)
+in `collision-recipe.json`, then add its
 key to `Furnishing` and place it in the shared plan. The installer checks the
 descriptor, recipe and model manifest against the baked catalog before use. The kit reader handles meshes and materials in every renderer.

@@ -20,10 +20,21 @@ import { fetchKits } from "../src/render/compositionProtocol";
 import type { RockTable } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { centreAboveFeet } from "../src/player/body";
-import { freeSpeed, playerCapsule, WalkingBody, type Solid } from "../src/player/movement";
+import {
+  freeSpeed,
+  playerBody,
+  playerCapsule,
+  WalkingBody,
+  type Solid,
+} from "../src/player/movement";
 import { Roamer } from "../src/player/roam";
 import { StuckWatch, type StuckEvent } from "../src/player/stuck";
-import { NearSolids, plantPlacements, rockPlacements } from "../src/world/sceneryColliders";
+import {
+  buildingPlacements,
+  NearSolids,
+  plantPlacements,
+  rockPlacements,
+} from "../src/world/sceneryColliders";
 import { terrainHeightfield } from "../src/world/terrainHeightfield";
 import type { ChunkSnapshot } from "../src/world/types";
 import { waterLevelIn } from "../src/world/waterLevel";
@@ -110,7 +121,11 @@ class Ground {
   }
 
   water(x: number, z: number): number | null {
-    return waterLevelIn([...this.#chunks.values()].map(({ chunk }) => chunk), x, z);
+    return waterLevelIn(
+      [...this.#chunks.values()].map(({ chunk }) => chunk),
+      x,
+      z,
+    );
   }
 
   #build(x: number, z: number): Built {
@@ -133,11 +148,9 @@ class Ground {
         field.scale,
       ).setTranslation(...field.position),
     );
-    if (chunk.caveIndices.length) {
-      fixed("building", R.ColliderDesc.trimesh(chunk.cavePositions, chunk.caveIndices));
-    }
     const none = new Float32Array();
     const solids = new NearSolids(R, this.world, [
+      ...buildingPlacements(chunk),
       ...rockPlacements(chunk.rockPlacements ?? none, table, meshes),
       ...plantPlacements(chunk.plants ?? none, meshes),
     ]);
@@ -151,14 +164,7 @@ function roam(seed: string) {
   const ground = new Ground(world, seed);
   const [sx = 0, sy = 0, sz = 0] = centreAboveFeet(spawn_point(seed));
   const [startX = sx, startZ = sz] = values.start?.split(",").map(Number) ?? [];
-  const body = world.createRigidBody(
-    R.RigidBodyDesc.dynamic()
-      .setTranslation(startX, sy, startZ)
-      .setCanSleep(false)
-      .setCcdEnabled(true)
-      .lockRotations()
-      .setLinearDamping(0.15),
-  );
+  const body = world.createRigidBody(playerBody(R).setTranslation(startX, sy, startZ));
   world.createCollider(playerCapsule(R), body);
   const walker = new WalkingBody(R, world, body, (x, z) => ground.water(x, z));
   const watch = new StuckWatch();
@@ -178,6 +184,7 @@ function roam(seed: string) {
   let [falls, metres, asked, floated, farthest] = [0, 0, 0, 0, 0];
   let [climbed, climbs, drops, swum] = [0, 0, 0, 0];
   let stuck: StuckEvent | null = null;
+  walker.sense();
   let last = walker.position;
   const steps = Math.round(Number(values.seconds) / STEP);
   for (let i = 0; i < steps; i += 1) {

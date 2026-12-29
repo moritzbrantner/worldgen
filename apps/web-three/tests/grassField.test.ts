@@ -25,7 +25,7 @@ const fixture = JSON.parse(
   groundTint: number;
   groundShade: number;
   groundValue: number[];
-  tint: { color: number[]; covers: number[][]; tinted: number[][] };
+  tint: { color: number[]; covers: number[][]; litter: number[]; tinted: number[][] };
 };
 
 function close(
@@ -98,9 +98,9 @@ describe("the grass field in the page (#156)", () => {
     expect(GROUND_TINT).toBe(fixture.groundTint);
     expect(GROUND_SHADE).toBe(fixture.groundShade);
     expect([...GROUND_VALUE]).toEqual(fixture.groundValue);
-    const { color, covers, tinted } = fixture.tint;
+    const { color, covers, litter, tinted } = fixture.tint;
     const colors = new Float32Array(covers.flatMap(() => color));
-    tintGround(colors, Uint8Array.from(covers.flat()));
+    tintGround(colors, Uint8Array.from(covers.flat()), Uint8Array.from(litter));
     close(colors, tinted.flat(), 5);
   });
 

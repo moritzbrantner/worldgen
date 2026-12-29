@@ -99,7 +99,7 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
   variants each), `greyhaven-old-growth` (ancient oak, beech and yew; mossy
   branches, hart's-tongue and polypody ferns), `greyhaven-forest-floor` (ferns, bracken,
   bluebells, wood anemones, mushrooms, leaf litter) and `greyhaven-deadwood` (logs, stumps, a
-  root plate, branch piles). `fetch-forest-kits.sh` fetches them with the others. The old-growth
+  root plate, branch piles, from CC0 scans). `fetch-forest-kits.sh` fetches them with the others. The old-growth
   kit's boulders, mossy stones and pebbles are left to the rocks.
 - **Bushes by their trees** (`worldgen_forest::plant_shrub`). Each shrub takes the bush of the
   nearest tree within 9 m: juniper or holly under conifers, elder or hazel by alders (damp
@@ -122,13 +122,14 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **The grass gives way.** Each piece clears the core (60 %) of its footprint of grass
   (`floor_clearings`, the buildings' clearing rule), and lays full leaf litter there, fading
   out over 1.7 times its extents (`floor_canopy`, never on a chunk's border, so neighbours
-  agree). Without it the knee-high sward hid every fern and log. The litter is a little
-  stronger than before (0.88 of the ground's colour, was 0.7) so the cleared ground reads as
-  litter, not bare sand.
+  agree). Without it the knee-high sward hid every fern and log. The litter
+  takes 0.9 of the ground's colour, near its own texture's hue, over the grass's ground colour
+  (`tint_ground`): the biome's bare green showing through had tinted the leaves teal.
 - **How they draw** (`worldgen_forest::Role`). Trees keep the foliage treatment above; bushes
   their crown volume and near shadows. Ground cover has no crown: its cards flutter on the
-  height bend, its roots, stems and mushrooms stay still. Dead wood is bark without wind, with
-  the broadleaf bark detail and moss. Both cast into the near cascades only. A scatter piece
+  height bend, its roots, stems and mushrooms stay still. Dead wood stands still and draws as
+  its kit states it: scanned bark, moss and normals are baked into its maps (asset-tooling#1495),
+  so it takes neither the tiling bark detail nor the material's moss. Both cast into the near cascades only. A scatter piece
   whose kit gives a `maxDistance` (60 m) ends there: an empty last level takes over, so it
   dissolves over the cross-fade band and is not drawn beyond (`KitModel::end_at`, `endAt`).
 - **Collision.** None, as for the trees in the browser (`docs/terrain-collision.md`): the

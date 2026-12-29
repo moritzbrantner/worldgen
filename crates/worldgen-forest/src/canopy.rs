@@ -64,10 +64,12 @@ pub fn floor_canopy(
 /// the trees sit in their own shade and fall. Each tree covers the ground under its crown towards
 /// [`litter::COLOR`], fully at its trunk and not at all at its crown's reach.
 pub mod litter {
-    /// Linear RGB: the benchmark's leaf litter.
-    pub const COLOR: [f32; 3] = [0.075, 0.05, 0.028];
+    /// Linear RGB, near the hue of the litter's own ground texture (`forest_leaves_02`), a
+    /// little less orange: the textured ground is tinted by this colour over the texture's mean,
+    /// so another hue colours the leaves. The benchmark's bluer brown turned them teal.
+    pub const COLOR: [f32; 3] = [0.075, 0.049, 0.017];
     /// How much of the ground's own colour the litter covers under a trunk.
-    pub const STRENGTH: f32 = 0.88;
+    pub const STRENGTH: f32 = 0.9;
     /// Also used by the core to find neighbouring crowns at shared edges.
     pub const MAX_REACH: f32 = worldgen_core::CROWN_REACH;
     /// Where under its reach the litter is full, as a share of the reach.

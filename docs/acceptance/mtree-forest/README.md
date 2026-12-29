@@ -16,3 +16,14 @@ kits, so both sides show the new crowns; what differs is which pieces stand wher
 A grown Scots pine with ivy, on the trunk its kit declares (#308), `?view=-33.5,-34,-145,4`:
 
 ![Ivy on a pine](ivy-on-a-pine.jpg)
+
+## Dead wood, bushes and litter
+
+The rebuilt `greyhaven-deadwood` (asset-tooling#1495) and `woodland-bushes` (asset-tooling#1494) from their branches,
+against the kits released before them. The oak log by the start, and the ground under it, brown litter where it was teal:
+
+![The oak log before and after](wood-before-after.jpg)
+
+A hazel before and after, and the bushes round a house (`?view=-85,70,128,-8`):
+
+![Bushes before and after](bushes-before-after.jpg)

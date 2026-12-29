@@ -220,7 +220,7 @@ export function MainMenu({
             step !== "ready" &&
             !resumed && (
               <p className="mt-1 text-xs text-slate-300">
-                The first visit downloads about 55 MB and takes around half a minute.
+                The first visit downloads about 60 MB and takes around half a minute.
               </p>
             )
           )}

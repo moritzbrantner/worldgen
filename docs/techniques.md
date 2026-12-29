@@ -112,7 +112,7 @@ with the documented Blender and Infinigen prerequisites installed.
 
 ```bash
 (cd ../asset-tooling && bun scripts/build-outpost-floor.ts --out /tmp/world-floor)
-run=$(cd ../procgen-studio && bun src/cli.mjs bake --project projects/geometry/project.mjs \
+run=$(cd ../procgen-studio && bun src/cli.ts bake --project projects/geometry/project.ts \
   --workflow projects/geometry/garden.workflow.json --lods --out "$PWD/artifacts/world")
 bun apps/web-three/scripts/interior-kit.ts import /tmp/world-floor/bundle "$run/lods"
 # Use the fetched Outpost descriptor. Rebuild whenever the inputs change.

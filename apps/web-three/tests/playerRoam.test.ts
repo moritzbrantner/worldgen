@@ -23,11 +23,11 @@ describe("the stuck watch", () => {
   });
 
   test("names what holds it, each place once", () => {
-    const held = (contacts: Contact[], rise = 0, at = 0) => {
+    const held = (contacts: Contact[], rise = 0, climbs = 0) => {
       const watch = new StuckWatch();
       for (let i = 0; i < 300; i += 1) {
         // A corner's contacts come and go.
-        watch.step(drive, STEP, [at, 0, 0], i % 2 ? contacts : [], () => rise);
+        watch.step(drive, STEP, [0, 0, 0], i % 2 ? contacts : [], () => rise, climbs);
       }
       expect(watch.events.length).toBe(1);
       return watch.events[0]?.kind;
@@ -39,6 +39,10 @@ describe("the stuck watch", () => {
     expect(held([contact([-1, 0, 0])], 0.2)).toBe("step");
     // The ground under it does not stand against it.
     expect(held([contact([0, 1, 0], "ground")])).toBe("snag");
+    // A rock juts out over the cliff it climbs: a roof, though it does not stand against its way.
+    const cliff = contact([-0.95, 0.3, 0], "ground");
+    expect(held([cliff, contact([0, -1, 0])], 0, 1.6)).toBe("wall");
+    expect(held([cliff], 0, 1.6)).toBe("climb");
   });
 });
 

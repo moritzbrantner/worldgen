@@ -61,12 +61,12 @@ render-engine layer (`RockLayer`, `ShownRocks`).
 
 | Kind | Kit | Pieces | Collision |
 | --- | --- | --- | --- |
-| Outcrop | `limestone-rocks` | `outcrop-1`, `outcrop-2` | collision mesh |
-| Ledge | `limestone-rocks` | `ledge` | collision mesh |
-| Block | `limestone-rocks` | `block-1`–`3` | collision mesh |
+| Outcrop | `limestone-rocks` | `outcrop-1`, `outcrop-2` | convex pieces |
+| Ledge | `limestone-rocks` | `ledge` | convex pieces |
+| Block | `limestone-rocks` | `block-1`–`3` | convex pieces |
 | Scree | `limestone-rocks` | `scree-1`, `scree-2` | none |
-| Crag | `crag-kit` | `outcrop-buttress-1`, `-2`, `outcrop-spire` | collision mesh |
-| Talus | `crag-kit` | `outcrop-talus-1`, `-2` | collision mesh |
+| Crag | `crag-kit` | `outcrop-buttress-1`, `-2`, `outcrop-spire` | convex pieces |
+| Talus | `crag-kit` | `outcrop-talus-1`, `-2` | convex pieces |
 | Boulder | `river-stones` | `boulder-1`–`3` | convex hull |
 | Step | `river-stones` | `step-1`, `step-2` | convex hull |
 | Bed | `river-stones` | `bed-1`, `bed-2` | none |
@@ -99,9 +99,10 @@ stands in for its pieces.
   fetches as it asks; the materials as the kits state them, occlusion maps included, textures
   capped at 2048 px by dropping mip levels (a bridge until the reader takes a texture budget,
   render-engine#553). On WebGL 2 the same layer draws through a mirrored `World`.
-- **Collision.** The page's Rapier colliders take each solid piece's declared `collisionMesh`
-  from the same read kits (`worldgen_scene::kits::rock_collisions`, the lane's
-  `sceneryCollisions`). A disabled kit contributes no bodies.
+- **Collision.** The page's Rapier colliders take each solid piece's declared `collisionPieces`,
+  or its `collisionMesh` where it has none, from the same read kits
+  (`worldgen_scene::kits::rock_collisions`, the lane's `sceneryCollisions`). A disabled kit
+  contributes no bodies.
 
 **Not used: `sandstone-kit`.** asset-tooling's `sandstone-kit` release is the red sandstone
 *building* kit (walls, windows, doors, gables, roofs and a chimney, `sandstone.kit.*`), not rock:
@@ -110,9 +111,9 @@ geology.
 
 ## Collision
 
-Rapier collides with the solid rocks of the near-field chunks ([terrain
-collision](terrain-collision.md)): each piece's declared collision mesh at the rock's transform, a
-convex hull for compact stones and the closed mesh for outcrops and blocks. Debris is walk-on. The native viewer has no physics, and its same-seed
+Rapier collides with the solid rocks near the player ([terrain
+collision](terrain-collision.md#rocks-and-dead-wood)): convex solids fitted to the drawn rock at the
+rock's transform, one hull for compact stones. Debris is walk-on. The native viewer has no physics, and its same-seed
 collision digest (heightfields and overhangs) is unchanged.
 
 ## Evidence

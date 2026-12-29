@@ -41,12 +41,17 @@ export function stuckKind(against: readonly Contact[], rise: number): StuckKind 
   return held === 1 ? "climb" : "wall";
 }
 
-/** The contacts that stand against going `wanted`, the most opposed first. */
+/**
+ * The contacts that stand against going `wanted`, the most opposed first; for a body that climbs
+ * also a roof, as under a rock that juts out of a cliff.
+ */
 export function opposing(
   contacts: readonly Contact[],
   [x, z]: readonly [number, number],
+  climbs = false,
 ): Contact[] {
-  const against = ({ normal }: Contact) => -(normal[0] * x + normal[2] * z);
+  const against = ({ normal }: Contact) =>
+    Math.max(-(normal[0] * x + normal[2] * z), climbs ? -normal[1] : 0);
   return contacts
     .filter((contact) => against(contact) > OPPOSES)
     .sort((a, b) => against(b) - against(a));
@@ -101,7 +106,7 @@ export class StuckWatch {
     }
     this.#asked += length * (climbs || drive.speed) * seconds;
     this.#seconds += seconds;
-    const now = opposing(contacts, wanted);
+    const now = opposing(contacts, wanted, climbs > 0);
     if (now.length > 0 && hold(now) >= hold(this.#against)) this.#against = now;
     if (this.#seconds < PATIENCE) return null;
     const went = position.map((v, i) => v - (this.#from?.[i] ?? v)) as [number, number, number];

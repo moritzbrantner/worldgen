@@ -871,20 +871,21 @@ impl<K: Ord + Copy> ChunkScene<K> {
         if let Some(source) = chunk.terrain.as_ref().filter(|t| !t.indices.is_empty()) {
             // With the grass field, the ground under the grass takes its colour (#142), at
             // every level of detail so the rings meet. Under the kits' trees, their leaf litter
-            // first (#155).
+            // over it (#155).
             let litter = self.forest.is_some() && !chunk.canopy.is_empty();
             let grass = self.field.is_some() && !chunk.grass_cover.is_empty();
             let tinted = (litter || grass).then(|| {
                 let mut terrain = source.clone();
+                let canopy: &[u8] = if litter { &chunk.canopy } else { &[] };
+                if grass {
+                    tint_ground(&mut terrain.colors, &chunk.grass_cover, canopy);
+                }
                 if litter {
                     for (color, &canopy) in terrain.colors.iter_mut().zip(&chunk.canopy) {
                         let [r, g, b] =
                             worldgen_forest::litter(color.truncate().to_array(), canopy);
                         *color = Vec4::new(r, g, b, color.w);
                     }
-                }
-                if grass {
-                    tint_ground(&mut terrain.colors, &chunk.grass_cover);
                 }
                 terrain
             });

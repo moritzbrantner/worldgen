@@ -1,27 +1,17 @@
-//! Prints `worldgen_forest::overgrowth`'s `TRUNKS` and `ROCK_TOPS` from the fetched kits,
+//! Prints `worldgen_forest::overgrowth`'s `ROCK_TOPS` from the fetched kits,
 //! measured through render-engine's kit reader (`worldgen_scene::sites`):
 //!
 //!   cargo run --release -p worldgen-scene --example overgrowth_sites [KITS]
 //!
-//! `KITS` defaults to `apps/web-three/public/kits`. A bridge until the tree and rock kits
-//! declare a trunk's radius and the sites moss lies on (`docs/ivy-and-moss.md`).
+//! `KITS` defaults to `apps/web-three/public/kits`. A bridge until every rock kit
+//! declares the sites moss lies on (`docs/ivy-and-moss.md`).
 
 use std::path::PathBuf;
 
-use worldgen_forest::Model;
 use worldgen_scene::{
     kits::{KitLayer, Kits, fetched_dir},
     sites::{self, Surface},
 };
-
-/// The grown models ivy climbs.
-const TREES: [&str; 5] = [
-    "greyhaven-trees.kit.oak",
-    "greyhaven-trees.kit.beech",
-    "greyhaven-trees.kit.alder",
-    "greyhaven-pines.kit.scots-pine",
-    "greyhaven-pines.kit.spruce",
-];
 
 /// The solid rock pieces moss caps lie on.
 const ROCKS: [&str; 14] = [
@@ -51,24 +41,6 @@ fn main() -> Result<(), String> {
         return Err(format!("kits missing: {missing:?}"));
     }
     let f = |v: f32| format!("{v:.3}");
-    println!("pub const TRUNKS: &[Trunk] = &[");
-    for model in Model::all().filter(|m| TREES.contains(&m.entry().key)) {
-        let release = model.entry().kit.release();
-        let kit = kits.get(release).ok_or(release)?;
-        let key = model.key();
-        let Some((foot, middle, axis)) = sites::trunk(kit, &key)? else {
-            eprintln!("{key}: no trunk");
-            continue;
-        };
-        println!(
-            "    trunk(\"{key}\", {}, {}, [{}, {}]),",
-            f(foot),
-            f(middle),
-            f(axis.x),
-            f(axis.y)
-        );
-    }
-    println!("];");
     let cap = sites::moss_cap(kits.get("moss").ok_or("moss")?).ok_or("no moss top-cap")?;
     println!("pub const ROCK_TOPS: &[RockTop] = &[");
     for key in ROCKS {

@@ -6,8 +6,8 @@ render-engine's foliage treatment, as render-engine's vegetation benchmark
 a cone and every shrub a sphere, four meshes the whole world shared; since #194 those stand-ins
 are gone and the kits are required.
 
-- **Kits.** `greyhaven-trees` (broadleaves grown by space colonisation with twig-cluster crowns,
-  asset-tooling#1015, #1020), `greyhaven-pines` (whorled conifers with sprig sprays, #1016) and
+- **Kits.** `greyhaven-trees` (broadleaves with twig-cluster crowns, asset-tooling#1015, #1020),
+  `greyhaven-pines` (whorled conifers with sprig sprays, #1016), both grown by MTree (#1381), and
   `greyhaven-nature`'s bushes (now woodland bushes, below).
   `apps/web-three/scripts/fetch-forest-kits.sh` fetches their rolling releases into
   `public/kits/<release>`, which the page serves and the native viewer reads. A kit that is not
@@ -21,8 +21,7 @@ are gone and the kits are required.
   edges of their grounds. On the river route's seed, 45 % of the trees are conifers, 21 % of the
   plains' trees and 77 % of those on steep ground. Placement, scale and collision are unchanged
   (the golden hashes hold).
-- **Plants** (`crates/worldgen-forest`). Each species maps to a kit entry, its young or windswept
-  entry for the smallest trees; shrubs are woodland bushes (below). A hash of the placement picks
+- **Plants** (`crates/worldgen-forest`). Each species maps to a kit entry by the tree's age (below); shrubs are woodland bushes (below). A hash of the placement picks
   one of the entry's three individuals and a lighter or darker, warmer or cooler tint; the kit's
   model is scaled 0.8 to 1.15 by worldgen-core's tree scale.
 - **Levels of detail.** Each level switches at its descriptor's `referenceMaxDistance` (68 and
@@ -71,6 +70,25 @@ are gone and the kits are required.
   fragment pays for it ([browser](browser-render-engine.md#capability-boundaries)).
 - **Far woods** (#152) keep their simplified canopy beyond the streamed ring.
 
+## Trees by age
+
+A wood left to itself holds saplings, young, grown, old and standing dead trees side by side (Oliver
+and Larson, *Forest Stand Dynamics*). `plant_tree` gives each tree the piece of its age, from
+worldgen-core's size (0 to 1) and hashes of its place; placement and scale stay worldgen-core's:
+
+| Age | Which trees | Pieces |
+| --- | --- | --- |
+| Sapling | size under 0.07, spruces aside | `sapling`, `pine-sapling` |
+| Young | under 0.2 | `oak-young`, `beech-young`, `spruce-young`, `scots-pine-windswept` |
+| Grown | the rest | each species' own |
+| Old | 16 % of those from 0.8 | `ancient-oak`, `ancient-beech`, `ancient-yew`, `scots-pine-giant`, `spruce-giant` |
+| Dead | 5 % of the oaks, beeches and conifers from 0.35 | `dead-oak`, `pine-dead` |
+
+Within 224 m of `green hills`' origin that is 85 saplings, 37 old and 38 dead trees of 1 522. A dead tree
+casts no crown shade and drops no litter. The six pieces added for it cost a visitor 3.8 MB. Not
+planted yet: `spruce-pole` and `silver-fir-giant` (5.6 MB together before compression). Pictures:
+[`acceptance/mtree-forest/`](acceptance/mtree-forest/README.md).
+
 ## Bushes, old growth and the forest floor
 
 Four more of asset-tooling's kits fill what the tree kits leave out: the owner judged the
@@ -81,7 +99,7 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
   variants each), `greyhaven-old-growth` (ancient oak, beech and yew; mossy
   branches, hart's-tongue and polypody ferns), `greyhaven-forest-floor` (ferns, bracken,
   bluebells, wood anemones, mushrooms, leaf litter) and `greyhaven-deadwood` (logs, stumps, a
-  root plate, branch piles). `fetch-forest-kits.sh` fetches them with the others. The old-growth
+  root plate, branch piles, from CC0 scans). `fetch-forest-kits.sh` fetches them with the others. The old-growth
   kit's boulders, mossy stones and pebbles are left to the rocks.
 - **Bushes by their trees** (`worldgen_forest::plant_shrub`). Each shrub takes the bush of the
   nearest tree within 9 m: juniper or holly under conifers, elder or hazel by alders (damp
@@ -104,13 +122,14 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **The grass gives way.** Each piece clears the core (60 %) of its footprint of grass
   (`floor_clearings`, the buildings' clearing rule), and lays full leaf litter there, fading
   out over 1.7 times its extents (`floor_canopy`, never on a chunk's border, so neighbours
-  agree). Without it the knee-high sward hid every fern and log. The litter is a little
-  stronger than before (0.88 of the ground's colour, was 0.7) so the cleared ground reads as
-  litter, not bare sand.
+  agree). Without it the knee-high sward hid every fern and log. The litter
+  takes 0.9 of the ground's colour, near its own texture's hue, over the grass's ground colour
+  (`tint_ground`): the biome's bare green showing through had tinted the leaves teal.
 - **How they draw** (`worldgen_forest::Role`). Trees keep the foliage treatment above; bushes
   their crown volume and near shadows. Ground cover has no crown: its cards flutter on the
-  height bend, its roots, stems and mushrooms stay still. Dead wood is bark without wind, with
-  the broadleaf bark detail and moss. Both cast into the near cascades only. A scatter piece
+  height bend, its roots, stems and mushrooms stay still. Dead wood stands still and draws as
+  its kit states it: scanned bark, moss and normals are baked into its maps (asset-tooling#1495),
+  so it takes neither the tiling bark detail nor the material's moss. Both cast into the near cascades only. A scatter piece
   whose kit gives a `maxDistance` (60 m) ends there: an empty last level takes over, so it
   dissolves over the cross-fade band and is not drawn beyond (`KitModel::end_at`, `endAt`).
 - **Collision.** None, as for the trees in the browser (`docs/terrain-collision.md`): the

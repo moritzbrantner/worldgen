@@ -242,8 +242,14 @@ fn the_fetched_forest_kits_load() {
             if model.entry().kit == ForestKitName::Pines {
                 assert_eq!(distances, [90.0, 300.0], "{model:?}");
             }
-            let crown = source.crown.expect("declared crown");
-            assert!(crown.center.y - crown.radii.y > 0.0, "{model:?} {crown:?}");
+            // A dead tree has no crown.
+            let dead = model.key().contains("dead");
+            assert_eq!(source.crown.is_none(), dead, "{}", model.key());
+            assert!(
+                source.crown.is_none_or(|c| c.center.y - c.radii.y > 0.0),
+                "{}",
+                model.key()
+            );
         }
         if model.entry().kit == ForestKitName::ForestFloor {
             assert_eq!(source.switch, vec![40.0, 60.0], "{model:?}");
@@ -650,35 +656,15 @@ fn the_overgrowth_openings_are_the_fetched_compositions() {
     }
 }
 
-/// `worldgen_forest::overgrowth`'s measured tables against the fetched kits' meshes: each
-/// trunk's radius and axis as `sites::trunk` measures it, and every moss cap hanging nowhere
-/// over its stone by more than its tolerance. Skipped where the kits were not fetched.
+/// `worldgen_forest::overgrowth`'s measured table against the fetched kits' meshes: every
+/// moss cap hangs nowhere over its stone by more than its tolerance. Skipped where the kits were not fetched.
 #[test]
 fn the_overgrowth_sites_are_the_fetched_meshes() {
     use crate::sites::{self, Site, Surface};
-    use worldgen_forest::overgrowth::{ROCK_TOPS, TRUNKS};
+    use worldgen_forest::overgrowth::ROCK_TOPS;
     let (Some(forest), Some(rocks)) = (kits(KitLayer::Forest), kits(KitLayer::Rocks)) else {
         return;
     };
-    let fit = plant_fit(&forest).unwrap();
-    for host in TRUNKS {
-        let model = Model::all().find(|m| m.key() == host.key).unwrap();
-        let trunk = worldgen_forest::overgrowth::trunk_of(model, &fit).unwrap();
-        let release = model.entry().kit.release();
-        let (foot, middle, axis) = sites::trunk(forest.get(release).unwrap(), trunk.key)
-            .unwrap()
-            .unwrap_or_else(|| panic!("{}: no trunk", trunk.key));
-        let measured = [foot, middle, axis.x, axis.y];
-        let table = [trunk.foot, trunk.middle, trunk.centre[0], trunk.centre[1]];
-        assert!(
-            measured
-                .iter()
-                .zip(table)
-                .all(|(m, t)| (m - t).abs() < 0.01),
-            "{}: measured {measured:?}, table {table:?}",
-            trunk.key
-        );
-    }
     let cap = sites::moss_cap(forest.get("moss").unwrap()).unwrap();
     let mut surfaces = HashMap::new();
     for top in ROCK_TOPS {

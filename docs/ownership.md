@@ -88,9 +88,9 @@ TypeScript kit readers and the WebGL 2 lane's own layers are gone. What is left 
   the reader in `worldgen-scene`'s kit tests (render-engine#568).
   The terrain set's per-layer `sampling` (hex tiling, render-engine#550) is read there too
   (`ground_stochastic`), until the reader reads the set's layers.
-- **Measured until declared.** No tree kit declares its trunk's radius and no rock kit where moss
-  may lie, so `worldgen-scene`'s `sites` measures them on the meshes through the reader into
-  `worldgen_forest::overgrowth`'s `TRUNKS` and `ROCK_TOPS` (asset-tooling#1135,
+- **Measured until declared.** Not every rock kit declares where moss may lie, so
+  `worldgen-scene`'s `sites` measures it on the meshes through the reader into
+  `worldgen_forest::overgrowth`'s `ROCK_TOPS` (asset-tooling#1135,
   [ivy and moss](ivy-and-moss.md)).
 - **Bridges beside the mirror.** The WebGL 2 lane batches by mesh and material alone instead of
   the mirror's 64 m cells (render-engine#560). Holding a batch until its programs have linked and

@@ -91,9 +91,16 @@ const GROUNDS = FIELD_SPECIES.map((species) => grassGroundColor(species));
  * `worldgen_scene::meadow::tint_ground` does: the blades stand on ground of their own colour and
  * hand over to the terrain beyond the field's reach without a line. Under grass the ground takes the
  * grass's hue most of the way already at half cover, keeps its own brightness only as value around
- * the grass's, and darkens where the grass is dense (#163).
+ * the grass's, and darkens where the grass is dense (#163). `litter` (a byte a vertex) is the leaf
+ * litter that will lie over it: the grass's ground counts there, in full from half the litter on, though the
+ * grass is cleared. Lay the litter's own colour after ({@link tintLitter}).
  */
-export function tintGround(colors: Float32Array, cover: Uint8Array, stride = 4): void {
+export function tintGround(
+  colors: Float32Array,
+  cover: Uint8Array,
+  litter: Uint8Array | null = null,
+  stride = 4,
+): void {
   const kinds = FIELD_SPECIES.length;
   const vertices = Math.min(Math.floor(cover.length / kinds), Math.floor(colors.length / stride));
   for (let vertex = 0; vertex < vertices; vertex += 1) {
@@ -101,8 +108,13 @@ export function tintGround(colors: Float32Array, cover: Uint8Array, stride = 4):
     let r = 0;
     let g = 0;
     let b = 0;
+    let grown = 0;
     for (let species = 0; species < kinds; species += 1) {
-      const weight = (cover[vertex * kinds + species] ?? 0) / 255;
+      grown += (cover[vertex * kinds + species] ?? 0) / 255;
+    }
+    const cleared = Math.max(Math.min((litter?.[vertex] ?? 0) / 127.5, 1) - grown, 0);
+    for (let species = 0; species < kinds; species += 1) {
+      const weight = (cover[vertex * kinds + species] ?? 0) / 255 + (species === 0 ? cleared : 0);
       const ground = GROUNDS[species];
       if (weight <= 0 || !ground) continue;
       total += weight;
@@ -182,15 +194,15 @@ export class GroundTint {
   terrain(id: number, snapshot: ChunkSnapshot, debug: string | null): TerrainMesh {
     const cover = this.#on && !debug ? snapshot.grassCover : undefined;
     const grass = cover && cover.length > 0 ? cover : null;
-    // Under the kits' trees their leaf litter first (#155); it never reaches a chunk's border.
+    // Under the kits' trees their leaf litter over it (#155); it never reaches a chunk's border.
     const canopy = this.#litter && !debug && snapshot.canopy?.length ? snapshot.canopy : null;
     const mesh = terrainMesh(
       snapshot,
       debug,
       grass || canopy
         ? (colors) => {
+            if (grass) tintGround(colors, grass, canopy);
             if (canopy) tintLitter(colors, canopy);
-            if (grass) tintGround(colors, grass);
           }
         : undefined,
       // The same litter masks the textured ground's forest layer (#127).

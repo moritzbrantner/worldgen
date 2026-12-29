@@ -419,11 +419,20 @@ fn luminance(c: Vec3) -> f32 {
 /// feet (#163). Bare ground, paths and wet banks without grass keep their
 /// colour, and the alpha (the wetness) is untouched.
 ///
+/// `litter` is the leaf litter at each vertex (`worldgen_forest::canopy`, 0 to 255; empty
+/// without), which lies over this ground: the grass is cleared for it, but what shows between the
+/// leaves is a wood's ground, not the biome's bare colour, so the grass's ground counts there,
+/// in full from half the litter on. Lay the litter's own colour (`worldgen_forest::litter`) after.
+///
 /// [`grass_cover`]: worldgen_meadow::field::grass_cover
-pub fn tint_ground(colors: &mut [Vec4], cover: &[Cover]) {
+pub fn tint_ground(colors: &mut [Vec4], cover: &[Cover], litter: &[u8]) {
     let grounds = field_species().map(|species| species.ground_color());
-    for (color, cover) in colors.iter_mut().zip(cover) {
-        let weights = cover.map(|c| f32::from(c) / 255.0);
+    for (vertex, (color, cover)) in colors.iter_mut().zip(cover).enumerate() {
+        let mut weights = cover.map(|c| f32::from(c) / 255.0);
+        let under = litter
+            .get(vertex)
+            .map_or(0.0, |&l| (f32::from(l) / 127.5).min(1.0));
+        weights[0] += (under - weights.iter().sum::<f32>()).max(0.0);
         let total: f32 = weights.iter().sum();
         if total <= 0.0 {
             continue;
@@ -594,6 +603,7 @@ mod tests {
         tint_ground(
             &mut colors,
             &[[0; SPECIES], [255, 0, 0, 0, 0], [128, 0, 0, 0, 0]],
+            &[],
         );
         assert_eq!(colors[0], sand);
         let ground = field_species()[0].ground_color();
@@ -609,8 +619,29 @@ mod tests {
         assert_eq!(colors[1].w, 0.3);
         // Dark humus under grass stays darker than sand under the same grass.
         let mut humus = [Vec4::new(0.045, 0.034, 0.024, 1.0)];
-        tint_ground(&mut humus, &[[255, 0, 0, 0, 0]]);
+        tint_ground(&mut humus, &[[255, 0, 0, 0, 0]], &[]);
         assert!(luminance(humus[0].truncate()) < luminance(colors[1].truncate()));
+    }
+
+    /// Leaf litter lies on a wood's ground, and its colour leaves its texture's hue alone: the
+    /// textured ground draws the vertex colour over the texture's mean, which was teal under
+    /// every log and litter piece while the biome's own green showed through.
+    #[test]
+    fn litter_keeps_the_hue_of_its_leaves() {
+        // greyhaven-terrain's `meanColor` of its grass and forest layers.
+        let means = [
+            Vec3::new(0.2948, 0.2512, 0.1226),
+            Vec3::new(0.2971, 0.1785, 0.0588),
+        ];
+        for litter in [90u8, 180, 255] {
+            // The meadow's vertex colour, cleared of grass for a log.
+            let mut color = [Vec4::new(0.12, 0.36, 0.16, 1.0)];
+            tint_ground(&mut color, &[[0; SPECIES]], &[litter]);
+            let [r, g, b] = worldgen_forest::litter(color[0].truncate().to_array(), litter);
+            let tint = Vec3::new(r, g, b) / means[0].lerp(means[1], f32::from(litter) / 255.0);
+            assert!(tint.z < tint.y, "{litter}: bluer than green, {tint}");
+            assert!(tint.z < 1.5 * tint.x, "{litter}: teal, {tint}");
+        }
     }
 
     /// The grass field as the page tints the ground under it (#156,
@@ -650,7 +681,9 @@ mod tests {
             })
             .collect();
         let sand = Vec4::new(0.6, 0.55, 0.4, 1.0);
-        let covers: [Cover; 7] = [
+        // The last two lie under leaf litter: cleared of grass, and half cleared.
+        let litter = [0, 0, 0, 0, 0, 0, 0, 255, 180];
+        let covers: [Cover; 9] = [
             [0; SPECIES],
             [255, 0, 0, 0, 0],
             [0, 128, 64, 0, 0],
@@ -659,9 +692,11 @@ mod tests {
             // A lawn, and its edge into the meadow (#255).
             [0, 0, 0, 0, 255],
             [120, 0, 10, 0, 128],
+            [0; SPECIES],
+            [60, 0, 0, 30, 0],
         ];
-        let mut tinted = [sand; 7];
-        tint_ground(&mut tinted, &covers);
+        let mut tinted = [sand; 9];
+        tint_ground(&mut tinted, &covers, &litter);
         serde_json::json!({
             "species": species,
             "groundColors": field_species().map(|s| rgb(s.ground_color())),
@@ -671,6 +706,7 @@ mod tests {
             "tint": {
                 "color": sand.to_array().map(round),
                 "covers": covers,
+                "litter": litter,
                 "tinted": tinted.map(|c| c.to_array().map(round)),
             },
         })

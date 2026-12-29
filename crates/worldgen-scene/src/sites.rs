@@ -1,12 +1,11 @@
-//! Where the ivy and moss fit on the trees and rocks the kits draw (`docs/ivy-and-moss.md`),
+//! Where the moss fits on the rocks the kits draw (`docs/ivy-and-moss.md`),
 //! measured on the kits' meshes through render-engine's kit reader. The page's generation worker
-//! places the ivy and moss without any kit, so `worldgen_forest::overgrowth` carries what it
-//! needs of them as tables ([`worldgen_forest::overgrowth::TRUNKS`],
-//! [`worldgen_forest::overgrowth::ROCK_TOPS`]); `cargo run -p worldgen-scene --example
-//! overgrowth_sites` prints them from the fetched kits, and the kit tests hold them to the kits.
+//! places the moss without any rock kit, so `worldgen_forest::overgrowth` carries what it needs of
+//! them as a table ([`worldgen_forest::overgrowth::ROCK_TOPS`]); `cargo run -p worldgen-scene
+//! --example overgrowth_sites` prints it from the fetched kits, and the kit tests hold it to them.
 //!
-//! A bridge until the tree and rock kits declare a trunk's radius and the sites moss lies on
-//! (asset-tooling, `docs/ivy-and-moss.md`): worldgen measures nothing here once they do.
+//! A bridge until every rock kit declares the sites moss lies on (`docs/ivy-and-moss.md`): worldgen
+//! measures nothing here once they do.
 
 use glam::{Quat, Vec2, Vec3};
 use render_engine::material::AlphaMode;
@@ -15,15 +14,12 @@ use render_engine_kits::{Files, Kit};
 /// One primitive's triangles in the piece's frame.
 type Triangles = Vec<[Vec3; 3]>;
 
-/// The opaque triangles of `key`'s finest level: a tree's bark (not its twig cores), a rock's
-/// stone.
+/// The opaque triangles of `key`'s finest level: a rock's stone.
 fn opaque<F: Files>(kit: &Kit<F>, key: &str) -> Result<Triangles, String> {
     let scene = kit.scene(key, "default").map_err(|e| e.to_string())?;
     let mut triangles = Vec::new();
     for part in &scene.parts {
-        if part.material.material.alpha_mode != AlphaMode::Opaque
-            || part.material.name.contains("Twigs")
-        {
+        if part.material.material.alpha_mode != AlphaMode::Opaque {
             continue;
         }
         let mesh = &part.mesh;
@@ -32,78 +28,6 @@ fn opaque<F: Files>(kit: &Kit<F>, key: &str) -> Result<Triangles, String> {
         }
     }
     Ok(triangles)
-}
-
-/// Every triangle's crossing with the plane at height `y`, as (x, z) points.
-fn section(triangles: &[[Vec3; 3]], y: f32) -> Vec<Vec2> {
-    let mut points = Vec::new();
-    for tri in triangles {
-        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
-            if (a.y - y) * (b.y - y) < 0.0 {
-                let p = a + (b - a) * ((y - a.y) / (b.y - a.y));
-                points.push(Vec2::new(p.x, p.z));
-            }
-        }
-    }
-    points
-}
-
-fn percentile(values: &mut [f32], share: f32) -> f32 {
-    values.sort_by(f32::total_cmp);
-    let at = ((values.len() - 1) as f32 * share).round() as usize;
-    values[at]
-}
-
-fn centre(points: &[Vec2]) -> Vec2 {
-    let (min, max) = points.iter().fold(
-        (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
-        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
-    );
-    (min + max) * 0.5
-}
-
-/// The trunk's loop at `heights`: the section's points within 1.2 m of the axis (roots and
-/// limbs reach further), centred on their box, its outer tenth dropped and centred again; the
-/// mean of the median distances from the centre and the mean centre.
-fn ring(triangles: &[[Vec3; 3]], heights: &[f32]) -> Option<(f32, Vec2)> {
-    let (mut radii, mut centres) = (Vec::new(), Vec::new());
-    for &y in heights {
-        let points: Vec<Vec2> = section(triangles, y)
-            .into_iter()
-            .filter(|p| p.length() < 1.2)
-            .collect();
-        if points.len() < 6 {
-            return None;
-        }
-        let first = centre(&points);
-        let mut d: Vec<f32> = points.iter().map(|p| (*p - first).length()).collect();
-        let cut = percentile(&mut d, 0.9);
-        let kept: Vec<Vec2> = points
-            .iter()
-            .copied()
-            .filter(|p| (*p - first).length() <= cut)
-            .collect();
-        let c = centre(&kept);
-        let mut d: Vec<f32> = kept.iter().map(|p| (*p - c).length()).collect();
-        radii.push(percentile(&mut d, 0.5));
-        centres.push(c);
-    }
-    let n = heights.len() as f32;
-    Some((
-        radii.iter().sum::<f32>() / n,
-        centres.iter().sum::<Vec2>() / n,
-    ))
-}
-
-/// A tree model's bark ([`worldgen_forest::overgrowth::Trunk`]): its radius about the trunk's
-/// axis at the foot (0.15 and 0.25 m up) and at 0.8, 1.2 and 1.6 m, and the axis' offset (x, z)
-/// there, on its finest level. `None` where the model has no trunk there.
-pub fn trunk<F: Files>(kit: &Kit<F>, key: &str) -> Result<Option<(f32, f32, Vec2)>, String> {
-    let bark = opaque(kit, key)?;
-    let Some((foot, _)) = ring(&bark, &[0.15, 0.25]) else {
-        return Ok(None);
-    };
-    Ok(ring(&bark, &[0.8, 1.2, 1.6]).map(|(middle, axis)| (foot, middle, axis)))
 }
 
 /// The upward-facing triangles of a piece, binned on an (x, z) grid, to cast rays straight down.

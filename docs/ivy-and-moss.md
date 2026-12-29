@@ -95,15 +95,12 @@ heights, the wall pieces' widths and the strips' half widths. The few bounds no 
 `the_overgrowth_fits_are_the_fetched_kits` holds both to the fetched kits, each piece's `attach`
 included.
 
-**Attachment measurements.** The Greyhaven broadleaves declare each
-individual's `trunk` measurements in the producer descriptor. `PlantFit`
-passes both radii and the signed local centre to native and browser
-placement. The kit test checks them against the finest bark mesh through
-render-engine. Older kits and conifers use the existing measured fallback.
+**Attachment measurements.** The tree kits declare each individual's `trunk`: the bark's radius about
+its axis at the foot (0.15–0.25 m up) and at 0.8–1.6 m, and the axis' offset. `PlantFit` passes them to
+native and browser placement. A tree whose kit declares none has no one trunk standing free there, as
+the spruces whose boughs reach the ground, and carries neither ivy nor a moss ring. The rocks' sites
+are still a table:
 
-- `TRUNKS`: per grown oak, beech, alder, Scots pine and spruce individual, the bark's radius
-  about the trunk's axis at its foot (0.15–0.25 m up) and at 0.8–1.6 m, and the axis' offset,
-  on the finest level's opaque primitives;
 - `ROCK_TOPS`: per solid rock piece, up to three sites where a moss cap lies, 0.2–6 m above
   the piece's origin: the least-squares plane through the finest level's top surface under the
   cap's footprint (rays cast straight down), turned along, across or diagonally over the top,
@@ -112,9 +109,10 @@ render-engine. Older kits and conifers use the existing measured fallback.
   3 cm over the stone (3.5 cm on the river boulders). A first cut lowered the caps until they
   hung at most 1.5 cm: on rough limestone they sank into the stone and did not show.
 
-`cargo run --release -p worldgen-scene --example overgrowth_sites` prints both tables from the
-fetched kits; `the_overgrowth_sites_are_the_fetched_meshes` checks the effective values against the
-kits. asset-tooling#1135 asks the tree and rock kits to declare them.
+`cargo run --release -p worldgen-scene --example overgrowth_sites` prints it from the
+fetched kits; `the_overgrowth_sites_are_the_fetched_meshes` holds it to them. Run it again when a rock
+kit is republished. The limestone and river kits declare `mossSites` by now (asset-tooling#1135), the
+crag kit does not; reading them would replace the table.
 
 ## Composition (`worldgen-scene`)
 

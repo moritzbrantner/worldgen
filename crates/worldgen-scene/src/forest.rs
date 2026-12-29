@@ -259,14 +259,16 @@ pub struct Bark {
 }
 
 impl Bark {
-    /// The bark detail of a kit's opaque parts: the broadleaf's for the ancient trees, their
-    /// roots and the deadwood (its pine logs' bark is grey and furrowed as well); none for the
-    /// bushes and the forest floor, whose opaque parts are leaf cores and stems.
+    /// The bark detail of a kit's opaque parts: the broadleaf's for the ancient trees and their
+    /// roots; none for the deadwood, whose scanned bark and moss are in its own maps
+    /// (asset-tooling#1495), nor for the bushes and the forest floor, whose opaque parts are leaf
+    /// cores and stems.
     fn of(self, kit: KitName) -> Option<TextureId> {
         match kit {
-            KitName::Trees | KitName::OldGrowth | KitName::Deadwood => self.broadleaf,
+            KitName::Trees | KitName::OldGrowth => self.broadleaf,
             KitName::Pines => self.conifer,
-            KitName::Nature
+            KitName::Deadwood
+            | KitName::Nature
             | KitName::WoodlandBushes
             | KitName::ForestFloor
             | KitName::Ivy

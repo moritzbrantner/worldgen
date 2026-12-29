@@ -347,6 +347,42 @@
       "key": "moss.kit.scatter",
       "kit": "moss",
       "role": "mat"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.sapling",
+      "kit": "greyhaven-trees",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-trees.kit.dead-oak",
+      "kit": "greyhaven-trees",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.pine-sapling",
+      "kit": "greyhaven-pines",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.pine-dead",
+      "kit": "greyhaven-pines",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.scots-pine-giant",
+      "kit": "greyhaven-pines",
+      "role": "tree"
+    },
+    {
+      "individuals": 3,
+      "key": "greyhaven-pines.kit.spruce-giant",
+      "kit": "greyhaven-pines",
+      "role": "tree"
     }
   ],
   "fade": {
@@ -846,8 +882,8 @@
   "litter": {
     "color": [
       0.07500000298023224,
-      0.05000000074505806,
-      0.02800000086426735
+      0.04899999871850014,
+      0.017000000923871994
     ],
     "samples": [
       {
@@ -861,29 +897,29 @@
       {
         "canopy": 64,
         "tinted": [
-          0.250306,
-          0.322698,
-          0.162012
+          0.249176,
+          0.320715,
+          0.158664
         ]
       },
       {
         "canopy": 128,
         "tinted": [
-          0.200612,
-          0.245396,
-          0.124023
+          0.198353,
+          0.241431,
+          0.117327
         ]
       },
       {
         "canopy": 255,
         "tinted": [
-          0.102,
-          0.092,
-          0.04864
+          0.0975,
+          0.0841,
+          0.0353
         ]
       }
     ],
-    "strength": 0.88
+    "strength": 0.9
   },
   "lodScale": [
     [

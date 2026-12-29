@@ -4,7 +4,7 @@
 //! - **Ivy on trunks.** About two in five of the grown oaks and alders, three in ten of the
 //!   grown beeches and one in eight of the grown Scots pines carry the kit's `column-wrap`
 //!   (`attach: column`), on the trunk's axis at its foot and scaled to the bark's radius at
-//!   0.8–1.6 m for the kit's `fit.radius` ([`TRUNKS`], [`Sizes`]); most of them also a
+//!   0.8–1.6 m for the kit's `fit.radius` ([`PieceFit::trunk`], [`Sizes`]); most of them also a
 //!   `ground-creeper` running out from the foot, its vines starting at the bark.
 //! - **Ivy on houses.** Seven buildings in ten take a `corner-wrap` (`attach: corner`) on one or
 //!   two corners and a `wall-patch` or `runner` (`attach: wall`) on one to three stretches of
@@ -30,11 +30,10 @@
 //! strips) are laid on the chunks that carry an understory ([`crate::UNDERSTORY_STEP`]); the
 //! ivy on trunks and walls and the moss on rocks on every chunk.
 //!
-//! Nothing here reads a kit: what the ivy and moss kits declare of their pieces (their footprints
-//! and `fit`) comes with the forests' [`PlantFit`] (#205, [`Sizes`]), and the geometry the pieces
-//! are fitted to, a trunk's radius and a rock's top, is measured through render-engine's kit
-//! reader into [`TRUNKS`] and [`ROCK_TOPS`] (`worldgen-scene`'s `overgrowth_sites` example)
-//! until the tree and rock kits declare it (asset-tooling#1135), as are the few bounds no kit
+//! Nothing here reads a kit: what the kits declare of the ivy, the moss (their footprints and
+//! `fit`) and the trees' trunks comes with the forests' [`PlantFit`] (#205, [`Sizes`],
+//! [`PieceFit::trunk`]). The rocks' tops are measured through render-engine's kit reader into
+//! [`ROCK_TOPS`] (`worldgen-scene`'s `overgrowth_sites` example), as are the few bounds no kit
 //! declares ([`CORNER_SIDE`] and the rest; the scene's kit tests hold them to the meshes). Presentation only: walk-through, no collision.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -49,92 +48,6 @@ use crate::{
     planting::{hash, tint, tree_size},
     root,
 };
-
-/// The bark of a grown tree model, measured on its finest level: its radius about the trunk's
-/// axis at the foot (0.15–0.25 m up) and at 0.8–1.6 m, and the axis' offset (x, z) there, in the
-/// model's frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Trunk {
-    pub key: &'static str,
-    pub foot: f32,
-    pub middle: f32,
-    pub centre: [f32; 2],
-}
-
-const fn trunk(key: &'static str, foot: f32, middle: f32, centre: [f32; 2]) -> Trunk {
-    Trunk {
-        key,
-        foot,
-        middle,
-        centre,
-    }
-}
-
-/// [`Trunk`]s of the models ivy climbs and moss rings (`worldgen-scene`'s `overgrowth_sites`
-/// example; its kit test holds them to the fetched kits).
-pub const TRUNKS: &[Trunk] = &[
-    trunk("greyhaven-trees.kit.oak", 0.621, 0.627, [0.236, -0.210]),
-    trunk("greyhaven-trees.kit.oak-2", 0.621, 0.525, [0.125, -0.048]),
-    trunk("greyhaven-trees.kit.oak-3", 0.612, 0.600, [0.072, 0.194]),
-    trunk("greyhaven-trees.kit.beech", 0.526, 0.392, [-0.150, 0.004]),
-    trunk("greyhaven-trees.kit.beech-2", 0.537, 0.392, [0.005, -0.179]),
-    trunk(
-        "greyhaven-trees.kit.beech-3",
-        0.531,
-        0.406,
-        [-0.151, -0.116],
-    ),
-    trunk("greyhaven-trees.kit.alder", 0.267, 0.209, [-0.018, 0.008]),
-    trunk(
-        "greyhaven-trees.kit.alder-2",
-        0.277,
-        0.219,
-        [-0.021, -0.005],
-    ),
-    trunk("greyhaven-trees.kit.alder-3", 0.286, 0.228, [0.013, -0.044]),
-    trunk(
-        "greyhaven-pines.kit.scots-pine",
-        0.384,
-        0.310,
-        [0.025, -0.002],
-    ),
-    trunk(
-        "greyhaven-pines.kit.scots-pine-2",
-        0.347,
-        0.279,
-        [-0.007, -0.103],
-    ),
-    trunk(
-        "greyhaven-pines.kit.scots-pine-3",
-        0.385,
-        0.313,
-        [-0.019, -0.041],
-    ),
-    trunk("greyhaven-pines.kit.spruce", 0.370, 0.483, [-0.027, 0.008]),
-    trunk(
-        "greyhaven-pines.kit.spruce-2",
-        0.354,
-        0.361,
-        [-0.058, -0.001],
-    ),
-    trunk(
-        "greyhaven-pines.kit.spruce-3",
-        0.401,
-        0.360,
-        [-0.002, -0.053],
-    ),
-];
-
-/// The trunk of `model`, `None` for a model no ivy climbs (young, ancient and birch trees).
-pub fn trunk_of(model: Model, fit: &PlantFit) -> Option<Trunk> {
-    let key = model.key();
-    // The host list also supplies measurements for kits predating trunk metadata.
-    let old = TRUNKS.iter().find(|t| t.key == key)?;
-    Some(match fit.piece(model).trunk {
-        Some([foot, middle, x, z]) => trunk(old.key, foot, middle, [x, z]),
-        None => *old,
-    })
-}
 
 /// A site on a rock piece where a moss `top-cap` lies: its centre and normal in the piece's frame
 ///, the cap's largest scale there and its turn: it lies 2 cm under the stone's highest point under
@@ -170,66 +83,66 @@ const fn top(
 pub const ROCK_TOPS: &[RockTop] = &[
     top(
         "limestone-rocks.kit.outcrop-1",
-        [1.946, 4.393, 0.373],
-        [-0.006, 0.999, -0.054],
-        0.600,
-        0.000,
-    ),
-    top(
-        "limestone-rocks.kit.outcrop-1",
-        [1.259, 4.231, -0.658],
-        [-0.024, 0.992, -0.127],
+        [-0.880, 4.403, 0.908],
+        [-0.025, 0.999, -0.045],
         0.450,
         0.000,
     ),
     top(
         "limestone-rocks.kit.outcrop-1",
-        [-1.491, 3.913, 0.717],
-        [-0.055, 0.994, -0.098],
+        [-0.536, 4.322, -0.467],
+        [-0.047, 0.995, -0.086],
+        0.450,
+        -0.785,
+    ),
+    top(
+        "limestone-rocks.kit.outcrop-1",
+        [1.183, 4.181, -0.123],
+        [0.131, 0.987, -0.098],
+        0.800,
+        0.000,
+    ),
+    top(
+        "limestone-rocks.kit.outcrop-2",
+        [-1.959, 3.163, -0.358],
+        [-0.047, 0.999, -0.027],
+        0.600,
+        0.785,
+    ),
+    top(
+        "limestone-rocks.kit.outcrop-2",
+        [0.645, 2.945, 0.423],
+        [0.120, 0.986, 0.117],
+        0.350,
+        -0.785,
+    ),
+    top(
+        "limestone-rocks.kit.outcrop-2",
+        [-0.396, 3.132, -0.358],
+        [0.092, 0.996, 0.007],
         0.450,
         0.000,
     ),
     top(
-        "limestone-rocks.kit.outcrop-2",
-        [-1.545, 2.959, -0.249],
-        [-0.027, 0.995, -0.091],
-        0.600,
-        0.785,
-    ),
-    top(
-        "limestone-rocks.kit.outcrop-2",
-        [0.538, 3.112, 0.533],
-        [0.086, 0.993, -0.080],
-        0.350,
-        1.571,
-    ),
-    top(
-        "limestone-rocks.kit.outcrop-2",
-        [0.798, 2.933, -0.509],
-        [-0.118, 0.982, -0.148],
-        0.600,
-        0.000,
-    ),
-    top(
         "limestone-rocks.kit.ledge",
-        [0.918, 1.601, -0.731],
-        [0.047, 0.999, -0.012],
-        0.350,
-        0.785,
-    ),
-    top(
-        "limestone-rocks.kit.ledge",
-        [0.397, 1.810, 0.832],
-        [0.017, 1.000, -0.022],
-        0.600,
+        [2.086, 1.770, -1.331],
+        [-0.009, 0.999, -0.049],
+        0.450,
         1.571,
     ),
     top(
         "limestone-rocks.kit.ledge",
-        [-0.645, 1.803, 0.832],
-        [-0.078, 0.994, 0.078],
-        0.350,
-        0.000,
+        [-0.778, 1.633, -0.550],
+        [-0.045, 0.998, -0.034],
+        0.800,
+        1.571,
+    ),
+    top(
+        "limestone-rocks.kit.ledge",
+        [1.826, 1.791, -0.029],
+        [-0.030, 1.000, -0.001],
+        1.000,
+        1.571,
     ),
     top(
         "limestone-rocks.kit.block-1",
@@ -360,7 +273,7 @@ pub const CREEPER_BACK: f32 = 1.168;
 /// forests' [`PlantFit`] (#205): the generation reads no kit, and keeps no copy of them. What no
 /// kit declares is measured on the meshes through render-engine's kit reader: the pieces' bounds
 /// about their origins ([`CORNER_SIDE`], [`WALL_PATCH_LEFT`], [`RUNNER_LEFT`],
-/// [`CREEPER_BACK`]), the trunks ([`TRUNKS`]) and the rocks' tops ([`ROCK_TOPS`]).
+/// [`CREEPER_BACK`]), the trunks ([`PieceFit::trunk`]) and the rocks' tops ([`ROCK_TOPS`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sizes {
     /// The `column-wrap`'s `fit.radius`: the column it is sized for.
@@ -700,13 +613,12 @@ fn on_tree(
     let floor = p[1] - DROP;
     // The tree as it stands on the drawn ground.
     let standing = root(planted, ground, fit);
-    if let Some(trunk) = trunk_of(planted.model, fit).filter(|_| size >= OLD_SIZE) {
-        let axis = standing.world_from_local.transform_point3(Vec3::new(
-            trunk.centre[0],
-            0.0,
-            trunk.centre[1],
-        ));
-        let bark = trunk.middle * planted.scale;
+    let trunk = fit.piece(planted.model).trunk;
+    if let Some([foot, middle, x, z]) = trunk.filter(|_| size >= OLD_SIZE) {
+        let axis = standing
+            .world_from_local
+            .transform_point3(Vec3::new(x, 0.0, z));
+        let bark = middle * planted.scale;
         if hash(p, 60) < ivy_share(species) {
             let k = (bark / sizes.wrap_radius).clamp(0.4, 2.2);
             let climb = 1.0 + 0.2 * hash(p, 61);
@@ -721,7 +633,7 @@ fn on_tree(
             // starting at the bark.
             if near && hash(p, 63) < 0.7 {
                 let kc = 0.75 + 0.35 * hash(p, 64);
-                let reach = trunk.foot * planted.scale + CREEPER_BACK * kc * 0.92;
+                let reach = foot * planted.scale + CREEPER_BACK * kc * 0.92;
                 let (x, z) = (axis.x + reach * yaw.sin(), axis.z + reach * yaw.cos());
                 plants.extend(on_ground(
                     ground,
@@ -737,7 +649,7 @@ fn on_tree(
         }
         if near && hash(p, 66) < 0.35 && may_lie(ground, axis.x, axis.z, floor) {
             if let Some((height, normal)) = ground.sample(axis.x, axis.z) {
-                let k = (trunk.foot * planted.scale / sizes.ring_half_width).clamp(0.5, 2.5);
+                let k = (foot * planted.scale / sizes.ring_half_width).clamp(0.5, 2.5);
                 // Its wide ends (local ±x) north and south.
                 let yaw = FRAC_PI_2 + 0.4 * (hash(p, 67) - 0.5);
                 plants.push(piece(

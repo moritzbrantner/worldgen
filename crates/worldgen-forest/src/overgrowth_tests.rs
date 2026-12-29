@@ -50,7 +50,7 @@ fn lies(plant: &Plant) -> bool {
 }
 
 #[test]
-fn every_piece_is_an_overgrowth_entry_and_every_trunk_a_model() {
+fn every_piece_is_an_overgrowth_entry_and_every_top_a_rock() {
     for entry in ENTRIES.iter().filter(|e| e.role.is_overgrowth()) {
         assert!(
             matches!(entry.kit, KitName::Ivy | KitName::Moss),
@@ -61,11 +61,7 @@ fn every_piece_is_an_overgrowth_entry_and_every_trunk_a_model() {
             ENTRIES.iter().position(|e| e == entry).unwrap()
         );
     }
-    assert!(!TRUNKS.is_empty() && !ROCK_TOPS.is_empty());
-    for trunk in TRUNKS {
-        assert!(Model::all().any(|m| m.key() == trunk.key), "{}", trunk.key);
-        assert!(trunk.foot > 0.1 && trunk.middle > 0.1, "{trunk:?}");
-    }
+    assert!(!ROCK_TOPS.is_empty());
     for site in ROCK_TOPS {
         assert!(
             worldgen_rocks::PIECES.iter().any(|p| p.key == site.key),
@@ -232,13 +228,12 @@ fn ivy_climbs_its_trunk_and_moss_rings_its_foot() {
                 // On the axis of a grown tree's trunk as it stands, scaled to its bark.
                 let found = chunk.trees.iter().find_map(|t| {
                     let planted = plant_tree(t)?;
-                    let trunk = trunk_of(planted.model, &fit())?;
+                    let trunk = fit().piece(planted.model).trunk?;
+                    let [_, _, x, z] = trunk;
                     let standing = root(planted, &ground, &fit());
-                    let axis = standing.world_from_local.transform_point3(Vec3::new(
-                        trunk.centre[0],
-                        0.0,
-                        trunk.centre[1],
-                    ));
+                    let axis = standing
+                        .world_from_local
+                        .transform_point3(Vec3::new(x, 0.0, z));
                     let d = (axis.x - plant.origin.x).hypot(axis.z - plant.origin.z);
                     (d < 1e-3).then_some((planted, standing, trunk, axis))
                 });
@@ -253,15 +248,14 @@ fn ivy_climbs_its_trunk_and_moss_rings_its_foot() {
                 };
                 checked += 1;
                 if key(plant) == "ivy.kit.column-wrap" {
-                    let expected =
-                        (trunk.middle * planted.scale / sizes().wrap_radius).clamp(0.4, 2.2);
+                    let expected = (trunk[1] * planted.scale / sizes().wrap_radius).clamp(0.4, 2.2);
                     assert!((plant.scale - expected).abs() < 1e-4, "{plant:?}");
                     // Standing at the trunk's foot on the drawn ground, as the tree does.
                     assert!((plant.origin.y - axis.y).abs() < 1e-4);
                     assert!((standing.origin.y - axis.y).abs() < 0.5);
                 } else {
                     let expected =
-                        (trunk.foot * planted.scale / sizes().ring_half_width).clamp(0.5, 2.5);
+                        (trunk[0] * planted.scale / sizes().ring_half_width).clamp(0.5, 2.5);
                     assert!((plant.scale - expected).abs() < 1e-4, "{plant:?}");
                     let (height, _) = ground.sample(plant.origin.x, plant.origin.z).unwrap();
                     assert!((plant.origin.y - (height - 0.01)).abs() < 1e-4);

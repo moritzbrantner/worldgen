@@ -64,10 +64,12 @@ pub fn floor_canopy(
 /// the trees sit in their own shade and fall. Each tree covers the ground under its crown towards
 /// [`litter::COLOR`], fully at its trunk and not at all at its crown's reach.
 pub mod litter {
-    /// Linear RGB: the benchmark's leaf litter.
-    pub const COLOR: [f32; 3] = [0.075, 0.05, 0.028];
+    /// Linear RGB, near the hue of the litter's own ground texture (`forest_leaves_02`), a
+    /// little less orange: the textured ground is tinted by this colour over the texture's mean,
+    /// so another hue colours the leaves. The benchmark's bluer brown turned them teal.
+    pub const COLOR: [f32; 3] = [0.075, 0.049, 0.017];
     /// How much of the ground's own colour the litter covers under a trunk.
-    pub const STRENGTH: f32 = 0.88;
+    pub const STRENGTH: f32 = 0.9;
     /// Also used by the core to find neighbouring crowns at shared edges.
     pub const MAX_REACH: f32 = worldgen_core::CROWN_REACH;
     /// Where under its reach the litter is full, as a share of the reach.
@@ -80,6 +82,8 @@ pub fn canopy(positions: &[f32], trees: &[WorldInstance], fit: &PlantFit) -> Vec
     let crowns: Vec<(f32, f32, f32)> = trees
         .iter()
         .filter_map(plant_tree)
+        // A dead tree drops no leaves.
+        .filter(|plant| crown_density(plant.model.entry) > 0.0)
         .map(|plant| {
             let reach = (fit.crown_reach(plant.model) * plant.scale).min(litter::MAX_REACH);
             (plant.origin.x, plant.origin.z, reach)
@@ -104,12 +108,14 @@ pub fn canopy(positions: &[f32], trees: &[WorldInstance], fit: &PlantFit) -> Vec
 /// How much of the light the crown of an entry's model takes at its middle, 0 to 1 (#168):
 /// beeches and spruces cast a deep shade, under which the grass keeps only tufts; birches and
 /// Scots pines a light one, under which it stays lush; oaks and alders between. Young trees'
-/// crowns are thinner than grown ones'. Bushes cast none: the grass grows up through them.
+/// crowns are thinner than grown ones'. Dead trees and bushes cast none: the grass grows up through
+/// them.
 fn crown_density(entry: u8) -> f32 {
     match ENTRIES.get(usize::from(entry)).map(|e| e.key) {
         Some("greyhaven-old-growth.kit.ancient-yew") => 0.95,
         Some("greyhaven-old-growth.kit.ancient-beech") => 0.92,
         Some("greyhaven-old-growth.kit.ancient-oak") => 0.75,
+        Some("greyhaven-pines.kit.spruce-giant") => 0.9,
         Some("greyhaven-trees.kit.beech") => 0.9,
         Some("greyhaven-pines.kit.spruce") => 0.88,
         Some("greyhaven-trees.kit.beech-young") => 0.7,
@@ -117,9 +123,11 @@ fn crown_density(entry: u8) -> f32 {
         Some("greyhaven-pines.kit.spruce-young") => 0.6,
         Some("greyhaven-trees.kit.alder") => 0.6,
         Some("greyhaven-trees.kit.oak-young") => 0.45,
+        Some("greyhaven-pines.kit.scots-pine-giant") => 0.45,
         Some("greyhaven-pines.kit.scots-pine") => 0.4,
         Some("greyhaven-trees.kit.birch") => 0.35,
         Some("greyhaven-pines.kit.scots-pine-windswept") => 0.35,
+        Some("greyhaven-trees.kit.sapling" | "greyhaven-pines.kit.pine-sapling") => 0.2,
         _ => 0.0,
     }
 }

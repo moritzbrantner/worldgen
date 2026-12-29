@@ -173,7 +173,7 @@ const fn overgrown(kit: KitName, key: &'static str) -> Entry {
 }
 
 /// Every entry the forests draw, by index ([`Model::entry`]).
-pub const ENTRIES: [Entry; 58] = [
+pub const ENTRIES: [Entry; 64] = [
     tree("greyhaven-trees.kit.oak"),
     tree("greyhaven-trees.kit.oak-young"),
     tree("greyhaven-trees.kit.beech"),
@@ -250,6 +250,12 @@ pub const ENTRIES: [Entry; 58] = [
     overgrown(KitName::Moss, "moss.kit.corner-strip"),
     overgrown(KitName::Moss, "moss.kit.ground-mat"),
     overgrown(KitName::Moss, "moss.kit.scatter"),
+    tree("greyhaven-trees.kit.sapling"),
+    tree("greyhaven-trees.kit.dead-oak"),
+    pine("greyhaven-pines.kit.pine-sapling"),
+    pine("greyhaven-pines.kit.pine-dead"),
+    pine("greyhaven-pines.kit.scots-pine-giant"),
+    pine("greyhaven-pines.kit.spruce-giant"),
 ];
 
 /// The index in [`ENTRIES`] of the entry keyed `key` (`<kit>.kit.<piece>`).

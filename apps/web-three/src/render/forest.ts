@@ -6,7 +6,7 @@
  */
 
 /** Leaf litter under the crowns (`worldgen_forest::litter`): linear RGB and its strength. */
-export const LITTER = { color: [0.075, 0.05, 0.028], strength: 0.88 } as const;
+export const LITTER = { color: [0.075, 0.049, 0.017], strength: 0.9 } as const;
 
 /**
  * Tints `colors` (`stride` floats a vertex, RGB first) towards the litter by each vertex's `canopy`

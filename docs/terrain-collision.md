@@ -9,19 +9,56 @@ Rapier is the authoritative collision of the web demo. Each near-field chunk (th
   `CaveCollider` consumes the resulting trimesh. See [buildings](buildings.md).
 - **The player** is a capsule with movement rules of its own: see [the player](player.md), whose
   collision view (`B`) draws all of these over the picture.
-- **Trees and solid rocks** use the enabled kits' `collisionMesh` values
-  through `SceneryColliders`. Both rendering lanes forward the same meshes.
-  Each trunk uses the individual and matrix in `worldgen_forest::pack`.
-  Each [rock](rocks.md) uses its packed matrix. Rapier takes a convex hull
-  for compact stones and for trunk meshes whose producer declares `convex: true`.
-  Other trunks and concave rocks keep their indexed triangle mesh.
-  Walk-through plants and debris have no shapes. The page waits for the
-  meshes before mounting these colliders, so scenery has no collision until
-  its kit data arrives.
-  Run `bun scripts/check-tree-hulls.ts` from `apps/web-three` with the fetched
-  Greyhaven tree kit to check Rapier approach hits and overhead clearance for every individual.
+- **Trees** use their kits' `collisionPieces`: convex solids along the bark of the trunk and of
+  the limbs thicker than about 10 cm ([below](#trees)).
+- **Solid rocks** use the enabled kits' `collisionMesh` values. Each [rock](rocks.md) uses its
+  packed matrix. Rapier takes a convex hull for compact stones, and the indexed triangle mesh of
+  concave rocks.
+
+Walk-through plants and debris have no shapes. Trees and rocks go through `SceneryColliders`, the
+same on both rendering lanes, and have no collision until their kit data arrives.
 
 Before #29 the ground was the auto trimesh `@react-three/rapier` built from a clone of the drawn geometry, skirts included.
+
+## Trees
+
+A tree used to collide as one hexagonal prism round its lower trunk, up to its first fork and at
+most 3 m high. It stood 5 to 50 cm off the bark and was open above, so a player could stand inside
+the trunk of an old beech. asset-tooling now fits a chain of convex pieces to the bark
+([kit standard](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/kit-standard.md#collision)),
+as SpeedTree does with capsules.
+
+- **Shapes.** `worldgen_scene::kits::tree_collisions` reads a kit's `collisionPieces`, or its
+  `collisionMesh` where a kit has none yet. Each piece is a Rapier convex hull. They are solid, so a
+  body that gets into one is pushed out.
+- **Place.** A tree's pieces take the matrix it is drawn with, from its row of
+  `worldgen_forest::pack`: scale by age, turn, lean and the height it is rooted at.
+- **Near the player only.** `NearTrees` puts up a tree when the player comes within 14 m of its
+  outermost wood and takes it down past 20 m. `B` draws 12 m round the player, less than that.
+- **Not covered.** Wood thinner than about 10 cm, and limbs more than 8 m above the ground in the
+  kit's size. A player who falls into a treetop from a cliff goes through both; the trunk is solid
+  to its top.
+- **Check.** `bun scripts/check-trees.ts` in `apps/web-three` runs, jumps and drops the page's own
+  player at every fetched tree from twelve sides, and starts it inside the trunk. It exits non-zero
+  when the middle of the body gets into a tree, when the body stays more than 3 cm deep, and when
+  the trunk does not let it out. The pieces' distance from the bark is the kits' test in
+  asset-tooling.
+
+![The same stroll and jump against an old beech, before and after](acceptance/tree-collision/before-after.jpg)
+
+![Cross-sections of two beeches: the bark, the old prism and the new pieces](acceptance/tree-collision/sections.png)
+
+The nine near chunks of the densest wood within 450 m of `green hills`' origin (chunk 3, 6: 399
+trees), under Bun, fastest of seven alternating runs on the shared machine, 2026-12-29:
+
+| | One prism a tree | Pieces, all chunks | Pieces, near the player |
+| --- | ---: | ---: | ---: |
+| Colliders of all kinds, at most | 448 | 5 466 | 319 |
+| Putting up nine chunks' trees | 6.7 ms | 116 ms | 2.4 ms on arrival |
+| Putting up trees on the way, at most | 0.9 ms a chunk | 17 ms a chunk | 1.2 ms a step |
+| `world.step`, median | 0.042 ms | 0.58 ms | 0.023 ms |
+
+Not measured: the browser's frame time.
 
 ## Spawn (#200)
 

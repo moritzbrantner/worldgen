@@ -300,33 +300,58 @@ pub fn rock_levels<F: Files>(kit: &Kit<F>, name: RockKitName, key: &str) -> Opti
     })
 }
 
+/// A descriptor's rows of three numbers, flat.
+fn rows_of_three(rows: &Json) -> Option<Vec<f64>> {
+    let rows = rows.as_array()?;
+    let mut flat = Vec::with_capacity(rows.len() * 3);
+    for row in rows {
+        let row = row.as_array().filter(|row| row.len() == 3)?;
+        for value in row {
+            flat.push(value.as_f64()?);
+        }
+    }
+    Some(flat)
+}
+
 /// The closed collision mesh a rock kit declares for `key` (its descriptor entry's
 /// `collisionMesh`: `vertices` as `[x, y, z]` rows, `triangles` as `[a, b, c]` rows), flat, in
 /// the piece's frame; `None` without one or with an index past its vertices.
 pub fn piece_collision<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Vec<u32>)> {
     let mesh = &kit.piece(key)?.json["collisionMesh"];
-    let flat = |rows: &Json| -> Option<Vec<f64>> {
-        let rows = rows.as_array()?;
-        let mut flat = Vec::with_capacity(rows.len() * 3);
-        for row in rows {
-            let row = row.as_array().filter(|row| row.len() == 3)?;
-            for value in row {
-                flat.push(value.as_f64()?);
-            }
-        }
-        Some(flat)
-    };
-    let vertices: Vec<f32> = flat(&mesh["vertices"])?
+    let vertices: Vec<f32> = rows_of_three(&mesh["vertices"])?
         .into_iter()
         .map(|v| v as f32)
         .collect();
-    let triangles: Vec<u32> = flat(&mesh["triangles"])?
+    let triangles: Vec<u32> = rows_of_three(&mesh["triangles"])?
         .into_iter()
         .map(|i| i as u32)
         .collect();
     let count = (vertices.len() / 3) as u32;
     (!vertices.is_empty() && !triangles.is_empty() && triangles.iter().all(|&i| i < count))
         .then_some((vertices, triangles))
+}
+
+/// The convex solids a kit declares for `key` (its descriptor entry's `collisionPieces`: shared
+/// `vertices` as `[x, y, z]` rows, and `pieces`, each the convex hull of the vertices it names),
+/// in the piece's frame; `None` without any or with an index past the vertices.
+pub fn collision_pieces<F: Files>(kit: &Kit<F>, key: &str) -> Option<(Vec<f32>, Vec<Vec<u32>>)> {
+    read_pieces(&kit.piece(key)?.json["collisionPieces"])
+}
+
+fn read_pieces(declared: &Json) -> Option<(Vec<f32>, Vec<Vec<u32>>)> {
+    let vertices: Vec<f32> = rows_of_three(&declared["vertices"])?
+        .into_iter()
+        .map(|v| v as f32)
+        .collect();
+    let count = (vertices.len() / 3) as u64;
+    let index = |i: &Json| i.as_u64().filter(|&i| i < count).map(|i| i as u32);
+    let pieces = declared["pieces"]
+        .as_array()?
+        .iter()
+        .map(|piece| piece.as_array()?.iter().map(index).collect())
+        .collect::<Option<Vec<Vec<u32>>>>()?;
+    (!pieces.is_empty() && pieces.iter().all(|piece| piece.len() >= 4))
+        .then_some((vertices, pieces))
 }
 
 /// Every collision mesh the rock kits in `kits` declare ([`piece_collision`]), by index into
@@ -343,8 +368,26 @@ pub fn rock_collisions(kits: &Kits) -> Vec<(usize, Vec<f32>, Vec<u32>)> {
         })
         .collect()
 }
-/// Bind each forest individual to the same kit entry as the renderer.
-pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Vec<f32>, Vec<u32>, bool)> {
+
+/// What a tree collides as, in its kit's frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeCollision {
+    /// Convex solids along the trunk and the thick limbs ([`collision_pieces`]).
+    Pieces {
+        vertices: Vec<f32>,
+        pieces: Vec<Vec<u32>>,
+    },
+    /// The one mesh round the trunk of a kit from before those ([`piece_collision`]), and whether
+    /// it is convex.
+    Trunk {
+        vertices: Vec<f32>,
+        triangles: Vec<u32>,
+        convex: bool,
+    },
+}
+
+/// What each forest individual collides as, from the same kit entry as the renderer's.
+pub fn tree_collisions(kits: &Kits) -> Vec<(Model, TreeCollision)> {
     Model::all()
         .filter(|model| model.is_tree())
         .filter_map(|model| {
@@ -354,11 +397,20 @@ pub fn tree_collisions(kits: &Kits) -> Vec<(Model, Vec<f32>, Vec<u32>, bool)> {
             } else {
                 model.first().key()
             };
-            let (vertices, indices) = piece_collision(kit, &key)?;
-            let convex = kit.piece(&key)?.json["collisionMesh"]["convex"]
-                .as_bool()
-                .unwrap_or(false);
-            Some((model, vertices, indices, convex))
+            let collision = if let Some((vertices, pieces)) = collision_pieces(kit, &key) {
+                TreeCollision::Pieces { vertices, pieces }
+            } else {
+                let (vertices, triangles) = piece_collision(kit, &key)?;
+                let convex = kit.piece(&key)?.json["collisionMesh"]["convex"]
+                    .as_bool()
+                    .unwrap_or(false);
+                TreeCollision::Trunk {
+                    vertices,
+                    triangles,
+                    convex,
+                }
+            };
+            Some((model, collision))
         })
         .collect()
 }

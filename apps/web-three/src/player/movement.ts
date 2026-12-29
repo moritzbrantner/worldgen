@@ -12,8 +12,8 @@ export type Solid = "ground" | "building" | "tree" | "rock";
 /** What the world's fixed bodies carry as Rapier `userData`. */
 export type SolidData = {
   solid: Solid;
-  /** Per collider of the body, in order, which model it is (`tree:3:1`, `rock:12`). */
-  models?: readonly string[];
+  /** Which model each collider of the body is of, by its handle (`tree:3:1`, `rock:12`). */
+  models?: ReadonlyMap<number, string>;
 };
 
 /** One place the capsule touches something. */
@@ -141,16 +141,9 @@ export function playerCapsule(rapier: Rapier): InstanceType<Rapier["ColliderDesc
 
 /** What a collider is, from its body. */
 export function solidOf(collider: RapierCollider): Pick<Contact, "solid" | "model"> {
-  const body = collider.parent();
-  const data = body?.userData as SolidData | undefined;
-  if (!body || !data?.solid) return { solid: "unknown", model: null };
-  let model: string | null = null;
-  if (data.models) {
-    for (let i = 0; i < body.numColliders(); i += 1) {
-      if (body.collider(i).handle === collider.handle) model = data.models[i] ?? null;
-    }
-  }
-  return { solid: data.solid, model };
+  const data = collider.parent()?.userData as SolidData | undefined;
+  if (!data?.solid) return { solid: "unknown", model: null };
+  return { solid: data.solid, model: data.models?.get(collider.handle) ?? null };
 }
 
 function damp(from: number, to: number, seconds: number): number {

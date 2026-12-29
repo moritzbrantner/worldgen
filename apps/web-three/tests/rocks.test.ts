@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   ROCK_FLOATS,
   rockMatrix,
@@ -9,7 +10,8 @@ import {
   type RockTable,
 } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
-import { rockColliders, treeColliders } from "../src/world/sceneryColliders";
+import { solidOf } from "../src/player/movement";
+import { NearTrees, rockColliders, treeColliders } from "../src/world/sceneryColliders";
 
 /** `worldgen-rocks`' values, which its own test keeps in step with the Rust. */
 const fixture = JSON.parse(
@@ -99,4 +101,49 @@ test("trunks use the selected individual and the complete rendering transform", 
   expect(hull[0]!.shape).toBe("hull");
   expect(hull[0]!.vertices).toEqual(placed[0]!.vertices);
   expect(vertices[0]).toBe(1);
+  // Convex pieces share the kit's vertices; each becomes a hull of its own under the same matrix.
+  const pieces = [new Uint32Array([0, 1]), new Uint32Array([1, 2])];
+  const parts = treeColliders(plants, new Map([["tree:4:2", { ...mesh, pieces }]]));
+  expect(parts.map(({ shape, model }) => [shape, model])).toEqual([
+    ["hull", "tree:4:2"],
+    ["hull", "tree:4:2"],
+  ]);
+  expect(parts.map((part) => [...part.vertices])).toEqual([
+    [9, 11, 7, 3, 7, 9],
+    [3, 7, 9, 3, 9, 9],
+  ]);
+});
+
+test("trees are solid near the player only", async () => {
+  const wrapper = dirname(Bun.resolveSync("@react-three/rapier", import.meta.dir));
+  const R = (await import(Bun.resolveSync("@dimforge/rapier3d-compat", wrapper))).default;
+  await R.init();
+  const world = new R.World({ x: 0, y: -24, z: 0 });
+  // Two trees of two tetrahedra, 50 m apart, and a shrub.
+  const row = (source: number, x: number) =>
+    [source, 0, 4, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] as const;
+  const plants = new Float32Array([...row(0, 0), ...row(0, 50), ...row(1, 0)]);
+  const vertices = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
+  const pieces = [new Uint32Array([0, 1, 2, 3]), new Uint32Array([1, 2, 3, 4])];
+  const read = new Map([["tree:4:1", { vertices, triangles: new Uint32Array(), pieces }]]);
+  const trees = new NearTrees(R, world, read, plants);
+  const at = () => {
+    const xs: number[] = [];
+    world.forEachCollider((c: any) => xs.push(Math.round(c.shape.vertices[0] / 50) * 50));
+    return xs;
+  };
+  expect(at()).toEqual([]);
+  trees.around(0, 0);
+  expect(at()).toEqual([0, 0]);
+  world.forEachCollider((c: any) =>
+    expect(solidOf(c)).toEqual({ solid: "tree", model: "tree:4:1" }),
+  );
+  // It stays up a little longer than it took to come up, and the other one comes.
+  trees.around(18, 0);
+  expect(at()).toEqual([0, 0]);
+  trees.around(40, 0);
+  expect(at()).toEqual([50, 50]);
+  trees.free();
+  expect(world.colliders.len() + world.bodies.len()).toBe(0);
+  world.free();
 });

@@ -217,12 +217,19 @@ describe("the player's body", () => {
   test("says which model it touches", () => {
     const { world, go } = course(0);
     const body = world.createRigidBody(R.RigidBodyDesc.fixed());
-    body.userData = { solid: "tree", models: ["tree:1:1", "tree:2:3"] } satisfies SolidData;
-    world.createCollider(R.ColliderDesc.cylinder(3, 0.4).setTranslation(-5, 3, 0), body);
+    const first = world.createCollider(
+      R.ColliderDesc.cylinder(3, 0.4).setTranslation(-5, 3, 0),
+      body,
+    );
     const second = world.createCollider(
       R.ColliderDesc.cylinder(3, 0.4).setTranslation(3, 3, 0),
       body,
     );
+    const models = new Map([
+      [first.handle, "tree:1:1"],
+      [second.handle, "tree:2:3"],
+    ]);
+    body.userData = { solid: "tree", models } satisfies SolidData;
     expect(solidOf(second)).toEqual({ solid: "tree", model: "tree:2:3" });
     const { contacts } = go(EAST, 1);
     const trunk = contacts.find(({ solid }) => solid === "tree");

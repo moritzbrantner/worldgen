@@ -102,6 +102,10 @@ It says what held the player and exits non-zero for what should not have:
 | `river valley` | 10.0 of 14.3 km | 627 / 1 | 57 | 505 s |
 | `worldgen` | 11.6 of 14.3 km | 730 / 0 | 72 | 256 s |
 
+With the trees' [convex pieces](terrain-collision.md#trees), 2026-12-29, 15 minutes each on the same
+five starts and in the densest wood (`--start 192,384 "green hills"`, 7.1 of 7.1 km): still no trap,
+fall, `climb`, `step` or `snag`.
+
 The bot does not plan a way round the village's houses. `worldgen` spawns in a pit 14 to 22 m deep,
 which the player now climbs out of.
 

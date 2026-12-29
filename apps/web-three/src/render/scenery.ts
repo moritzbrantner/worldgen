@@ -1,5 +1,14 @@
-/** A kit piece's declared closed collision mesh (`collisionMesh`), in its frame. */
-export type SceneryMesh = { vertices: Float32Array; triangles: Uint32Array; convex?: boolean };
+/**
+ * What a kit piece collides as, in its frame: the closed mesh it declares (`collisionMesh`) or,
+ * where it has them, convex `pieces` (`collisionPieces`), each the hull of the vertices it names.
+ */
+export type SceneryMesh = {
+  vertices: Float32Array;
+  /** Empty with `pieces`. */
+  triangles: Uint32Array;
+  convex?: boolean;
+  pieces?: readonly Uint32Array[];
+};
 
 /** The scenery kits' collision meshes by piece index, as the composition read them. */
 export type SceneryMeshes = ReadonlyMap<string, SceneryMesh>;
@@ -11,15 +20,16 @@ const listeners = new Set<(collisions: SceneryMeshes) => void>();
 export function publishSceneryMeshes(json: string): void {
   const parsed = JSON.parse(json) as Record<
     string,
-    { vertices: number[]; triangles: number[]; convex?: boolean }
+    { vertices: number[]; triangles?: number[]; convex?: boolean; pieces?: number[][] }
   >;
   collisions = new Map(
     Object.entries(parsed).map(([piece, mesh]) => [
       piece,
       {
         vertices: new Float32Array(mesh.vertices),
-        triangles: new Uint32Array(mesh.triangles),
+        triangles: new Uint32Array(mesh.triangles ?? []),
         convex: mesh.convex === true,
+        ...(mesh.pieces && { pieces: mesh.pieces.map((piece) => new Uint32Array(piece)) }),
       },
     ]),
   );

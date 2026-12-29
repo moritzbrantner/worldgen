@@ -317,7 +317,8 @@ fn holds_go_at_the_clips_speeds() {
             "{name}: {held} m/s, not {speed}"
         );
         let nearest = path.iter().map(|p| FACE - p.z).fold(f32::MAX, f32::min);
-        assert!((0.0..0.12).contains(&nearest), "{name}: {nearest} m off");
+        // The wrist; the fingers reach some 13 cm on.
+        assert!((0.0..0.13).contains(&nearest), "{name}: {nearest} m off");
     }
 }
 

@@ -103,11 +103,19 @@ describe("the player's figure", () => {
     expect(walkers().length).toBe(0);
     playerStatus.holding = false;
     expect(walkers().length).toBe(WALKER_FLOATS);
-    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 1, 0, 0, 0]);
+    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 1, 0, 0, 0, 0]);
     playerStatus.grounded = false;
     playerStatus.climbing = [0, 0.25, -1];
-    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 0, 0, 0.25, -1]);
+    expect(Array.from(walkers())).toEqual([1, 2, 3, 4, 0, 5, 0, 0, 0.25, -1, 0]);
     playerStatus.climbing = null;
+    for (const [swims, packed] of [
+      ["surface", 1],
+      ["under", 2],
+      [null, 0],
+    ] as const) {
+      playerStatus.swimming = swims;
+      expect(walkers()[WALKER_FLOATS - 1]).toBe(packed);
+    }
     playerStatus.seen = false;
     expect(walkers().length).toBe(0);
   });

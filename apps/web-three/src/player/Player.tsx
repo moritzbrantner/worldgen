@@ -17,11 +17,11 @@ import {
   WALK_SPEED,
   type BenchmarkRoute,
 } from "./benchmarkRoutes";
-import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from "./body";
+import { BED_PROBE, CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, GROUND_PROBE, playerStatus } from "./body";
 import { CollisionView } from "./CollisionView";
 import { MENU_TURN, playerControl } from "./control";
 import { useCanWalk } from "./input";
-import { climbSpeed, WalkingBody, type Drive } from "./movement";
+import { freeSpeed, WalkingBody, type Drive } from "./movement";
 import { Roamer } from "./roam";
 import { StuckWatch, type StuckEvent } from "./stuck";
 import { CameraBoom, EYES, playerView } from "./view";
@@ -34,6 +34,8 @@ type PlayerProps = {
   benchmark: BenchmarkRoute | null;
   /** Moves the player once per serial: a scoped regeneration rebuilt the ground under it. */
   relocate?: PlayerRelocation;
+  /** The water's level at a place, null where there is none. The same function for good. */
+  water: (x: number, z: number) => number | null;
 };
 
 export type PlayerRelocation = { serial: number; position: [number, number, number] };
@@ -45,6 +47,8 @@ type KeyState = {
   right: boolean;
   sprint: boolean;
   stroll: boolean;
+  /** Space held: in water it rises. */
+  rise: boolean;
 };
 
 const INITIAL_KEYS: KeyState = {
@@ -54,6 +58,7 @@ const INITIAL_KEYS: KeyState = {
   right: false,
   sprint: false,
   stroll: false,
+  rise: false,
 };
 
 /** How far the roam's camera looks down on it (radians). */
@@ -69,7 +74,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) {
+export function Player({ spawn, onPosition, benchmark, relocate, water }: PlayerProps) {
   const rigidBody = useRef<RapierRigidBody>(null);
   /** Without a keyboard, a tap must not take a pointer that only Esc gives back. */
   const canWalk = useCanWalk();
@@ -168,6 +173,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
           break;
         case "Space":
           if (pressed && !event.repeat) jumpQueued.current = true;
+          keys.current.rise = pressed;
           break;
         case "KeyV":
           if (pressed && !event.repeat) {
@@ -210,7 +216,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     if (walking.current?.walker.body !== body) {
       const watch = new StuckWatch();
       walking.current = {
-        walker: new WalkingBody(rapier, physics, body),
+        walker: new WalkingBody(rapier, physics, body, water),
         boom: new CameraBoom(rapier, physics),
         watch,
       };
@@ -243,7 +249,7 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       walker.position,
       walker.contacts,
       (way) => walker.rise(way),
-      walker.climbing ? climbSpeed(drive.speed) : 0,
+      freeSpeed(walker, drive),
     );
   });
 
@@ -259,6 +265,8 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     playerStatus.grounded = walker.grounded;
     playerStatus.feet = walker.feet;
     playerStatus.climbing = walker.climbing;
+    playerStatus.swimming = walker.swimming;
+    playerStatus.depth = walker.depth;
     playerStatus.contacts = walker.contacts;
     playerStatus.holding = holding.current;
 
@@ -278,7 +286,8 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
       look();
       // Anything solid below the spawn, the player's own capsule aside.
       const ray = new rapier.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
-      if (physics.castRay(ray, GROUND_PROBE, true, undefined, undefined, undefined, body)) {
+      const reach = water(x, z) === null ? GROUND_PROBE : BED_PROBE;
+      if (physics.castRay(ray, reach, true, undefined, undefined, undefined, body)) {
         holding.current = false;
         body.setGravityScale(1, true);
       }
@@ -301,6 +310,9 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     // On a cliff the keys go by it, not by the camera: up, down and across.
     if (walker.climbing) vectors.forward.set(...walker.climbing).negate();
     else vectors.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    /** In water it goes where it looks, up and down as well: this much of its way. */
+    const upward = walker.swimming ? vectors.forward.y : 0;
+    const level = Math.sqrt(1 - upward * upward);
     vectors.forward.y = 0;
     vectors.forward.normalize();
     vectors.right.crossVectors(vectors.forward, vectors.up).normalize();
@@ -337,15 +349,19 @@ export function Player({ spawn, onPosition, benchmark, relocate }: PlayerProps) 
     const rightInput = route ? route.right : Number(keys.current.right) - Number(keys.current.left);
     vectors.movement
       .copy(vectors.forward)
+      .multiplyScalar(level)
+      .setY(upward)
       .multiplyScalar(forwardInput)
       .addScaledVector(vectors.right, rightInput);
 
     if (vectors.movement.lengthSq() > 1) vectors.movement.normalize();
 
-    const { sprint, stroll } = keys.current;
+    const { sprint, stroll, rise } = keys.current;
     wanted.current = {
       x: vectors.movement.x,
+      y: vectors.movement.y,
       z: vectors.movement.z,
+      rise,
       speed: route ? route.speed : sprint ? SPRINT_SPEED : stroll ? STROLL_SPEED : WALK_SPEED,
       jump: false,
     };

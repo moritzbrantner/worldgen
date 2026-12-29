@@ -150,6 +150,12 @@ impl Display {
         self.viewport.set_view_settings(&view);
     }
 
+    /// The view from inside the water `eye` is in, if it is in any.
+    pub fn set_water_volume(&mut self, eye: glam::Vec3) {
+        self.viewport
+            .set_water_volume(self.chunks.water_volume(eye));
+    }
+
     pub fn window(&self) -> &Window {
         &self.window
     }

@@ -28,9 +28,11 @@ use render_engine_kits::{
 pub const BODY: &str = "humanoid-body-male";
 /// asset-tooling's garment library for that rig.
 pub const CLOTHING: &str = "humanoid-clothing";
-/// The body's entry in [`BODY`], and its clips': the gaits, the fall and the landing, and climbing.
+/// The body's entry in [`BODY`], and its clips': the gaits, the fall and the landing, climbing, and
+/// swimming.
 const FIGURE: (&str, &str) = ("humanoid.body.male", "default");
-const CLIPS: [(&str, &str); 2] = [
+const CLIPS: [(&str, &str); 3] = [
+    ("humanoid.body.male.clips", "swim"),
     ("humanoid.body.male.clips", "base"),
     ("humanoid.body.male.clips", "traversal"),
 ];
@@ -84,8 +86,17 @@ pub(crate) fn reads<F: Files>(release: &str, kit: &Kit<F>) -> Vec<(String, Strin
 }
 
 /// Floats per packed walker ([`unpack_walkers`]): the feet's x, y and z, the velocity's x, y and
-/// z, 1 where it stands on something, and the normal of the face it climbs, or zeros.
-pub const WALKER_FLOATS: usize = 10;
+/// z, 1 where it stands on something, the normal of the face it climbs, or zeros, and 1 where it
+/// swims at the surface, 2 under it.
+pub const WALKER_FLOATS: usize = 11;
+
+/// Where a body swims.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swims {
+    /// Afloat, its head out.
+    Surface,
+    Under,
+}
 
 /// A body as the figure that stands for it needs it this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,6 +108,7 @@ pub struct Walker {
     pub grounded: bool,
     /// The face it climbs, by its normal.
     pub climbing: Option<Vec3>,
+    pub swims: Option<Swims>,
 }
 
 /// Walkers packed [`WALKER_FLOATS`] floats each. A trailing partial one and one not finite are
@@ -110,6 +122,11 @@ pub fn unpack_walkers(packed: &[f32]) -> Vec<Walker> {
             velocity: Vec3::new(w[3], w[4], w[5]),
             grounded: w[6] > 0.5,
             climbing: Vec3::new(w[7], w[8], w[9]).try_normalize(),
+            swims: match w[10] {
+                under if under > 1.5 => Some(Swims::Under),
+                surface if surface > 0.5 => Some(Swims::Surface),
+                _ => None,
+            },
         })
         .collect()
 }
@@ -150,6 +167,28 @@ const CLIMB_MOVES: f32 = 0.4;
 const CATCH_UP: f32 = 10.0;
 const ELSEWHERE: f32 = 2.0;
 
+/// Treading water, the crawl at the surface, and under it the long glide of a breaststroke and the
+/// quicker one that goes up. The clips are upright: the figure is leaned into them, as mmorpg does
+/// with the same ones (`units/swim.rs`).
+const TREAD: &str = "Swim_Idle_Loop";
+const CRAWL: &str = "Swim_Fwd_Loop";
+const GLIDE: &str = "Swim_Down_Loop";
+const ASCEND: &str = "Swim_Up_Loop";
+/// The speed the strokes are made for (m/s), and how much slower and faster they are played.
+const STROKE: f32 = 1.8;
+const STROKE_RATES: [f32; 2] = [0.6, 1.5];
+/// How far a swimmer leans at the surface, chest down and head up, and under it, level; and how
+/// much more, head down, and less, head up, where it dives and comes up (radians).
+const LEANS: [f32; 2] = [70.0 * PI / 180.0, PI / 2.0];
+const DIVE: [f32; 2] = [80.0 * PI / 180.0, 50.0 * PI / 180.0];
+/// The speed from which it leans fully into its stroke (m/s).
+const FULL_LEAN: f32 = 1.2;
+/// How quickly it takes a new lean (1/s), and the fade between the water's clips and the land's (s).
+const LEAN_RATE: f32 = 4.0;
+const SWIM_FADE: f32 = 0.3;
+/// What it leans about: its chest, above its feet (m).
+const CHEST: f32 = 1.17;
+
 /// How long a body is off the ground before it counts as falling (s): a step down a stair or a
 /// bump at a run is not a jump.
 const ALOFT: f32 = 0.12;
@@ -186,6 +225,15 @@ pub struct Gait {
     along: Vec2,
     /// The climbing cycles' phase, 0 to 1.
     reach: f32,
+    /// How much it swims, 0 to 1.
+    pub swim: f32,
+    /// How far it is leaned into its stroke about its chest (radians).
+    pub stretch: f32,
+    /// How fast it goes ahead and up in the water (m/s), how much of that is under the surface, 0
+    /// to 1, and the strokes' phase, 0 to 1.
+    through: Vec2,
+    under: f32,
+    stroke: f32,
     /// Where the figure is, and how far that still is from where its walker has it (m).
     root: Vec3,
     drift: Vec3,
@@ -243,12 +291,13 @@ impl Gait {
         self.stride = (self.stride + self.speed * dt / metres).fract();
         self.clock += dt;
         self.climb(walker, dt, &seconds);
+        self.swim(walker, dt, &seconds);
 
         self.landed = self
             .landed
             .map(|since| since + dt)
             .filter(|since| *since < LANDING[0]);
-        if walker.grounded || walker.climbing.is_some() {
+        if walker.grounded || walker.climbing.is_some() || walker.swims.is_some() {
             if self.fall > 0.5 && walker.grounded {
                 self.landed = Some(0.0);
             }
@@ -304,6 +353,50 @@ impl Gait {
         self.root = target + self.drift;
     }
 
+    /// Swims as `walker` does, if it does: the stroke's phase and the lean into it.
+    fn swim(&mut self, walker: &Walker, dt: f32, seconds: impl Fn(&str) -> f32) {
+        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
+        let step = dt / SWIM_FADE;
+        let Some(swims) = walker.swims else {
+            self.swim = (self.swim - step).max(0.0);
+            self.stretch -= self.stretch * ease(LEAN_RATE);
+            return;
+        };
+        self.swim = (self.swim + step).min(1.0);
+        let velocity = walker.velocity;
+        let through = Vec2::new(Vec2::new(velocity.x, velocity.z).length(), velocity.y);
+        self.through += (through - self.through) * ease(SPEED_RATE);
+        let under = if swims == Swims::Under { 1.0 } else { 0.0 };
+        self.under += (under - self.under) * ease(LEAN_RATE);
+        // Afloat, its bobbing is no dive.
+        let [ahead, up] = [self.through.x, self.through.y * self.under];
+        let travel = ahead.hypot(up);
+        let level = LEANS[0] + (LEANS[1] - LEANS[0]) * self.under;
+        let dive = (-up).atan2(ahead).clamp(-DIVE[0], DIVE[1]);
+        let stretch = (travel / FULL_LEAN).min(1.0) * (level + dive);
+        self.stretch += (stretch - self.stretch) * ease(LEAN_RATE);
+        let length: f32 = self
+            .strokes()
+            .map(|(clip, share)| share * seconds(clip))
+            .iter()
+            .sum();
+        let rate = (travel / STROKE).clamp(STROKE_RATES[0], STROKE_RATES[1]);
+        self.stroke = (self.stroke + rate * dt / length).fract();
+    }
+
+    /// The strokes for the way it goes through the water, and their shares, summing to one.
+    fn strokes(&self) -> [(&'static str, f32); 3] {
+        let [ahead, up] = [self.through.x, self.through.y];
+        // From 20 degrees up it goes over into the ascending stroke, at 45 it is there.
+        let steep = up.atan2(ahead).to_degrees();
+        let rises = self.under * ((steep - 20.0) / 25.0).clamp(0.0, 1.0);
+        [
+            (CRAWL, 1.0 - self.under),
+            (GLIDE, self.under - rises),
+            (ASCEND, rises),
+        ]
+    }
+
     /// The climbing cycles for the way it goes along the face (indices into [`CLIMBS`]) and their
     /// shares: up or down, and left or right.
     fn climbs(&self) -> [(usize, f32); 2] {
@@ -322,7 +415,9 @@ impl Gait {
     /// Where the figure is and how it is turned.
     pub fn placed(&self) -> Mat4 {
         let turned = Quat::from_rotation_y(self.facing) * Quat::from_rotation_x(self.lean);
-        Mat4::from_rotation_translation(turned, self.root)
+        let stretched = turned * Quat::from_rotation_x(self.stretch);
+        let chest = Vec3::Y * CHEST;
+        Mat4::from_rotation_translation(stretched, self.root + turned * chest - stretched * chest)
     }
 
     /// What the gait plays now, weights summing to one; clips of no weight are left out.
@@ -356,9 +451,18 @@ impl Gait {
             (clip, time, self.climb * climbing * weight)
         });
         let hangs = (HANG, looped(HANG), self.climb * (1.0 - climbing));
+        let ahead = (self.through.length() / FULL_LEAN).min(1.0);
+        let strokes = self.strokes().map(|(clip, share)| {
+            let time = self.stroke * seconds(clip);
+            (clip, time, self.swim * ahead * share)
+        });
+        let treads = (TREAD, looped(TREAD), self.swim * (1.0 - ahead));
         walks
             .into_iter()
             .chain([hangs, upright, sideways])
+            .map(|(clip, time, weight)| (clip, time, weight * (1.0 - self.swim)))
+            .chain(strokes)
+            .chain([treads])
             .filter(|(_, _, weight)| *weight > 0.0)
             .collect()
     }
@@ -395,7 +499,7 @@ impl FigureLayer {
             .dressed(world, (body, FIGURE.0, FIGURE.1), clothing, OUTFIT)
             .map_err(|e| e.to_string())?;
         let skeleton = &model.skins.first().ok_or("the body has no skin")?.skeleton;
-        let played = [IDLE, FALL, LAND, HANG]
+        let played = [IDLE, FALL, LAND, HANG, TREAD, CRAWL, GLIDE, ASCEND]
             .into_iter()
             .chain(GAITS.map(|(clip, _)| clip))
             .chain(CLIMBS.map(|(clip, _)| clip));

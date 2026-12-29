@@ -1,4 +1,4 @@
-import type { Contact } from "./movement";
+import type { Contact, Swimming } from "./movement";
 import type { RoamReport } from "./roam";
 import type { StuckEvent } from "./stuck";
 
@@ -12,6 +12,8 @@ export const CENTRE_ABOVE_FEET = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS;
  * its feet plus a few metres, so the ground of the spawn's own chunk, not one far below.
  */
 export const GROUND_PROBE = CENTRE_ABOVE_FEET + 4;
+/** The same over water, whose bed is up to 30 m down. */
+export const BED_PROBE = GROUND_PROBE + 60;
 
 /** The body's centre standing on `feet` (`worldgen_core::spawn_point`). */
 export function centreAboveFeet([x, y, z]: Iterable<number>): [number, number, number] {
@@ -34,6 +36,9 @@ export type PlayerStatus = {
   feet: [number, number, number];
   /** The normal of the face it climbs; null while it does not. */
   climbing: [number, number, number] | null;
+  /** Where it swims, and how deep in water its feet are (m). */
+  swimming: Swimming | null;
+  depth: number;
   /** What the capsule touches now. */
   contacts: readonly Contact[];
   /** Whether its figure is drawn: seen from behind, and not too near. */
@@ -55,6 +60,8 @@ export const playerStatus: PlayerStatus = {
   grounded: false,
   feet: [0, 0, 0],
   climbing: null,
+  swimming: null,
+  depth: 0,
   contacts: [],
   seen: false,
   stuck: [],
@@ -82,21 +89,22 @@ export function grassBodies(): Float32Array {
 }
 
 /** Floats per walker the composition takes (`worldgen_scene::figure::WALKER_FLOATS`). */
-export const WALKER_FLOATS = 10;
+export const WALKER_FLOATS = 11;
 const NO_WALKERS = new Float32Array(0);
 const playerWalker = new Float32Array(WALKER_FLOATS);
 
 /**
  * The people walking this frame (`docs/player.md`): the player, packed as
  * `worldgen_scene::figure::unpack_walkers` reads it (feet, velocity, grounded, the normal of the face it climbs or
- * zeros), while it is seen from outside; none while it is held at its spawn or looks through its own eyes. The composition
+ * zeros, 1 where it swims at the surface and 2 under it), while it is seen from outside; none while it is held at its spawn or looks through its own eyes. The composition
  * draws and animates a figure for each; nothing feeds back into Rapier. The buffer is reused every
  * call.
  */
 export function walkers(): Float32Array {
-  const { holding, seen, feet, velocity, grounded, climbing } = playerStatus;
+  const { holding, seen, feet, velocity, grounded, climbing, swimming } = playerStatus;
   if (holding || !seen) return NO_WALKERS;
-  playerWalker.set([...feet, ...velocity, grounded ? 1 : 0, ...(climbing ?? [0, 0, 0])]);
+  const swims = swimming === "under" ? 2 : swimming === "surface" ? 1 : 0;
+  playerWalker.set([...feet, ...velocity, grounded ? 1 : 0, ...(climbing ?? [0, 0, 0]), swims]);
   return playerWalker;
 }
 

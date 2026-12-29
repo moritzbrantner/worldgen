@@ -20,12 +20,13 @@ import { fetchKits } from "../src/render/compositionProtocol";
 import type { RockTable } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { centreAboveFeet } from "../src/player/body";
-import { climbSpeed, playerCapsule, WalkingBody, type Solid } from "../src/player/movement";
+import { freeSpeed, playerCapsule, WalkingBody, type Solid } from "../src/player/movement";
 import { Roamer } from "../src/player/roam";
 import { StuckWatch, type StuckEvent } from "../src/player/stuck";
 import { NearSolids, plantPlacements, rockPlacements } from "../src/world/sceneryColliders";
 import { terrainHeightfield } from "../src/world/terrainHeightfield";
 import type { ChunkSnapshot } from "../src/world/types";
+import { waterLevelIn } from "../src/world/waterLevel";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -76,7 +77,7 @@ const SIZE = 64;
 const RESOLUTION = 32;
 const STEP = 1 / 60;
 
-type Built = { bodies: unknown[]; solids: NearSolids };
+type Built = { bodies: unknown[]; solids: NearSolids; chunk: ChunkSnapshot };
 
 /** The chunks round the player as Rapier bodies, as `ChunkColliders` mounts them. */
 class Ground {
@@ -108,6 +109,10 @@ class Ground {
     for (const { solids } of this.#chunks.values()) solids.around(x, z);
   }
 
+  water(x: number, z: number): number | null {
+    return waterLevelIn([...this.#chunks.values()].map(({ chunk }) => chunk), x, z);
+  }
+
   #build(x: number, z: number): Built {
     const config = { size: SIZE, resolution: RESOLUTION };
     const chunk = generate_chunk(this.seed, { x, z }, config, fit) as ChunkSnapshot;
@@ -136,7 +141,7 @@ class Ground {
       ...rockPlacements(chunk.rockPlacements ?? none, table, meshes),
       ...plantPlacements(chunk.plants ?? none, meshes),
     ]);
-    return { bodies, solids };
+    return { bodies, solids, chunk };
   }
 }
 
@@ -155,7 +160,7 @@ function roam(seed: string) {
       .setLinearDamping(0.15),
   );
   world.createCollider(playerCapsule(R), body);
-  const walker = new WalkingBody(R, world, body);
+  const walker = new WalkingBody(R, world, body, (x, z) => ground.water(x, z));
   const watch = new StuckWatch();
   const roamer = new Roamer([startX, startZ], Number(values.speed));
   /** Stands it on whatever is highest at a place. */
@@ -171,7 +176,7 @@ function roam(seed: string) {
   stand(startX, startZ);
 
   let [falls, metres, asked, floated, farthest] = [0, 0, 0, 0, 0];
-  let [climbed, climbs, drops] = [0, 0, 0];
+  let [climbed, climbs, drops, swum] = [0, 0, 0, 0];
   let stuck: StuckEvent | null = null;
   let last = walker.position;
   const steps = Math.round(Number(values.seconds) / STEP);
@@ -196,6 +201,7 @@ function roam(seed: string) {
     }
     if (drive.x !== 0 || drive.z !== 0) asked += drive.speed * STEP;
     if (walker.climbing) climbed += STEP;
+    else if (walker.swimming) swum += STEP;
     else if (!walker.grounded) floated += STEP;
     const before = walker.climbing;
     walker.drive(drive, STEP);
@@ -207,11 +213,11 @@ function roam(seed: string) {
       walker.position,
       walker.contacts,
       (way) => walker.rise(way),
-      walker.climbing ? climbSpeed(drive.speed) : 0,
+      freeSpeed(walker, drive),
     );
   }
   world.free();
-  const climbing = { climbed, climbs, drops };
+  const climbing = { climbed, climbs, drops, swum };
   return {
     seed,
     metres,
@@ -241,7 +247,7 @@ const reports = seeds.map((seed) => {
       `${report.reached} waypoints reached, ${report.missed.length} missed, ` +
       `${report.traps.length} traps, ${report.falls} falls, ` +
       `${report.climbs} climbs in ${report.climbed.toFixed(0)} s (${report.drops} let go in the air), ` +
-      `${report.floated.toFixed(0)} s in the air, ${report.farthest.toFixed(0)} m from the start (${((performance.now() - started) / 1000).toFixed(0)} s)`,
+      `${report.swum.toFixed(0)} s swimming, ${report.floated.toFixed(0)} s in the air, ${report.farthest.toFixed(0)} m from the start (${((performance.now() - started) / 1000).toFixed(0)} s)`,
   );
   for (const [name, count] of [...counts].sort((a, b) => b[1] - a[1])) {
     console.log(`  ${String(count).padStart(4)}  ${name}`);

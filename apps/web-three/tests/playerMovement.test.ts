@@ -3,9 +3,11 @@ import { dirname } from "node:path";
 import { CENTRE_ABOVE_FEET } from "../src/player/body";
 import {
   climbSpeed,
+  freeSpeed,
   playerCapsule,
   solidOf,
   STEP_HEIGHT,
+  swimSpeed,
   WalkingBody,
   type Drive,
   type SolidData,
@@ -26,8 +28,14 @@ const STEP = 1 / 60;
 const STILL: Drive = { x: 0, z: 0, speed: 0, jump: false };
 const EAST: Drive = { x: 1, z: 0, speed: 8, jump: false };
 
+type Solids = { desc: unknown; data?: SolidData }[];
+
 /** A level floor whose top is y = 0, `solids` on it, and the player standing at `x`. */
-function course(x: number, ...solids: { desc: unknown; data?: SolidData }[]) {
+const course = (x: number, ...solids: Solids) => build(x, null, solids);
+/** The same under water whose surface is at `level`. */
+const pool = (level: number, x: number, ...solids: Solids) => build(x, level, solids);
+
+function build(x: number, level: number | null, solids: Solids) {
   const world = new R.World({ x: 0, y: -24, z: 0 });
   world.timestep = STEP;
   const fixed = (desc: unknown, data?: SolidData) => {
@@ -44,7 +52,7 @@ function course(x: number, ...solids: { desc: unknown; data?: SolidData }[]) {
       .lockRotations(),
   );
   world.createCollider(playerCapsule(R), body);
-  const walker = new WalkingBody(R, world, body);
+  const walker = new WalkingBody(R, world, body, () => level);
   const watch = new StuckWatch();
   walker.sense();
   const go = (drive: Drive, seconds: number) => {
@@ -58,7 +66,7 @@ function course(x: number, ...solids: { desc: unknown; data?: SolidData }[]) {
         walker.position,
         walker.contacts,
         (way) => walker.rise(way),
-        walker.climbing ? climbSpeed(drive.speed) : 0,
+        freeSpeed(walker, drive),
       );
     }
     return walker;
@@ -236,5 +244,103 @@ describe("the player's body", () => {
     expect(trunk?.model).toBe("tree:2:3");
     // Out of the trunk, towards the player.
     expect(trunk?.normal[0]).toBeLessThan(-0.9);
+  });
+});
+
+describe("the player in water", () => {
+  /** How deep a swimmer's feet are while it floats (m). */
+  const AFLOAT = 1.3;
+
+  test("falls in, comes up and floats with its head out", () => {
+    const { body, walker, go } = pool(20, 0);
+    body.setTranslation({ x: 0, y: 30, z: 0 }, true);
+    body.setLinvel({ x: 0, y: -15, z: 0 }, true);
+    let deepest = 0;
+    for (let i = 0; i < 180; i += 1) deepest = Math.max(deepest, go(STILL, STEP).depth);
+    expect(deepest).toBeGreaterThan(2);
+    expect(deepest).toBeLessThan(8);
+    // Up by itself, and as well while it swims on.
+    go(EAST, 4);
+    expect(walker.swimming).toBe("surface");
+    expect(walker.depth).toBeCloseTo(AFLOAT, 1);
+    expect(walker.grounded).toBe(false);
+  });
+
+  test("swims over the water as fast as it is asked to, however it looks", () => {
+    for (const y of [0, 0.5, -0.4]) {
+      const { walker, go } = pool(6, 0);
+      go({ ...STILL, rise: true }, 4);
+      const drive = { ...EAST, x: Math.sqrt(1 - y * y), y };
+      const from = go(drive, 2).position[0];
+      expect((go(drive, 2).position[0] - from) / 2).toBeCloseTo(swimSpeed(8), 1);
+      expect(walker.depth).toBeCloseTo(AFLOAT, 1);
+    }
+  });
+
+  test("dives where it looks down and comes up again", () => {
+    const { walker, go } = pool(12, 0);
+    go({ ...STILL, rise: true }, 6);
+    go({ ...EAST, x: 0.6, y: -0.8 }, 3);
+    expect(walker.swimming).toBe("under");
+    expect(walker.depth).toBeGreaterThan(5);
+    // Level under water it stays as deep as it is.
+    const deep = go(EAST, 2).depth;
+    expect(go(EAST, 2).depth).toBeCloseTo(deep, 1);
+    // Doing nothing it drifts up slowly; asked to, it comes up.
+    const drifted = deep - go(STILL, 2).depth;
+    expect(drifted).toBeGreaterThan(0.2);
+    expect(drifted).toBeLessThan(1);
+    go({ ...EAST, rise: true }, 5);
+    expect(walker.swimming).toBe("surface");
+  });
+
+  test("wades more slowly the deeper it is, and swims where it cannot stand", () => {
+    const paces = [0, 0.8, 1.2].map((level) => {
+      const { walker, go } = pool(level, 0);
+      const from = go(EAST, 0.5).position[0];
+      expect(go(EAST, 1).swimming).toBeNull();
+      return walker.position[0] - from;
+    });
+    expect(paces[0]).toBeCloseTo(8, 0);
+    expect(paces[1]).toBeLessThan(6.8);
+    expect(paces[2]).toBeLessThan(5);
+    expect(pool(1.6, 0).go(EAST, 1).swimming).toBe("surface");
+  });
+
+  test("swims to a shore and walks out of the water, once", () => {
+    const { walker, go } = pool(4, -4, slope(20));
+    go({ ...STILL, rise: true }, 3);
+    let [changes, swam] = [0, true];
+    for (let i = 0; i < 10 / STEP; i += 1) {
+      go(EAST, STEP);
+      if ((walker.swimming !== null) !== swam) changes += 1;
+      swam = walker.swimming !== null;
+    }
+    expect(changes).toBe(1);
+    expect(walker.depth).toBe(0);
+    expect(walker.grounded).toBe(true);
+  });
+
+  test("climbs out of the water by a cliff, and back into it", () => {
+    const { walker, go } = pool(4, 0, slope(75));
+    go({ ...STILL, rise: true }, 3);
+    go(EAST, 6);
+    expect(walker.climbing).not.toBeNull();
+    expect(walker.depth).toBe(0);
+    go({ ...EAST, x: -1 }, 8);
+    expect(walker.climbing).toBeNull();
+    expect(walker.swimming).not.toBeNull();
+  });
+
+  test("jumps out of the water onto a rock beside it, and not from open water", () => {
+    const { walker, go } = pool(4, 0, block(4.3));
+    go({ ...STILL, rise: true }, 3);
+    go({ ...EAST, jump: true }, STEP);
+    expect(go(STILL, 0.3).depth).toBeGreaterThan(1);
+    go(EAST, 2);
+    go({ ...EAST, jump: true }, STEP);
+    go(EAST, 1.5);
+    expect(walker.grounded).toBe(true);
+    expect(feet(walker)).toBeCloseTo(4.3, 1);
   });
 });

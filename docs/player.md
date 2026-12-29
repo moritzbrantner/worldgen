@@ -5,10 +5,10 @@ figure only follows it, so a player that is stuck stands still and one that floa
 
 | Key | Does | URL |
 | --- | --- | --- |
-| `W A S D` | run (8 m/s); on a cliff climb up, down and across | |
+| `W A S D` | run (8 m/s); on a cliff climb up, down and across; in deep water swim, and dive by looking down | |
 | `Shift` | run faster (13 m/s) | |
 | `C` | stroll (1.6 m/s) | |
-| `Space` | jump; on a cliff let go of it | |
+| `Space` | jump; on a cliff let go of it; under water, held, come up | |
 | `V` | from behind, or through the player's own eyes | `?camera=behind`, `?camera=eyes` |
 | `B` | the collision shapes round the player | `?collision=1` |
 
@@ -21,14 +21,18 @@ set, so captures and numbers stay comparable.
 
 - **Kits.** asset-tooling's `humanoid-body-male` and `humanoid-clothing`, fetched by
   `apps/web-three/scripts/fetch-figure-kits.sh` and read by render-engine's kit reader
-  (`Loader::dressed`, `Kit::clips`). A visitor downloads 14 MB of them: the body, its base and
-  traversal clips and the garments in `OUTFIT`.
+  (`Loader::dressed`, `Kit::clips`). A visitor downloads about 14 MB of them: the body, its base,
+  traversal and swim clips and the garments in `OUTFIT`.
 - **Animation.** Standing and the walk, run and sprint cycles are blended by speed over one shared
   stride phase. The stride follows the speed, so planted feet stay planted. A fall and a landing go
   over it. A test measures the speed of the planted foot in the kit's clips and holds `GAITS` to it.
 - **Climbing** plays the kit's `Climb_*` cycles by the way the body goes along the face, at the rate
   that keeps the hands on their holds (`CLIMBS`, measured like the gaits). The figure turns to the
   face and leans to lie along it, 36 cm off, as the clips are made for.
+- **Swimming** plays the kit's `Swim_*` strokes at the rate of the way it makes: treading water, a
+  crawl at the surface, a breaststroke under it and a quicker one on the way up. The clips are
+  upright. The figure is leaned into them about its chest, 70 degrees at the surface and level under
+  it, head down into a dive, as mmorpg does with the same clips.
 - **Another person** is one more `Walker` in the list the page hands over each frame (`walkers` in
   `src/player/body.ts`). All of them wear the same outfit so far, and the figure has one level of
   detail. The native viewer has no walker.
@@ -57,6 +61,24 @@ and ground snapping, as in Unity's and Unreal's):
 
 The camera behind casts a ball back from the shoulders and stays in front of walls and ground. Tree
 trunks do not stop it.
+
+### In water
+
+The rules are mmorpg's (`water.rs` in `mmorpg-core`), whose swimmer uses the same clips. The level
+comes from the water on the near chunks' lattice (`src/world/waterLevel.ts`).
+
+- **Wading** slows it from 40 cm on, to 45 % of its speed where it starts to swim.
+- **Swimming** starts at 1.4 m and ends on ground less than 1.15 m deep. Afloat its feet are 1.3 m
+  down, head and shoulders out. It goes 2.8 m/s, 1.0 at a stroll and 4.2 at a sprint.
+- **Diving.** With `W` it goes where the camera looks, up and down as well, once that is more than
+  30 degrees down. It stays as deep as it is until it looks up or holds `Space`; doing nothing it
+  drifts up slowly. Whoever falls in or runs off a bank without diving comes up by itself.
+- **Out of it.** It walks out over a shore, climbs a cliff of 60 to 82 degrees from the surface, and
+  jumps off a bank or rock it touches.
+- **Not modelled:** breath, the river's current and splashes. The camera follows it under the surface
+  and sees the water from inside ([river surfaces](river-surfaces.md)).
+
+![A crawl from behind and from the side, treading water, a dive, coming up, and back to the shore](acceptance/swimming/swimming.jpg)
 
 ## Finding where the player gets stuck
 

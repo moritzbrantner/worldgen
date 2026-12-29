@@ -134,6 +134,9 @@ impl App for Page {
         self.composition
             .update(&mut state.scene, &self.view, self.time);
         apply_view(state);
+        state
+            .viewport
+            .set_water_volume(state.scene.water_volume(self.view.eye));
         let composed = now();
         gpu.renderer
             .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);

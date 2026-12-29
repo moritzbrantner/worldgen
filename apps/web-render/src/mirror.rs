@@ -248,7 +248,12 @@ impl MirroredWorld {
         );
         self.composition.update(&mut self.scene, &self.view, time);
         let updated = now();
-        let scene = frame_scene(self.view, &self.composition.light, time, &self.quality);
+        let light = &self.composition.light;
+        let mut scene = frame_scene(self.view, light, time, &self.quality);
+        // Bridge: three-lighting draws no view from inside water (`underwaterSupport`).
+        if let Some(volume) = self.scene.water_volume(self.view.eye) {
+            worldgen_scene::water::murk(&mut scene, &volume, light.horizontal_illuminance);
+        }
         let settings = self.scene.view_settings(&self.quality, true);
         let changes = self.scene.world_mut().mirror_frame(&scene, &settings, &[]);
         let frame = render_engine_web::mirror::to_js(&changes);

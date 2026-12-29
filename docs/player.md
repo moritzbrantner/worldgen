@@ -58,6 +58,9 @@ and ground snapping, as in Unity's and Unreal's):
 The camera behind casts a ball back from the shoulders and stays in front of walls and ground. Tree
 trunks do not stop it.
 
+**Water** does not hold the player: it walks on the bed. The camera follows it under the surface and
+sees the water from inside ([river surfaces](river-surfaces.md)).
+
 ## Finding where the player gets stuck
 
 **The collision view** (`B`) draws every collider within 12 m over the picture: ground blue,

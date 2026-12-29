@@ -495,29 +495,34 @@ impl Composition {
 
     /// The producer meshes keyed by model IDs from the packed scene.
     pub fn scenery_collisions(&self) -> String {
-        let rocks = worldgen_scene::kits::rock_collisions(&self.kits)
+        use serde_json::json;
+        use worldgen_scene::kits::{TreeCollision, rock_collisions, tree_collisions};
+        let rocks = rock_collisions(&self.kits)
             .into_iter()
-            .map(|(i, v, t)| (format!("rock:{i}"), v, t, false));
-        let trees = worldgen_scene::kits::tree_collisions(&self.kits)
-            .into_iter()
-            .map(|(model, v, t, convex)| {
+            .map(|(i, vertices, triangles)| {
                 (
-                    format!("tree:{}:{}", model.entry, model.individual),
-                    v,
-                    t,
-                    convex,
+                    format!("rock:{i}"),
+                    json!({"vertices": vertices, "triangles": triangles, "convex": false}),
                 )
             });
-        let meshes = rocks
-            .chain(trees)
-            .map(|(key, vertices, triangles, convex)| {
-                (
-                    key,
-                    serde_json::json!({"vertices":vertices,"triangles":triangles,"convex":convex}),
-                )
-            })
-            .collect();
-        serde_json::Value::Object(meshes).to_string()
+        let trees = tree_collisions(&self.kits)
+            .into_iter()
+            .map(|(model, collision)| {
+                let shape = match collision {
+                    TreeCollision::Pieces { vertices, pieces } => {
+                        json!({"vertices": vertices, "pieces": pieces})
+                    }
+                    TreeCollision::Trunk {
+                        vertices,
+                        triangles,
+                        convex,
+                    } => {
+                        json!({"vertices": vertices, "triangles": triangles, "convex": convex})
+                    }
+                };
+                (format!("tree:{}:{}", model.entry, model.individual), shape)
+            });
+        serde_json::Value::Object(rocks.chain(trees).collect()).to_string()
     }
 
     /// Shows `payload` under `id`, replacing what `id` showed; uploaded at once into `scene`.

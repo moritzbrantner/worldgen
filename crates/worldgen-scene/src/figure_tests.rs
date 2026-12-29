@@ -12,6 +12,9 @@ fn seconds(clip: &str) -> f32 {
         "Jump_Land" => 1.2667,
         "Climb_Up_Loop" | "Climb_Down_Loop" => 0.6,
         "Climb_Left_Loop" | "Climb_Right_Loop" => 1.0,
+        CRAWL => 1.3,
+        GLIDE => 1.6,
+        ASCEND => 1.15,
         _ => 2.5,
     }
 }
@@ -22,6 +25,7 @@ fn walker(velocity: Vec3, grounded: bool) -> Walker {
         velocity,
         grounded,
         climbing: None,
+        swims: None,
     }
 }
 
@@ -38,9 +42,10 @@ fn names(gait: &Gait) -> Vec<&'static str> {
 #[test]
 fn walkers_unpack_and_broken_ones_are_left_out() {
     let packed = [
-        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0],
         [9.0; WALKER_FLOATS],
     ]
     .concat();
@@ -49,12 +54,20 @@ fn walkers_unpack_and_broken_ones_are_left_out() {
         velocity: Vec3::new(4.0, 5.0, 6.0),
         grounded: true,
         climbing: None,
+        swims: None,
     };
     let climbs = Walker {
         climbing: Some(Vec3::X),
         ..walker(Vec3::ZERO, false)
     };
-    assert_eq!(unpack_walkers(&packed[..packed.len() - 1]), [walks, climbs]);
+    let swims = Walker {
+        swims: Some(Swims::Under),
+        ..walker(Vec3::ZERO, false)
+    };
+    assert_eq!(
+        unpack_walkers(&packed[..packed.len() - 1]),
+        [walks, climbs, swims]
+    );
     assert!(unpack_walkers(&[]).is_empty());
 }
 
@@ -169,6 +182,59 @@ fn a_climber_lies_along_the_face_and_plays_its_way() {
         assert!(placed.transform_vector3(Vec3::Z).distance(-normal) < 1e-3);
         assert!(placed.transform_point3(Vec3::Z * FACE).length() < 1e-3);
     }
+}
+
+/// It treads water upright, lies in it at a stroke, and plays the stroke of where it goes.
+#[test]
+fn a_swimmer_lies_in_the_water_and_plays_its_way() {
+    let (surface, under) = (Swims::Surface, Swims::Under);
+    for (swims, velocity, clips, degrees) in [
+        (surface, Vec3::ZERO, vec![TREAD], 0.0),
+        (under, Vec3::ZERO, vec![TREAD], 0.0),
+        (surface, Vec3::X * 2.8, vec![CRAWL], 70.0),
+        // Bobbing afloat is no dive.
+        (surface, Vec3::new(2.8, 1.0, 0.0), vec![CRAWL], 70.0),
+        (under, Vec3::X * 2.8, vec![GLIDE], 90.0),
+        (under, Vec3::new(2.0, -2.0, 0.0), vec![GLIDE], 135.0),
+        (under, Vec3::new(1.5, 1.5, 0.0), vec![ASCEND], 45.0),
+        (under, Vec3::Y * 2.0, vec![ASCEND], 10.0),
+    ] {
+        let mut gait = Gait::default();
+        run(&mut gait, &walker(Vec3::X * 8.0, true), 1.0);
+        let swimmer = Walker {
+            swims: Some(swims),
+            ..walker(velocity, false)
+        };
+        run(&mut gait, &swimmer, 5.0);
+        let played = gait.plays(seconds);
+        let heavy = played.iter().filter(|(.., w)| *w > 0.01);
+        let names: Vec<_> = heavy.map(|(name, ..)| *name).collect();
+        assert_eq!(names, clips, "{swims:?} {velocity}");
+        let weights: f32 = played.iter().map(|(.., w)| w).sum();
+        assert!((weights - 1.0).abs() < 1e-5);
+        // Head first its way, about the chest.
+        let placed = gait.placed();
+        let lean = placed.transform_vector3(Vec3::Y).angle_between(Vec3::Y);
+        assert!(
+            (lean.to_degrees() - degrees).abs() < 1.0,
+            "{swims:?} {velocity}: {} degrees",
+            lean.to_degrees()
+        );
+        let chest = placed.transform_point3(Vec3::Y * CHEST);
+        assert!(chest.distance(Vec3::Y * CHEST) < 1e-3);
+        // Out of the water it stands up again, and lands from no fall.
+        run(&mut gait, &walker(Vec3::ZERO, true), 3.0);
+        assert_eq!(names_heavy(&gait), [IDLE]);
+        assert!(gait.placed().transform_vector3(Vec3::Y).distance(Vec3::Y) < 1e-2);
+    }
+}
+
+fn names_heavy(gait: &Gait) -> Vec<&'static str> {
+    let played = gait.plays(seconds).into_iter();
+    played
+        .filter(|(.., w)| *w > 0.01)
+        .map(|(n, ..)| n)
+        .collect()
 }
 
 /// A round of the hands covers the clip's own distance, however fast it climbs.

@@ -40,7 +40,14 @@ export type Drive = {
   /** Metres a second. */
   speed: number;
   jump: boolean;
+  /** In water: how much of its way goes up or, negative, down; with x and z at most one long. */
+  y?: number;
+  /** In water: whether it makes for the surface. */
+  rise?: boolean;
 };
+
+/** Where it swims: at the surface with its head out, or under it. */
+export type Swimming = "surface" | "under";
 
 /** Upwards at the start of a jump (m/s). */
 export const JUMP_SPEED = 8.8;
@@ -96,6 +103,30 @@ const HOLDS = { hands: 0.45, feet: -0.65, aside: 0.2 };
 const SETTLE = 10;
 /** How far below the capsule the figure's feet reach for the ground, as on a slope (m). */
 const FEET_REACH = 0.3;
+/**
+ * Water, by mmorpg's rules (`mmorpg-core`'s `water.rs`) for a body that is not a server's. A
+ * swimmer floats with its feet this far under the surface (m), head and shoulders out. Deeper than
+ * the second it swims, and where it touches ground shallower than the third it walks again: apart,
+ * so that a bed about that deep is not walked and swum by turns.
+ */
+const FLOATS = 1.3;
+const SWIMS = 1.4;
+const WADES = 1.15;
+/** This much deeper than it floats, it is under water (m). */
+const UNDER = 0.35;
+/** At the surface it looks further down than this to dive: 30 degrees, as its way's downward share. */
+const DIVES = -0.5;
+/** How fast it makes for the surface (m/s), and a diver who does nothing drifts up to it. */
+const RISE = 2.4;
+const DRIFT = 0.3;
+/** How quickly water takes a body's speed and gives it a swimmer's (1/s), and settles it afloat. */
+const WATER_RESPONSE = 4;
+const BOB = 3;
+/** Wading slows it from knee-deep on, to this share where it starts to swim. */
+const KNEES = 0.4;
+const WADING = 0.45;
+/** A climber this deep lets go of the face and swims (m). */
+const LETS_IN = 1.7;
 
 const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
 const DOWN = { x: 0, y: -1, z: 0 };
@@ -128,6 +159,26 @@ export function climbSpeed(speed: number): number {
   return Math.min(speed, 0.73 + 0.105 * speed);
 }
 
+/** How fast it swims (m/s) at a drive's speed: 1 at a stroll, 2.8 at a run, 4.2 at a sprint. */
+export function swimSpeed(speed: number): number {
+  return Math.min(speed, 0.55 + 0.28 * speed);
+}
+
+/** How fast `body` goes where it goes up and down as well (m/s), climbing or swimming; else 0. */
+export function freeSpeed(
+  body: Pick<WalkingBody, "climbing" | "swimming">,
+  { speed }: Pick<Drive, "speed">,
+): number {
+  if (body.climbing) return climbSpeed(speed);
+  return body.swimming ? swimSpeed(speed) : 0;
+}
+
+/** The share of its speed left to a body wading `depth` deep. */
+export function wadingShare(depth: number): number {
+  const deep = Math.min(Math.max((depth - KNEES) / (SWIMS - KNEES), 0), 1);
+  return 1 - deep * (1 - WADING);
+}
+
 /**
  * The player's collider. It slides: Rapier averages two colliders' friction by default, so the
  * capsule's 0 alone left the ground and every wall and trunk half their hold on it.
@@ -146,8 +197,8 @@ export function solidOf(collider: RapierCollider): Pick<Contact, "solid" | "mode
   return { solid: data.solid, model: data.models?.get(collider.handle) ?? null };
 }
 
-function damp(from: number, to: number, seconds: number): number {
-  return to + (from - to) * Math.exp(-RESPONSE * seconds);
+function damp(from: number, to: number, seconds: number, response = RESPONSE): number {
+  return to + (from - to) * Math.exp(-response * seconds);
 }
 
 export class WalkingBody {
@@ -163,6 +214,10 @@ export class WalkingBody {
   grounded = false;
   /** The face it climbs, by its normal under the hands and feet; null while it does not. */
   climbing: Vector | null = null;
+  /** Where it swims; null while it does not. */
+  swimming: Swimming | null = null;
+  /** How deep in water its feet are (m); 0 on dry land. */
+  depth = 0;
   contacts: Contact[] = [];
   /**
    * Where the figure's feet go: the ground under the capsule when it stands, the foot of its length
@@ -184,6 +239,8 @@ export class WalkingBody {
   #walkable = 0;
   /** How long until it can take hold again (s). */
   #letGo = 0;
+  /** Under water by its own will; else it is on its way up. */
+  #dives = false;
   /** Where it was when last driven. */
   #was: Vector | null = null;
   readonly #sole: InstanceType<Rapier["Ball"]>;
@@ -193,6 +250,8 @@ export class WalkingBody {
     readonly rapier: Rapier,
     readonly world: PhysicsWorld,
     readonly body: RapierRigidBody,
+    /** The water's level at a place, null where there is none. */
+    readonly water: (x: number, z: number) => number | null = () => null,
   ) {
     // Slimmer than the capsule, so that a wall it leans on is no ground.
     this.#sole = new rapier.Ball(CAPSULE_RADIUS * 0.9);
@@ -207,6 +266,7 @@ export class WalkingBody {
     this.velocity = [velocity.x, velocity.y, velocity.z];
     const sole = y - CENTRE_ABOVE_FEET;
     this.contacts = this.#touches(sole);
+    this.depth = Math.max(0, (this.water(x, z) ?? sole) - sole);
     if (velocity.y < JUMP_SPEED / 4) this.#rising = false;
     const ground = this.#rising ? null : this.#standsOn(x, y, z);
     if (ground) this.#propped = 0;
@@ -214,6 +274,11 @@ export class WalkingBody {
     if (this.climbing) {
       this.grounded = false;
       this.feet = plus(this.position, this.#foot);
+      return;
+    }
+    if (this.swimming) {
+      this.grounded = false;
+      this.feet = [x, sole, z];
       return;
     }
     this.grounded = ground !== null || this.#propped > PROPPED;
@@ -226,17 +291,32 @@ export class WalkingBody {
    * it can stand on it goes along the ground, without gravity, so it neither creeps down a slope
    * nor flies off a crest. It does not push into what is steeper: pushed at 8 m/s, a cliff would
    * send it up. A rise no higher than {@link STEP_HEIGHT} lifts it, and a face it heads for up to
-   * {@link CLIMBS_ON} it climbs.
+   * {@link CLIMBS_ON} it climbs. In water too deep to stand in it swims.
    */
   drive(drive: Drive, seconds: number): void {
     this.#measure(seconds);
-    if (this.#takesHold(drive, seconds)) {
+    if (this.climbing && this.depth > LETS_IN) this.#release(LET_GO);
+    const swimming = this.#swimsNow();
+    // Under water it swims along a cliff; at the surface it climbs out by one.
+    if (swimming !== "under" && this.#takesHold(drive, seconds)) {
+      this.swimming = null;
       this.#climb(drive, seconds);
       return;
     }
-    const jumps = drive.jump && this.grounded;
+    // Off a rock or the bank it touches it jumps out of the water, as from the ground.
+    const leaps = swimming === "surface" && drive.jump && this.contacts.length > 0;
+    if (swimming && !leaps) {
+      this.swimming = swimming;
+      this.#swim(drive, seconds);
+      return;
+    }
+    // Swum into the shallows it stands at once.
+    if (this.swimming) this.grounded = this.#ground !== null;
+    this.swimming = null;
+    const jumps = drive.jump && (this.grounded || leaps);
     const stands = this.grounded && !jumps;
-    let [x, z] = [drive.x * drive.speed, drive.z * drive.speed];
+    const speed = drive.speed * (stands ? wadingShare(this.depth) : 1);
+    let [x, z] = [drive.x * speed, drive.z * speed];
     const rise = stands ? this.rise(drive) : 0;
     if (rise === 0) [x, z] = this.#along(x, z);
     /** How fast the ground makes it go up for going `x` and `z` over it. */
@@ -267,6 +347,52 @@ export class WalkingBody {
     }
     this.body.setGravityScale(stands ? 0 : 1, false);
     this.body.setLinvel({ x, y, z }, true);
+  }
+
+  /** Where it swims in this step, or null where it stands, climbs, or leaps out. */
+  #swimsNow(): Swimming | null {
+    if (this.climbing || this.#rising) return null;
+    if (this.swimming) {
+      if (this.depth === 0 || (this.#ground && this.depth < WADES)) return null;
+    } else if (this.depth < SWIMS) {
+      return null;
+    }
+    return this.depth > FLOATS + UNDER ? "under" : "surface";
+  }
+
+  /**
+   * Swims `drive`'s way without gravity: over the water, and once it looks down far enough to
+   * dive, under it, up and down as it looks. Water takes the speed of a fall; whoever fell in or
+   * ran off a bank and did not dive comes up again.
+   */
+  #swim(drive: Drive, seconds: number): void {
+    const speed = swimSpeed(drive.speed);
+    /** How fast it rises to where it floats, or sinks to it (m/s). */
+    const afloat = Math.min(Math.max((this.depth - FLOATS) * BOB, -RISE), RISE);
+    let [x, y, z] = [drive.x, drive.y ?? 0, drive.z];
+    if (y <= DIVES) this.#dives = true;
+    else if (this.swimming === "surface" || drive.rise) this.#dives = false;
+    if (this.#dives) {
+      // Never out of the water by swimming.
+      y = Math.min(x === 0 && y === 0 && z === 0 ? DRIFT : y * speed, afloat);
+    } else {
+      // It goes ahead as fast as it was asked to go, however it looks up or down.
+      const [flat, asked] = [Math.hypot(x, z), Math.min(1, Math.hypot(x, y, z))];
+      if (flat > 0) [x, z] = [(x / flat) * asked, (z / flat) * asked];
+      y = afloat;
+    }
+    const velocity = this.body.linvel();
+    this.body.setGravityScale(0, false);
+    this.body.setLinvel(
+      {
+        x: damp(velocity.x, x * speed, seconds, WATER_RESPONSE),
+        y: damp(velocity.y, y, seconds, WATER_RESPONSE),
+        z: damp(velocity.z, z * speed, seconds, WATER_RESPONSE),
+      },
+      true,
+    );
+    this.#propped = 0;
+    this.grounded = false;
   }
 
   /** Whether it climbs in this step: takes hold of the face it heads for, or keeps its hold. */

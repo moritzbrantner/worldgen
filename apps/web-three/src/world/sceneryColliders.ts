@@ -3,13 +3,14 @@ import type { PhysicsWorld, Rapier, Solid, SolidData } from "../player/movement"
 import { rockMatrix, unpackRocks, type RockTable } from "../render/rocks";
 import type { SceneryMesh, SceneryMeshes } from "../render/scenery";
 import type { RapierRigidBody } from "@react-three/rapier";
+import type { ChunkSnapshot } from "./types";
 
-/** One rock, tree or piece of dead wood of a chunk that a body can touch. */
+/** One house, rock, tree or piece of dead wood of a chunk that a body can touch. */
 export type Placement = {
   solid: Solid;
-  /** Which kit model it is, as the composition keys its meshes (`rock:12`, `tree:3:1`). */
+  /** Which kit model it is, as the composition keys its meshes (`rock:12`, `tree:3:1`), or plan. */
   model: string;
-  /** Its index among the chunk's rocks or plants. */
+  /** Its index among the chunk's buildings, rocks or plants. */
   instance: number;
   mesh: SceneryMesh;
   /** The matrix it is drawn with: scale, turn, lean and the place it is rooted at (column-major). */
@@ -73,6 +74,35 @@ export function plantPlacements(plants: Float32Array, meshes: SceneryMeshes): Pl
   return out;
 }
 
+/** A chunk's houses with what stands in them, as the convex solids generation hands over. */
+export function buildingPlacements({
+  buildings,
+  houseCorners,
+  houseSolids,
+}: Pick<ChunkSnapshot, "buildings" | "houseCorners" | "houseSolids">): Placement[] {
+  if (!houseCorners || !houseSolids) return [];
+  let [solid, corner] = [0, 0];
+  return buildings.map(({ plan, position, yaw }, instance) => {
+    const from = corner;
+    const pieces = Array.from({ length: houseSolids[solid++]! }, () => {
+      const corners = houseSolids[solid++]!;
+      const first = corner - from;
+      corner += corners;
+      return new Uint32Array(corners).map((_, i) => first + i);
+    });
+    const vertices = houseCorners.subarray(from * 3, corner * 3);
+    const matrix = new Matrix4().makeRotationY(yaw).setPosition(...position);
+    return {
+      solid: "building",
+      model: plan,
+      instance,
+      mesh: { vertices, triangles: NO_INDICES, pieces },
+      matrix: new Float32Array(matrix.elements),
+      shape: "hull",
+    };
+  });
+}
+
 /** A placement's shapes where it stands. The kit's data stays as it is. */
 export function colliders({ mesh, matrix, shape }: Placement): PlacedCollider[] {
   const place = new Matrix4().fromArray(matrix);
@@ -134,7 +164,8 @@ function reachOf(mesh: SceneryMesh): { aside: number; along: number } {
 }
 
 /**
- * A chunk's rocks, trees and dead wood, solid only near the body that could touch them. The nine
+ * What of a chunk is solid only near the body that could touch it: rocks, trees and dead wood as
+ * their kits are read, and the houses, about 40 pieces each with their furniture. The nine
  * near chunks of a dense wood or among crags hold 5 000 to 7 000 convex pieces: put up whole, a
  * chunk takes a frame or two and every physics step a millisecond more
  * (docs/terrain-collision.md#near-the-player-only).

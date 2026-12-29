@@ -542,6 +542,25 @@ fn chunk_to_js(
         "rockPlacements",
         &js_sys::Float32Array::from(worldgen_rocks::pack(&chunk.rocks).as_slice()),
     )?;
+    // The houses as convex solids for Rapier, in `buildings`' order: every solid's corners in its
+    // plan's frame, and for each house how many solids it has, then how many corners each.
+    let (mut corners, mut counts) = (Vec::new(), Vec::new());
+    for building in &chunk.buildings {
+        let solids = worldgen_core::building_solids(building);
+        counts.push(solids.len() as u32);
+        counts.extend(solids.iter().map(|solid| solid.len() as u32 / 3));
+        corners.extend(solids.into_iter().flatten());
+    }
+    set(
+        &object,
+        "houseCorners",
+        &js_sys::Float32Array::from(corners.as_slice()),
+    )?;
+    set(
+        &object,
+        "houseSolids",
+        &js_sys::Uint32Array::from(counts.as_slice()),
+    )?;
     Ok(object)
 }
 

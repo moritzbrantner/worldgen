@@ -76,6 +76,8 @@ export const STEP_HEIGHT = 0.35;
  */
 const STEP_DEPTH = 0.3;
 const LIFT = 4;
+/** How far it may go in one step without looking for what it runs into (m). */
+const AT_A_TIME = 0.05;
 /** How far under the capsule still counts as standing (m), as on the way over a crest. */
 const STAND_REACH = 0.2;
 /** How fast it comes back down onto ground that falls away (m/s). */
@@ -177,6 +179,15 @@ export function freeSpeed(
 export function wadingShare(depth: number): number {
   const deep = Math.min(Math.max((depth - KNEES) / (SWIMS - KNEES), 0), 1);
   return 1 - deep * (1 - WADING);
+}
+
+/** The player's body, as `Player` declares it, for what runs without React. */
+export function playerBody(rapier: Rapier): InstanceType<Rapier["RigidBodyDesc"]> {
+  return rapier.RigidBodyDesc.dynamic()
+    .setCanSleep(false)
+    .setCcdEnabled(true)
+    .lockRotations()
+    .setLinearDamping(0.15);
 }
 
 /**
@@ -346,7 +357,50 @@ export class WalkingBody {
       this.#propped = still && this.contacts.length > 0 ? this.#propped + seconds : 0;
     }
     this.body.setGravityScale(stands ? 0 : 1, false);
+    [x, y, z] = this.#upTo([x, y, z], seconds);
     this.body.setLinvel({ x, y, z }, true);
+  }
+
+  /**
+   * A velocity, no faster than to the wall or ceiling before it. A step of a sprint is 22 cm, and
+   * Rapier lets a body end that deep in a wall before it pushes it out. What it can walk up or
+   * climb it runs into all the same, and keeps its speed or takes hold.
+   */
+  #upTo([x, y, z]: Vector, seconds: number): Vector {
+    const from = { x: this.position[0], y: this.position[1], z: this.position[2] };
+    /** How much slimmer than the capsule what is cast is. */
+    const slim = CAPSULE_RADIUS - this.#probe.radius;
+    let lifted = false;
+    // Along the first wall it may meet a second, and a third in a corner.
+    for (let pass = 0; pass < 4; pass += 1) {
+      // Lifted over what it can walk on, it looks level for a wall behind that.
+      const way: Vector = [x, lifted ? 0 : y, z];
+      const speed = Math.hypot(...way);
+      if (speed * seconds < AT_A_TIME) break;
+      const [wx, wy, wz] = unit(way);
+      // The slimmer one reaches a wall it runs along later than the capsule.
+      const hit = this.#cast(from, { x: wx, y: wy, z: wz }, speed * seconds + 4 * slim);
+      if (!hit) break;
+      let normal: Vector = [hit.normal1.x, hit.normal1.y, hit.normal1.z];
+      normal = plus([0, 0, 0], normal, -Math.sign(dot(normal, way)));
+      if (climbable({ ...solidOf(hit.collider), normal })) break;
+      const flat = Math.hypot(normal[0], normal[2]);
+      const gap = Math.max(0, -dot(normal, [wx, wy, wz]) * hit.time_of_impact - slim) / seconds;
+      if (normal[1] >= STANDS_ON) {
+        if (lifted) break;
+        lifted = true;
+        from.y += STEP_HEIGHT;
+      } else if (flat < 0.5) {
+        // A ceiling.
+        if (lifted || y <= gap) break;
+        y = gap;
+      } else {
+        const over = -(x * normal[0] + z * normal[2]) / flat - gap / flat;
+        if (over <= 0) break;
+        [x, z] = [x + (over * normal[0]) / flat, z + (over * normal[2]) / flat];
+      }
+    }
+    return [x, y, z];
   }
 
   /** Where it swims in this step, or null where it stands, climbs, or leaps out. */

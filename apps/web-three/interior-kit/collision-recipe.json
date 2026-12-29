@@ -1,12 +1,38 @@
 {
   "version": 1,
   "poses": {"outpost.kit.door": 90},
+  "modules": {
+    "outpost.kit.chimney": {"parts": [
+      {"y": [null, 0.5]}, {"y": [0.51, 2.49]}, {"y": [2.5, 3]}, {"y": [3.01, null]}
+    ]},
+    "outpost.kit.wall-hearth": {"proxies": ["wall"], "parts": [
+      {"z": [null, -0.33], "y": [null, 0.06]},
+      {"z": [null, -0.32], "y": [0.07, 1.09]},
+      {"z": [null, -0.32], "y": [1.11, 1.31]},
+      {"z": [null, -0.32], "y": [1.33, 2.59]},
+      {"z": [null, -0.32], "y": [2.6, null]}
+    ]},
+    "outpost.kit.roof": {"proxies": ["roof"], "parts": [{"z": [null, 0]}, {"z": [0, null]}]},
+    "outpost.kit.roof-half": {"proxies": ["roof"], "parts": [{"z": [null, 0]}, {"z": [0, null]}]},
+    "outpost.kit.roof-verge": {"parts": [{"z": [null, 0]}, {"z": [0, null]}]},
+    "outpost.kit.roof-wide": {"proxies": ["roof"], "parts": [{"z": [null, 0]}, {"z": [0, null]}]},
+    "outpost.kit.roof-wide-verge": {"parts": [{"z": [null, 0]}, {"z": [0, null]}]}
+  },
   "models": {
-    "outpost-floor.kit.tile": {"strategy":"box","yawDegrees":0},
+    "outpost-floor.kit.tile": {"strategy":"box","yawDegrees":0,"fillTo":-0.4},
     "infinigen-table": {"strategy":"box","yawDegrees":0},
-    "infinigen-chair": {"strategy":"box","yawDegrees":-90},
-    "infinigen-bench": {"strategy":"box","yawDegrees":-90},
-    "infinigen-sofa": {"strategy":"box","yawDegrees":-90},
+    "infinigen-chair": {"strategy":"box","yawDegrees":-90,"fillTo":0,"parts":[
+      {"y": [null, 0.477]}, {"y": [0.48, null]}
+    ]},
+    "infinigen-bench": {"strategy":"box","yawDegrees":-90,"fillTo":0,"parts":[
+      {"y": [null, 0.46]}, {"y": [0.47, null]}
+    ]},
+    "infinigen-sofa": {"strategy":"box","yawDegrees":-90,"fillTo":0,"parts":[
+      {"z": [null, -0.35]}, {"z": [0.35, null]},
+      {"x": [null, -0.236], "z": [-0.345, 0.345]},
+      {"x": [-0.236, null], "y": [null, 0.413]},
+      {"x": [-0.236, null], "y": [0.42, null], "z": [-0.32, 0.32]}
+    ]},
     "infinigen-plant": {"strategy":"none","yawDegrees":0},
     "infinigen-flower": {"strategy":"none","yawDegrees":0}
   }

@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { dirname } from "node:path";
-import { CENTRE_ABOVE_FEET } from "../src/player/body";
+import { CAPSULE_RADIUS, CENTRE_ABOVE_FEET } from "../src/player/body";
 import {
   climbSpeed,
   freeSpeed,
+  playerBody,
   playerCapsule,
   solidOf,
   STEP_HEIGHT,
@@ -46,10 +47,10 @@ function build(x: number, level: number | null, solids: Solids) {
   fixed(R.ColliderDesc.cuboid(200, 1, 200).setTranslation(0, -1, 0), { solid: "ground" });
   for (const { desc, data } of solids) fixed(desc, data);
   const body = world.createRigidBody(
-    R.RigidBodyDesc.dynamic()
+    // Without its damping, which takes a hundredth of its speed.
+    playerBody(R)
       .setTranslation(x, CENTRE_ABOVE_FEET + 0.02, 0)
-      .setCanSleep(false)
-      .lockRotations(),
+      .setLinearDamping(0),
   );
   world.createCollider(playerCapsule(R), body);
   const walker = new WalkingBody(R, world, body, () => level);
@@ -209,6 +210,36 @@ describe("the player's body", () => {
     expect(table.go(EAST, 1.5).position[0]).toBeLessThan(2);
     expect(table.watch.events.map(({ kind }) => kind)).toEqual(["wall"]);
     expect(table.watch.events[0]?.against[0]?.solid).toBe("building");
+  });
+
+  test("gets into no wall, corner or ceiling, however fast it comes", () => {
+    const wall = (x: number, z: number, hx: number, hz: number) => ({
+      desc: R.ColliderDesc.cuboid(hx, 2, hz).setTranslation(x, 2, z),
+      data: { solid: "building" } as SolidData,
+    });
+    const sprint = { ...EAST, speed: 13 };
+    // A corner of two walls, and starts so that its steps end at any place before them.
+    for (const from of [0, 0.05, 0.1, 0.15, 0.2]) {
+      const { go, walker } = course(from, wall(4, 0, 1, 9), wall(0, 4, 9, 1));
+      let [x, z] = [0, 0];
+      for (let i = 0; i < 90; i += 1) {
+        go({ ...sprint, x: 0.8, z: 0.6 }, STEP);
+        [x, z] = [Math.max(x, walker.position[0]), Math.max(z, walker.position[2])];
+      }
+      expect(x).toBeLessThan(3 - CAPSULE_RADIUS + 0.02);
+      expect(z).toBeLessThan(3 - CAPSULE_RADIUS + 0.02);
+      expect(x).toBeGreaterThan(3 - CAPSULE_RADIUS - 0.05);
+    }
+    const ceiling = R.ColliderDesc.cuboid(5, 1, 5).setTranslation(0, 3.1, 0);
+    const { go, walker } = course(0, { desc: ceiling, data: { solid: "building" } });
+    go(STILL, 0.5);
+    let high = 0;
+    for (let i = 0; i < 40; i += 1) {
+      go({ ...STILL, jump: true }, STEP);
+      high = Math.max(high, walker.position[1] + CENTRE_ABOVE_FEET);
+    }
+    expect(high).toBeLessThan(2.1 + 0.02);
+    expect(high).toBeGreaterThan(2.05);
   });
 
   test("jumps from the ground only", () => {

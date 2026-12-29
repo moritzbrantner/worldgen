@@ -49,7 +49,7 @@ pub use amplify::{
     ContinuityStats, FindingKind, HeightOverride, ProfileOverride, SampleLattice, SampleRect,
     SourceFinding, SourceInfo, TerrainProfile, WaterLevels,
 };
-pub use asset_collision::{building_massing, interior_assets, module_pose};
+pub use asset_collision::{building_massing, building_solids, interior_assets, module_pose};
 pub use biomes::{AlpineRules, BiomeRules, DrylandsRules, ForestRules, TundraRules};
 pub use buildings::{
     ATTACHED_REACH, BuildingPlacement, BuildingPlan, CHIMNEY_DEPTH, CHIMNEY_HALF_WIDTH,

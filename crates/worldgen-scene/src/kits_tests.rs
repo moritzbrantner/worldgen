@@ -663,6 +663,107 @@ fn the_overgrowth_openings_are_the_fetched_compositions() {
     }
 }
 
+/// The outward planes of the convex hull of a few `corners`, each as its normal and distance: those
+/// through three corners that have no other before them.
+fn hull_planes(corners: &[glam::Vec3]) -> Vec<glam::Vec4> {
+    let mut planes: Vec<glam::Vec4> = Vec::new();
+    for (i, &a) in corners.iter().enumerate() {
+        for (j, &b) in corners.iter().enumerate().skip(i + 1) {
+            for &c in &corners[j + 1..] {
+                let normal = (b - a).cross(c - a);
+                // Three corners almost in a line have no direction to trust.
+                if normal.length() < 1e-3 {
+                    continue;
+                }
+                let normal = normal.normalize();
+                for normal in [normal, -normal] {
+                    let plane = normal.extend(-normal.dot(a));
+                    if !planes.iter().any(|known| known.abs_diff_eq(plane, 1e-3))
+                        && corners.iter().all(|&p| normal.dot(p - a) < 1e-3)
+                    {
+                        planes.push(plane);
+                    }
+                }
+            }
+        }
+    }
+    planes
+}
+
+/// What a player collides with stands where the houses and their furniture are drawn: next to no
+/// drawn point lies further than 8 cm out of the solids, at whatever roof, steps and foundation.
+/// Leaves are walked through. Skipped where the kit was not fetched.
+#[test]
+fn the_houses_solids_cover_what_is_drawn() {
+    use worldgen_core::{BuildingPlacement, BuildingPlan, Furnishing, RoofVariant};
+    let Some(kits) = kits(KitLayer::Buildings) else {
+        return;
+    };
+    let kit = kits.get(OUTPOST).unwrap();
+    let compositions = Compositions::from_descriptor(kit.descriptor().unwrap()).unwrap();
+    let variants: BTreeMap<_, _> = worldgen_core::interior_assets().collect();
+    for (plan, roof) in BuildingPlan::ALL.into_iter().zip([
+        RoofVariant::Shingle,
+        RoofVariant::Slate,
+        RoofVariant::Shingle,
+    ]) {
+        for (door_drop, foundation) in [(0.0, 0.0), (0.3, 0.3), (0.95, 1.2)] {
+            let building = BuildingPlacement {
+                position: [0.0; 3],
+                yaw: 0.0,
+                plan,
+                roof,
+                ground_rise: 0.0,
+                foundation,
+                door_drop,
+            };
+            let solids: Vec<_> = worldgen_core::building_solids(&building)
+                .iter()
+                .map(|solid| {
+                    let corners = solid.as_chunks::<3>().0.iter().map(|&p| p.into());
+                    hull_planes(&corners.collect::<Vec<_>>())
+                })
+                .collect();
+            let shell = compositions
+                .placed(&building, 0, |(key, variant)| kit.has(key, variant))
+                .into_iter()
+                .map(|part| (part.key.0, part.key.1, part.transform));
+            let room = plan
+                .fixtures()
+                .into_iter()
+                .filter(|item| !matches!(item.kind, Furnishing::Plant | Furnishing::Flower))
+                .map(|item| {
+                    let key = item.kind.key();
+                    (key.to_owned(), variants[key].to_owned(), item.transform())
+                });
+            let (mut points, mut out) = (0, Vec::new());
+            for (key, variant, transform) in shell.chain(room) {
+                for part in &kit.scene(&key, &variant).unwrap().parts {
+                    for &p in &part.mesh.positions {
+                        let p = transform.transform_point3(p);
+                        points += 1;
+                        let before = |plane: &glam::Vec4| plane.dot(p.extend(1.0));
+                        let off = solids
+                            .iter()
+                            .map(|planes| planes.iter().map(before).fold(f32::MIN, f32::max))
+                            .fold(f32::MAX, f32::min);
+                        if off > 0.08 {
+                            out.push((off, key.clone(), p));
+                        }
+                    }
+                }
+            }
+            assert!(points > 5000, "{plan:?}: {points} points");
+            assert!(
+                out.len() * 200 < points && out.iter().all(|(off, ..)| *off < 0.15),
+                "{plan:?}, {door_drop} m to the door: {} of {points}, {:?}",
+                out.len(),
+                out.iter().max_by(|a, b| a.0.total_cmp(&b.0))
+            );
+        }
+    }
+}
+
 /// `worldgen_forest::overgrowth`'s measured table against the fetched kits' meshes: every
 /// moss cap hangs nowhere over its stone by more than its tolerance. Skipped where the kits were not fetched.
 #[test]

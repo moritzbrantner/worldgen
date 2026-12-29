@@ -11,7 +11,9 @@ import {
 } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { solidOf } from "../src/player/movement";
+import type { BuildingPlacement } from "../src/world/types";
 import {
+  buildingPlacements,
   colliders,
   NearSolids,
   plantPlacements,
@@ -151,6 +153,28 @@ test("dead wood lies where it is drawn, and is solid only where its kit has piec
   expect([...colliders(placed[0]!)[0]!.vertices]).toEqual([5, 2, 8, 5, 2, 6, 5, 3, 8, 6, 2, 8]);
   // A kit from before the pieces: the composition hands nothing over for it.
   expect(plantPlacements(plants, new Map([["tree:36:1", log]]))).toEqual([]);
+});
+
+test("houses stand as the solids their chunk hands over", () => {
+  const house = { plan: "house", position: [10, 2, 20], yaw: Math.PI / 2 };
+  const buildings = [house, { ...house, plan: "smithy", yaw: 0 }] as unknown as BuildingPlacement[];
+  // The first of two solids, the second of one; every corner numbered by its x.
+  const houseSolids = new Uint32Array([2, 4, 5, 1, 4]);
+  const houseCorners = new Float32Array(13 * 3).map((_, i) => (i % 3 === 0 ? i / 3 : 0));
+  const placed = buildingPlacements({ buildings, houseCorners, houseSolids });
+  expect(placed.map(({ solid, model, instance }) => [solid, model, instance])).toEqual([
+    ["building", "house", 0],
+    ["building", "smithy", 1],
+  ]);
+  expect(placed.map((one) => colliders(one).map(({ vertices }) => vertices.length / 3))).toEqual([
+    [4, 5],
+    [4],
+  ]);
+  // Turned a quarter, the plan's x runs against the world's z.
+  const [, second] = colliders(placed[0]!);
+  expect([...second!.vertices.slice(0, 3)].map(Math.round)).toEqual([10, 2, 16]);
+  expect([...colliders(placed[1]!)[0]!.vertices.slice(0, 3)]).toEqual([19, 2, 20]);
+  expect(buildingPlacements({ buildings: [] })).toEqual([]);
 });
 
 test("rocks, trees and logs are solid near the player only", async () => {

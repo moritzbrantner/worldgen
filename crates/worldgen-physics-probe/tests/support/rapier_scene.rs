@@ -1,7 +1,5 @@
-//! Rapier's terrain as the demo builds it: every near-field chunk's rendered mesh
-//! (`positions` / `indices`) and overhang (`cave_positions` / `cave_indices`) as fixed trimesh
-//! colliders (`@react-three/rapier`'s `colliders="trimesh"` in `Terrain.tsx` and `Caves.tsx`),
-//! plus the player's controller settings mirrored onto Physics Engine's character defaults.
+//! The probe's terrain in Rapier: every near-field chunk's rendered mesh (`positions` /
+//! `indices`) and overhang (`cave_positions` / `cave_indices`) as fixed trimesh colliders, plus the player's controller settings mirrored onto Physics Engine's character defaults.
 //! Shared by the parity tests and the `probe_bench` example.
 
 #![allow(dead_code)]

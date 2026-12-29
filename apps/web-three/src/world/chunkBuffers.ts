@@ -27,6 +27,8 @@ export function chunkBuffers(chunk: ChunkSnapshot): ArrayBuffer[] {
   ]) {
     buffers.add(array.buffer as ArrayBuffer);
   }
+  if (chunk.houseCorners) buffers.add(chunk.houseCorners.buffer as ArrayBuffer);
+  if (chunk.houseSolids) buffers.add(chunk.houseSolids.buffer as ArrayBuffer);
   if (chunk.meadow) buffers.add(chunk.meadow.buffer as ArrayBuffer);
   if (chunk.rockPlacements) buffers.add(chunk.rockPlacements.buffer as ArrayBuffer);
   if (chunk.grassCover) buffers.add(chunk.grassCover.buffer as ArrayBuffer);

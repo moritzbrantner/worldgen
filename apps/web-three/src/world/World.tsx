@@ -13,7 +13,6 @@ import {
   runtimeChunkKey,
   type StreamedChunk,
 } from "./activeChunks";
-import { CaveCollider } from "./Caves";
 import { SceneryColliders } from "./Scenery";
 import { waterLevelIn } from "./waterLevel";
 import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
@@ -70,7 +69,6 @@ const ChunkColliders = memo(function ChunkColliders({ chunk }: { chunk: Streamed
   return (
     <>
       <TerrainCollider world={chunk.snapshot} />
-      <CaveCollider world={chunk.snapshot} />
       <SceneryColliders world={chunk.snapshot} />
     </>
   );

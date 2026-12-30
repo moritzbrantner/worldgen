@@ -5,7 +5,8 @@
 use serde::Serialize;
 
 use crate::{
-    Biome, ChunkConfig, ChunkCoord, RockForm, SettlementPlan, SurfaceSample, TerrainSurface,
+    AreaId, Biome, ChunkConfig, ChunkCoord, RockForm, SettlementPlan, SurfaceSample,
+    TerrainSurface,
     chunk::chunk_origin,
     chunk_plan, far,
     noise::{cell_units, smoothstep},
@@ -14,6 +15,9 @@ use crate::{
 };
 
 const TREE_SPACING: f32 = 9.0;
+
+/// How far over a border the trees of two areas mix, at most (m).
+const AREA_FRAY: f32 = 80.0;
 
 /// How far beyond a building's footprint, chimney and steps trees, shrubs
 /// and rocks keep clear of it (#146): a crown's reach, a bush's, a stone's.
@@ -250,7 +254,7 @@ pub(crate) fn lattice_plant(
     // One cell hash per stream: its lanes are independent values.
     let [jitter_x, jitter_z, choice, kind] =
         cell_units(world_cell_x, world_cell_z, seed, 0x51ed_270b);
-    let [turn, size, pick, _] = cell_units(world_cell_x, world_cell_z, scatter, 0x243f_6a88);
+    let [turn, size, pick, stray] = cell_units(world_cell_x, world_cell_z, scatter, 0x243f_6a88);
     let jitter_x = (jitter_x - 0.5) * pitch * 0.78;
     let jitter_z = (jitter_z - 0.5) * pitch * 0.78;
     let x = base_x + jitter_x;
@@ -275,15 +279,20 @@ pub(crate) fn lattice_plant(
         if clear(TREE_CLEARANCE, TREE_GROUND) || shore.outside < 1.5 {
             return None;
         }
+        let species = if riverside {
+            TreeSpecies::Alder
+        } else {
+            tree_species(&sample, slope, above, kind, pick)
+        };
+        // Its area says which of them grow here (`crate::areas`). Two areas' woods mix along
+        // their border: a tree looks its area up a little way off.
+        let (east, south) = (stray * std::f32::consts::TAU).sin_cos();
+        let area = AreaId::at(x + AREA_FRAY * turn * east, z + AREA_FRAY * turn * south);
         return Some(LatticePlant::Tree(WorldInstance {
             position: [x, y, z],
             rotation: turn * std::f32::consts::TAU,
             scale: 0.58 + size * if biome == Biome::Forest { 1.2 } else { 0.72 },
-            species: Some(if riverside {
-                TreeSpecies::Alder
-            } else {
-                tree_species(&sample, slope, above, kind, pick)
-            }),
+            species: Some(water_memo.area_kind(surface, area).tree(species, stray)),
             rock: None,
         }));
     }

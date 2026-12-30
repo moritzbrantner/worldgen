@@ -798,11 +798,12 @@ pub(crate) fn garden_trees(
         .filter(|(content, _)| x.contains(&content.position[0]) && z.contains(&content.position[1]))
         .map(|(content, species)| {
             let [px, pz] = content.position;
+            let kind = surface.area_kind(crate::AreaId::at(px, pz));
             crate::WorldInstance {
                 position: [px, surface.height(px, pz), pz],
                 rotation: content.yaw,
                 scale: content.size[0],
-                species: Some(species),
+                species: Some(kind.tree(species, 0.0)),
                 rock: None,
             }
         })

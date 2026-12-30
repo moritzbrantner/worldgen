@@ -34,6 +34,14 @@ fn main() -> std::io::Result<()> {
             }
         }
         println!("{seed}: {shares:?}");
+        for kind in AreaKind::ALL {
+            let nearest = (-GRID..=GRID)
+                .flat_map(|q| (-GRID..=GRID).map(move |r| AreaId { q, r }))
+                .filter(|area| surface.area_kind(*area) == kind)
+                .map(AreaId::centre)
+                .min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+            println!("  nearest {kind:?}: {nearest:.0?}");
+        }
         let mut kinds: BTreeMap<AreaId, AreaKind> = BTreeMap::new();
         let mut rgb = Vec::with_capacity(PIXELS * PIXELS * 3);
         let step = SIDE / PIXELS as f32;

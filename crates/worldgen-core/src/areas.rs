@@ -12,7 +12,7 @@
 
 use serde::Serialize;
 
-use crate::{Biome, TerrainSurface};
+use crate::{Biome, TerrainSurface, TreeSpecies};
 
 /// The distance between the centres of two neighbouring areas (m).
 pub const AREA_SPACING: f32 = 2200.0;
@@ -53,6 +53,40 @@ impl AreaKind {
         Self::UplandConifer,
         Self::DryPine,
     ];
+
+    /// The trees that grow here. Their undergrowth, bushes, old trees and dead wood follow them
+    /// (`worldgen-forest`), so these two or three decide most of what an area has to fetch.
+    pub fn trees(self) -> &'static [TreeSpecies] {
+        use TreeSpecies::*;
+        match self {
+            Self::RiverValley => &[Alder, Oak, Birch],
+            Self::LowlandBroadleaf => &[Oak, Beech],
+            Self::UplandConifer => &[Spruce, Birch],
+            Self::DryPine => &[ScotsPine, Birch],
+        }
+    }
+
+    /// The tree that stands for `natural`, the one the ground would grow
+    /// ([`crate::tree_species`]): itself where it grows here, else the nearest to it that does.
+    /// `unit` in `0..1` parts a lowland's conifers between its two broadleaves, and the oaks and
+    /// beeches of the conifers' areas between their conifer and birch.
+    pub fn tree(self, natural: TreeSpecies, unit: f32) -> TreeSpecies {
+        use TreeSpecies::*;
+        if self.trees().contains(&natural) {
+            return natural;
+        }
+        match (self, natural) {
+            (Self::RiverValley, Beech) => Oak,
+            (Self::LowlandBroadleaf, ScotsPine | Spruce) if unit < 0.5 => Beech,
+            (Self::LowlandBroadleaf, _) => Oak,
+            (Self::UplandConifer, ScotsPine) => Spruce,
+            (Self::DryPine, Spruce) => ScotsPine,
+            // The conifers lead their areas; birches fill in.
+            (Self::UplandConifer, _) if unit < 0.7 => Spruce,
+            (Self::DryPine, _) if unit < 0.7 => ScotsPine,
+            _ => Birch,
+        }
+    }
 }
 
 /// The share of an area's samples that makes it upland, and dry.
@@ -186,6 +220,24 @@ mod tests {
             }
         }
         assert!(many * 40 < places, "{many} of {places}");
+    }
+
+    #[test]
+    fn every_kind_grows_only_its_own_trees() {
+        for kind in AreaKind::ALL {
+            for natural in TreeSpecies::ALL {
+                for unit in [0.0, 0.3, 0.7] {
+                    let tree = kind.tree(natural, unit);
+                    assert!(
+                        kind.trees().contains(&tree),
+                        "{kind:?} {natural:?} {tree:?}"
+                    );
+                }
+            }
+        }
+        for species in TreeSpecies::ALL {
+            assert!(AreaKind::ALL.iter().any(|k| k.trees().contains(&species)));
+        }
     }
 
     #[test]

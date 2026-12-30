@@ -67,8 +67,8 @@ use hash_kernels::stream_key;
 use serde::Serialize;
 
 use crate::{
-    Biome, BiomeRules, ChunkConfig, Climate, RegionContext, RegionSample, RegionSettings,
-    RegionSettingsError, WorldConfig,
+    AreaId, AreaKind, Biome, BiomeRules, ChunkConfig, Climate, RegionContext, RegionSample,
+    RegionSettings, RegionSettingsError, WorldConfig,
     noise::{cell_units, fbm, smoothstep},
     region::SharedRegion,
     relief::{climate_at, terrain_height, terrain_height_with_climate},
@@ -985,6 +985,8 @@ const WATER_MEMO_ENTRIES: usize = 8;
 pub(crate) struct WaterMemo {
     rivers: Ring<u32, RiverRow>,
     lakes: Ring<[i32; 2], LakeEntry>,
+    /// The kinds of the areas asked last: nineteen climate samples each.
+    areas: Ring<AreaId, AreaKind>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1042,6 +1044,12 @@ enum WaterSlot {
 }
 
 impl WaterMemo {
+    /// [`TerrainSurface::area_kind`], computed once per area.
+    pub(crate) fn area_kind(&mut self, surface: &TerrainSurface, area: AreaId) -> AreaKind {
+        let index = self.areas.find_or_insert(area, || surface.area_kind(area));
+        *self.areas.value(index)
+    }
+
     fn lake(&mut self, x: f32, z: f32, field: &SeedField) -> usize {
         let region = lake_region(x, z);
         self.lakes.find_or_insert(region, || LakeEntry {

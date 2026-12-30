@@ -334,9 +334,10 @@ fn dry_banks_carry_alder_and_understory_without_planting_the_channel() {
     assert!(counts[0] > 2 && counts[1] > 15, "{counts:?}");
 }
 
-/// Every tree has a species and nothing else does (#155); over the river
-/// route's ground every species grows, conifers more on steep and cold
-/// ground than on the plains, and broadleaves still lead the plains.
+/// Every tree has a species and nothing else does (#155), and it is one that
+/// grows in the area there or just over its border. Over 12 km every species
+/// grows, conifers more on steep and cold ground than on the plains, and
+/// broadleaves still lead the plains.
 #[test]
 fn trees_take_their_species_from_the_ground() {
     let world = WorldConfig::from_seed_text("green hills");
@@ -347,7 +348,7 @@ fn trees_take_their_species_from_the_ground() {
     let (mut plains, mut steep) = ([0u32; 2], [0u32; 2]);
     for z in -12..12 {
         for x in -12..12 {
-            let chunk = generate_chunk(world, ChunkCoord::new(x, z), config).unwrap();
+            let chunk = generate_chunk(world, ChunkCoord::new(x * 8, z * 8), config).unwrap();
             assert!(
                 chunk
                     .shrubs
@@ -359,6 +360,13 @@ fn trees_take_their_species_from_the_ground() {
                 let species = tree.species.expect("a tree has a species");
                 *counts.entry(species).or_default() += 1;
                 let [x, _, z] = tree.position;
+                let grows = (0..=24).any(|i| {
+                    let (u, v) = (i as f32 * std::f32::consts::TAU / 8.0).sin_cos();
+                    let reach = 80.0 * (i / 8) as f32 / 2.0;
+                    let area = AreaId::at(x + reach * u, z + reach * v);
+                    surface.area_kind(area).trees().contains(&species)
+                });
+                assert!(grows, "{species:?} at {x}, {z}");
                 let sample = surface.sample(x, z);
                 let conifer = u32::from(species.is_conifer());
                 if sample.biome == Biome::Plains {

@@ -4,6 +4,7 @@
 
 mod acceptance;
 mod amplify;
+mod areas;
 mod asset_collision;
 mod biomes;
 mod buildings;
@@ -49,6 +50,7 @@ pub use amplify::{
     ContinuityStats, FindingKind, HeightOverride, ProfileOverride, SampleLattice, SampleRect,
     SourceFinding, SourceInfo, TerrainProfile, WaterLevels,
 };
+pub use areas::{AREA_SPACING, AreaId, AreaKind};
 pub use asset_collision::{building_massing, building_solids, interior_assets, module_pose};
 pub use biomes::{AlpineRules, BiomeRules, DrylandsRules, ForestRules, TundraRules};
 pub use buildings::{

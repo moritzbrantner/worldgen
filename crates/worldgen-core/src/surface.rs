@@ -367,6 +367,12 @@ impl TerrainSurface {
         self.lake_bank(x, z, bed, &mut WaterMemo::default())
     }
 
+    /// The biome at one point, without its ground.
+    pub fn biome_at(&self, x: f32, z: f32) -> Biome {
+        let climate = climate_at(x, z, self.field.shared(Layer::Terrain));
+        self.field.biomes.biome(climate)
+    }
+
     /// Every channel at one point: the reference sampler.
     pub fn sample(&self, x: f32, z: f32) -> SurfaceSample {
         let climate = climate_at(x, z, self.field.shared(Layer::Terrain));

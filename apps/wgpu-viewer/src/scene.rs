@@ -479,6 +479,7 @@ pub fn world_scene(
     let camera = Camera {
         eye,
         target: eye + forward,
+        up: Vec3::Y,
         fov_y: FOV_Y_DEGREES.to_radians(),
         near: NEAR,
         ev100: light.ev100,
@@ -495,6 +496,7 @@ pub fn plain_scene(eye: Vec3, forward: Vec3) -> Scene {
         camera: Camera {
             eye,
             target: eye + forward,
+            up: Vec3::Y,
             fov_y: FOV_Y_DEGREES.to_radians(),
             near: NEAR,
             ev100: 14.5,

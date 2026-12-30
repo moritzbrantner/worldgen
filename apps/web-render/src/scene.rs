@@ -20,7 +20,7 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Vec3, Vec4};
 use render_engine::{
     mesh::MeshData,
     quality::ResolvedQuality,
@@ -382,6 +382,7 @@ pub fn frame_scene(
     let camera = Camera {
         eye: view.eye,
         target: view.eye + view.forward,
+        up: Vec3::Y,
         fov_y: view.fov_y,
         near: view.near,
         ev100: light.ev100,
@@ -393,7 +394,7 @@ pub fn frame_scene(
 
 #[cfg(test)]
 mod tests {
-    use glam::{Mat4, Quat};
+    use glam::{Mat4, Quat, Vec2};
     use render_engine::headless::Headless;
     use worldgen_meadow::Quality as MeadowQuality;
     use worldgen_scene::meadow::field_view;

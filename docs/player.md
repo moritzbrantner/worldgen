@@ -70,7 +70,7 @@ trunks do not stop it.
 ### In water
 
 The rules are mmorpg's (`water.rs` in `mmorpg-core`), whose swimmer uses the same clips. The level
-comes from the water on the near chunks' lattice (`src/world/waterLevel.ts`).
+comes from the water on the near chunks' lattice (`src/world/water.ts`).
 
 - **Wading** slows it from 40 cm on, to 45 % of its speed where it starts to swim.
 - **Swimming** starts at 1.4 m and ends on ground less than 1.15 m deep. Afloat its feet are 1.3 m
@@ -78,12 +78,24 @@ comes from the water on the near chunks' lattice (`src/world/waterLevel.ts`).
 - **Diving.** With `W` it goes where the camera looks, up and down as well, once that is more than
   30 degrees down. It stays as deep as it is until it looks up or holds `Space`; doing nothing it
   drifts up slowly. Whoever falls in or runs off a bank without diving comes up by itself.
+- **The current** carries whoever swims, down the river and round its bends, at the speed the water
+  is drawn with: up to 1.45 m/s in midstream (`worldgen_core::RIVER_SPEED`), a seventh of that
+  at the banks, nothing on a lake. A run gets on against it, a stroll does not. Who stands on the
+  bed stays put. The strokes go by the way through the water, so a swimmer who only drifts treads
+  water.
 - **Out of it.** It walks out over a shore, climbs a cliff of 60 to 82 degrees from the surface, and
   jumps off a bank or rock it touches.
-- **Not modelled:** breath, the river's current and splashes. The camera follows it under the surface
-  and sees the water from inside ([river surfaces](river-surfaces.md)).
+- **Splashes** (`worldgen_scene::splash`): a fall into the water throws it up, the harder the faster,
+  and so do every stride of a wader, every stroke at the surface and a diver who comes up. Each is a
+  burst of drops and of froth from two of render-engine's particle emitters, the same on WebGPU and
+  WebGL 2. They follow the figures drawn, so whoever looks through the player's own eyes sees none
+  of its own.
+- **Not modelled:** breath, and rings that spread over the water. The camera follows it under the
+  surface and sees the water from inside ([river surfaces](river-surfaces.md)).
 
 ![A crawl from behind and from the side, treading water, a dive, coming up, and back to the shore](acceptance/swimming/swimming.jpg)
+
+![Wading, falling in, a crawl, and drifting with the river while treading water, on WebGL 2](acceptance/swimming/splashes.jpg)
 
 ## Finding where the player gets stuck
 

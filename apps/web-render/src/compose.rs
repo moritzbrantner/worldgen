@@ -670,6 +670,7 @@ impl Composition {
                 "edits": self.stats.rock_edits,
             },
             // The people (`docs/player.md`): from the kits or none, and what each plays now.
+            "splashes": scene.splashes(),
             "figures": {
                 "source": if scene.figures().is_some() { "kits" } else { "none" },
                 "walkers": scene.figures().map_or_else(Vec::new, |figures| {

@@ -28,7 +28,7 @@ use render_engine_kits::{
     texture::Encoding,
 };
 
-use worldgen_core::{NormalMap, settlements::WaySurface};
+use worldgen_core::{NormalMap, RIVER_SPEED, settlements::WaySurface};
 
 use crate::{
     forest::Bark,
@@ -155,7 +155,7 @@ pub fn water_material() -> WaterMaterial {
     WaterMaterial {
         absorption: Vec3::new(1.45, 0.58, 0.44),
         scattering: Vec3::new(0.018, 0.105, 0.125),
-        flow: Vec2::new(1.45, 0.0),
+        flow: Vec2::new(RIVER_SPEED, 0.0),
         flow_space: FlowSpace::Uv,
         vertex_inputs: true,
         ripple_scale: 0.9,

@@ -33,6 +33,7 @@ pub mod meadow;
 pub mod outpost;
 pub mod rocks;
 pub mod sites;
+pub mod splash;
 pub mod studio;
 pub mod trample;
 mod transition;

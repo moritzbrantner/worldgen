@@ -866,6 +866,10 @@ pub(super) fn river_section(across: f32, z: f32, width: f32) -> (f32, f32) {
     }
 }
 
+/// How fast the river runs where [`ShoreSample::current`] is 1, metres a second: what the water is
+/// drawn with and what carries a swimmer.
+pub const RIVER_SPEED: f32 = 1.45;
+
 /// Positive fall per metre downstream. Both water shading and current use
 /// the same world-space stencil across chunk and resolution boundaries.
 pub fn river_fall(z: f32) -> f32 {

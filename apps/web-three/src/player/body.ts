@@ -39,6 +39,8 @@ export type PlayerStatus = {
   /** Where it swims, and how deep in water its feet are (m). */
   swimming: Swimming | null;
   depth: number;
+  /** The current that carries it while it swims, along x and z (m/s). */
+  adrift: readonly [number, number];
   /** What the capsule touches now. */
   contacts: readonly Contact[];
   /** Whether its figure is drawn: seen from behind, and not too near. */
@@ -62,6 +64,7 @@ export const playerStatus: PlayerStatus = {
   climbing: null,
   swimming: null,
   depth: 0,
+  adrift: [0, 0],
   contacts: [],
   seen: false,
   stuck: [],
@@ -101,10 +104,13 @@ const playerWalker = new Float32Array(WALKER_FLOATS);
  * call.
  */
 export function walkers(): Float32Array {
-  const { holding, seen, feet, velocity, grounded, climbing, swimming } = playerStatus;
+  const { holding, seen, feet, grounded, climbing, swimming, adrift } = playerStatus;
   if (holding || !seen) return NO_WALKERS;
   const swims = swimming === "under" ? 2 : swimming === "surface" ? 1 : 0;
-  playerWalker.set([...feet, ...velocity, grounded ? 1 : 0, ...(climbing ?? [0, 0, 0]), swims]);
+  // Its strokes and the water it throws up go by its way through the water, not over the bed.
+  const [vx, vy, vz] = playerStatus.velocity;
+  const through = [vx - adrift[0], vy, vz - adrift[1]];
+  playerWalker.set([...feet, ...through, grounded ? 1 : 0, ...(climbing ?? [0, 0, 0]), swims]);
   return playerWalker;
 }
 

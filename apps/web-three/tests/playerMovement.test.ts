@@ -14,6 +14,7 @@ import {
   type SolidData,
 } from "../src/player/movement";
 import { StuckWatch } from "../src/player/stuck";
+import type { Water } from "../src/world/water";
 
 // Rapier as `@react-three/rapier` loads it (a transitive dependency).
 // Its types come with the wrapper only, whose context the page's code takes them from.
@@ -34,9 +35,10 @@ type Solids = { desc: unknown; data?: SolidData }[];
 /** A level floor whose top is y = 0, `solids` on it, and the player standing at `x`. */
 const course = (x: number, ...solids: Solids) => build(x, null, solids);
 /** The same under water whose surface is at `level`. */
-const pool = (level: number, x: number, ...solids: Solids) => build(x, level, solids);
+const pool = (level: number, x: number, ...solids: Solids) =>
+  build(x, { level, current: [0, 0] }, solids);
 
-function build(x: number, level: number | null, solids: Solids) {
+function build(x: number, water: Water | null, solids: Solids) {
   const world = new R.World({ x: 0, y: -24, z: 0 });
   world.timestep = STEP;
   const fixed = (desc: unknown, data?: SolidData) => {
@@ -53,7 +55,7 @@ function build(x: number, level: number | null, solids: Solids) {
       .setLinearDamping(0),
   );
   world.createCollider(playerCapsule(R), body);
-  const walker = new WalkingBody(R, world, body, () => level);
+  const walker = new WalkingBody(R, world, body, () => water);
   const watch = new StuckWatch();
   walker.sense();
   const go = (drive: Drive, seconds: number) => {
@@ -323,6 +325,24 @@ describe("the player in water", () => {
     expect(drifted).toBeLessThan(1);
     go({ ...EAST, rise: true }, 5);
     expect(walker.swimming).toBe("surface");
+  });
+
+  test("drifts with the river, swims against it, and stands in it", () => {
+    const current = [0, 1.45] as const;
+    const river = (level: number) => build(0, { level, current }, []);
+    const { walker, go } = river(6);
+    go({ ...STILL, rise: true }, 4);
+    const from = go(STILL, 1).position[2];
+    expect(go(STILL, 2).position[2] - from).toBeCloseTo(2 * 1.45, 1);
+    expect(walker.adrift).toEqual(current);
+    // Against it a run gets on, a stroll does not.
+    const against = (speed: number) => {
+      const start = go({ ...STILL, z: -1, speed }, 2).position[2];
+      return (go({ ...STILL, z: -1, speed }, 1).position[2] - start) * -1;
+    };
+    expect(against(8)).toBeCloseTo(swimSpeed(8) - 1.45, 1);
+    expect(against(1.6)).toBeLessThan(0);
+    expect(river(1).go(STILL, 2).position[2]).toBeCloseTo(0, 2);
   });
 
   test("wades more slowly the deeper it is, and swims where it cannot stand", () => {

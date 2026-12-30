@@ -29,6 +29,7 @@ use render_engine::{
     mesh::MeshData,
     quality::ResolvedQuality,
     renderer::{Renderer, ViewSettings, Warmup},
+    wgpu,
     wind::Wind,
     world::{GrassTileId, Instance, InstanceId, MaterialId, MeshId, TextureId, World},
 };
@@ -53,6 +54,7 @@ use crate::{
     },
     outpost::{BuildingLayer, LodView, ShownBuildings},
     rocks::{RockKit, RockLayer, RockWork, ShownRocks},
+    splash::SplashLayer,
     water::{WaterSurface, water_volume},
     ways::WayLayer,
 };
@@ -261,6 +263,14 @@ struct FarPart {
     map_extent: Option<([f32; 2], [u32; 2], f32)>,
 }
 
+/// The water's level at `x`, `z` in the shown chunks, where it has any.
+fn water_level<K>(chunks: &BTreeMap<K, Resident>, x: f32, z: f32) -> Option<f32> {
+    chunks
+        .values()
+        .filter(|resident| resident.shown.is_some())
+        .find_map(|resident| resident.water.as_ref()?.level(x, z))
+}
+
 /// The error a kit of `layer` that could not be read gives (#194): what failed and the command
 /// that fetches it, for the native viewer's standard error and the page alike.
 pub fn missing_kit(layer: KitLayer, error: &str) -> String {
@@ -295,6 +305,10 @@ pub struct ChunkScene<K> {
     rocks: Option<RockLayer>,
     /// The people, once their kits are here.
     figures: Option<FigureLayer>,
+    /// The water they throw up.
+    splashes: SplashLayer,
+    /// How far the particles on a device are behind (s, [`Self::record_particles`]).
+    particle_step: f32,
     /// The detail maps the ground, rocks and trunks draw with (#127).
     dressing: Dressing,
     /// render-engine's kit reader in this world: each kit texture uploaded once.
@@ -335,6 +349,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
 
     fn with_world(mut world: World) -> Self {
         let layers = Layers::new(&mut world);
+        let splashes = SplashLayer::new(&mut world);
         let shared_bytes = world.work().upload_bytes;
         Self {
             world,
@@ -349,6 +364,8 @@ impl<K: Ord + Copy> ChunkScene<K> {
             forest: None,
             rocks: None,
             figures: None,
+            splashes,
+            particle_step: 0.0,
             dressing: Dressing::default(),
             loader: Loader::default(),
             ground: None,
@@ -529,11 +546,33 @@ impl<K: Ord + Copy> ChunkScene<K> {
     }
 
     /// Shows a figure for each of `walkers`, animated `dt` seconds on ([`crate::figure`]); none
-    /// until their kits are here.
+    /// until their kits are here. In water they splash ([`crate::splash`]): a device's frame then
+    /// records [`Self::record_particles`].
     pub fn update_figures(&mut self, walkers: &[Walker], dt: f32) {
         if let Some(layer) = &mut self.figures {
             layer.update(&mut self.world, walkers, dt);
         }
+        let level = |x, z| water_level(&self.chunks, x, z);
+        let splashing = self.splashes.update(&mut self.world, walkers, level, dt);
+        if splashing && self.world.is_mirrored() {
+            self.world.mirror_step_particles(dt);
+        } else if splashing {
+            self.particle_step += dt;
+        }
+    }
+
+    /// Records the particles' step since the last frame, before the frame that draws them; for a
+    /// world on a device.
+    pub fn record_particles(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let dt = std::mem::take(&mut self.particle_step);
+        if dt > 0.0 {
+            self.world.step_particles(encoder, dt, None);
+        }
+    }
+
+    /// The splashes made so far.
+    pub fn splashes(&self) -> u64 {
+        self.splashes.made()
     }
 
     /// The people, once their kits are here.
@@ -793,11 +832,7 @@ impl<K: Ord + Copy> ChunkScene<K> {
     /// view from inside it with (`Viewport::set_water_volume`), every frame. WebGL 2 has no such
     /// view and takes [`crate::water::murk`].
     pub fn water_volume(&self, eye: Vec3) -> Option<WaterVolume> {
-        self.chunks
-            .values()
-            .filter(|resident| resident.shown.is_some())
-            .find_map(|resident| resident.water.as_ref()?.level(eye.x, eye.z))
-            .and_then(|level| water_volume(eye, level))
+        water_level(&self.chunks, eye.x, eye.z).and_then(|level| water_volume(eye, level))
     }
 
     /// The grass field's quality, when it draws the grass.

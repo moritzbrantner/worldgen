@@ -14,7 +14,7 @@ export { NoGraphicsBackendError };
  * - `webgpu`: render-engine on WebGPU (`apps/web-render` through render-engine-web), or nothing;
  *   a browser that cannot start it gets an error, not a silent fallback.
  * - `webgl2`: three-lighting, render-engine's WebGL 2 port, on three's `WebGLRenderer`.
- * - `auto`: WebGPU first, WebGL 2 when WebGPU cannot start (`selectBackend`'s order), with the
+ * - `auto`: try both backends in platform order, with the
  *   reason kept for the diagnostics.
  */
 export type RendererPreference = "auto" | "webgpu" | "webgl2";
@@ -22,10 +22,14 @@ export type RendererPreference = "auto" | "webgpu" | "webgl2";
 export const RENDERER_PREFERENCES: readonly RendererPreference[] = ["auto", "webgpu", "webgl2"];
 
 /** The backends a preference tries, in order. */
-export function backendOrder(preference: RendererPreference): readonly Backend[] {
+export function backendOrder(preference: RendererPreference, userAgent = ""): readonly Backend[] {
   switch (preference) {
     case "auto":
-      return ["webgpu", "webgl2"];
+      // Windows Firefox can start WebGPU yet draw foliage in place of the walker.
+      // An adapter probe cannot detect that. Keep explicit choices for retesting.
+      return /\bWindows NT\b/.test(userAgent) && /\bFirefox\//.test(userAgent)
+        ? ["webgl2", "webgpu"]
+        : ["webgpu", "webgl2"];
     case "webgpu":
       return ["webgpu"];
     case "webgl2":
@@ -49,7 +53,9 @@ export function startBackend<G, W>(
   init: { webgpu: () => Promise<G>; webgl2: () => Promise<W> },
   probes: Omit<NonNullable<Parameters<typeof selectBackend>[1]>, "backends"> = {},
 ): Promise<StartedBackend<G, W>> {
-  return selectBackend(init, { ...probes, backends: backendOrder(preference) });
+  const browser = probes.navigator ?? globalThis.navigator;
+  const userAgent = browser && "userAgent" in browser ? browser.userAgent : "";
+  return selectBackend(init, { ...probes, backends: backendOrder(preference, userAgent) });
 }
 
 export const BACKEND_LABELS: Readonly<Record<Backend, string>> = {

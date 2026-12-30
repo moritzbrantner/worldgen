@@ -3,7 +3,7 @@
 Against a built app (`bun run build`, then `bunx vite preview --port 4173`), on a machine with a GPU:
 
     uv run --with playwright --with pillow apps/web-three/scripts/figure-smoke.py \
-        --url http://localhost:4173/ --out artifacts/figure-smoke [--view X,Z,YAW,PITCH] [--lanes webgpu] \
+        --url http://localhost:4173/ --out artifacts/figure-smoke [--view X,Z,YAW,PITCH] [--browser firefox] [--lanes auto,webgpu,webgl2] \
         [--cliff X,Z,YAW,PITCH]
 
 For each lane it waits for the world and the figure's kits, then stands, strolls (`C`), runs,
@@ -53,7 +53,7 @@ def run_lane(browser, args, lane, cliff):
     page = browser.new_page(viewport={"width": 1280, "height": 720})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    case = {"lane": f"{lane} cliff" if cliff else lane, "shots": {}}
+    case = {"browser": args.browser, "lane": f"{lane} cliff" if cliff else lane, "shots": {}}
     out = args.out / lane
     out.mkdir(parents=True, exist_ok=True)
     place = f"view={args.view}" if args.view else "look=0,-10"
@@ -87,6 +87,9 @@ def run_lane(browser, args, lane, cliff):
                 && window.__worldgenLane.lane.pipelinesPending() === 0""",
             timeout=120_000, polling=500,
         )
+        case["backend"] = page.evaluate("window.__worldgenLane.lane.backend")
+        if lane != "auto":
+            assert case["backend"] == lane, case["backend"]
         page.wait_for_timeout(4000)
         if cliff:
             climb(page, shot)
@@ -169,11 +172,17 @@ def main():
     parser.add_argument(
         "--cliff", default="63,-79.5,0,-5", help="start of the climb, a cliff straight ahead"
     )
+    parser.add_argument("--browser", choices=("chromium", "firefox"), default="chromium")
     parser.add_argument("--lanes", default="webgpu,webgl2")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(args=WEBGPU_ARGS)
+        # A headed Firefox uses the platform's WebGPU availability and blocklist.
+        browser = (
+            playwright.firefox.launch(headless=False)
+            if args.browser == "firefox"
+            else playwright.chromium.launch(args=WEBGPU_ARGS)
+        )
         cases = [
             run_lane(browser, args, lane, cliff)
             for lane in args.lanes.split(",")

@@ -193,7 +193,7 @@ const STRINGS: Record<string, string> = {
   "settings.renderer_backend.label": "Renderer",
   "settings.renderer_backend.description":
     "How the browser draws the world. WebGPU shows the most detail; WebGL 2 works in more browsers. Automatic takes WebGPU where it starts. A change restarts the renderer and puts you back at the start.",
-  "settings.renderer_backend.choice.auto": "Automatic (WebGPU, or WebGL 2 without it)",
+  "settings.renderer_backend.choice.auto": "Automatic (WebGPU or WebGL 2)",
   "settings.renderer_backend.choice.webgpu": "WebGPU only",
   "settings.renderer_backend.choice.webgl2": "WebGL 2",
   "settings.group.light": "Light",

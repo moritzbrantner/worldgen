@@ -37,6 +37,25 @@ describe("backend selection (#123)", () => {
     expect(backendOrder("webgl2")).toEqual(["webgl2"]);
   });
 
+  test("automatic selection avoids corrupt geometry on Windows Firefox only", async () => {
+    const windows =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0";
+    const gpu = { requestAdapter: async () => ({}) };
+    const probes = { navigator: { userAgent: windows, gpu }, createCanvas: canvas(true) };
+    expect((await startBackend("auto", lanes, probes)).backend).toBe("webgl2");
+    expect((await startBackend("webgpu", lanes, probes)).backend).toBe("webgpu");
+    const fallback = await startBackend("auto", lanes, { ...probes, createCanvas: canvas(false) });
+    expect(fallback.backend).toBe("webgpu");
+    expect(fallback.attempts[0]?.backend).toBe("webgl2");
+    for (const userAgent of [
+      "Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.0.0 Safari/537.36",
+    ]) {
+      const other = { ...probes, navigator: { userAgent, gpu } };
+      expect((await startBackend("auto", lanes, other)).backend).toBe("webgpu");
+    }
+  });
+
   test("WebGPU starts where the browser has an adapter", async () => {
     const started = await startBackend("auto", lanes, {
       navigator: { gpu: { requestAdapter: async () => ({}) } },

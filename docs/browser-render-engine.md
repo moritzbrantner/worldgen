@@ -10,6 +10,12 @@ render-engine draws the browser's world (`apps/web-three`). render-engine's
   `MirroredWorld` in a worker, three-lighting's `WorldMirror` and `Lighting`;
   `src/render/mirrorLane.ts`, #193, render-engine#551).
 
+Automatic selection tries WebGL 2 first on Firefox for Windows. WebGPU can
+start there and still draw foliage in place of the player. To retest the
+workaround, compare `?renderer=webgpu&camera=behind` and
+`?renderer=webgl2&camera=behind` on the same seed. Check the walker, plants
+and shadows before restoring WebGPU first on that platform.
+
 Both lanes draw one composition, `crates/worldgen-scene` compiled to wasm
 (`apps/web-render`), which the native viewer draws too: the page hands either
 lane the same calls (`src/render/composition.ts`).

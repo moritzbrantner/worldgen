@@ -102,8 +102,11 @@ and stayed there. The roof's mesh had no eaves, and a chair was one box as high 
 - **The attic** is solid, so a body on the roof stays on it. Nobody fits under a table or a seat, so
   that room is filled too.
 - **`cave_*`** keeps the old mesh and its digests, for the physics probe.
-- **Not covered.** Potted plants and flowers are leaves only and stay walk-through. Window frames and
-  shutters stand up to 7 cm out of the wall's box.
+- **Windows.** A window's sill and shutters are one solid of 6 cm before the wall, from a metre up.
+  One body: a shutter each would leave a niche between them to catch on.
+- **Plants** are solid in their middle, 45 cm across: a body brushes through the outer leaves and
+  stops at the stem. The flowers on a table are too.
+- **`cave_*`** has neither, as it has no other solids.
 
 ![A house from outside, its table and its sofa in the collision view, before and after](acceptance/building-collision/before-after.jpg)
 

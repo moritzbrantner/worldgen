@@ -64,7 +64,8 @@ export interface RenderLane {
   /**
    * Work still on its way to the screen (#157): render-engine's async pipelines compiling on
    * WebGPU; on WebGL 2 the composition worker's calls not yet mirrored and three-lighting's
-   * programs compiling in the background. The river route waits for 0.
+   * programs compiling in the background; on both the kits still being fetched. The river route
+   * waits for 0.
    */
   pipelinesPending(): number;
   /** Counters and device details for the diagnostics, as plain JSON. */

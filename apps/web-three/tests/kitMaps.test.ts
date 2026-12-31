@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fetchKits, type KitReader } from "../src/render/compositionProtocol";
+import { KitDownloads, type KitReader } from "../src/render/compositionProtocol";
 import { KitMaps, kitWorkers, type KitMapCall, type KitMapWorker } from "../src/render/kitMaps";
 
 /** Workers that answer when told to, and what each was sent. */
@@ -54,6 +54,7 @@ test("a kit's KTX2 files reach the reader with their maps, before the kit is who
   const wanted = ["manifest.json", "a.ktx2", "broken.ktx2", "b.png"];
   const reader: KitReader = {
     kitReleases: () => ["kit"],
+    plantReleases: () => [],
     kitNeeds: () => wanted.filter((path) => !files.has(path)),
     addKitFile(_, path, bytes) {
       expect(bytes.length).toBe(4);
@@ -67,9 +68,8 @@ test("a kit's KTX2 files reach the reader with their maps, before the kit is who
   };
   let calls = 0;
   try {
-    await fetchKits(
+    await new KitDownloads(
       reader,
-      { root: server.url.href, forest: false, rocks: false, ground: false },
       () => false,
       () => {},
       {
@@ -77,7 +77,7 @@ test("a kit's KTX2 files reach the reader with their maps, before the kit is who
           calls++ ? null : { encoding: "bc7", width: 4, height: 4, levels: new Uint8Array(16) },
         add: (release, path) => log.push(`map ${release}/${path}`),
       },
-    );
+    ).read({ root: server.url.href, forest: false, rocks: false, ground: false });
   } finally {
     server.stop(true);
   }

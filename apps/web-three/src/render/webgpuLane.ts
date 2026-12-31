@@ -1,7 +1,7 @@
 import { NoToneMapping, SRGBColorSpace, Vector3, type PerspectiveCamera } from "three";
 import type { FarTerrainPart } from "../world/types";
 import { composedLane, type CompositionSink } from "./composition";
-import { fetchKits, payloadOf, type RenderModule } from "./compositionProtocol";
+import { KitDownloads, payloadOf, type RenderModule } from "./compositionProtocol";
 import { KitMaps, kitWorkers } from "./kitMaps";
 import { publishPlantFit } from "../world/plantFit";
 import { publishSceneryMeshes } from "./scenery";
@@ -74,11 +74,25 @@ export async function startWebGpuLane(
   const forward = new Vector3();
   let disposed = false;
 
+  // render-engine's kit reader reads every kit in the wasm (#193), its KTX2 maps transcoded
+  // in workers (render-engine#559), which stay for the plants later chunks grow.
+  let workers: KitMaps | null = null;
+  const kits = new KitDownloads(renderer, () => disposed, publishPlantFit, {
+    transcode: async (release, bytes) => {
+      const encoding = renderer.kitEncoding(release);
+      return encoding ? ((await workers?.transcode(bytes, encoding)) ?? null) : null;
+    },
+    add: (release, path, map) =>
+      renderer.addKitMap(release, path, map.encoding, map.width, map.height, map.levels),
+  });
+
   const sink: CompositionSink = {
     addChunk(id, arrays) {
       const before = renderer.uploadBytes();
       renderer.addChunk(id, payloadOf(module, arrays));
-      return renderer.uploadBytes() - before;
+      const bytes = renderer.uploadBytes() - before;
+      kits.more();
+      return bytes;
     },
     removeChunk(id) {
       renderer.removeChunk(id);
@@ -101,27 +115,12 @@ export async function startWebGpuLane(
     },
     clearFarTerrain: () => renderer.clearFarTerrain(),
     async readKits(choice) {
-      // render-engine's kit reader reads every kit in the wasm (#193), its KTX2 maps transcoded
-      // in workers (render-engine#559).
       const count = kitWorkers(window.location.search, navigator.hardwareConcurrency);
-      const workers = new KitMaps(
+      workers = new KitMaps(
         count,
         () => new Worker(new URL("./kitMaps.worker.ts", import.meta.url), { type: "module" }),
       );
-      const read = await fetchKits(
-        renderer,
-        { ...choice, root: choice.root.href },
-        () => disposed,
-        publishPlantFit,
-        {
-          transcode: async (release, bytes) => {
-            const encoding = renderer.kitEncoding(release);
-            return encoding ? workers.transcode(bytes, encoding) : null;
-          },
-          add: (release, path, map) =>
-            renderer.addKitMap(release, path, map.encoding, map.width, map.height, map.levels),
-        },
-      ).finally(() => workers.dispose());
+      const read = await kits.read({ ...choice, root: choice.root.href });
       if (!disposed) publishSceneryMeshes(renderer.sceneryCollisions());
       return read;
     },
@@ -196,7 +195,7 @@ export async function startWebGpuLane(
       return Promise.resolve();
     },
     pipelinesPending() {
-      return renderer.pipelinesCompiling();
+      return renderer.pipelinesCompiling() + kits.pending;
     },
     report(): LaneReport {
       return { backend: "webgpu", ...(JSON.parse(renderer.report()) as Record<string, unknown>) };
@@ -214,6 +213,7 @@ export async function startWebGpuLane(
     dispose() {
       if (disposed) return;
       disposed = true;
+      workers?.dispose();
       composed.dispose();
       renderer.stop();
     },

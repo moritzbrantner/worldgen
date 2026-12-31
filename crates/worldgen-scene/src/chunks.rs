@@ -35,7 +35,7 @@ use render_engine::{
 };
 use render_engine_kits::{Files, Kit, Loader};
 use worldgen_core::{NormalMap, settlements::WaySurface};
-use worldgen_forest::Plant;
+use worldgen_forest::{Model, Plant};
 use worldgen_meadow::{MeadowChunk, Quality as MeadowQuality};
 use worldgen_outpost::{BuildingPlacement, Tier};
 use worldgen_rocks::Rock;
@@ -615,6 +615,41 @@ impl<K: Ord + Copy> ChunkScene<K> {
             self.dressing.bark(),
             lod_scale,
         ));
+    }
+
+    /// Draws `models` of the forests' `kits` beside those drawn before, their levels switching at
+    /// the kits' distances times `lod_scale`: a page fetches a plant when a chunk first grows it.
+    /// Returns what could not be read, as [`Self::load_kits`]. Chunks accepted before take the new
+    /// models with [`Self::refresh_plants`].
+    pub fn load_plants(
+        &mut self,
+        kits: &Kits,
+        models: &BTreeSet<Model>,
+        lod_scale: f32,
+    ) -> Vec<String> {
+        let (kit, missing) =
+            ForestKit::load_models(&mut self.world, &mut self.loader, kits, models);
+        let bark = self.dressing.bark();
+        match &mut self.forest {
+            Some(layer) => layer.extend(&mut self.world, kit, bark),
+            None => {
+                self.forest = Some(ForestLayer::new(&mut self.world, kit, bark, lod_scale));
+            }
+        }
+        missing
+            .iter()
+            .map(|error| missing_kit(KitLayer::Forest, error))
+            .collect()
+    }
+
+    /// Draws the plants of `chunk`, accepted under `key`, whose models are here by now; its
+    /// meshes and everything else it shows stay.
+    pub fn refresh_plants(&mut self, key: K, chunk: &Chunk) {
+        let (plants, _) = chunk.scenery(self.forest.as_ref(), None);
+        if let Some(resident) = self.chunks.get_mut(&key) {
+            resident.forest_shown.clear(&mut self.world);
+            resident.plants = plants;
+        }
     }
 
     /// Whether the trees and shrubs are drawn from the kits (#155).

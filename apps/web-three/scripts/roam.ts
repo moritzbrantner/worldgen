@@ -16,7 +16,7 @@ import {
   spawn_point,
 } from "../src/generated/worldgen_wasm/worldgen_wasm";
 import * as render from "../src/generated/worldgen_web_render/worldgen_web_render";
-import { fetchKits } from "../src/render/compositionProtocol";
+import { KitDownloads } from "../src/render/compositionProtocol";
 import type { RockTable } from "../src/render/rocks";
 import { onSceneryMeshes, publishSceneryMeshes, type SceneryMeshes } from "../src/render/scenery";
 import { centreAboveFeet } from "../src/player/body";
@@ -69,12 +69,12 @@ async function readKits(): Promise<{ meshes: SceneryMeshes; fit: Float32Array }>
   const composition = new render.MirroredWorld({}, "medium", Number.POSITIVE_INFINITY, "rgba8");
   let fit = new Float32Array();
   const root = new URL("../public/kits/", import.meta.url).href;
-  const { errors } = await fetchKits(
+  const kits = new KitDownloads(
     composition,
-    { root, forest: true, rocks: true, ground: false },
     () => false,
     (read) => (fit = new Float32Array(read)),
   );
+  const { errors } = await kits.read({ root, forest: true, rocks: true, ground: false });
   if (errors.length) throw new Error(errors.join("\n"));
   publishSceneryMeshes(composition.sceneryCollisions());
   let meshes: SceneryMeshes = new Map();

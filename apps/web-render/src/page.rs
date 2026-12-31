@@ -346,6 +346,14 @@ impl WorldRenderer {
         })
     }
 
+    /// The releases of the plants the chunks grow that are not drawn yet
+    /// ([`Composition::plant_releases`]).
+    #[wasm_bindgen(js_name = plantReleases)]
+    pub fn plant_releases(&self) -> Vec<String> {
+        self.running
+            .with(|page, _| page.composition.plant_releases())
+    }
+
     /// Whether the trees and shrubs are drawn from their kits (#155): the page then tints the
     /// ground under them with their litter.
     #[wasm_bindgen(js_name = hasForest)]

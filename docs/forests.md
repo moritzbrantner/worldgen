@@ -24,6 +24,13 @@ are gone and the kits are required.
   there: a river valley has alder, oak and birch, the lowland oak and beech, the upland spruce and
   birch, dry country Scots pine and birch. A place therefore needs only part of the kits. Along a
   border two areas' woods mix over 80 m.
+- **Loading** (`apps/web-render/src/compose.rs`, `KitDownloads`). The page reads every forest kit's
+  manifest and descriptor first: they hold the plants' fit and what trees collide as. A model's
+  files follow when a chunk first grows it, and only the chunks that grow it take it up. Chunks
+  arrive about 200 m ahead of the player, so its trees are there before anyone is near. While the
+  player walks, a kit is asked for two models at a time, so that no frame reads many. A model that
+  cannot be fetched while the player walks is asked for again after the next chunk. The native
+  viewer reads all kits from disk at the start.
 - **Heights.** Above 8 m (`ROCK_LINE`), where the ground is bare rock and then snow, every tree is a
   spruce and every bush a juniper or holly, in any area. Nothing stands there in leaf. The first
   spruces grow up to 2 m of height below. Judge this with the grass on: without it (`--grass off`)

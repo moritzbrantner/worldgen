@@ -17,7 +17,7 @@ No variable is needed for ordinary use. A new one gets a row here.
 | `XDG_CACHE_HOME` | `~/.cache` | the native viewer (`pipeline_cache.rs`) | Where the [pipeline cache](native-render-engine.md#pipeline-cache-render-engine-391) is kept. |
 | `VIEWER`, `WORKERS`, `MODES`, `CUT_PIXELS` | `target/release/worldgen-wgpu-viewer`, `6`, `reference lod`, `1` | `apps/wgpu-viewer/scripts/valley-route.sh` | The [valley route](valley-route.md)'s binary, generation threads, modes and the cut's pixel error. |
 
-`WORLDGEN_COMMIT` is not a setting: `apps/worldgen-studio/build.rs` puts the commit into the
+`WORLDGEN_COMMIT` is not a setting: `crates/worldgen-plan/build.rs` puts the commit into the
 [producer](studio-producer.md)'s manifest with it.
 
 ## Tests
@@ -38,7 +38,7 @@ output, and review the difference.
 
 ## The fetched kits
 
-asset-tooling publishes the [required kits](ownership.md#rules-that-follow) as rolling releases.
+The [required kits](ownership.md#rules-that-follow) are rolling releases of moenarch-games/kit-nature, kit-places and kit-characters.
 The scripts `apps/web-three/scripts/fetch-*.sh` download them into
 `apps/web-three/public/kits/<release>` (the `outpost-kit` release into `outpost`):
 

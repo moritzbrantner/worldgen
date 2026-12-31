@@ -207,6 +207,7 @@ mod tests {
         let camera = Camera {
             eye: Vec3::Y,
             target: Vec3::ZERO,
+            up: Vec3::NEG_Z,
             fov_y: 1.0,
             near: 0.1,
             ev100: 0.0,

@@ -14,6 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::math::StableMath;
 use crate::{ChunkConfig, ChunkCoord, TerrainSurface};
 
 /// Height of the kit's walls above the placement's base, metres.
@@ -98,7 +99,7 @@ impl BuildingPlan {
         let span = if self.ridge_along_x() { depth } else { width };
         // The kit's roofs: 30° from the wall top over half the span, plus
         // the roof's thickness at the ridge.
-        WALL_TOP + span * 0.5 * (30.0_f32).to_radians().tan() + 0.185
+        WALL_TOP + span * 0.5 * (30.0_f32).to_radians().stable_tan() + 0.185
     }
 }
 
@@ -153,7 +154,7 @@ impl BuildingPlacement {
     /// world x and z.
     pub fn extent(&self) -> [f32; 2] {
         let [width, depth] = self.plan.footprint();
-        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = self.yaw.stable_sin_cos();
         let (sin, cos) = (sin.abs(), cos.abs());
         [width * cos + depth * sin, width * sin + depth * cos]
     }
@@ -218,7 +219,7 @@ impl BuildingPlacement {
     /// A point of the plan's frame (x, y, z from the footprint's centre on
     /// the base) in world space.
     pub fn to_world(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
-        let (sin, cos) = self.yaw().sin_cos();
+        let (sin, cos) = self.yaw().stable_sin_cos();
         let [px, py, pz] = self.position;
         [px + x * cos + z * sin, py + y, pz - x * sin + z * cos]
     }
@@ -234,7 +235,7 @@ pub const SOCLE_MIN: f32 = 0.02;
 
 /// Whether world `(x, z)` lies in a [`BuildingPlacement::clearing`].
 pub fn in_clearing(&[cx, cz, hx, hz, yaw]: &[f32; 5], x: f32, z: f32) -> bool {
-    let (sin, cos) = yaw.sin_cos();
+    let (sin, cos) = yaw.stable_sin_cos();
     let (dx, dz) = (x - cx, z - cz);
     // The inverse of `to_world`'s turn.
     let (local_x, local_z) = (dx * cos - dz * sin, dx * sin + dz * cos);
@@ -268,7 +269,7 @@ pub(crate) fn fit_building(
     let [first_x, first_z] = *spots.first()?;
     let mut best: Option<(f32, f32, BuildingPlacement)> = None;
     for &[x, z] in spots {
-        let distance = (x - first_x).hypot(z - first_z);
+        let distance = (x - first_x).stable_hypot(z - first_z);
         for &yaw in yaws {
             let placement = BuildingPlacement {
                 position: [x, 0.0, z],

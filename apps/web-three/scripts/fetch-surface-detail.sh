@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches asset-tooling's surface-detail set (its rolling release, followed by branch; asset-tooling
+# Fetches the shared surface-detail set (its rolling release, followed by branch; asset-tooling
 # #1007) for the ground and rock dressing (#127): tiling detail normal maps per material class in
 # KTX2 (UASTC) with the descriptor of their recommended scale and strength. The native viewer and
 # both browser lanes read public/kits/surface-detail; without it the viewer stops and the page

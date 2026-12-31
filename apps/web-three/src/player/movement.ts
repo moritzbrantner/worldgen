@@ -1,4 +1,5 @@
 import type { RapierCollider, RapierContext, RapierRigidBody } from "@react-three/rapier";
+import type { Water } from "../world/water";
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, CENTRE_ABOVE_FEET } from "./body";
 
 /**
@@ -129,6 +130,8 @@ const KNEES = 0.4;
 const WADING = 0.45;
 /** A climber this deep lets go of the face and swims (m). */
 const LETS_IN = 1.7;
+/** The current of no water. */
+const ASHORE = [0, 0] as const;
 
 const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
 const DOWN = { x: 0, y: -1, z: 0 };
@@ -229,6 +232,8 @@ export class WalkingBody {
   swimming: Swimming | null = null;
   /** How deep in water its feet are (m); 0 on dry land. */
   depth = 0;
+  /** How the water that carries it goes along x and z (m/s): the river's current, while it swims. */
+  adrift: readonly [number, number] = ASHORE;
   contacts: Contact[] = [];
   /**
    * Where the figure's feet go: the ground under the capsule when it stands, the foot of its length
@@ -261,8 +266,8 @@ export class WalkingBody {
     readonly rapier: Rapier,
     readonly world: PhysicsWorld,
     readonly body: RapierRigidBody,
-    /** The water's level at a place, null where there is none. */
-    readonly water: (x: number, z: number) => number | null = () => null,
+    /** The water at a place, null where there is none. */
+    readonly water: (x: number, z: number) => Water | null = () => null,
   ) {
     // Slimmer than the capsule, so that a wall it leans on is no ground.
     this.#sole = new rapier.Ball(CAPSULE_RADIUS * 0.9);
@@ -277,7 +282,9 @@ export class WalkingBody {
     this.velocity = [velocity.x, velocity.y, velocity.z];
     const sole = y - CENTRE_ABOVE_FEET;
     this.contacts = this.#touches(sole);
-    this.depth = Math.max(0, (this.water(x, z) ?? sole) - sole);
+    const water = this.water(x, z);
+    this.depth = Math.max(0, (water?.level ?? sole) - sole);
+    this.adrift = (this.swimming && water?.current) || ASHORE;
     if (velocity.y < JUMP_SPEED / 4) this.#rising = false;
     const ground = this.#rising ? null : this.#standsOn(x, y, z);
     if (ground) this.#propped = 0;
@@ -417,7 +424,7 @@ export class WalkingBody {
   /**
    * Swims `drive`'s way without gravity: over the water, and once it looks down far enough to
    * dive, under it, up and down as it looks. Water takes the speed of a fall; whoever fell in or
-   * ran off a bank and did not dive comes up again.
+   * ran off a bank and did not dive comes up again. The river carries it on top of its own way.
    */
   #swim(drive: Drive, seconds: number): void {
     const speed = swimSpeed(drive.speed);
@@ -436,12 +443,13 @@ export class WalkingBody {
       y = afloat;
     }
     const velocity = this.body.linvel();
+    const [east, south] = this.adrift;
     this.body.setGravityScale(0, false);
     this.body.setLinvel(
       {
-        x: damp(velocity.x, x * speed, seconds, WATER_RESPONSE),
+        x: damp(velocity.x, x * speed + east, seconds, WATER_RESPONSE),
         y: damp(velocity.y, y, seconds, WATER_RESPONSE),
-        z: damp(velocity.z, z * speed, seconds, WATER_RESPONSE),
+        z: damp(velocity.z, z * speed + south, seconds, WATER_RESPONSE),
       },
       true,
     );

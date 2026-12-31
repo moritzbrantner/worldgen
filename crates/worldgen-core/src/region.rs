@@ -41,6 +41,7 @@ use std::sync::{Arc, Mutex};
 use hash_kernels::stream_key;
 use serde::{Deserialize, Serialize};
 
+use crate::math::StableMath;
 use crate::{
     noise::{fbm, hash_2d, ridged_fbm, smooth, smoothstep},
     seeds::StableHash,
@@ -458,7 +459,7 @@ impl RegionContext {
         let wz = z + fbm(x * warp_scale + 31.7, z * warp_scale - 17.3, key(WARP_Z), 3) * warp;
 
         // Ridges run along the regional strike: stretched along it, spaced across it.
-        let (sin, cos) = self.strike.sin_cos();
+        let (sin, cos) = self.strike.stable_sin_cos();
         let along = wx * cos + wz * sin;
         let across = -wx * sin + wz * cos;
         let ridge = ridged_fbm(
@@ -553,7 +554,7 @@ impl RegionContext {
     pub fn sample(&self, x: f32, z: f32, height: f32) -> RegionSample {
         let (region, node) = self.coarse(x, z);
         let s = &self.settings;
-        let (sin, cos) = self.strike.sin_cos();
+        let (sin, cos) = self.strike.stable_sin_cos();
         // The strata rise across the strike.
         let plane = (-x * sin + z * cos) * s.strata_dip;
         let level = (height - plane) / s.strata_thickness;

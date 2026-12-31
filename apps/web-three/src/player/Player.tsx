@@ -26,6 +26,7 @@ import { Roamer } from "./roam";
 import { StuckWatch, type StuckEvent } from "./stuck";
 import { CameraBoom, EYES, playerView } from "./view";
 import { reviewViewParam, reviewViewRotation } from "../world/reviewView";
+import type { Water } from "../world/water";
 
 type PlayerProps = {
   spawn: [number, number, number];
@@ -34,8 +35,8 @@ type PlayerProps = {
   benchmark: BenchmarkRoute | null;
   /** Moves the player once per serial: a scoped regeneration rebuilt the ground under it. */
   relocate?: PlayerRelocation;
-  /** The water's level at a place, null where there is none. The same function for good. */
-  water: (x: number, z: number) => number | null;
+  /** The water at a place, null where there is none. The same function for good. */
+  water: (x: number, z: number) => Water | null;
 };
 
 export type PlayerRelocation = { serial: number; position: [number, number, number] };
@@ -266,6 +267,7 @@ export function Player({ spawn, onPosition, benchmark, relocate, water }: Player
     playerStatus.feet = walker.feet;
     playerStatus.climbing = walker.climbing;
     playerStatus.swimming = walker.swimming;
+    playerStatus.adrift = walker.adrift;
     playerStatus.depth = walker.depth;
     playerStatus.contacts = walker.contacts;
     playerStatus.holding = holding.current;

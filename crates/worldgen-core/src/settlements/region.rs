@@ -16,6 +16,7 @@ use super::rules::WayLevel;
 use super::rules::{PathRules, SettlementRules, SuitabilityRules};
 use super::ways::{Way, WayKind};
 use super::{Memo, Site};
+use crate::math::StableMath;
 use crate::{
     TerrainSurface,
     noise::{cell_units, smoothstep},
@@ -41,7 +42,7 @@ pub fn suitability(surface: &TerrainSurface, rules: &SuitabilityRules, x: f32, z
     let mut height = |x, z| surface.height_with(x, z, memo);
     let dx = height(x + probe, z) - height(x - probe, z);
     let dz = height(x, z + probe) - height(x, z - probe);
-    let slope = dx.hypot(dz) / (2.0 * probe);
+    let slope = dx.stable_hypot(dz) / (2.0 * probe);
     let flat = 1.0 - smoothstep(rules.flat[0], rules.flat[1], slope);
     let low = 1.0 - smoothstep(rules.low[0], rules.low[1], sample.height);
     let shore = surface.shore_with(x, z, memo).outside;
@@ -96,7 +97,7 @@ pub(crate) fn site(memo: &Memo, cell: [i32; 2]) -> Option<Site> {
     let room = (0..6)
         .map(|k| {
             let angle = k as f32 * std::f32::consts::TAU / 6.0;
-            let point = along(centre, [angle.cos(), angle.sin()], reach);
+            let point = along(centre, [angle.stable_cos(), angle.stable_sin()], reach);
             suitability(surface, &rules.suitability, point[0], point[1])
         })
         .sum::<f32>()
@@ -151,7 +152,7 @@ pub(crate) fn linked(memo: &Memo, a: [i32; 2], b: [i32; 2]) -> bool {
     let (Some(first), Some(second)) = (memo.site(a), memo.site(b)) else {
         return false;
     };
-    let distance = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+    let distance = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).stable_hypot(p[1] - q[1]);
     let ab = distance(first.centre, second.centre);
     if ab > memo.rules.roads.max_link {
         return false;
@@ -211,13 +212,13 @@ impl Road {
 /// 40°.
 pub(crate) fn gate(memo: &Memo, site: &Site, other: &Site) -> [f32; 2] {
     let d = direction(site.centre, other.centre);
-    dry_edge(memo, site.centre, d[1].atan2(d[0]), site.radius)
+    dry_edge(memo, site.centre, d[1].stable_atan2(d[0]), site.radius)
 }
 
 /// The point `radius` from `centre` towards `angle`, or the nearest dry one
 /// on that circle within 40° of it, the straight one where none is.
 pub(crate) fn dry_edge(memo: &Memo, centre: [f32; 2], angle: f32, radius: f32) -> [f32; 2] {
-    let at = |angle: f32| along(centre, [angle.cos(), angle.sin()], radius);
+    let at = |angle: f32| along(centre, [angle.stable_cos(), angle.stable_sin()], radius);
     for k in 0..=10 {
         for sign in [1.0, -1.0] {
             let point = at(angle + sign * (k as f32 * 4.0).to_radians());
@@ -264,7 +265,7 @@ pub(crate) fn road(memo: &Memo, a: [i32; 2], b: [i32; 2]) -> Option<Road> {
 pub(crate) fn corridor(rules: &SettlementRules, a: &Site, b: &Site) -> Bounds {
     let path = rules.roads.path;
     let reach = a.radius.max(b.radius);
-    let length = (b.centre[0] - a.centre[0]).hypot(b.centre[1] - a.centre[1]) + 2.0 * reach;
+    let length = (b.centre[0] - a.centre[0]).stable_hypot(b.centre[1] - a.centre[1]) + 2.0 * reach;
     let [share, least, most] = path.corridor;
     Bounds::around([a.centre, b.centre])
         .grow(reach + (length * share).clamp(least, most) + path.step * 2.0)
@@ -281,7 +282,7 @@ pub(crate) fn fords(surface: &TerrainSurface, points: &[[f32; 2]]) -> Vec<[f32; 
     let mut memo = WaterMemo::default();
     for pair in points.windows(2) {
         let [a, b] = [pair[0], pair[1]];
-        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let length = (b[0] - a[0]).stable_hypot(b[1] - a[1]);
         let steps = length.ceil().max(1.0) as usize;
         for k in 0..=steps {
             let t = k as f32 / steps as f32;
@@ -362,7 +363,7 @@ fn route_leg(
     from: [f32; 2],
     to: [f32; 2],
 ) -> Vec<[f32; 2]> {
-    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    let length = (to[0] - from[0]).stable_hypot(to[1] - from[1]);
     if length < rules.step * 3.0 {
         return vec![from, to];
     }
@@ -418,12 +419,12 @@ fn route_leg(
     let goal = [steps, 0];
     let metres = |a: [i32; 2], b: [i32; 2]| {
         let (p, q) = (point(a), point(b));
-        (p[0] - q[0]).hypot(p[1] - q[1])
+        (p[0] - q[0]).stable_hypot(p[1] - q[1])
     };
     // Each move's heading on the ground, for the cost of turning between
     // two: Galin et al.'s curvature term, which keeps the route from
     // following every ripple of the ground.
-    let heading = MOVES.map(|[i, j]| (j as f32 * rules.step).atan2(i as f32 * along_step));
+    let heading = MOVES.map(|[i, j]| (j as f32 * rules.step).stable_atan2(i as f32 * along_step));
     let turning = |from: usize, to: usize| {
         let turn = (heading[to] - heading[from]).rem_euclid(std::f32::consts::TAU);
         let turn = turn.min(std::f32::consts::TAU - turn);

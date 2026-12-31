@@ -1,6 +1,8 @@
 //! Plane geometry of the plan: bounds, oriented rectangles (plots) and
 //! polylines with a width (roads and streets), in world x and z.
 
+use crate::math::StableMath;
+
 use serde::Serialize;
 
 /// Axis-aligned bounds in world x and z.
@@ -75,13 +77,13 @@ impl Rect {
                 front_middle[1] - front[1] * half[1],
             ],
             half,
-            yaw: front[0].atan2(front[1]),
+            yaw: front[0].stable_atan2(front[1]),
         }
     }
 
     /// World `(x, z)` in the rectangle's frame.
     pub fn local(&self, [x, z]: [f32; 2]) -> [f32; 2] {
-        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = self.yaw.stable_sin_cos();
         let (dx, dz) = (x - self.centre[0], z - self.centre[1]);
         // The inverse of `world`'s turn, as `in_clearing`.
         [dx * cos - dz * sin, dx * sin + dz * cos]
@@ -89,7 +91,7 @@ impl Rect {
 
     /// A point of the rectangle's frame in the world.
     pub fn world(&self, [x, z]: [f32; 2]) -> [f32; 2] {
-        let (sin, cos) = self.yaw.sin_cos();
+        let (sin, cos) = self.yaw.stable_sin_cos();
         [
             self.centre[0] + x * cos + z * sin,
             self.centre[1] - x * sin + z * cos,
@@ -106,7 +108,7 @@ impl Rect {
         let [x, z] = self.local(point);
         (x.abs() - self.half[0])
             .max(0.0)
-            .hypot((z.abs() - self.half[1]).max(0.0))
+            .stable_hypot((z.abs() - self.half[1]).max(0.0))
     }
 
     pub fn corners(&self) -> [[f32; 2]; 4] {
@@ -184,14 +186,14 @@ pub fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     } else {
         0.0
     };
-    (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t)
+    (p[0] - a[0] - d[0] * t).stable_hypot(p[1] - a[1] - d[1] * t)
 }
 
 /// Distance from `p` to a polyline.
 pub fn polyline_distance(p: [f32; 2], points: &[[f32; 2]]) -> f32 {
     match points {
         [] => f32::INFINITY,
-        [only] => (p[0] - only[0]).hypot(p[1] - only[1]),
+        [only] => (p[0] - only[0]).stable_hypot(p[1] - only[1]),
         _ => points
             .windows(2)
             .map(|pair| segment_distance(p, pair[0], pair[1]))
@@ -258,7 +260,7 @@ pub fn chaikin(points: &[[f32; 2]], passes: u32) -> Vec<[f32; 2]> {
 
 pub fn direction(from: [f32; 2], to: [f32; 2]) -> [f32; 2] {
     let d = [to[0] - from[0], to[1] - from[1]];
-    let length = d[0].hypot(d[1]).max(1e-6);
+    let length = d[0].stable_hypot(d[1]).max(1e-6);
     [d[0] / length, d[1] / length]
 }
 
@@ -297,7 +299,7 @@ mod tests {
         assert!(rect.crosses([0.0, 5.0], [20.0, 5.0]));
         assert!(!rect.crosses([0.0, 20.0], [20.0, 20.0]));
         // A rectangle's front faces its yaw's direction.
-        let front = [0.6f32.sin(), 0.6f32.cos()];
+        let front = [0.6f32.stable_sin(), 0.6f32.stable_cos()];
         let behind = Rect::behind([0.0, 0.0], front, [3.0, 5.0]);
         let middle = behind.world([0.0, 5.0]);
         assert!(middle[0].abs() < 1e-4 && middle[1].abs() < 1e-4);

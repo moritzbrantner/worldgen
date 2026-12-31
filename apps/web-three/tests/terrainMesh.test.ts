@@ -71,11 +71,11 @@ function arrayTerrainMesh(world: ChunkSnapshot, debug: string | null) {
       const color =
         debug === "biome"
           ? [
-              [0.32, 0.52, 0.22],
-              [0.12, 0.36, 0.16],
+              [0.32, 0.48, 0.17],
+              [0.17, 0.33, 0.11],
               [0.55, 0.42, 0.18],
               [0.36, 0.38, 0.34],
-              [0.42, 0.52, 0.46],
+              [0.42, 0.5, 0.34],
             ][value ?? 0]
           : [((value ?? 0) + 1) / 2, 0.2, 1 - ((value ?? 0) + 1) / 2];
       colors[index * 4] = color?.[0] ?? 0;

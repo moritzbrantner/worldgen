@@ -521,12 +521,12 @@ fn ground_hash(chunk: &ChunkSnapshot) -> u64 {
 #[test]
 fn ground_channels_match_both_profiles() {
     for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-        (0x6fe9_df78_6f2c_25e9, 0xdef2_1547_d22a_a54e),
-        (0x0570_5f59_8cd4_d68b, 0xe9ab_fd0e_8232_c5cc),
-        (0x232c_a6f0_dfdf_542a, 0xf288_5880_0479_8dd0),
-        (0x80e2_66e7_1cd2_9ab1, 0x104e_2871_a065_a5df),
-        (0x57fc_4bd1_d8fa_a118, 0x6bec_259b_1c90_da50),
-        (0x670e_2b5e_69d5_3d0a, 0xbdca_2baf_95b1_215f),
+        (0x2083_e1cc_4cc0_1e66, 0x4189_e5d3_515b_d22e),
+        (0xda1b_1713_3b2d_4428, 0x1937_b914_3a8d_5d05),
+        (0x1579_e3d5_59b3_1a6c, 0xff21_688f_5ffd_b168),
+        (0xfb0f_f536_d7c3_a560, 0xa74c_9b6c_ab24_9cb2),
+        (0x57fc_4bd1_d8fa_a118, 0xc000_99e3_231e_8c5b),
+        (0xdfdf_3b05_4f75_ce5f, 0x58ff_25c5_1a94_d839),
     ]) {
         let world = WorldConfig::from_seed_text(seed);
         let coord = ChunkCoord::new(coord.0, coord.1);
@@ -569,7 +569,7 @@ fn reference_samples_match_the_graded_world() {
             64.0,
             16,
             0x8275_3a72_af44_4d28,
-            Some(0x609a_c733_8a05_93b8),
+            Some(0x3699_35d5_3f0f_7efb),
         ),
         (
             "same seed",
@@ -577,7 +577,7 @@ fn reference_samples_match_the_graded_world() {
             37.5,
             7,
             0x4aff_e27a_45d4_215f,
-            Some(0x34c9_6631_442f_48c3),
+            Some(0xc079_f415_5286_72f0),
         ),
         (
             "finite demo",
@@ -593,7 +593,7 @@ fn reference_samples_match_the_graded_world() {
             120.0,
             48,
             0x3c2e_9c0d_e176_5645,
-            Some(0xf9e7_b2f0_4f98_fd32),
+            Some(0x8330_4b2f_fa0a_832e),
         ),
         ("same seed", (6, 3), 64.0, 16, 0x92b2_bb53_e963_3730, None),
         ("same seed", (-6, -3), 64.0, 16, 0x9654_32eb_de7b_fd29, None),
@@ -644,12 +644,12 @@ fn default_output_matches_its_golden_hash() {
     assert_eq!(
         hashes,
         [
-            0x609a_c733_8a05_93b8,
-            0x34c9_6631_442f_48c3,
-            0x575f_d1d3_dc2e_7d81,
-            0xf9e7_b2f0_4f98_fd32,
-            0xb8c8_dc04_93e6_49b8,
-            0x8ffa_d468_8a77_121f,
+            0x3699_35d5_3f0f_7efb,
+            0xc079_f415_5286_72f0,
+            0xee0d_5d3c_953f_58e9,
+            0x8330_4b2f_fa0a_832e,
+            0x0a23_3cc9_954f_79b8,
+            0x68e9_c8c8_27da_1c1a,
         ],
         "default chunk output drifted from its fixture"
     );
@@ -659,7 +659,7 @@ fn default_output_matches_its_golden_hash() {
     hash_floats(&mut hash, &demo.colors);
     hash_floats(&mut hash, &demo.spawn);
     assert_eq!(
-        hash, 0xf81d_70f3_65e8_fa80,
+        hash, 0xc4b7_7225_9d33_ad4c,
         "default demo world drifted from its fixture"
     );
 }
@@ -677,12 +677,12 @@ fn valley_output_matches_its_golden_hash() {
     assert_eq!(
         chunks,
         [
-            0x5d84_2c09_7a64_0319,
-            0x6089_53b9_201b_bf48,
-            0x2f99_b87a_7519_823e,
-            0xb8f9_a875_4bd8_be29,
-            0xc273_7fad_d526_4770,
-            0x55ec_c946_7abb_e85f
+            0x175b_6e24_e5fc_61d1,
+            0x0c0a_f518_41dd_3cc1,
+            0xfe7f_21f2_6f1c_cf42,
+            0x9eb3_a5fe_fb26_b438,
+            0x5299_7226_a8a9_fc9b,
+            0xd42e_1180_8eae_fe13
         ],
         "valley chunk output changed"
     );
@@ -703,5 +703,5 @@ fn valley_output_matches_its_golden_hash() {
             fnv1a(&mut hash, &index.to_le_bytes());
         }
     }
-    assert_eq!(hash, 0x1f8c_b20f_c2f2_df1a, "valley detail output changed");
+    assert_eq!(hash, 0xa71b_26f1_02d6_ac3d, "valley detail output changed");
 }

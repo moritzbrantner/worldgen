@@ -175,6 +175,13 @@ const GRAVEL: [f32; 3] = [0.40, 0.37, 0.31];
 /// Silt on the deeper bed.
 const SILT: [f32; 3] = [0.30, 0.27, 0.20];
 
+/// Earth where the grass thins out on a slope: the hue of the soil in the ground's textures.
+const EARTH: [f32; 3] = [0.31, 0.26, 0.16];
+/// Rock on steep slopes and the heights, and snow above it.
+const ROCK: [f32; 3] = [0.39, 0.38, 0.34];
+const SNOW: [f32; 3] = [0.72, 0.73, 0.70];
+const SNOW_LINE: f32 = 12.0;
+
 pub(crate) fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
@@ -190,8 +197,8 @@ pub(crate) fn bank_wetness(height: f32, water_depth: f32, shore: &ShoreSample) -
 }
 
 /// What the ground at a vertex is made of besides soil and grass (#127), each
-/// in `0..=1`: exposed rock where [`terrain_color`] paints rock (steep slopes
-/// and the heights), and bank gravel where [`shore_color`] lays gravel (the
+/// in `0..=1`: exposed rock, as much as [`terrain_color`] paints
+/// ([`exposed_rock`]), and bank gravel where [`shore_color`] lays gravel (the
 /// bed, the waterline), each softened across its
 /// threshold so the textures blend.
 pub(crate) fn ground_layers(
@@ -203,7 +210,7 @@ pub(crate) fn ground_layers(
     if water_depth > 0.0 {
         return [0.0, 1.0];
     }
-    let rock = smoothstep(1.0, 1.4, slope).max(smoothstep(7.0, 8.5, height));
+    let rock = exposed_rock(height, slope);
     let near = smoothstep(4.0, 0.5, shore.outside);
     let gravel = smoothstep(0.5, 0.05, height - shore.level) * near;
     [rock * (1.0 - gravel), gravel]
@@ -231,28 +238,34 @@ pub(crate) fn shore_color(
     mix(color, GRAVEL, gravel).map(|channel| channel * (1.0 - 0.4 * wet))
 }
 
+/// How much of the ground is bare rock: all of it on steep slopes and the heights.
+fn exposed_rock(height: f32, slope: f32) -> f32 {
+    smoothstep(1.0, 1.4, slope).max(smoothstep(7.0, 8.5, height))
+}
+
 pub(crate) fn terrain_color(height: f32, slope: f32, biome: Biome) -> [f32; 3] {
-    bare_ground_color(height, slope).unwrap_or_else(|| biome_ground_color(biome))
+    ground_color(height, slope, biome_ground_color(biome))
 }
 
-/// The colour of ground no biome covers: snow on the heights, rock on them
-/// and on steep slopes. Beaches follow local shore distance.
-pub(crate) fn bare_ground_color(height: f32, slope: f32) -> Option<[f32; 3]> {
-    if height > 12.0 {
-        return Some([0.72, 0.73, 0.70]);
+/// The ground's colour where its biome is `covered`: earth on slopes, over the range on which the
+/// meadow's grasses thin out (`scatter::settings`), then rock, there and on the heights, and snow
+/// on top. Beaches follow local shore distance.
+pub(crate) fn ground_color(height: f32, slope: f32, covered: [f32; 3]) -> [f32; 3] {
+    if height > SNOW_LINE {
+        return SNOW;
     }
-    if height > 8.0 || slope > 1.35 {
-        return Some([0.39, 0.38, 0.34]);
-    }
-    None
+    let earth = mix(covered, EARTH, smoothstep(0.7, 1.1, slope));
+    mix(earth, ROCK, exposed_rock(height, slope))
 }
 
+/// The greens keep to the hue of the meadow's grass (render-engine's `GrassSpecies::ground_color`),
+/// which stands on them: with more blue, ground without grass came out minty over its brown texture.
 fn biome_ground_color(biome: Biome) -> [f32; 3] {
     match biome {
-        Biome::Plains => [0.32, 0.52, 0.22],
-        Biome::Forest => [0.12, 0.36, 0.16],
+        Biome::Plains => [0.32, 0.48, 0.17],
+        Biome::Forest => [0.17, 0.33, 0.11],
         Biome::Drylands => [0.55, 0.42, 0.18],
         Biome::Alpine => [0.36, 0.38, 0.34],
-        Biome::Tundra => [0.42, 0.52, 0.46],
+        Biome::Tundra => [0.42, 0.50, 0.34],
     }
 }

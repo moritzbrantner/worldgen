@@ -143,20 +143,39 @@ the ways, which the chunks add to their own vertices ([settlements](settlements.
   `poses` at `framesPerSecond` for `seconds`, each a `position` with `yaw` (from +x towards +z) and
   `pitch` in radians, and `stills`, the named frames.
 
-The same request gives the same bytes from one build. Across targets the surface's quantization
-boundary applies ([terrain surface](terrain-surface.md)).
+The same request gives the same bytes from one revision, native or in a browser. `bun
+scripts/plan-parity.ts` checks it, also in CI.
+
+## In a browser
+
+`crates/worldgen-plan-wasm` is the same producer as WebAssembly, for a page without a server. Build it
+with `wasm-pack build crates/worldgen-plan-wasm --release --target web --out-dir DIR`. The module is
+0.9 MB.
+
+```js
+import init, { produce } from "./worldgen_plan_wasm.js";
+
+await init();
+const plan = produce(JSON.stringify(request)); // throws what the command prints to stderr
+const manifest = JSON.parse(plan.manifest);
+const minimap = plan.file(manifest.files.minimap.path); // Uint8Array
+plan.free();
+```
+
+`produce` runs until it is done, about as long as the command, so call it in a worker. To cancel a run,
+terminate the worker.
 
 ## Adding an output
 
 Write a function from `World` (the surface, the settlement rules and the grid) to the file's
-`Content` in `apps/worldgen-studio/src/outputs.rs`, and list it in `OUTPUTS` with its manifest key
+`Content` in `crates/worldgen-plan/src/outputs.rs`, and list it in `OUTPUTS` with its manifest key
 and file name. `facts` are the extra fields of its manifest entry. Digests, writing and the manifest
 follow. Generation belongs in `worldgen-core`; the function only encodes what it returns.
 
 A new field of the settlement or the biome rules is part of the request without further code; give it
 a range in `crates/worldgen-core/src/settlements/rules/json.rs` or in `BiomeRules::check`. A new rule
 set takes its overrides, ranges and errors from `crates/worldgen-core/src/rules.rs`. Another setting
-goes into `Request` in `src/request.rs`, and is applied in `Request::world`.
+goes into `Request` in `crates/worldgen-plan/src/request.rs`, and is applied in `Request::world`.
 
 ## Limits
 

@@ -10,6 +10,7 @@
 
 use serde::Serialize;
 
+use crate::math::StableMath;
 use crate::{TerrainSurface, WorldConfig};
 
 /// Frames per second of the route's clock.
@@ -36,9 +37,9 @@ impl RoutePose {
     /// The unit view direction.
     pub fn forward(&self) -> [f32; 3] {
         [
-            self.yaw.cos() * self.pitch.cos(),
-            self.pitch.sin(),
-            self.yaw.sin() * self.pitch.cos(),
+            self.yaw.stable_cos() * self.pitch.stable_cos(),
+            self.pitch.stable_sin(),
+            self.yaw.stable_sin() * self.pitch.stable_cos(),
         ]
     }
 }
@@ -168,7 +169,7 @@ pub fn river_route_over(surface: &TerrainSurface) -> Vec<RoutePose> {
             // Downstream along the axis: the tangent of the centre line.
             let (ahead, _) = along(z + 24.0);
             let (behind, _) = along(z - 24.0);
-            let yaw = (48.0_f32).atan2(ahead - behind) + lerp(a.turn, b.turn);
+            let yaw = (48.0_f32).stable_atan2(ahead - behind) + lerp(a.turn, b.turn);
             let x = centre + lerp(a.across, b.across);
             RoutePose {
                 position: [x, water + lerp(a.above, b.above), z],

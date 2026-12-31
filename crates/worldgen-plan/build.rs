@@ -5,7 +5,7 @@
 use std::process::Command;
 
 /// What decides the output's bytes besides the request.
-const SOURCES: [&str; 3] = ["../../crates/worldgen-core/src", "../../Cargo.lock", "src"];
+const SOURCES: [&str; 3] = ["../worldgen-core/src", "../../Cargo.lock", "src"];
 
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;

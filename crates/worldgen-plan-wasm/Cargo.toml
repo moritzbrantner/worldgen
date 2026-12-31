@@ -1,0 +1,15 @@
+[package]
+name = "worldgen-plan-wasm"
+description = "worldgen-plan for a browser: procgen-studio's page runs a Worldgen graph with it (docs/studio-producer.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+worldgen-plan = { path = "../worldgen-plan" }

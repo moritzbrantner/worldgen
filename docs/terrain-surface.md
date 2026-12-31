@@ -25,7 +25,7 @@ Before #86, normals and slope came from the natural height while vertices used t
 
 ## Precision
 
-Samples are bit-reproducible for one build target. Cross-target (native vs `wasm32`) bit identity is not claimed; offline gameplay artifacts store lattice indices and millimetre heights (`quantize_height`, exact round trip within ±8,192 units) instead of resampling.
+Samples are bit-reproducible, also between native and `wasm32` builds: the core takes its sines, angles, powers and lengths from `math.rs` (#298), and CI compares the two over the [Studio producer](studio-producer.md)'s maps and routes. Offline gameplay artifacts store lattice indices and millimetre heights (`quantize_height`, exact round trip within ±8,192 units) instead of resampling.
 
 `cargo run --release -p worldgen-core --example surface_bench` prints per-call costs, the demo chunk time and the largest mesh-vs-field difference. On the 2026-12-01 development machine: `height` about 0.55 µs, `sample` 1.0 µs, `gradient` 2.2 µs, demo chunk 56 ms (main before #86: 56 ms). Between lattice points the mesh departs from the field by up to 0.62 units at the demo step (240/128) and 0.34 at half that step on smooth ground; at carved banks and biome borders the field itself has steps, so the difference stays near 1.4 units at any step.
 

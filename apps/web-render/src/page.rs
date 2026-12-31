@@ -138,12 +138,13 @@ impl App for Page {
             .viewport
             .set_water_volume(state.scene.water_volume(self.view.eye));
         let composed = now();
-        gpu.renderer
-            .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
-        let prepared = now();
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        state.scene.record_particles(&mut encoder);
+        gpu.renderer
+            .prepare(&mut state.viewport, state.scene.world(), &scene, &[]);
+        let prepared = now();
         let encoded = gpu.renderer.encode(
             &mut encoder,
             &state.viewport,

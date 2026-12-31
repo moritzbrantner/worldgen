@@ -1,9 +1,16 @@
 # shellcheck shell=bash
-# Fetching one of asset-tooling's rolling releases, for the fetch-*.sh scripts beside this file,
-# which source it. It alone names the repository the kits come from and the directory they go to;
+# Fetching one of the rolling releases of the shared kits, for the fetch-*.sh scripts beside this file,
+# which source it. It alone names the repositories the kits come from and the directory they go to;
 # each script names its releases, their tars and where their descriptor is.
 
-kit_releases="https://github.com/moritzbrantner/asset-tooling/releases/download"
+# The repository of moenarch-games that has RELEASE.
+kit_repository() {
+  case "$1" in
+    humanoid-*) echo kit-characters ;;
+    outpost-kit) echo kit-places ;;
+    *) echo kit-nature ;;
+  esac
+}
 # The page serves this directory and the native viewer reads it (`fetched_dir` in
 # crates/worldgen-scene/src/kits.rs), one directory per release.
 kit_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/public/kits"
@@ -14,7 +21,7 @@ kit_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/public/kits"
 # `actual` (the tar's sha256) for the caller.
 fetch_release() {
   local release="$1" tar="$2" expected
-  base="$kit_releases/$release"
+  base="https://github.com/moenarch-games/$(kit_repository "$release")/releases/download/$release"
   out="$kit_root/${3:-$release}"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT

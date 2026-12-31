@@ -18,6 +18,7 @@ mod interiors;
 mod land_use;
 mod landform;
 mod map;
+mod math;
 mod noise;
 mod normal_map;
 mod region;
@@ -121,8 +122,8 @@ pub use seeds::{
 pub use settlements::{SettlementPlan, SettlementRules, chunk_plan};
 pub use spawn::{SPAWN_CLEARANCE, SPAWN_FOOTPRINT, spawn_point};
 pub use surface::{
-    FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, ShoreSample, SurfaceGradient, SurfaceSample,
-    SurfaceSource, TerrainSurface, WaterSample, dequantize_height, interpolate_cell,
+    FinalSurface, GRADIENT_EPSILON, HEIGHT_QUANTUM, RIVER_SPEED, ShoreSample, SurfaceGradient,
+    SurfaceSample, SurfaceSource, TerrainSurface, WaterSample, dequantize_height, interpolate_cell,
     lattice_coordinate, quantize_height, river_fall,
 };
 pub use valley::{

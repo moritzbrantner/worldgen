@@ -38,6 +38,7 @@ use super::rules::{
     Profile, Prop, SettlementRules, Spot, TreeKind, WayStyle, WaySurface,
 };
 use super::ways::{Way, WayKind};
+use crate::math::StableMath;
 use crate::{ATTACHED_REACH, TreeSpecies, noise::cell_units};
 
 /// One part of a plot (#268): its use and its ground, an oriented rectangle
@@ -91,12 +92,12 @@ impl PlotBoundary {
         for &[a, b] in &self.runs {
             let (start, end) = (self.point(rect, a, inset), self.point(rect, b, inset));
             let along = [end[0] - start[0], end[1] - start[1]];
-            let edge = along[0].hypot(along[1]);
+            let edge = along[0].stable_hypot(along[1]);
             let Some((count, scale)) = fit_run(edge, length, stretch) else {
                 continue;
             };
             // Its +x along the run: the turn whose plan +x faces `along`.
-            let yaw = (-along[1]).atan2(along[0]);
+            let yaw = (-along[1]).stable_atan2(along[0]);
             for k in 0..count {
                 let t = k as f32 / count as f32;
                 segments.push(Segment {

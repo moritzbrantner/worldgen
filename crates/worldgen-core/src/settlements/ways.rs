@@ -25,6 +25,7 @@ use serde::Serialize;
 
 use super::geometry::{Bounds, Rect, polyline_distance};
 use super::rules::{WayStyle, WaySurface};
+use crate::math::StableMath;
 use crate::{TerrainSurface, noise::smoothstep};
 
 /// What a way is.
@@ -138,7 +139,7 @@ impl Way {
         for (k, point) in points.iter().enumerate() {
             if k > 0 {
                 let before = points[k - 1];
-                total += (point[0] - before[0]).hypot(point[1] - before[1]);
+                total += (point[0] - before[0]).stable_hypot(point[1] - before[1]);
             }
             lengths.push(total);
         }
@@ -167,7 +168,7 @@ impl Way {
         for k in 0..=steps {
             let s = (k as f32).min(length);
             let p = self.at(s);
-            let out = (p[0] - centre[0]).hypot(p[1] - centre[1]) / radius.max(1.0);
+            let out = (p[0] - centre[0]).stable_hypot(p[1] - centre[1]) / radius.max(1.0);
             let surface = self.style.surface_at(out);
             match surfaces.last_mut() {
                 Some((span, last)) if *last == surface => span[1] = s,
@@ -254,7 +255,7 @@ impl Way {
         for (k, pair) in self.points.windows(2).enumerate() {
             let [a, b] = [pair[0], pair[1]];
             let d = [b[0] - a[0], b[1] - a[1]];
-            let length = d[0].hypot(d[1]);
+            let length = d[0].stable_hypot(d[1]);
             if length <= 0.0 {
                 continue;
             }
@@ -262,7 +263,7 @@ impl Way {
             let raw = (point[0] - a[0]) * t[0] + (point[1] - a[1]) * t[1];
             let along = raw.clamp(0.0, length);
             let foot = [a[0] + t[0] * along, a[1] + t[1] * along];
-            let distance = (point[0] - foot[0]).hypot(point[1] - foot[1]);
+            let distance = (point[0] - foot[0]).stable_hypot(point[1] - foot[1]);
             if distance < best.distance {
                 let s = side(t);
                 let beyond = if k == 0 && raw < 0.0 {
@@ -301,7 +302,7 @@ impl Way {
         let off = self.style.off_surface(p.across);
         // Beyond an end: as far off as across it, and on past the end.
         let off = if p.beyond > 0.0 {
-            p.beyond.hypot(off.max(0.0))
+            p.beyond.stable_hypot(off.max(0.0))
         } else {
             off
         };
@@ -376,7 +377,7 @@ impl Way {
             self.at((s + 0.75).min(length)),
         );
         let d = [b[0] - a[0], b[1] - a[1]];
-        let n = d[0].hypot(d[1]);
+        let n = d[0].stable_hypot(d[1]);
         if n > 1e-6 {
             [d[0] / n, d[1] / n]
         } else {
@@ -387,7 +388,7 @@ impl Way {
     /// The first point along it `radius` from `centre`, if it reaches that
     /// far out.
     pub(crate) fn reaching(&self, centre: [f32; 2], radius: f32) -> Option<[f32; 2]> {
-        let distance = |p: [f32; 2]| (p[0] - centre[0]).hypot(p[1] - centre[1]);
+        let distance = |p: [f32; 2]| (p[0] - centre[0]).stable_hypot(p[1] - centre[1]);
         for pair in self.points.windows(2) {
             let [a, b] = [pair[0], pair[1]];
             let (da, db) = (distance(a), distance(b));

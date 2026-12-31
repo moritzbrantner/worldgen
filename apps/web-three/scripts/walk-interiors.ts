@@ -181,6 +181,15 @@ function walkAll(seed: string): void {
           const wall = player.push(0, -1, speed, 1.5);
           assert(wall.v >= front + 0.32, `in the wall at ${wall.v}: ${what}`);
         }
+        // Pressed against the front it runs on past the window's sill and shutters.
+        for (const speed of [1.6, 8, 13]) {
+          player.put([1, front + 0.6], 0.4);
+          const from = player.push(0, -1, speed, 0.5);
+          const seconds = 0.4 + 2 / speed;
+          const past = player.push(0.9, -0.43, speed, seconds).u - from.u;
+          const free = 0.9 * speed * seconds;
+          assert(past > 0.75 * free, `held at the window, ${past} of ${free} m: ${what}`);
+        }
         // Across the aisle to the dining table or the forge's workbench.
         player.put([0, b.plan === "smithy" ? -2.5 : -0.42], 0.1);
         const table = player.push(-1, 0, 8, 1);

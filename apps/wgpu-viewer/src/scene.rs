@@ -479,6 +479,7 @@ pub fn world_scene(
     let camera = Camera {
         eye,
         target: eye + forward,
+        up: Vec3::Y,
         fov_y: FOV_Y_DEGREES.to_radians(),
         near: NEAR,
         ev100: light.ev100,
@@ -495,6 +496,7 @@ pub fn plain_scene(eye: Vec3, forward: Vec3) -> Scene {
         camera: Camera {
             eye,
             target: eye + forward,
+            up: Vec3::Y,
             fov_y: FOV_Y_DEGREES.to_radians(),
             near: NEAR,
             ev100: 14.5,
@@ -851,5 +853,54 @@ mod tests {
         scene.show(&next.keys);
         assert_eq!(scene.uncovered(&next), 0);
         assert_ne!(sample(&scene), empty);
+    }
+
+    /// Who falls into water throws it up: on a device the drops and the froth are simulated by the
+    /// step each frame records, and gone once they have fallen back and faded.
+    #[test]
+    fn a_fall_into_water_makes_particles_that_go_again() {
+        use worldgen_scene::figure::Walker;
+        let Some(headless) = headless() else { return };
+        let renderer = headless.renderer();
+        let mut scene = worldgen_scene::chunks::ChunkScene::new(renderer);
+        let lake = MeshData {
+            positions: [(-9.0, -9.0), (9.0, -9.0), (-9.0, 9.0), (9.0, 9.0)]
+                .map(|(x, z)| Vec3::new(x, 0.0, z))
+                .to_vec(),
+            normals: vec![Vec3::Y; 4],
+            uvs: vec![glam::Vec2::ZERO; 4],
+            colors: vec![Vec4::ONE; 4],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            ..MeshData::default()
+        };
+        let chunk = worldgen_scene::chunks::Chunk {
+            water: Some(lake),
+            ..Default::default()
+        };
+        scene.accept(0, &chunk);
+        scene.set_shown(0, true);
+        let mut frame = |height: f32| {
+            let walker = Walker {
+                feet: Vec3::Y * height,
+                velocity: Vec3::NEG_Y * 9.0,
+                grounded: false,
+                climbing: None,
+                swims: None,
+            };
+            scene.update_figures(&[walker], 1.0 / 30.0);
+            let mut encoder = renderer
+                .device()
+                .create_command_encoder(&Default::default());
+            scene.record_particles(&mut encoder);
+            renderer.queue().submit([encoder.finish()]);
+            let alive = pollster::block_on(scene.world().read_alive_particles());
+            alive.iter().map(|(_, count)| count).sum::<u32>()
+        };
+        assert_eq!(frame(0.2), 0);
+        assert!(frame(-0.1) > 300);
+        for _ in 0..40 {
+            frame(-1.0);
+        }
+        assert_eq!(frame(-1.0), 0);
     }
 }

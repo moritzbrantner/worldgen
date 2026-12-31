@@ -8,7 +8,7 @@ does not follow them yet.
 
 | What | Owner | Where |
 | --- | --- | --- |
-| Models: meshes, textures, levels of detail, crowns, collision proxies | asset-tooling | its Blender recipes, published as kits (rolling releases, `docs/kit-standard.md` there) |
+| Models: meshes, textures, levels of detail, crowns, collision proxies | asset-tooling | its Blender recipes, published as the kits of moenarch-games/kit-nature, kit-places and kit-characters (rolling releases, `docs/kit-standard.md` there) |
 | Blender geometry-node workflows | asset-tooling | `adapters/blender/` and its node-group library; Blender authors, asset-tooling prepares, reviews and exports |
 | An asset's look: colours, card density, the crown core, switch distances, attach points | asset-tooling | the recipe's parameters and the kit descriptor |
 | Reading a kit: glTF, KTX2 and the descriptor into meshes, materials and level chains | render-engine | `render-engine-kits` (Rust) and three-lighting's `kits` module (WebGL 2), checked against the same fixtures (render-engine#347) |

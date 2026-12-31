@@ -38,7 +38,7 @@ output, and review the difference.
 
 ## The fetched kits
 
-asset-tooling publishes the [required kits](ownership.md#rules-that-follow) as rolling releases.
+The [required kits](ownership.md#rules-that-follow) are rolling releases of moenarch-games/kit-nature, kit-places and kit-characters.
 The scripts `apps/web-three/scripts/fetch-*.sh` download them into
 `apps/web-three/public/kits/<release>` (the `outpost-kit` release into `outpost`):
 

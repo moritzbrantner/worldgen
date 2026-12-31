@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches asset-tooling's greyhaven-terrain set (its rolling release, followed by branch) for the
+# Fetches the shared greyhaven-terrain set (its rolling release, followed by branch) for the
 # textured ground (#127, docs/ground-dressing.md): scanned CC0 ground materials (grass, forest
 # litter, gravel, rock and others) in KTX2, colour with height in alpha, normal and ARM, and the
 # terrain descriptor of each layer's tile size and mean colour. The native viewer and both browser

@@ -1,7 +1,7 @@
 //! Which model a tree or shrub takes, and its scale, turn and tint: pure functions of the placement.
 
 use glam::{Mat4, Quat, Vec3};
-use worldgen_core::{TreeSpecies, WorldInstance};
+use worldgen_core::{ROCK_LINE, TreeSpecies, WorldInstance};
 
 use crate::{
     ENTRIES, Model,
@@ -138,12 +138,14 @@ const SHRUB_NEIGHBOURHOOD: f32 = 9.0;
 /// A shrub's plant: a woodland bush, chosen by the nearest tree within
 /// [`SHRUB_NEIGHBOURHOOD`] of it: juniper or holly under conifers, elder or hazel by alders
 /// (damp ground), hazel or bramble by birches, holly or hazel under oaks and beeches, and in the
-/// open hawthorn, bramble or elder. Each kind's two variants alternate by a hash; the kit's
-/// bushes are life-sized, so they are scaled 0.75 to 1.2.
+/// open hawthorn, bramble or elder. On the rocky and snowy heights it is always one of the
+/// evergreens, juniper or holly. Each kind's two variants alternate by a hash; the kit's bushes
+/// are life-sized, so they are scaled 0.75 to 1.2.
 pub fn plant_shrub(shrub: &WorldInstance, trees: &[WorldInstance]) -> Plant {
     // worldgen-core's shrub scale: 0.24 + size · 0.48.
     let size = ((shrub.scale - 0.24) / 0.48).clamp(0.0, 1.0);
-    let [x, _, z] = shrub.position;
+    let [x, height, z] = shrub.position;
+    let heights = (height > ROCK_LINE).then_some(TreeSpecies::Spruce);
     let nearest = trees
         .iter()
         .filter_map(|t| {
@@ -154,7 +156,7 @@ pub fn plant_shrub(shrub: &WorldInstance, trees: &[WorldInstance]) -> Plant {
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, species)| species);
     let pick = hash(shrub.position, 5);
-    let kind = match nearest {
+    let kind = match heights.or(nearest) {
         Some(TreeSpecies::ScotsPine | TreeSpecies::Spruce) => {
             if pick < 0.7 {
                 "juniper"

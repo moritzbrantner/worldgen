@@ -560,6 +560,12 @@ fn shrubs_take_the_bush_of_the_trees_they_grow_by() {
     let far = instance([20.0, 0.0, 0.0], 1.2, Some(TreeSpecies::Spruce));
     let open = kind(plant_shrub(&shrub(0.0), &[far]));
     assert!(kinds(None).contains(&open), "{open}");
+    // On the heights every bush is an evergreen, in the open too.
+    for i in 0..64 {
+        let high = instance([i as f32 * 40.0, 8.5, 0.0], 0.5, None);
+        let bush = kind(plant_shrub(&high, &[]));
+        assert!(["holly", "juniper"].contains(&bush.as_str()), "{bush}");
+    }
 }
 
 #[test]

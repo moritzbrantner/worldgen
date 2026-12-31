@@ -1212,7 +1212,7 @@ pub struct ContinuityStats {
 
 fn angle_degrees(n0: [f64; 3], n1: [f64; 3]) -> f64 {
     let dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
-    dot.clamp(-1.0, 1.0).acos().to_degrees()
+    libm::acos(dot.clamp(-1.0, 1.0)).to_degrees()
 }
 
 /// [`ContinuityStats`] for neighbours whose nearest source samples lie in

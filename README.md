@@ -32,6 +32,8 @@ worldgen/
 │   ├── worldgen-runtime/  # renderer-independent streaming/LOD lifecycle policy
 │   ├── worldgen-forest/   # the kits' trees, shrubs and undergrowth on the core's placements
 │   ├── worldgen-meadow/   # Grass Lab's meadow over a chunk snapshot
+│   ├── worldgen-plan/     # an area's minimap, heightfield and routes for a JSON request
+│   ├── worldgen-plan-wasm/ # its wasm-bindgen adapter, for procgen-studio's page
 │   ├── worldgen-rocks/    # the core's rocks as rock-kit pieces
 │   ├── worldgen-outpost/  # the core's buildings as outpost-kit compositions
 │   ├── worldgen-light/    # the outdoor light presets
@@ -228,7 +230,7 @@ Water simulation, mining and crafting, persistence, NPCs, multiplayer and WebGPU
 
 ## Run worldgen from ProcGen Studio
 
-`cargo run --release -p worldgen-studio -- REQUEST.json OUT_DIR` writes an area's minimap, 16-bit heightfield and routes for a JSON request and prints a manifest with their digests, without a GPU, browser or kits. See [docs/studio-producer.md](docs/studio-producer.md) for the fields and how to add an output.
+`cargo run --release -p worldgen-studio -- REQUEST.json OUT_DIR` writes an area's minimap, 16-bit heightfield and routes for a JSON request and prints a manifest with their digests, without a GPU, browser or kits. ProcGen Studio's page runs the same request in the browser. See [docs/studio-producer.md](docs/studio-producer.md) for the fields and how to add an output.
 
 ## Grow a world around a Studio landform
 

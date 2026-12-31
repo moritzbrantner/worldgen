@@ -47,7 +47,7 @@ Unit tests also pin rays to the drawn triangle IDs and to `TerrainSurface::mesh_
 
 ## Determinism, native and WASM
 
-`reference::run_reference` builds 3×3 chunks from integer millimetre heights on the near-field lattice (worldgen's `f32` sampling is not bit-identical across targets, see `docs/terrain-surface.md`), loads them in a scrambled order, casts 2,401 rays and capsule sweeps, then steps the workload 240 times. Repeated runs are identical (`repeated_workloads_are_deterministic`). The WASM build exports it as `referenceReport()`; on 2026-12-02 native and WASM (Node 24) gave the same digest, `06108bb45281243f`, bit for bit. It is not pinned as a fixture: it moves whenever Physics Engine's `main` does.
+`reference::run_reference` builds 3×3 chunks from integer millimetre heights on the near-field lattice (so the probe does not depend on how worldgen samples the ground), loads them in a scrambled order, casts 2,401 rays and capsule sweeps, then steps the workload 240 times. Repeated runs are identical (`repeated_workloads_are_deterministic`). The WASM build exports it as `referenceReport()`; on 2026-12-02 native and WASM (Node 24) gave the same digest, `06108bb45281243f`, bit for bit. It is not pinned as a fixture: it moves whenever Physics Engine's `main` does.
 
 ## Measurements
 

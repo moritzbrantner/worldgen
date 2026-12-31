@@ -17,6 +17,7 @@ mod interiors;
 mod land_use;
 mod landform;
 mod map;
+mod math;
 mod noise;
 mod normal_map;
 mod region;

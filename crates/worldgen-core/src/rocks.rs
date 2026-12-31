@@ -26,6 +26,7 @@
 
 use serde::Serialize;
 
+use crate::math::StableMath;
 use crate::{
     Biome, ChunkCoord, WorldInstance,
     chunk::chunk_origin,
@@ -403,7 +404,7 @@ fn units(cell: [i32; 2], seed: u64, index: u32) -> [f32; 4] {
 
 /// `min` to `max`, evenly in proportion (log-uniform) by `unit`.
 fn between(min: f32, max: f32, unit: f32) -> f32 {
-    min * (max / min).powf(unit)
+    min * (max / min).stable_powf(unit)
 }
 
 /// The cluster of rock cell `cell`, if one lies there.
@@ -432,7 +433,7 @@ fn sketch(cell: [i32; 2], surface: &crate::TerrainSurface, memo: &mut WaterMemo)
         [nx / flat, nz / flat]
     } else {
         let a = turn * std::f32::consts::TAU;
-        [a.cos(), a.sin()]
+        [a.stable_cos(), a.stable_sin()]
     };
     let along = [-down[1], down[0]];
     // Bedrock shows where the ground is steep, and on rugged ground already
@@ -497,7 +498,7 @@ fn sketch(cell: [i32; 2], surface: &crate::TerrainSurface, memo: &mut WaterMemo)
         let x = ax + down[0] * offset[0] + along[0] * offset[1];
         let z = az + down[1] * offset[0] + along[1] * offset[1];
         // Along the contour (the piece's long x axis), give or take.
-        let contour = (-along[1]).atan2(along[0]);
+        let contour = (-along[1]).stable_atan2(along[0]);
         let yaw = match yaw {
             Some(bias) => contour + bias + (wobble - 0.5) * 0.5,
             None => spin * std::f32::consts::TAU,
@@ -722,7 +723,7 @@ fn sketch(cell: [i32; 2], surface: &crate::TerrainSurface, memo: &mut WaterMemo)
                 add(
                     RockKind::MossyStones,
                     0,
-                    [angle.cos() * distance, angle.sin() * distance],
+                    [angle.stable_cos() * distance, angle.stable_sin() * distance],
                     between(0.8, 1.6, s),
                     None,
                     &mut members,
@@ -735,7 +736,7 @@ fn sketch(cell: [i32; 2], surface: &crate::TerrainSurface, memo: &mut WaterMemo)
                 add(
                     RockKind::Pebbles,
                     0,
-                    [angle.cos() * distance, angle.sin() * distance],
+                    [angle.stable_cos() * distance, angle.stable_sin() * distance],
                     between(0.8, 1.5, s),
                     None,
                     &mut members,
@@ -780,7 +781,7 @@ fn sketch(cell: [i32; 2], surface: &crate::TerrainSurface, memo: &mut WaterMemo)
                 add(
                     small,
                     variant(v, small),
-                    [angle.cos() * distance, angle.sin() * distance],
+                    [angle.stable_cos() * distance, angle.stable_sin() * distance],
                     scale,
                     None,
                     &mut members,
@@ -875,7 +876,7 @@ fn settle(
     let around = (shape.half[0] + shape.half[1]) * 0.5 * member.scale * 0.8;
     let mut float = 0.0f32;
     for step in 0..8 {
-        let (oz, ox) = (step as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+        let (oz, ox) = (step as f32 * std::f32::consts::FRAC_PI_4).stable_sin_cos();
         let (ox, oz) = (ox * around, oz * around);
         let plane = height - (up[0] * ox + up[2] * oz) / up[1];
         float = float.max(plane - surface.height_with(x + ox, z + oz, memo));

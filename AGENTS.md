@@ -9,7 +9,7 @@ A procedural-world generation tech demo, not a general game engine. One line per
 - `worldgen-wasm` is an adapter only: no generation rules there.
 - Reusable Rust goes under `crates/` and never depends on application code; Rust applications go under `apps/` as explicit workspace members.
 - `apps/web-three` consumes generated snapshots: do not duplicate the Rust generation in TypeScript.
-- `apps/worldgen-studio` only encodes what `worldgen-core` generates; its request and manifest are a contract with procgen-studio's adapter ([Studio producer](docs/studio-producer.md)).
+- `crates/worldgen-plan` only encodes what `worldgen-core` generates, for the `apps/worldgen-studio` command and, through `worldgen-plan-wasm`, for procgen-studio's page; its request and manifest are a contract with procgen-studio's adapter ([Studio producer](docs/studio-producer.md)).
 - Generation and runtime code must not depend on three.js or render-engine types.
 - Rapier owns the authoritative physics of the player and the generated terrain; do not replace collisions with terrain-height snapping.
 - `worldgen-physics-probe` is a non-authoritative diagnostic: its state must not drive player movement, generation or collision truth ([physics probe](docs/physics-probe.md)).
@@ -42,7 +42,7 @@ A procedural-world generation tech demo, not a general game engine. One line per
 
 ## Code
 
-- Keep generation deterministic for a given seed and configuration, and test its invariants and determinism.
+- Keep generation deterministic for a given seed and configuration, on every target, and test its invariants and determinism. In `worldgen-core` take sines, angles, powers and lengths from `math.rs`, never from the standard library, whose rounding differs between native and `wasm32`.
 - Every environment variable and the kits' directory are in [configuration](docs/configuration.md): add a new one there, and keep a value in one place.
 - In `apps/web-three` use Bun for scripts and dependencies, TypeScript, React, React Three Fiber and Tailwind CSS, and `oxfmt` for formatting.
 - Keep simulation and frame state out of React state where possible.

@@ -53,6 +53,8 @@ jobs:
       - name: Build static app
         working-directory: apps/web-three
         run: bun run build
+      - name: The Studio producer gives the same files native and as WASM
+        run: bun scripts/plan-parity.ts
 
   merge-ready:
     name: merge-ready

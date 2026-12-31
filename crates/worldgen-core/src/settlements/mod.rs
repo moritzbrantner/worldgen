@@ -61,6 +61,7 @@ pub use ways::{
     pack_ways, ribbon_lift, ribbon_station, ribbons, unpack_ways,
 };
 
+use crate::math::StableMath;
 use crate::{
     BuildingPlacement, ChunkCoord, FinalSurface, SurfaceSource, TendedArea, TerrainSurface,
     chunk::chunk_origin, noise::smoothstep, seeds::Layer,
@@ -451,7 +452,7 @@ impl SettlementPlan {
             // Far from the plot by its circumscribed circle first: cheaper than
             // the turn into its frame.
             let [hx, hz] = plot.rect.half;
-            let reach = hx.hypot(hz) + 3.0;
+            let reach = hx.stable_hypot(hz) + 3.0;
             let [px, pz] = plot.rect.centre;
             if (point[0] - px).powi(2) + (point[1] - pz).powi(2) > reach * reach
                 || plot.rect.outside(point) > 3.0

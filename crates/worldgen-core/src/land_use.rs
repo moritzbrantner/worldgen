@@ -16,6 +16,7 @@
 //! every area that reaches a point is among its chunk's areas: a chunk gathers the plots of its
 //! ground and a margin by world position (`settlements::chunk_plan`).
 
+use crate::math::StableMath;
 use crate::noise::smoothstep;
 
 /// One source of tended ground: an oriented rectangle, tended in full out to [`Self::full`]
@@ -43,8 +44,8 @@ pub fn lobed(lobes: [f32; 4], angle: f32) -> f32 {
         return 1.0;
     }
     let [a, b, c, d] = lobes;
-    let (sin2, cos2) = (2.0 * angle).sin_cos();
-    let (sin3, cos3) = (3.0 * angle).sin_cos();
+    let (sin2, cos2) = (2.0 * angle).stable_sin_cos();
+    let (sin3, cos3) = (3.0 * angle).stable_sin_cos();
     1.0 + a * cos2 + b * sin2 + c * cos3 + d * sin3
 }
 
@@ -55,24 +56,24 @@ impl TendedArea {
         let [cx, cz, hx, hz, yaw] = self.area;
         let (dx, dz) = (x - cx, z - cz);
         // Beyond its circumscribed circle and reach it tends nothing: cheaper than the turn.
-        let far = hx.hypot(hz) + self.reach();
+        let far = hx.stable_hypot(hz) + self.reach();
         if dx * dx + dz * dz > far * far {
             return 0.0;
         }
-        let (sin, cos) = yaw.sin_cos();
+        let (sin, cos) = yaw.stable_sin_cos();
         // The inverse of `BuildingPlacement::to_world`'s turn, as `in_clearing`.
         let (local_x, local_z) = (dx * cos - dz * sin, dx * sin + dz * cos);
         let beyond = (local_x.abs() - hx)
             .max(0.0)
-            .hypot((local_z.abs() - hz).max(0.0));
-        let full = self.full * lobed(self.lobes, dz.atan2(dx));
+            .stable_hypot((local_z.abs() - hz).max(0.0));
+        let full = self.full * lobed(self.lobes, dz.stable_atan2(dx));
         1.0 - smoothstep(full, full + self.fade.max(1e-3), beyond)
     }
 
     /// How far beyond the rectangle it tends anything, metres.
     pub fn reach(&self) -> f32 {
         let [a, b, c, d] = self.lobes;
-        self.full * (1.0 + a.hypot(b) + c.hypot(d)) + self.fade
+        self.full * (1.0 + a.stable_hypot(b) + c.stable_hypot(d)) + self.fade
     }
 }
 
@@ -112,7 +113,7 @@ mod tests {
             fade: 3.0,
             lobes: [0.0; 4],
         };
-        let (sin, cos) = 0.4f32.sin_cos();
+        let (sin, cos) = 0.4f32.stable_sin_cos();
         // A point `along` metres out of the rectangle's +x side, in world space.
         let out = |along: f32| {
             let local = [4.0 + along, 0.0];

@@ -635,7 +635,7 @@ mod tests {
         ];
         for litter in [90u8, 180, 255] {
             // The meadow's vertex colour, cleared of grass for a log.
-            let mut color = [Vec4::new(0.12, 0.36, 0.16, 1.0)];
+            let mut color = [Vec4::new(0.17, 0.33, 0.11, 1.0)];
             tint_ground(&mut color, &[[0; SPECIES]], &[litter]);
             let [r, g, b] = worldgen_forest::litter(color[0].truncate().to_array(), litter);
             let tint = Vec3::new(r, g, b) / means[0].lerp(means[1], f32::from(litter) / 255.0);

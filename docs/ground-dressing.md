@@ -181,6 +181,17 @@ purpose. The Pages build fetches it.
   lays gravel). Both are softened across their thresholds so the layers
   blend. Like the wetness, `ground` is presentation only and outside the
   same-seed digest.
+- **Slopes.** Between a rise of 0.7 and 1.1 m a metre the meadow's grass
+  thins out, and over the same range the ground's colour goes from its biome's
+  green to earth, then between 1.0 and 1.4 to rock, as much as the rock layer
+  covers (`ground_color`, `exposed_rock`). Before, the biome's green lay bare
+  up to a slope of 1.35 and turned to rock in one step. As a tint of the brown
+  textures that green came out blue-green. The far terrain and the map colour
+  slopes by the same rule. Slope-driven layers are the usual terrain material,
+  as in Unreal's and Unity's. The biomes' greens also hold less blue than they
+  did: flat ground without grass was minty as well.
+
+  ![Steep ground before and after, on WebGL 2](acceptance/steep-ground/before-after.jpg)
 - **Colour.** The vertex colours (biome, shore, litter and the grass field's
   tint) become a tint of the layers: each colour divided by the blend's mean
   colour at that vertex (render-engine's CPU reference,

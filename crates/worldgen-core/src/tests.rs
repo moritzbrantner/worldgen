@@ -561,7 +561,7 @@ fn reference_samples_match_the_graded_world() {
             64.0,
             16,
             0x8275_3a72_af44_4d28,
-            Some(0x609a_c733_8a05_93b8),
+            Some(0x5e85_071f_ddb5_5b74),
         ),
         (
             "same seed",
@@ -569,7 +569,7 @@ fn reference_samples_match_the_graded_world() {
             37.5,
             7,
             0x4aff_e27a_45d4_215f,
-            Some(0x34c9_6631_442f_48c3),
+            Some(0x2a3f_792f_906b_7d87),
         ),
         (
             "finite demo",
@@ -585,7 +585,7 @@ fn reference_samples_match_the_graded_world() {
             120.0,
             48,
             0x3c2e_9c0d_e176_5645,
-            Some(0xf9e7_b2f0_4f98_fd32),
+            Some(0x2aa6_265d_39ef_a447),
         ),
         ("same seed", (6, 3), 64.0, 16, 0x92b2_bb53_e963_3730, None),
         ("same seed", (-6, -3), 64.0, 16, 0x9654_32eb_de7b_fd29, None),
@@ -636,12 +636,12 @@ fn default_output_matches_its_golden_hash() {
     assert_eq!(
         hashes,
         [
-            0x609a_c733_8a05_93b8,
-            0x34c9_6631_442f_48c3,
-            0x575f_d1d3_dc2e_7d81,
-            0xf9e7_b2f0_4f98_fd32,
-            0xb8c8_dc04_93e6_49b8,
-            0x8ffa_d468_8a77_121f,
+            0x5e85_071f_ddb5_5b74,
+            0x2a3f_792f_906b_7d87,
+            0xf1af_8e47_03be_c2d2,
+            0x2aa6_265d_39ef_a447,
+            0x0a23_3cc9_954f_79b8,
+            0xae19_20b7_be32_5b2f,
         ],
         "default chunk output drifted from its fixture"
     );
@@ -651,7 +651,7 @@ fn default_output_matches_its_golden_hash() {
     hash_floats(&mut hash, &demo.colors);
     hash_floats(&mut hash, &demo.spawn);
     assert_eq!(
-        hash, 0xf81d_70f3_65e8_fa80,
+        hash, 0x6a08_567b_246f_b447,
         "default demo world drifted from its fixture"
     );
 }
@@ -671,7 +671,7 @@ fn valley_output_matches_its_golden_hash() {
         [
             0x5d84_2c09_7a64_0319,
             0x6089_53b9_201b_bf48,
-            0x2f99_b87a_7519_823e,
+            0x712b_fbab_b183_9bc3,
             0xb8f9_a875_4bd8_be29,
             0xc273_7fad_d526_4770,
             0x55ec_c946_7abb_e85f

@@ -14,7 +14,7 @@ use crate::{
     Biome, ChunkConfig, ChunkCoord, RoofVariant, SettlementPlan, SettlementRules, TerrainSurface,
     WorldConfig, WorldInstance,
     chunk::{chunk_origin, vertex_world_coordinate},
-    ground::{bare_ground_color, mix, shore_color},
+    ground::{ground_color, mix, shore_color},
     scenery::{LatticePlant, PlantLattice, lattice_plant},
     settlements::{Boundary, Bounds, PartUse, Piece, PlotUse, WaySurface, chunk_plan_under},
     surface::WaterMemo,
@@ -322,8 +322,7 @@ impl TerrainSurface {
         let gradient = self.gradient_with(x, z, memo);
         let shore = self.shore_with(x, z, memo);
         let ground = shore_color(
-            bare_ground_color(sample.height, gradient.slope)
-                .unwrap_or_else(|| map_biome_color(sample.biome)),
+            ground_color(sample.height, gradient.slope, map_biome_color(sample.biome)),
             sample.height,
             depth,
             &shore,

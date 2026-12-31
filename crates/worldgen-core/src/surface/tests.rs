@@ -151,7 +151,26 @@ fn low_dry_cliffs_keep_rock_and_flat_lowlands_keep_soil() {
     assert!(shore.bank_height(shore.level).is_infinite());
     assert_eq!(crate::ground::ground_layers(-9., 2., 0., &shore), [1., 0.]);
     assert_eq!(crate::ground::ground_layers(-9., 0., 0., &shore), [0., 0.]);
-    assert_eq!(crate::ground::bare_ground_color(-9., 0.), None);
+    let grass = [0.1, 0.4, 0.2];
+    assert_eq!(crate::ground::ground_color(-9., 0., grass), grass);
+}
+
+/// Grass thins out on steep ground, and what shows there is earth and rock, never the biome's
+/// green: over the brown ground textures that came out blue-green.
+#[test]
+fn steep_ground_is_earth_and_rock_without_a_step() {
+    let grass = [0.1, 0.4, 0.2];
+    let at = |slope: f32| crate::ground::ground_color(-9., slope, grass);
+    for slope in [1.1, 1.2, 1.3, 1.5, 3.] {
+        let [r, g, b] = at(slope);
+        assert!(r >= g && g >= b, "{slope}: {:?}", [r, g, b]);
+    }
+    for step in 0..200 {
+        let slope = step as f32 * 0.01;
+        for (a, b) in at(slope).into_iter().zip(at(slope + 0.01)) {
+            assert!((a - b).abs() < 0.02, "a step at {slope}");
+        }
+    }
 }
 
 #[test]
@@ -707,4 +726,14 @@ fn height_quantization_is_millimetre_exact() {
     }
     assert_eq!(quantize_height(0.0015), 2);
     assert_eq!(quantize_height(-0.0015), -2);
+}
+
+/// Over the brown ground texture a green with much blue in it is minty.
+#[test]
+fn bare_ground_is_no_minty_green() {
+    use crate::Biome::*;
+    for biome in [Plains, Forest, Drylands, Tundra] {
+        let [_, g, b] = crate::ground::terrain_color(0., 0., biome);
+        assert!(b < 0.7 * g, "{biome:?}: {b} of blue to {g} of green");
+    }
 }

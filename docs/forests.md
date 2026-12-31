@@ -18,9 +18,15 @@ are gone and the kits are required.
   broadleaves on deeper soil. Scots pines take the dry and thinnest ground, spruces the cold and
   damp, alders the low banks near the water's level, birches the poorer and colder ground, beeches
   the forests and oaks the open country. Two unused lanes of the cell's hashes mix species at the
-  edges of their grounds. On the river route's seed, 45 % of the trees are conifers, 21 % of the
-  plains' trees and 77 % of those on steep ground. Placement, scale and collision are unchanged
-  (the golden hashes hold).
+  edges of their grounds. Placement, scale and collision do not depend on the species.
+- **Areas** (`worldgen_core::AreaKind`). The world is divided into bent hexagons 2.2 km apart. Each
+  has a kind from its own terrain, and `AreaKind::tree` replaces a species that does not grow
+  there: a river valley has alder, oak and birch, the lowland oak and beech, the upland spruce and
+  birch, dry country Scots pine and birch. A place therefore needs only part of the kits. Along a
+  border two areas' woods mix over 80 m.
+- **Snow.** Above 12 m (`SNOW_LINE`), where the ground is drawn as snow, every tree is a spruce and
+  every bush a juniper or holly, in any area. Nothing stands there in leaf. The first spruces grow
+  up to 2 m of height below the snow.
 - **Plants** (`crates/worldgen-forest`). Each species maps to a kit entry by the tree's age (below); shrubs are woodland bushes (below). A hash of the placement picks
   one of the entry's three individuals and a lighter or darker, warmer or cooler tint; the kit's
   model is scaled 0.8 to 1.15 by worldgen-core's tree scale.
@@ -104,7 +110,7 @@ forest "2005" quality, an empty, uniform floor under trees all the same size
 - **Bushes by their trees** (`worldgen_forest::plant_shrub`). Each shrub takes the bush of the
   nearest tree within 9 m: juniper or holly under conifers, elder or hazel by alders (damp
   ground), hazel or bramble by birches, holly or hazel under oaks and beeches, and hawthorn,
-  bramble or elder in the open. The nature kit's bushes stay entries but no shrub takes them.
+  bramble or elder in the open. On snow it is always juniper or holly. The nature kit's bushes stay entries but no shrub takes them.
 - **Ancient trees** (`plant_tree`). About one in six of the largest fifth of oaks and beeches is
   an ancient oak, beech or (a third of the beeches) yew, drawn at 0.62 to 0.82 of the kit's
   16–25 m so its crown stands among its neighbours'. Their levels come from the kit's

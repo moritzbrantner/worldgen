@@ -292,7 +292,7 @@ pub(crate) fn lattice_plant(
             position: [x, y, z],
             rotation: turn * std::f32::consts::TAU,
             scale: 0.58 + size * if biome == Biome::Forest { 1.2 } else { 0.72 },
-            species: Some(water_memo.area_kind(surface, area).tree(species, stray)),
+            species: Some(water_memo.area_kind(surface, area).tree(species, y, stray)),
             rock: None,
         }));
     }

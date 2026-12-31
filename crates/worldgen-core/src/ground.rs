@@ -180,7 +180,8 @@ const EARTH: [f32; 3] = [0.31, 0.26, 0.16];
 /// Rock on steep slopes and the heights, and snow above it.
 const ROCK: [f32; 3] = [0.39, 0.38, 0.34];
 const SNOW: [f32; 3] = [0.72, 0.73, 0.70];
-const SNOW_LINE: f32 = 12.0;
+/// The height from which the ground is snow (m).
+pub const SNOW_LINE: f32 = 12.0;
 
 pub(crate) fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)

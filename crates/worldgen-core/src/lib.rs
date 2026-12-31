@@ -73,6 +73,7 @@ pub use erosion::{
 pub use far::{
     CANOPY_COLOR, FAR_WATER_COLOR, FarKey, FarRing, FarTerrain, FarTerrainMesh, ShownChunk,
 };
+pub use ground::SNOW_LINE;
 pub use imported::{
     FixtureEdge, FixtureHydrology, FixtureLake, FixtureLayers, FixtureProtection, FixtureRiver,
     FixtureRoad, FixtureSeed, FixtureSeeds, FixtureSubject, FixtureWindow,

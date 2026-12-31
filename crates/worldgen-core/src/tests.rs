@@ -335,8 +335,9 @@ fn dry_banks_carry_alder_and_understory_without_planting_the_channel() {
 }
 
 /// Every tree has a species and nothing else does (#155), and it is one that
-/// grows in the area there or just over its border, or a spruce near the snow
-/// and on it. Over 12 km every species grows, conifers more on steep and cold ground than on the plains, and
+/// grows in the area there or just over its border, or a spruce on the rocky
+/// and snowy heights or just below. Over 12 km every species grows, conifers
+/// more on steep and cold ground than on the plains, and
 /// broadleaves still lead the plains.
 #[test]
 fn trees_take_their_species_from_the_ground() {
@@ -346,7 +347,7 @@ fn trees_take_their_species_from_the_ground() {
     let mut counts = std::collections::BTreeMap::<TreeSpecies, u32>::new();
     // Conifers and trees on the plains, and on steep (slope over 0.5) ground.
     let (mut plains, mut steep) = ([0u32; 2], [0u32; 2]);
-    let mut snow = 0;
+    let mut heights = 0;
     for z in -12..12 {
         for x in -12..12 {
             let chunk = generate_chunk(world, ChunkCoord::new(x * 8, z * 8), config).unwrap();
@@ -361,12 +362,12 @@ fn trees_take_their_species_from_the_ground() {
                 let species = tree.species.expect("a tree has a species");
                 *counts.entry(species).or_default() += 1;
                 let [x, height, z] = tree.position;
-                if height > SNOW_LINE {
-                    snow += 1;
-                    assert_eq!(species, TreeSpecies::Spruce, "on snow at {x}, {z}");
+                if height > ROCK_LINE {
+                    heights += 1;
+                    assert_eq!(species, TreeSpecies::Spruce, "on the heights at {x}, {z}");
                 }
-                let near_snow = species == TreeSpecies::Spruce && height > SNOW_LINE - 2.0;
-                let grows = near_snow
+                let near_heights = species == TreeSpecies::Spruce && height > ROCK_LINE - 2.0;
+                let grows = near_heights
                     || (0..=24).any(|i| {
                         let (u, v) = (i as f32 * std::f32::consts::TAU / 8.0).sin_cos();
                         let reach = 80.0 * (i / 8) as f32 / 2.0;
@@ -388,9 +389,9 @@ fn trees_take_their_species_from_the_ground() {
         }
     }
     eprintln!(
-        "species {counts:?}, plains conifers {plains:?}, steep conifers {steep:?}, on snow {snow}"
+        "species {counts:?}, plains conifers {plains:?}, steep conifers {steep:?}, on the heights {heights}"
     );
-    assert!(snow > 0, "no tree on snow");
+    assert!(heights > 0, "no tree on the heights");
     for species in TreeSpecies::ALL {
         assert!(counts.get(&species).is_some_and(|&n| n > 0), "{species:?}");
     }

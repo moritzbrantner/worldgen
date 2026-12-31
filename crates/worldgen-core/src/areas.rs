@@ -12,13 +12,13 @@
 
 use serde::Serialize;
 
-use crate::{Biome, SNOW_LINE, TerrainSurface, TreeSpecies};
+use crate::{Biome, ROCK_LINE, TerrainSurface, TreeSpecies};
 
 /// The distance between the centres of two neighbouring areas (m).
 pub const AREA_SPACING: f32 = 2200.0;
 
-/// How far below the snow its spruces still grow, at most (m of height).
-const SNOW_FRAY: f32 = 2.0;
+/// How far below the rocky heights their spruces still grow, at most (m of height).
+const ROCK_FRAY: f32 = 2.0;
 
 /// How far a border bends from the hexagon's edge, at most (m).
 const BEND: f32 = 180.0;
@@ -59,7 +59,7 @@ impl AreaKind {
 
     /// The trees that grow here. Their undergrowth, bushes, old trees and dead wood follow them
     /// (`worldgen-forest`), so these two or three decide most of what an area has to fetch. An
-    /// area that reaches the [`SNOW_LINE`] needs spruces as well.
+    /// area that reaches the [`ROCK_LINE`] needs spruces as well.
     pub fn trees(self) -> &'static [TreeSpecies] {
         use TreeSpecies::*;
         match self {
@@ -75,11 +75,11 @@ impl AreaKind {
     /// `unit` in `0..1` parts a lowland's conifers between its two broadleaves, and the oaks and
     /// beeches of the conifers' areas between their conifer and birch.
     ///
-    /// On snow only spruces grow, whatever the area: no tree stands there in leaf. They come
-    /// down a little below it, so that the woods do not change along one contour.
+    /// On the rocky and snowy heights only spruces grow, whatever the area: no tree stands there
+    /// in leaf. They come down a little below, so that the woods do not change along one contour.
     pub fn tree(self, natural: TreeSpecies, height: f32, unit: f32) -> TreeSpecies {
         use TreeSpecies::*;
-        if height > SNOW_LINE - SNOW_FRAY * unit {
+        if height > ROCK_LINE - ROCK_FRAY * unit {
             return Spruce;
         }
         if self.trees().contains(&natural) {
@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_grows_only_its_own_trees_and_spruces_on_snow() {
+    fn every_kind_grows_only_its_own_trees_and_spruces_on_the_heights() {
         for kind in AreaKind::ALL {
             for natural in TreeSpecies::ALL {
                 for unit in [0.0, 0.3, 0.7] {
@@ -242,7 +242,7 @@ mod tests {
                         kind.trees().contains(&tree),
                         "{kind:?} {natural:?} {tree:?}"
                     );
-                    assert_eq!(kind.tree(natural, 12.1, unit), TreeSpecies::Spruce);
+                    assert_eq!(kind.tree(natural, 8.1, unit), TreeSpecies::Spruce);
                 }
             }
         }

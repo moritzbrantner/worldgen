@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches asset-tooling's rock kits (their rolling releases, followed by branch) for the rocks
+# Fetches the shared rock kits (their rolling releases, followed by branch) for the rocks
 # (docs/rocks.md, #127): limestone outcrops, ledges, fallen blocks and scree; water-worn river
 # stones, cobbles, bank stones and gravel; the crag kit's freestanding outcrops and talus; and the
 # Greyhaven old-growth kit, whose mossy boulder, mossy stones and pebbles the rocks draw. The

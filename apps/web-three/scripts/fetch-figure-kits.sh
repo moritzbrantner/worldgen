@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches asset-tooling's generic humanoid body and its garment library (their rolling releases,
+# Fetches the shared generic humanoid body and its garment library (their rolling releases,
 # followed by branch) for the player's figure (docs/player.md). The page serves them from
 # public/kits/ and shows an error naming this script without them (#194). A visitor's browser
 # downloads only the body, the clips and the garments worn, not the whole kits.

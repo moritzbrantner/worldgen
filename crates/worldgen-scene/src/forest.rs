@@ -7,7 +7,7 @@
 //! vegetation benchmark draws the same kits, and [`ShownForest`] keeps a shown chunk's plants as
 //! retained instances at their levels of detail.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec3;
 use render_engine::{
@@ -72,18 +72,32 @@ fn nothing() -> KitScene {
 }
 
 impl ForestKit {
-    /// Every model of `kits`' forest releases in `world` (textures once per kit through
+    /// Every model of `kits`' forest releases ([`Self::load_models`]).
+    pub fn load(world: &mut World, loader: &mut Loader, kits: &Kits) -> (Self, Vec<String>) {
+        Self::load_models(world, loader, kits, &Model::all().collect())
+    }
+
+    /// `models` of `kits`' forest releases in `world` (textures once per kit through
     /// `loader`), and the models or kits that could not be read, with why: their plants are not
     /// drawn (#194), and the consumer reports them as errors.
-    pub fn load(world: &mut World, loader: &mut Loader, kits: &Kits) -> (Self, Vec<String>) {
+    pub fn load_models(
+        world: &mut World,
+        loader: &mut Loader,
+        kits: &Kits,
+        models: &BTreeSet<Model>,
+    ) -> (Self, Vec<String>) {
         let mut forest = Self::default();
         let mut failed = Vec::new();
         for name in KitName::ALL {
+            let mut models = models.iter().filter(|m| m.entry().kit == name).peekable();
+            if models.peek().is_none() {
+                continue;
+            }
             let Some(kit) = kits.get(name.release()) else {
                 failed.push(format!("{}: not fetched", name.release()));
                 continue;
             };
-            for model in Model::all().filter(|m| m.entry().kit == name) {
+            for &model in models {
                 match Self::model(world, loader, kit, model) {
                     Ok(Some(loaded)) => {
                         forest.models.insert(model, loaded);
@@ -467,14 +481,27 @@ pub struct ForestLayer {
 impl ForestLayer {
     /// Draws `kit`'s models, whose meshes it takes over (they go with [`Self::remove`]).
     pub fn new(world: &mut World, kit: ForestKit, bark: Bark, lod_scale: f32) -> Self {
-        let mut materials = Vec::new();
+        let mut layer = Self {
+            models: worldgen_forest::ENTRIES
+                .iter()
+                .map(|entry| (0..=entry.individuals).map(|_| None).collect())
+                .collect(),
+            materials: Vec::new(),
+            lod_scale,
+        };
+        layer.extend(world, kit, bark);
+        layer
+    }
+
+    /// Draws `kit`'s models too, none of which it has yet: a page fetches a model when a chunk
+    /// first grows it.
+    pub fn extend(&mut self, world: &mut World, kit: ForestKit, bark: Bark) {
+        let Self {
+            models, materials, ..
+        } = self;
         // Per model, level kind and kit material (its name and maps): the uploaded one.
         type Shared = (Model, bool, String, [Option<TextureId>; 3]);
         let mut shared: BTreeMap<Shared, usize> = BTreeMap::new();
-        let mut models: Vec<Vec<Option<LayerModel>>> = worldgen_forest::ENTRIES
-            .iter()
-            .map(|entry| (0..=entry.individuals).map(|_| None).collect())
-            .collect();
         for (model, source) in kit.models {
             let Some(finest) = source.levels.first() else {
                 continue;
@@ -554,11 +581,6 @@ impl ForestLayer {
                 levels,
                 switch: source.switch.clone(),
             });
-        }
-        Self {
-            models,
-            materials,
-            lod_scale,
         }
     }
 

@@ -142,6 +142,13 @@ impl MirroredWorld {
         self.composition.kit_needs(release, Some(&mut self.scene)).0
     }
 
+    /// The releases of the plants the chunks grow that are not drawn yet
+    /// ([`Composition::plant_releases`]).
+    #[wasm_bindgen(js_name = plantReleases)]
+    pub fn plant_releases(&self) -> Vec<String> {
+        self.composition.plant_releases()
+    }
+
     /// A file of `release` the page fetched.
     #[wasm_bindgen(js_name = addKitFile)]
     pub fn add_kit_file(&mut self, release: &str, path: &str, bytes: Vec<u8>) {

@@ -12,6 +12,7 @@ use std::{
     borrow::Cow,
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
 };
 
 use glam::Vec3;
@@ -26,42 +27,81 @@ use worldgen_meadow::Quality as MeadowQuality;
 use worldgen_scene::{
     chunks::missing_kit,
     figure::Walker,
-    kits::{KitLayer, Kits},
+    kits::{KitLayer, Kits, SceneKit, forest_levels},
     meadow::{Kit, MeadowWork},
 };
 
 use crate::scene::{ChunkPayload, ChunkScene, Layer, NormalMap, View};
 
-/// One kit's files as the page fetches them (#193), until it is whole; then it is read through
-/// render-engine's kit reader and kept in [`Composition::kits`], so a new scene draws it again.
+/// One kit as the page fetches it (#193). Render-engine's kit reader opens it once its manifest
+/// and descriptor are here ([`Composition::kits`]) and reads its models from the files that come
+/// after, so a new scene draws it again.
 #[derive(Default)]
 struct KitStage {
-    files: HashMap<String, Vec<u8>>,
-    /// Its KTX2 maps a worker transcoded.
-    maps: HashMap<String, Decoded>,
+    store: Rc<KitStore>,
     /// Files the page could not fetch.
     missing: BTreeSet<String>,
+    opened: bool,
+    /// Everything but the forests' models is here, or the kit cannot be read.
     done: bool,
 }
 
-/// A whole kit's files. The reader takes each transcoded map once and then its texture is the
+impl KitStage {
+    fn settled(&self, path: &str) -> bool {
+        self.missing.contains(path) || self.store.files.borrow().contains_key(path)
+    }
+
+    /// Those of `paths` still to fetch.
+    fn pending(&self, mut paths: Vec<String>) -> Vec<String> {
+        paths.retain(|path| !self.settled(path));
+        paths
+    }
+}
+
+/// A kit's files so far. The reader takes each transcoded map once and then its texture is the
 /// `World`'s: a new device, or one that samples another encoding, transcodes the file again.
-struct WholeKit {
-    files: HashMap<String, Vec<u8>>,
+#[derive(Default)]
+struct KitStore {
+    files: RefCell<HashMap<String, Vec<u8>>>,
+    /// Its KTX2 maps a worker transcoded.
     maps: RefCell<HashMap<String, Decoded>>,
 }
 
-impl Files for WholeKit {
+/// The store as its opened kit reads it, while the page adds to it.
+struct StoredKit(Rc<KitStore>);
+
+impl Files for StoredKit {
     fn read(&self, path: &str) -> Result<Cow<'_, [u8]>, Error> {
-        self.files.read(path)
+        let files = self.0.files.borrow();
+        files.read(path).map(|bytes| Cow::Owned(bytes.into_owned()))
     }
 
     fn decoded(&self, path: &str, encoding: Encoding) -> Option<Decoded> {
-        let mut maps = self.maps.borrow_mut();
+        let mut maps = self.0.maps.borrow_mut();
         (maps.get(path)?.encoding() == encoding)
             .then(|| maps.remove(path))
             .flatten()
     }
+}
+
+/// The model a plant of `model` is drawn as from `kit`: itself, or its entry's first individual in
+/// a kit without it.
+fn drawn_model(kit: &SceneKit, model: Model) -> Model {
+    if forest_levels(kit, model).is_some() {
+        model
+    } else {
+        model.first()
+    }
+}
+
+/// The files of `kit` a plant of `model` is drawn from.
+fn plant_files(kit: &SceneKit, model: Model) -> Vec<String> {
+    let model = drawn_model(kit, model);
+    let variants = forest_levels(kit, model).map_or_else(Vec::new, |levels| levels.variants);
+    variants
+        .iter()
+        .flat_map(|variant| kit.files_of(&model.key(), variant))
+        .collect()
 }
 
 /// The meadow (#125): its kit once read, and the qualities the page set.
@@ -111,8 +151,12 @@ pub struct Composition {
     far: Vec<Option<(MeshData, f32, Option<NormalMap>)>>,
     /// The kits' files as they arrive, by release (#193).
     kit_files: BTreeMap<String, KitStage>,
-    /// The whole kits, read through render-engine's kit reader; kept for a new scene.
+    /// The kits opened so far, read through render-engine's kit reader; kept for a new scene.
     kits: Kits,
+    /// The forests' models the chunks have grown so far, and those of them drawn: the page
+    /// fetches a plant when a chunk first grows it, which is well before anyone is near.
+    plants_grown: BTreeSet<Model>,
+    plants_drawn: BTreeSet<Model>,
     /// The layers the page asked for, and those whose kits are all here (drawn, and drawn
     /// again in a new scene).
     kit_layers: BTreeSet<KitLayer>,
@@ -160,6 +204,8 @@ impl Composition {
             far: Vec::new(),
             kit_files: BTreeMap::new(),
             kits: Kits::default(),
+            plants_grown: BTreeSet::new(),
+            plants_drawn: BTreeSet::new(),
             kit_layers: BTreeSet::new(),
             whole_layers: BTreeSet::new(),
             kit_errors: BTreeSet::new(),
@@ -215,9 +261,13 @@ impl Composition {
             .whole_layers
             .iter()
             .copied()
-            .filter(|l| *l != KitLayer::Meadow)
+            .filter(|l| !matches!(l, KitLayer::Meadow | KitLayer::Forest))
             .collect();
         self.load_kits(scene, &layers);
+        if self.whole_layers.contains(&KitLayer::Forest) && self.kits.has(KitLayer::Forest) {
+            let models = self.drawn_models(&self.plants_drawn);
+            self.load_plants(scene, &models);
+        }
         self.read_meadow(scene);
         self.apply_meadow(scene);
         for (index, part) in self.far.iter().enumerate() {
@@ -332,32 +382,33 @@ impl Composition {
 
     /// The kit-relative files of `release` to fetch next (from the kit's directory beside the
     /// page): its `manifest.json`, then its descriptor, then every file the scene's layers read
-    /// of it (`worldgen_scene::kits::wanted`); none once it is whole, when the layers that read
-    /// it are drawn in `scene` as soon as all their kits are here. The second value says whether
-    /// that drew new layers (a WebGPU page warms their pipelines up).
+    /// of it (`worldgen_scene::kits::wanted`), but of the forests only the plants the chunks
+    /// grow so far; none once all of that is here. The layers that read it are drawn in `scene` as
+    /// soon as all their kits are here, and a plant as soon as its files are. The second value
+    /// says whether that drew anything new (a WebGPU page warms its pipelines up).
     pub fn kit_needs(
         &mut self,
         release: &str,
-        scene: Option<&mut ChunkScene>,
+        mut scene: Option<&mut ChunkScene>,
     ) -> (Vec<String>, bool) {
         let needs = self.kit_stage(release);
-        if !needs.is_empty() {
-            return (needs, false);
-        }
-        (needs, self.draw_whole_layers(scene))
+        let layers = self.draw_whole_layers(scene.as_deref_mut());
+        let plants = self.draw_plants(scene);
+        (needs, layers || plants)
     }
 
     /// A file of `release` the page fetched.
     pub fn add_kit_file(&mut self, release: &str, path: &str, bytes: Vec<u8>) {
         let stage = self.kit_files.entry(release.to_owned()).or_default();
-        stage.files.insert(path.to_owned(), bytes);
+        let mut files = stage.store.files.borrow_mut();
+        files.insert(path.to_owned(), bytes);
     }
 
     /// The KTX2 map `path` of `release` as a worker transcoded it, beside its file
     /// ([`Self::add_kit_file`]).
     pub fn add_kit_map(&mut self, release: &str, path: &str, map: Decoded) {
         let stage = self.kit_files.entry(release.to_owned()).or_default();
-        stage.maps.insert(path.to_owned(), map);
+        stage.store.maps.borrow_mut().insert(path.to_owned(), map);
     }
 
     /// A file of `release` the page could not fetch: without its manifest the kit is not
@@ -376,10 +427,9 @@ impl Composition {
         }
     }
 
-    /// The files of `release` still to fetch; none once it is whole (then read into
-    /// [`Self::kits`]) or not there.
+    /// The files of `release` still to fetch; none once everything asked of it is here, or it is
+    /// not there. Opens it ([`Self::kits`]) as soon as its manifest and descriptor are here.
     fn kit_stage(&mut self, release: &str) -> Vec<String> {
-        let layers: Vec<KitLayer> = self.kit_layers.iter().copied().collect();
         // A forest release whose footprints are still to be noted ([`Self::plant_fit`]).
         let forest = ForestKitName::ALL
             .into_iter()
@@ -393,69 +443,144 @@ impl Composition {
             }
         };
         let stage = self.kit_files.entry(release.to_owned()).or_default();
-        if stage.done {
-            return Vec::new();
-        }
-        let pending = |paths: Vec<String>, stage: &KitStage| -> Vec<String> {
-            paths
-                .into_iter()
-                .filter(|p| !stage.files.contains_key(p) && !stage.missing.contains(p))
-                .collect()
-        };
-        let warn = |error: String| warn(&format!("{release}: {error}"));
-        let Some(manifest) = stage.files.get("manifest.json") else {
-            if stage.missing.contains("manifest.json") {
-                stage.done = true;
-                unread("not fetched");
-                warn("not fetched".into());
+        if !stage.opened {
+            if stage.done {
                 return Vec::new();
             }
-            return vec!["manifest.json".to_owned()];
-        };
-        let next = match ReadKit::<HashMap<String, Vec<u8>>>::descriptor_paths(manifest) {
-            Ok(paths) => pending(paths, stage),
-            Err(error) => {
-                stage.done = true;
-                unread(&error.to_string());
-                warn(error.to_string());
-                return Vec::new();
-            }
-        };
-        if !next.is_empty() {
-            return next;
-        }
-        let next = match ReadKit::open(&stage.files) {
-            Ok(kit) => {
-                // The manifest and descriptor are here: the plants' fit needs no more (#205).
-                if let Some(name) = forest {
-                    let read = worldgen_scene::forest::kit_footprints(name, &kit);
-                    footprints.insert(name, read);
+            let warn = |error: String| warn(&format!("{release}: {error}"));
+            let paths = {
+                let files = stage.store.files.borrow();
+                match files.get("manifest.json") {
+                    Some(manifest) => {
+                        ReadKit::<HashMap<String, Vec<u8>>>::descriptor_paths(manifest)
+                            .map_err(|error| error.to_string())
+                    }
+                    None if stage.missing.contains("manifest.json") => Err("not fetched".into()),
+                    None => return vec!["manifest.json".to_owned()],
                 }
-                pending(worldgen_scene::kits::wanted(release, &kit, &layers), stage)
+            };
+            let opened = paths.and_then(|paths| {
+                let next = stage.pending(paths);
+                if next.is_empty() {
+                    self.kits
+                        .insert(release, StoredKit(Rc::clone(&stage.store)))
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(next)
+            });
+            match opened {
+                Ok(next) if !next.is_empty() => return next,
+                Ok(_) => stage.opened = true,
+                Err(error) => {
+                    stage.done = true;
+                    unread(&error);
+                    warn(error);
+                    return Vec::new();
+                }
             }
-            Err(error) => {
-                stage.done = true;
-                unread(&error.to_string());
-                warn(error.to_string());
-                return Vec::new();
+        }
+        let Some(kit) = self.kits.get(release) else {
+            return Vec::new();
+        };
+        // The manifest and descriptor are here: the plants' fit needs no more (#205).
+        if let Some(name) = forest {
+            let read = worldgen_scene::forest::kit_footprints(name, kit);
+            self.forest_footprints.insert(name, read);
+        }
+        let mut next = Vec::new();
+        if !stage.done {
+            let layers: Vec<KitLayer> = self
+                .kit_layers
+                .iter()
+                .copied()
+                .filter(|layer| *layer != KitLayer::Forest)
+                .collect();
+            next = stage.pending(worldgen_scene::kits::wanted(release, kit, &layers));
+            stage.done = next.is_empty();
+        }
+        // Of the forests only what the chunks grow.
+        let grown: BTreeSet<String> = self
+            .plants_grown
+            .difference(&self.plants_drawn)
+            .filter(|model| model.entry().kit.release() == release)
+            .flat_map(|model| plant_files(kit, *model))
+            .collect();
+        next.extend(stage.pending(grown.into_iter().collect()));
+        next
+    }
+
+    /// The releases of the plants the chunks grow that are not drawn yet: the page asks each
+    /// what it needs ([`Self::kit_needs`]) after it added a chunk.
+    pub fn plant_releases(&self) -> Vec<String> {
+        let releases: BTreeSet<&str> = self
+            .plants_grown
+            .difference(&self.plants_drawn)
+            .map(|model| model.entry().kit.release())
+            .filter(|release| self.kit_files.get(*release).is_some_and(|s| s.opened))
+            .collect();
+        releases.into_iter().map(str::to_owned).collect()
+    }
+
+    /// Draws the plants the chunks grow whose files are all here (or known not to be), in the
+    /// chunks that grow them. True when it drew any.
+    fn draw_plants(&mut self, scene: Option<&mut ChunkScene>) -> bool {
+        if !self.whole_layers.contains(&KitLayer::Forest) {
+            return false;
+        }
+        let ready: BTreeSet<Model> = self
+            .plants_grown
+            .difference(&self.plants_drawn)
+            .copied()
+            .filter(|model| {
+                let release = model.entry().kit.release();
+                self.kits
+                    .get(release)
+                    .zip(self.kit_files.get(release))
+                    .is_some_and(|(kit, stage)| {
+                        plant_files(kit, *model).iter().all(|p| stage.settled(p))
+                    })
+            })
+            .collect();
+        if ready.is_empty() {
+            return false;
+        }
+        let mut models = self.drawn_models(&ready);
+        models.retain(|model| !self.plants_drawn.contains(model));
+        self.plants_drawn.extend(ready.iter().chain(&models));
+        let Some(scene) = scene else {
+            return true;
+        };
+        self.load_plants(scene, &models);
+        for (id, payload) in &self.payloads {
+            if payload.plants.iter().any(|p| ready.contains(&p.model)) {
+                scene.refresh_plants(*id, payload);
             }
-        };
-        if !next.is_empty() {
-            return next;
         }
-        stage.done = true;
-        let files = WholeKit {
-            files: std::mem::take(&mut stage.files),
-            maps: RefCell::new(std::mem::take(&mut stage.maps)),
-        };
-        if let Err(error) = self.kits.insert(release, files) {
-            warn(error.to_string());
+        true
+    }
+
+    /// The models the plants of `models` are drawn as ([`drawn_model`]).
+    fn drawn_models(&self, models: &BTreeSet<Model>) -> BTreeSet<Model> {
+        models
+            .iter()
+            .filter_map(|model| {
+                let kit = self.kits.get(model.entry().kit.release())?;
+                Some(drawn_model(kit, *model))
+            })
+            .collect()
+    }
+
+    /// Draws `models` of the forests in `scene`, and keeps what could not be read as kit errors.
+    fn load_plants(&mut self, scene: &mut ChunkScene, models: &BTreeSet<Model>) {
+        let lod_scale = worldgen_forest::lod_scale(self.lod_profile.name());
+        for failed in scene.load_plants(&self.kits, models, lod_scale) {
+            self.kit_error(failed);
         }
-        Vec::new()
     }
 
     /// Draws each layer the page asked for once all its kits are here (or known not to be),
-    /// and adds the shown chunks again so they draw it too. True when it drew any.
+    /// and adds the shown chunks again so they draw it too. True when it drew any. The forests are
+    /// drawn once their kits are open, and then plant by plant ([`Self::draw_plants`]).
     fn draw_whole_layers(&mut self, scene: Option<&mut ChunkScene>) -> bool {
         let whole: Vec<KitLayer> = self
             .kit_layers
@@ -463,10 +588,12 @@ impl Composition {
             .copied()
             .filter(|layer| !self.whole_layers.contains(layer))
             .filter(|layer| {
-                layer
-                    .releases()
-                    .iter()
-                    .all(|r| self.kit_files.get(*r).is_some_and(|s| s.done))
+                let forest = *layer == KitLayer::Forest;
+                layer.releases().iter().all(|r| {
+                    self.kit_files
+                        .get(*r)
+                        .is_some_and(|s| s.done || (forest && s.opened))
+                })
             })
             .collect();
         if whole.is_empty() {
@@ -479,9 +606,15 @@ impl Composition {
         let layers: Vec<KitLayer> = whole
             .iter()
             .copied()
-            .filter(|l| *l != KitLayer::Meadow)
+            .filter(|l| !matches!(l, KitLayer::Meadow | KitLayer::Forest))
             .collect();
         self.load_kits(scene, &layers);
+        if whole.contains(&KitLayer::Forest) && self.kits.has(KitLayer::Forest) {
+            self.load_plants(scene, &BTreeSet::new());
+        }
+        if whole == [KitLayer::Forest] {
+            return true;
+        }
         if whole.contains(&KitLayer::Meadow) {
             self.read_meadow(scene);
         }
@@ -532,6 +665,8 @@ impl Composition {
 
     /// Shows `payload` under `id`, replacing what `id` showed; uploaded at once into `scene`.
     pub fn add_chunk(&mut self, id: u32, payload: ChunkPayload, scene: Option<&mut ChunkScene>) {
+        self.plants_grown
+            .extend(payload.plants.iter().map(|plant| plant.model));
         self.payloads.insert(id, payload);
         if let Some(scene) = scene {
             self.upload(scene, id);
@@ -656,6 +791,9 @@ impl Composition {
             // detail and how many cross-fade.
             "forest": {
                 "source": if scene.has_forest() { "kits" } else { "none" },
+                // The models the chunks grow, and those of them still to be fetched and drawn.
+                "models": self.plants_grown.len(),
+                "waiting": self.plants_grown.difference(&self.plants_drawn).count(),
                 "levels": scene.forest_levels().0,
                 "crossFading": scene.forest_levels().1,
                 "edits": self.stats.forest_edits,
@@ -800,6 +938,109 @@ mod tests {
         assert_eq!(kit.files().decoded("a.ktx2", Encoding::Bc7), Some(map));
         assert_eq!(kit.files().decoded("a.ktx2", Encoding::Bc7), None);
         assert_eq!(kit.read("a.ktx2").unwrap().as_ref(), [1]);
+    }
+
+    /// Of the forests only what a chunk grows is asked for, when it first grows it: an oak's files
+    /// for a chunk with an oak, then a spruce's beside them. A new scene draws both again.
+    #[test]
+    fn plants_are_fetched_when_a_chunk_first_grows_them() {
+        let root = worldgen_scene::kits::fetched_dir();
+        let release = |name: ForestKitName| root.join(name.release()).join("manifest.json");
+        if !ForestKitName::ALL
+            .iter()
+            .all(|name| release(*name).exists())
+        {
+            eprintln!("forest kits not fetched");
+            return;
+        }
+        let mut composition = Composition::new(QualityProfile::High, QualityProfile::Medium, clock);
+        let mut scene = ChunkScene::mirrored();
+        let releases = composition.kit_releases(true, false, false);
+        // The page's downloads: every release asked until it needs no more, and the files that took.
+        let fetch = |composition: &mut Composition, scene: &mut ChunkScene, from: &[String]| {
+            let mut fetched = Vec::new();
+            for release in from {
+                loop {
+                    let (needs, _) = composition.kit_needs(release, Some(scene));
+                    if needs.is_empty() {
+                        break;
+                    }
+                    for path in needs {
+                        match std::fs::read(root.join(release).join(&path)) {
+                            Ok(bytes) => composition.add_kit_file(release, &path, bytes),
+                            Err(_) => composition.kit_file_missing(release, &path),
+                        }
+                        fetched.push(format!("{release}/{path}"));
+                    }
+                }
+            }
+            fetched
+        };
+        let start = fetch(&mut composition, &mut scene, &releases);
+        assert!(composition.plant_fit().is_some_and(|fit| !fit.is_empty()));
+        assert!(composition.has_forest(Some(&scene)));
+        let trees = |paths: &[String]| paths.iter().filter(|p| p.contains("/scenes/")).count();
+        let of_kit = |paths: &[String], name: &str| -> usize {
+            trees(
+                &paths
+                    .iter()
+                    .filter(|p| p.starts_with(name))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(of_kit(&start, "greyhaven-trees"), 0);
+        assert_eq!(of_kit(&start, "greyhaven-pines"), 0);
+
+        let grows = |key: &str| {
+            let model = Model::all().find(|m| m.key() == key).expect(key);
+            ChunkPayload {
+                plants: vec![worldgen_forest::Plant {
+                    model,
+                    world_from_local: glam::Mat4::IDENTITY,
+                    origin: Vec3::ZERO,
+                    scale: 1.0,
+                    tint: Vec3::ONE,
+                }],
+                ..payload()
+            }
+        };
+        let shown = |scene: &mut ChunkScene| {
+            scene.update_forest(Vec3::new(0.0, 2.0, 5.0));
+            scene.forest_levels().0.iter().sum::<u32>()
+        };
+        composition.add_chunk(1, grows("greyhaven-trees.kit.oak"), Some(&mut scene));
+        assert_eq!(shown(&mut scene), 0);
+        let from = composition.plant_releases();
+        assert_eq!(from, ["greyhaven-trees"]);
+        let oak = fetch(&mut composition, &mut scene, &from);
+        assert!(
+            !oak.is_empty() && oak.iter().all(|p| !p.contains("kit.beech")),
+            "{oak:?}"
+        );
+        assert_eq!(shown(&mut scene), 1);
+        assert!(composition.plant_releases().is_empty());
+
+        composition.add_chunk(2, grows("greyhaven-pines.kit.spruce"), Some(&mut scene));
+        assert_eq!(shown(&mut scene), 1);
+        let from = composition.plant_releases();
+        assert_eq!(from, ["greyhaven-pines"]);
+        assert!(!fetch(&mut composition, &mut scene, &from).is_empty());
+        assert_eq!(shown(&mut scene), 2);
+        // Another oak needs nothing new and is drawn at once.
+        composition.add_chunk(3, grows("greyhaven-trees.kit.oak"), Some(&mut scene));
+        assert!(composition.plant_releases().is_empty());
+        assert_eq!(shown(&mut scene), 3);
+
+        let mut again = ChunkScene::mirrored();
+        composition.fill(&mut again);
+        assert_eq!(shown(&mut again), 3);
+        assert!(
+            !composition
+                .kit_errors()
+                .iter()
+                .any(|e| e.contains("forest"))
+        );
     }
 
     /// The page's composition fills a mirrored scene as a device's (the WebGL 2 lane's

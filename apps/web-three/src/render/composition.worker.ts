@@ -7,7 +7,7 @@
  */
 import * as render from "../generated/worldgen_web_render/worldgen_web_render.js";
 import {
-  fetchKits,
+  KitDownloads,
   payloadOf,
   type CompositionCall,
   type CompositionReply,
@@ -17,6 +17,7 @@ type MirroredWorld = render.MirroredWorld;
 
 let ready = false;
 let world: MirroredWorld | null = null;
+let kits: KitDownloads | null = null;
 const queue: CompositionCall[] = [];
 
 const post = (reply: CompositionReply, transfer: Transferable[] = []) =>
@@ -28,6 +29,7 @@ function run(call: CompositionCall, world: MirroredWorld): void {
       break;
     case "chunk":
       world.addChunk(call.id, payloadOf(render, call.arrays));
+      kits?.more();
       break;
     case "drop":
       world.removeChunk(call.id);
@@ -50,14 +52,14 @@ function run(call: CompositionCall, world: MirroredWorld): void {
       world.clearFarTerrain();
       break;
     case "kits":
-      void fetchKits(
+      kits = new KitDownloads(
         world,
-        call.choice,
         () => false,
         (fit) => {
           post({ op: "plantFit", fit });
         },
-      ).then(({ forest, errors }) => {
+      );
+      void kits.read(call.choice).then(({ forest, errors }) => {
         post({ op: "kits", forest, errors, collisions: world.sceneryCollisions() });
       });
       break;

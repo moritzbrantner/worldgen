@@ -73,6 +73,8 @@ export function payloadOf(module: RenderModule, a: ChunkArrays): Payload {
 export interface KitReader {
   kitReleases(forest: boolean, rocks: boolean, ground: boolean): string[];
   kitNeeds(release: string): string[];
+  /** The releases of plants the chunks grow that are not drawn yet. */
+  plantReleases(): string[];
   addKitFile(release: string, path: string, bytes: Uint8Array): void;
   kitFileMissing(release: string, path: string): void;
   hasForest(): boolean;
@@ -119,66 +121,115 @@ async function downloadKitFile(url: URL, stopped: () => boolean): Promise<Uint8A
 }
 
 /**
- * Fetches the kits `choice` asks for into `reader` (#193): per release, the files the composition
+ * Fetches the kits a page asks for into `reader` (#193): per release, the files the composition
  * asks for (its manifest, its descriptor, then those its layers draw) from the release's directory
- * under `root`; the composition reads each kit through render-engine's kit reader and draws each
- * layer once all its kits are here. Resolves with what that gave ({@link KitsRead}).
- *
- * `onPlantFit` gets the plants' fit the forests' kits declare (#205) once, as soon as their
- * manifests and descriptors are read, before their models: the page's generation worker plants by
- * it. It is empty when the forests are not drawn or a forest kit could not be read (an error).
+ * under the choice's `root`; the composition reads each kit through render-engine's kit reader and
+ * draws each layer once all its kits are here. Of the forests it asks only for the plants the
+ * chunks grow, so the page calls {@link more} after each chunk it adds.
  */
-export async function fetchKits(
-  reader: KitReader,
-  choice: KitRequest,
-  stopped: () => boolean,
-  onPlantFit: (fit: Float32Array) => void,
-  maps?: KitMapSource,
-): Promise<KitsRead> {
-  // Share the limit across releases. One stage can name hundreds of files.
-  const download = pLimit(16);
-  const failures = new Map<string, string>();
-  let fitSent = false;
-  const sendFit = (whatever: boolean) => {
-    if (fitSent || stopped()) return;
-    const fit = reader.plantFit() ?? (whatever ? new Float32Array() : undefined);
-    if (!fit) return;
-    fitSent = true;
-    onPlantFit(fit);
-  };
-  const read = async (release: string) => {
-    const base = new URL(`${release}/`, choice.root);
-    let need = reader.kitNeeds(release);
-    while (need.length > 0 && !stopped()) {
-      await Promise.all(
-        need.map(async (path) => {
-          const url = new URL(path, base);
-          const result = await download(downloadKitFile, url, stopped);
-          if (stopped()) return;
-          if (typeof result === "string") {
-            failures.set(result + " · " + release, result + " · " + url.pathname);
-            reader.kitFileMissing(release, path);
-          } else {
-            const map = path.endsWith(".ktx2") ? await maps?.transcode(release, result) : null;
-            if (stopped()) return;
-            if (map) maps?.add(release, path, map);
-            reader.addKitFile(release, path, result);
-          }
-        }),
-      );
-      if (stopped()) return;
-      need = reader.kitNeeds(release);
-      sendFit(false);
+export class KitDownloads {
+  readonly #reader: KitReader;
+  readonly #stopped: () => boolean;
+  readonly #onPlantFit: (fit: Float32Array) => void;
+  readonly #maps: KitMapSource | undefined;
+  /** Shared across releases: one stage can name hundreds of files. */
+  readonly #download = pLimit(16);
+  readonly #failures = new Map<string, string>();
+  /** The releases being read. */
+  readonly #active = new Set<string>();
+  #root: string | null = null;
+  #fitSent = false;
+
+  /**
+   * `stopped` says whether the lane is gone. `onPlantFit` gets the plants' fit the forests' kits
+   * declare (#205) once, as soon as their manifests and descriptors are read, before their models:
+   * the page's generation worker plants by it. It is empty when the forests are not drawn or a
+   * forest kit could not be read (an error).
+   */
+  constructor(
+    reader: KitReader,
+    stopped: () => boolean,
+    onPlantFit: (fit: Float32Array) => void,
+    maps?: KitMapSource,
+  ) {
+    this.#reader = reader;
+    this.#stopped = stopped;
+    this.#onPlantFit = onPlantFit;
+    this.#maps = maps;
+  }
+
+  /** The first round: everything but plants no chunk has grown yet. Resolves with what it gave. */
+  async read(choice: KitRequest): Promise<KitsRead> {
+    this.#root = choice.root;
+    const releases = this.#reader.kitReleases(choice.forest, choice.rocks, choice.ground);
+    this.#sendFit(false);
+    await Promise.all(releases.map((release) => this.#release(release, false)));
+    this.#sendFit(true);
+    if (this.#stopped()) return { forest: false, errors: [] };
+    const errors = this.#reader.kitErrors();
+    if (errors.length) errors.push(...this.#failures.values());
+    return { forest: this.#reader.hasForest(), errors };
+  }
+
+  /**
+   * Fetches the plants a chunk just added is the first to grow. One that cannot be fetched now
+   * (the connection is gone for a moment) is asked for again after the next chunk; the world is
+   * drawn without it until then.
+   */
+  more(): void {
+    if (this.#root === null || this.#stopped()) return;
+    for (const release of this.#reader.plantReleases()) {
+      // One being read asks again before it ends.
+      if (!this.#active.has(release)) void this.#release(release, true);
     }
-  };
-  const releases = reader.kitReleases(choice.forest, choice.rocks, choice.ground);
-  sendFit(false);
-  await Promise.all(releases.map(read));
-  sendFit(true);
-  if (stopped()) return { forest: false, errors: [] };
-  const errors = reader.kitErrors();
-  if (errors.length) errors.push(...failures.values());
-  return { forest: reader.hasForest(), errors };
+  }
+
+  #sendFit(whatever: boolean): void {
+    if (this.#fitSent || this.#stopped()) return;
+    const fit = this.#reader.plantFit() ?? (whatever ? new Float32Array() : undefined);
+    if (!fit) return;
+    this.#fitSent = true;
+    this.#onPlantFit(fit);
+  }
+
+  /** Reads what `release` needs until it needs no more; a `later` round ends at a failure. */
+  async #release(release: string, later: boolean): Promise<void> {
+    const base = new URL(`${release}/`, this.#root ?? undefined);
+    this.#active.add(release);
+    try {
+      let need = this.#reader.kitNeeds(release);
+      while (need.length > 0 && !this.#stopped()) {
+        const read = await Promise.all(need.map((path) => this.#file(release, base, path)));
+        if (this.#stopped()) return;
+        const failed = need.filter((_, i) => !read[i]);
+        if (later && failed.length > 0) {
+          console.warn(`kits: ${release}: ${failed.length} files not fetched, asked for again`);
+          return;
+        }
+        for (const path of failed) this.#reader.kitFileMissing(release, path);
+        need = this.#reader.kitNeeds(release);
+        this.#sendFit(false);
+      }
+    } finally {
+      this.#active.delete(release);
+    }
+  }
+
+  /** Whether `path` came. */
+  async #file(release: string, base: URL, path: string): Promise<boolean> {
+    const url = new URL(path, base);
+    const result = await this.#download(downloadKitFile, url, this.#stopped);
+    if (this.#stopped()) return false;
+    if (typeof result === "string") {
+      this.#failures.set(result + " · " + release, result + " · " + url.pathname);
+      return false;
+    }
+    const map = path.endsWith(".ktx2") ? await this.#maps?.transcode(release, result) : null;
+    if (this.#stopped()) return false;
+    if (map) this.#maps?.add(release, path, map);
+    this.#reader.addKitFile(release, path, result);
+    return true;
+  }
 }
 
 /**

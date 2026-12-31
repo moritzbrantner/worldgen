@@ -12,6 +12,7 @@
       {"z": [null, -0.32], "y": [1.33, 2.59]},
       {"z": [null, -0.32], "y": [2.6, null]}
     ]},
+    "outpost.kit.wall-window": {"proxies": ["wall"], "parts": [{"z": [0.005, null], "y": [1, 2.3]}]},
     "outpost.kit.roof": {"proxies": ["roof"], "parts": [{"z": [null, 0]}, {"z": [0, null]}]},
     "outpost.kit.roof-half": {"proxies": ["roof"], "parts": [{"z": [null, 0]}, {"z": [0, null]}]},
     "outpost.kit.roof-verge": {"parts": [{"z": [null, 0]}, {"z": [0, null]}]},
@@ -33,7 +34,11 @@
       {"x": [-0.236, null], "y": [null, 0.413]},
       {"x": [-0.236, null], "y": [0.42, null], "z": [-0.32, 0.32]}
     ]},
-    "infinigen-plant": {"strategy":"none","yawDegrees":0},
-    "infinigen-flower": {"strategy":"none","yawDegrees":0}
+    "infinigen-plant": {"strategy":"none","yawDegrees":0,"fillTo":0,"parts":[
+      {"x": [-0.16, 0.16], "z": [-0.16, 0.16]}
+    ]},
+    "infinigen-flower": {"strategy":"none","yawDegrees":0,"fillTo":0,"parts":[
+      {"x": [-0.06, 0.06], "z": [-0.06, 0.06]}
+    ]}
   }
 }

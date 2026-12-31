@@ -84,6 +84,9 @@ impl Files for StoredKit {
     }
 }
 
+/// How many plant models a kit is asked for at once while the world is shown.
+const PLANTS_A_ROUND: usize = 2;
+
 /// The model a plant of `model` is drawn as from `kit`: itself, or its entry's first individual in
 /// a kit without it.
 fn drawn_model(kit: &SceneKit, model: Model) -> Model {
@@ -498,11 +501,18 @@ impl Composition {
             next = stage.pending(worldgen_scene::kits::wanted(release, kit, &layers));
             stage.done = next.is_empty();
         }
-        // Of the forests only what the chunks grow.
+        // Of the forests only what the chunks grow; once the world is up a few at a time, since
+        // each round's models are read in one frame.
+        let round = if self.whole_layers.len() < self.kit_layers.len() {
+            usize::MAX
+        } else {
+            PLANTS_A_ROUND
+        };
         let grown: BTreeSet<String> = self
             .plants_grown
             .difference(&self.plants_drawn)
             .filter(|model| model.entry().kit.release() == release)
+            .take(round)
             .flat_map(|model| plant_files(kit, *model))
             .collect();
         next.extend(stage.pending(grown.into_iter().collect()));

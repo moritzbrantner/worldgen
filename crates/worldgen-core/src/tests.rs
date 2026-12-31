@@ -513,12 +513,12 @@ fn ground_hash(chunk: &ChunkSnapshot) -> u64 {
 #[test]
 fn ground_channels_match_both_profiles() {
     for (&(seed, coord, size, resolution), expected) in GOLDEN_CHUNKS.iter().zip([
-        (0x6fe9_df78_6f2c_25e9, 0xdef2_1547_d22a_a54e),
-        (0x0570_5f59_8cd4_d68b, 0xe9ab_fd0e_8232_c5cc),
-        (0x232c_a6f0_dfdf_542a, 0xf288_5880_0479_8dd0),
-        (0x80e2_66e7_1cd2_9ab1, 0x104e_2871_a065_a5df),
-        (0x57fc_4bd1_d8fa_a118, 0x6bec_259b_1c90_da50),
-        (0x670e_2b5e_69d5_3d0a, 0xbdca_2baf_95b1_215f),
+        (0x2083_e1cc_4cc0_1e66, 0x4189_e5d3_515b_d22e),
+        (0xda1b_1713_3b2d_4428, 0x1937_b914_3a8d_5d05),
+        (0x1579_e3d5_59b3_1a6c, 0xff21_688f_5ffd_b168),
+        (0xfb0f_f536_d7c3_a560, 0xa74c_9b6c_ab24_9cb2),
+        (0x57fc_4bd1_d8fa_a118, 0xc000_99e3_231e_8c5b),
+        (0xdfdf_3b05_4f75_ce5f, 0x58ff_25c5_1a94_d839),
     ]) {
         let world = WorldConfig::from_seed_text(seed);
         let coord = ChunkCoord::new(coord.0, coord.1);

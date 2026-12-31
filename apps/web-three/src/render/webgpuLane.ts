@@ -195,7 +195,7 @@ export async function startWebGpuLane(
       return Promise.resolve();
     },
     pipelinesPending() {
-      return renderer.pipelinesCompiling();
+      return renderer.pipelinesCompiling() + kits.pending;
     },
     report(): LaneReport {
       return { backend: "webgpu", ...(JSON.parse(renderer.report()) as Record<string, unknown>) };

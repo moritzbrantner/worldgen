@@ -136,6 +136,7 @@ export async function startMirrorLane(
   // The frames the worker answered, applied in order at the next animation frame.
   const frames: (MirrorChanges & { commands: string; seq: number; ms: number })[] = [];
   let inFlight = false;
+  let kitsPending = 0;
   let failure: string | null = null;
   /** Answers `readKits` once the worker has read the kits. */
   let kitsRead: ((read: KitsRead) => void) | null = null;
@@ -157,6 +158,7 @@ export async function startMirrorLane(
         case "frame":
           inFlight = false;
           frames.push({ commands: reply.commands, data: reply.data, seq: reply.seq, ms: reply.ms });
+          kitsPending = reply.kitsPending;
           workerFrame.ms = reply.ms;
           workerFrame.maxMs = Math.max(workerFrame.maxMs, reply.ms);
           if (reply.report) workerReport = JSON.parse(reply.report) as Record<string, unknown>;
@@ -380,8 +382,9 @@ export async function startMirrorLane(
     },
     pipelinesPending() {
       // The composition's calls not yet mirrored on the page, and the batches the mirror holds
-      // (programs linking, uploads waiting for the budget, a new material not yet compiled).
-      return (caughtUp >= lastChange ? 0 : 1) + mirror.pending;
+      // (programs linking, uploads waiting for the budget, a new material not yet compiled), and
+      // the plants still being fetched.
+      return (caughtUp >= lastChange ? 0 : 1) + mirror.pending + kitsPending;
     },
     async settled() {
       await allApplied();

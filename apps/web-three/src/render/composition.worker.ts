@@ -99,6 +99,7 @@ function run(call: CompositionCall, world: MirroredWorld): void {
           work: frame.work,
           ms: performance.now() - started,
           report: call.report ? world.report() : null,
+          kitsPending: kits?.pending ?? 0,
         },
         [frame.data.buffer],
       );

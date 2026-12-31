@@ -158,6 +158,11 @@ export class KitDownloads {
     this.#maps = maps;
   }
 
+  /** The releases being fetched and read now. */
+  get pending(): number {
+    return this.#active.size;
+  }
+
   /** The first round: everything but plants no chunk has grown yet. Resolves with what it gave. */
   async read(choice: KitRequest): Promise<KitsRead> {
     this.#root = choice.root;
@@ -293,6 +298,8 @@ export type CompositionReply =
       /** The worker's milliseconds for the frame (the composition's updates and the changes). */
       ms: number;
       report: string | null;
+      /** The kit releases the worker still fetches (`KitDownloads.pending`). */
+      kitsPending: number;
     }
   | {
       op: "plantFit";

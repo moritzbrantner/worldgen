@@ -3161,6 +3161,7 @@ dependencies = [
  "glam 0.34.4",
  "graph-kernels",
  "hash-kernels",
+ "libm",
  "noise-kernels",
  "png",
  "point-process-kernels",
@@ -3229,6 +3230,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "worldgen-plan"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde",
+ "serde_json",
+ "sha2",
+ "worldgen-core",
+]
+
+[[package]]
+name = "worldgen-plan-wasm"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "wasm-bindgen",
+ "worldgen-plan",
+]
+
+[[package]]
 name = "worldgen-rocks"
 version = "0.1.0"
 dependencies = [
@@ -3268,10 +3289,10 @@ name = "worldgen-studio"
 version = "0.1.0"
 dependencies = [
  "png",
- "serde",
  "serde_json",
  "sha2",
  "worldgen-core",
+ "worldgen-plan",
 ]
 
 [[package]]

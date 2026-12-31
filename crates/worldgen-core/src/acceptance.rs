@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::math::StableMath;
 use crate::{
     Biome, ChunkConfig, ChunkCoord, TerrainSurface, WorldConfig, WorldInstance, chunk_buildings,
     generate_instances,
@@ -162,7 +163,7 @@ pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<A
         low,
     )];
     let ([cx, cz], yaw) = steep.plan.chimney();
-    let (sin, cos) = yaw.to_radians().sin_cos();
+    let (sin, cos) = yaw.to_radians().stable_sin_cos();
     let chimney = steep.to_world([cx, 1.5, cz]);
     views.push(view(
         "chimney",
@@ -196,8 +197,9 @@ pub fn building_views(world: WorldConfig, chunk_size: f32, radius: i32) -> Vec<A
     // The slate-roofed building nearest the steepest one from 150 and 250 m, where its coarser
     // roofs show (#161): from the steepest one's downhill side turned by 45°, so the eye stays
     // within the streamed ring around it (buildings are drawn in the ring only).
-    let near_steep =
-        |b: &&crate::BuildingPlacement| (b.position[0] - base[0]).hypot(b.position[2] - base[2]);
+    let near_steep = |b: &&crate::BuildingPlacement| {
+        (b.position[0] - base[0]).stable_hypot(b.position[2] - base[2])
+    };
     if let Some(slate) = buildings
         .iter()
         .filter(|b| b.roof == crate::RoofVariant::Slate)
@@ -234,8 +236,8 @@ fn look(eye: [f32; 3], target: [f32; 3]) -> RoutePose {
     let [dx, dy, dz] = [0, 1, 2].map(|axis| target[axis] - eye[axis]);
     RoutePose {
         position: eye,
-        yaw: dz.atan2(dx),
-        pitch: dy.atan2((dx * dx + dz * dz).sqrt()),
+        yaw: dz.stable_atan2(dx),
+        pitch: dy.stable_atan2((dx * dx + dz * dz).sqrt()),
     }
 }
 
@@ -280,9 +282,9 @@ pub fn review_view_above(
     let surface = TerrainSurface::new(world);
     let eye = clear_of_ground(&surface, x, z, height);
     let ahead = [
-        yaw.cos() * pitch.cos(),
-        pitch.sin(),
-        yaw.sin() * pitch.cos(),
+        yaw.stable_cos() * pitch.stable_cos(),
+        pitch.stable_sin(),
+        yaw.stable_sin() * pitch.stable_cos(),
     ];
     AcceptanceView {
         name: "view",
@@ -312,7 +314,7 @@ impl Obstacle {
         let h = eye[1] + dy * t;
         h >= y - 0.3
             && h <= y + self.height
-            && (x - eye[0] - t * dx).hypot(z - eye[2] - t * dz) <= self.radius
+            && (x - eye[0] - t * dx).stable_hypot(z - eye[2] - t * dz) <= self.radius
     }
 }
 
@@ -352,7 +354,7 @@ fn house_eye(
     obstacles: &[Obstacle],
 ) -> Option<[f32; 3]> {
     let [width, depth] = building.plan.footprint();
-    let (sin, cos) = building.yaw.sin_cos();
+    let (sin, cos) = building.yaw.stable_sin_cos();
     // Try the door side first, then each adjacent face and finally the rear.
     for turn in [0, 1, 3, 2] {
         // The face's outward normal in the plan, then in the world.
@@ -378,7 +380,7 @@ fn house_eye(
         }
         for distance in [13.5, 16., 18.] {
             for degrees in [20.0_f32, -20., 10., -10., 30., -30., 0., 40., -40.] {
-                let (sin, cos) = degrees.to_radians().sin_cos();
+                let (sin, cos) = degrees.to_radians().stable_sin_cos();
                 let [ex, ez] = point(distance * cos, distance * sin);
                 if surface.water(ex, ez).is_wet() {
                     continue;
@@ -762,7 +764,7 @@ mod tests {
         );
         assert_eq!((view.pose.yaw, view.pose.pitch), (yaw, pitch));
         // West: its subject lies 20 m out along −x and below the eye.
-        assert!((view.subject[0] - (x - 20.0 * pitch.cos())).abs() < 1e-3);
+        assert!((view.subject[0] - (x - 20.0 * pitch.stable_cos())).abs() < 1e-3);
         assert!((view.subject[2] - z).abs() < 1e-3);
         assert!(view.subject[1] < y);
         // From the air: the same spot and direction, 40 m above the ground.
@@ -793,7 +795,7 @@ mod tests {
                 / ((x - ex).powi(2) + (z - ez).powi(2)))
             .clamp(0., 1.);
             assert!(
-                (tx - ex - (x - ex) * t).hypot(tz - ez - (z - ez) * t) > 1.0,
+                (tx - ex - (x - ex) * t).stable_hypot(tz - ez - (z - ez) * t) > 1.0,
                 "{tree:?} blocks {house:?}"
             );
         }

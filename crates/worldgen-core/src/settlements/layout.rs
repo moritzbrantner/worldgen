@@ -35,6 +35,7 @@ use super::rules::{GreenRules, KindRules, PlotUse, SettlementKind, WayLevel, Way
 use super::ways::{Way, WayKind};
 use super::{Memo, Site};
 use crate::buildings::fit_building;
+use crate::math::StableMath;
 use crate::{
     ATTACHED_REACH, BuildingPlacement, BuildingPlan, RoofVariant, lobed,
     noise::{cell_units, smoothstep},
@@ -61,7 +62,7 @@ impl Green {
     /// line from its centre; 0 inside.
     pub fn outside(&self, point: [f32; 2]) -> f32 {
         let (dx, dz) = (point[0] - self.centre[0], point[1] - self.centre[1]);
-        (dx.hypot(dz) - self.radius_at(dz.atan2(dx))).max(0.0)
+        (dx.stable_hypot(dz) - self.radius_at(dz.stable_atan2(dx))).max(0.0)
     }
 }
 
@@ -123,7 +124,7 @@ impl Settlement {
     /// Whether `point` lies within its outline, `margin` beyond.
     pub fn within(&self, point: [f32; 2], margin: f32) -> bool {
         let [x, z] = self.site.centre;
-        (point[0] - x).hypot(point[1] - z) <= self.site.radius + margin
+        (point[0] - x).stable_hypot(point[1] - z) <= self.site.radius + margin
     }
 }
 
@@ -209,9 +210,9 @@ fn green_of(memo: &Memo, cell: [i32; 2], rules: &GreenRules, centre: [f32; 2]) -
     let [x, z] = centre;
     let gx = (height(x + probe, z) - height(x - probe, z)) / (2.0 * probe);
     let gz = (height(x, z + probe) - height(x, z - probe)) / (2.0 * probe);
-    let slope = gx.hypot(gz);
+    let slope = gx.stable_hypot(gz);
     // Long along the level line: across the gradient.
-    let level = gz.atan2(gx) + FRAC_PI_2;
+    let level = gz.stable_atan2(gx) + FRAC_PI_2;
     let stretch = rules.stretch[0]
         + (rules.stretch[1] - rules.stretch[0]) * smoothstep(0.0, rules.slope, slope);
     let [c, d, _, _] = units(memo, cell, 0, 0x5e77_0005);
@@ -219,8 +220,8 @@ fn green_of(memo: &Memo, cell: [i32; 2], rules: &GreenRules, centre: [f32; 2]) -
         centre,
         radius: rules.radius,
         lobes: [
-            stretch * (2.0 * level).cos(),
-            stretch * (2.0 * level).sin(),
+            stretch * (2.0 * level).stable_cos(),
+            stretch * (2.0 * level).stable_sin(),
             rules.wobble * (2.0 * c - 1.0),
             rules.wobble * (2.0 * d - 1.0),
         ],
@@ -244,7 +245,11 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     let half_street = street.width * 0.5;
     // Where a main street leaves the green's lane.
     let ring = |angle: f32| green.map_or(0.0, |g| g.radius_at(angle) + half_street);
-    let angle_of = |p: [f32; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]).rem_euclid(TAU);
+    let angle_of = |p: [f32; 2]| {
+        (p[1] - centre[1])
+            .stable_atan2(p[0] - centre[0])
+            .rem_euclid(TAU)
+    };
 
     // Level 2: the main streets, towards the gates of the region's roads,
     // then spurs into the widest gaps where there are fewer than the rules
@@ -282,7 +287,11 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         .iter()
         .map(|&end| {
             let angle = angle_of(end);
-            let start = along(centre, [angle.cos(), angle.sin()], ring(angle));
+            let start = along(
+                centre,
+                [angle.stable_cos(), angle.stable_sin()],
+                ring(angle),
+            );
             way(
                 memo,
                 &rules.path,
@@ -300,7 +309,11 @@ pub(crate) fn settlement(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         let points = (0..=sides)
             .map(|k| {
                 let angle = k as f32 * TAU / sides as f32;
-                along(centre, [angle.cos(), angle.sin()], ring(angle))
+                along(
+                    centre,
+                    [angle.stable_cos(), angle.stable_sin()],
+                    ring(angle),
+                )
             })
             .collect::<Vec<_>>();
         let fords = fords(&memo.coarse, &points);
@@ -466,15 +479,16 @@ impl Plot {
 
 /// The most [`lobed`] can be for `lobes`.
 fn lobed_most(lobes: [f32; 4]) -> f32 {
-    1.0 + lobes[0].hypot(lobes[1]) + lobes[2].hypot(lobes[3])
+    1.0 + lobes[0].stable_hypot(lobes[1]) + lobes[2].stable_hypot(lobes[3])
 }
 
 /// How far out `point` lies, `0` at the green's edge to `1` at the outline.
 fn outward(site: &Site, rules: &KindRules, point: [f32; 2]) -> f32 {
     let [x, z] = point;
     let green = rules.green.radius;
-    (((x - site.centre[0]).hypot(z - site.centre[1]) - green) / (site.radius - green).max(1.0))
-        .clamp(0.0, 1.0)
+    (((x - site.centre[0]).stable_hypot(z - site.centre[1]) - green)
+        / (site.radius - green).max(1.0))
+    .clamp(0.0, 1.0)
 }
 
 /// A way of `style` along `guide`, routed over the terrain by `path`.
@@ -545,8 +559,9 @@ fn lanes(
     let reach = style.width * 0.5 + VERGE + frontage;
     let ring = |angle: f32| green.map_or(0.0, |g| g.radius_at(angle) + style.width * 0.5);
     let end = rules.radius - rules.min_depth * 0.5;
-    let angle_of = |p: [f32; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]);
-    let point = |angle: f32, radius: f32| along(centre, [angle.cos(), angle.sin()], radius);
+    let angle_of = |p: [f32; 2]| (p[1] - centre[1]).stable_atan2(p[0] - centre[0]);
+    let point =
+        |angle: f32, radius: f32| along(centre, [angle.stable_cos(), angle.stable_sin()], radius);
     let dry = |p: [f32; 2]| {
         !memo.coarse.sample(p[0], p[1]).water.is_wet()
             && memo.coarse.shore(p[0], p[1]).outside >= 4.0
@@ -590,7 +605,7 @@ fn lanes(
             let theta = start + wedge * j as f32;
             // Where the land beside the lane's line is first out of the
             // frontages' reach.
-            let opens = (reach + lane.room * 0.5) / wedge.sin().max(0.2);
+            let opens = (reach + lane.room * 0.5) / wedge.stable_sin().max(0.2);
             let mut guide = if opens <= ring(theta) + 12.0 {
                 vec![point(theta, ring(theta))]
             } else {
@@ -702,7 +717,7 @@ fn cut(
         }
         let (a, b) = (way.at(s), way.at(s + width));
         s += width;
-        let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let chord = (b[0] - a[0]).stable_hypot(b[1] - a[1]);
         if chord < size.width[0] * 0.7 {
             continue;
         }
@@ -771,7 +786,7 @@ fn keeps(
     block: &[Rect],
 ) -> bool {
     let centre = site.centre;
-    if (rect.centre[0] - centre[0]).hypot(rect.centre[1] - centre[1])
+    if (rect.centre[0] - centre[0]).stable_hypot(rect.centre[1] - centre[1])
         > site.radius + rect.half[1] * 0.5
     {
         return false;
@@ -837,7 +852,7 @@ pub(crate) fn farm(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
     for z in min_z..=max_z {
         for x in min_x..=max_x {
             if let Some(site) = memo.site([x, z])
-                && (spot[0] - site.centre[0]).hypot(spot[1] - site.centre[1])
+                && (spot[0] - site.centre[0]).stable_hypot(spot[1] - site.centre[1])
                     < site.radius + farm.keep + 30.0
             {
                 return None;
@@ -878,7 +893,7 @@ pub(crate) fn farm(memo: &Memo, cell: [i32; 2]) -> Option<Settlement> {
         kind: SettlementKind::Farm,
         centre: rect.centre,
         score: suitability,
-        radius: hx.hypot(hz),
+        radius: hx.stable_hypot(hz),
         era: rules.era,
     };
     // The house's door is the middle of the plan's front, the plot's too.

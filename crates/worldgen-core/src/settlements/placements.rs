@@ -23,6 +23,7 @@
 
 use super::SettlementPlan;
 use super::rules::{Boundary, Context, Edge, Placement, PlotUse, SettlementRules};
+use crate::math::StableMath;
 use crate::{
     Biome, ChunkCoord, WorldInstance,
     chunk::chunk_origin,
@@ -195,7 +196,7 @@ pub(crate) fn hedge_line(plot: &super::Plot, inset: f32, spacing: f32) -> Vec<[f
                 // The corners once: a place too near one already laid is skipped.
                 if places
                     .iter()
-                    .any(|p| (p[0] - place[0]).hypot(p[1] - place[1]) < spacing * 0.5)
+                    .any(|p| (p[0] - place[0]).stable_hypot(p[1] - place[1]) < spacing * 0.5)
                 {
                     continue;
                 }

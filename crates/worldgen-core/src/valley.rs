@@ -26,6 +26,7 @@ use std::f32::consts::TAU;
 use hash_kernels::stream_key;
 use serde::Serialize;
 
+use crate::math::StableMath;
 use crate::{
     ChunkConfig, ChunkCoord, ChunkGenerationError, Layer, TerrainSurface, WaterSample, WorldConfig,
     chunk::vertex_world_coordinate,
@@ -85,7 +86,7 @@ pub(super) fn axis_x(z: f32, seed: u64) -> f32 {
     let z = crate::surface::reach_z(z);
     let phase = hash_2d(0, 0, seed, 0x7a11_0001) * TAU;
     AXIS_X
-        + (z * 0.0045 + phase).sin() * 34.0
+        + (z * 0.0045 + phase).stable_sin() * 34.0
         + fbm(z * 0.0021, 19.0, stream_key(seed, 0x7a11_0002), 3) * 40.0
 }
 
@@ -156,7 +157,7 @@ fn sample_in_row(x: f32, row: &ValleyRow, field: &SeedField) -> ValleySample {
     let band = band as i32;
     let hardness = hash_2d(band, 0, seed, 0x7a11_0005);
     let exponent = 1.4 + hardness * 6.0;
-    let terraced = (band as f32 + band_fraction.powf(exponent)) * STRATUM_THICKNESS - dip;
+    let terraced = (band as f32 + band_fraction.stable_powf(exponent)) * STRATUM_THICKNESS - dip;
     let terrace_weight = smoothstep(0.0, 0.12, t);
     let mut height = lerp(linear, terraced, terrace_weight);
 

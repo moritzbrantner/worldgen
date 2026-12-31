@@ -55,17 +55,18 @@
 //!
 //! # Quantization boundary
 //!
-//! Sampling uses `f32` arithmetic, including `sin`, whose rounding may differ
-//! between targets (native and `wasm32`, or different math libraries). No
-//! cross-target bit identity is claimed. Offline gameplay artifacts therefore
-//! fix the surface once: they store lattice indices (integers) and heights
-//! quantized to whole millimetres ([`quantize_height`]), and consumers read
-//! that artifact instead of resampling. Quantization itself is exact for any
+//! Sampling uses `f32` arithmetic, with the functions whose rounding is the
+//! platform's own taken from `math.rs`, so native and `wasm32` builds agree
+//! (`scripts/plan-parity.ts` compares them). Offline gameplay artifacts fix the
+//! surface once: they store lattice indices (integers) and heights quantized to
+//! whole millimetres ([`quantize_height`]), and consumers read that artifact
+//! instead of resampling. Quantization itself is exact for any
 //! given `f32`, so it adds no further rounding differences.
 
 use hash_kernels::stream_key;
 use serde::Serialize;
 
+use crate::math::StableMath;
 use crate::{
     Biome, BiomeRules, ChunkConfig, Climate, RegionContext, RegionSample, RegionSettings,
     RegionSettingsError, WorldConfig,
@@ -797,7 +798,7 @@ impl Lake {
         if d.abs() >= 12. {
             return d;
         }
-        let cove = 1. + (0.23 * u + 0.13 * v).sin() * (0.17 * v - 0.09 * u).cos();
+        let cove = 1. + (0.23 * u + 0.13 * v).stable_sin() * (0.17 * v - 0.09 * u).stable_cos();
         d + cove * (1. - smoothstep(3., 12., d.abs()))
     }
 
@@ -851,7 +852,8 @@ pub(super) fn river_section(across: f32, z: f32, width: f32) -> (f32, f32) {
     }
     // Break up the circular outline with coves. Only narrow the bowl, so
     // the whole shoreline remains inside the flat part of the grade.
-    let warp = (0.12 * across + 0.07 * along).sin() * (0.15 * along - 0.04 * across).cos();
+    let warp =
+        (0.12 * across + 0.07 * along).stable_sin() * (0.15 * along - 0.04 * across).stable_cos();
     let radius = radius * (0.89 + 0.11 * warp);
     let rim = (across * across + along * along).sqrt() - radius;
     let basin = (-rim / radius).clamp(0., 1.);
@@ -909,7 +911,8 @@ fn river_banks(x: f32, z: f32, river: Option<RiverRow>, upland: f32) -> f32 {
     let bend = river.bend * across.signum();
     let bluff =
         smoothstep(0.5, 5., bend) * smoothstep(0., 35., BASIN_CENTRE - basin_radius(z) - z.abs());
-    let ledge = distance + (0.25 * z + 0.12 * x).sin() * 1.5 + (z * 0.78).sin() * 0.45;
+    let ledge =
+        distance + (0.25 * z + 0.12 * x).stable_sin() * 1.5 + (z * 0.78).stable_sin() * 0.45;
     let rock = 7.5 * smoothstep(6.0, 8.5, ledge) + 4.0 * smoothstep(11.0, 13.5, ledge);
     let bank = river_grade(z) + 0.23 + distance.max(0.0) * 0.13 + bluff * rock;
     bank + (upland - bank) * smoothstep(14.0, 52.0, distance)
@@ -921,7 +924,8 @@ fn river_centre_x(z: f32, field: &SeedField) -> f32 {
     // Keep widened ends clear of the regional lakes (nearest edge |x| >= 130).
     let amplitude = 115. - 40. * smoothstep(1140., 1238., z.abs());
     let river_seed = field.shared(Layer::Erosion);
-    (z * 0.012 + fbm(z * 0.003, 17.0, stream_key(river_seed, 0x44), 3) * 4.0).sin() * amplitude
+    (z * 0.012 + fbm(z * 0.003, 17.0, stream_key(river_seed, 0x44), 3) * 4.0).stable_sin()
+        * amplitude
 }
 
 impl WaterChannel {

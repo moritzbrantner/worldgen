@@ -277,8 +277,8 @@ area holding no lake centre changes no chunk).
 
 ## Limits
 
-- Outputs are bit-identical for equal inputs on one build target. Across targets
-  the surface's quantization boundary applies (`docs/terrain-surface.md`).
+- Outputs are bit-identical for equal inputs of one revision, native or `wasm32`
+  (`docs/terrain-surface.md`).
 - The browser keeps locked output by refusing edits that would replace it; it
   cannot show a locked area from older seeds beside a regenerated neighbour.
   Regeneration works at chunk granularity: a chunk touching a changed region is

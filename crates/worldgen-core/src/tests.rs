@@ -561,7 +561,7 @@ fn reference_samples_match_the_graded_world() {
             64.0,
             16,
             0x8275_3a72_af44_4d28,
-            Some(0x5e85_071f_ddb5_5b74),
+            Some(0x3699_35d5_3f0f_7efb),
         ),
         (
             "same seed",
@@ -569,7 +569,7 @@ fn reference_samples_match_the_graded_world() {
             37.5,
             7,
             0x4aff_e27a_45d4_215f,
-            Some(0x2a3f_792f_906b_7d87),
+            Some(0xc079_f415_5286_72f0),
         ),
         (
             "finite demo",
@@ -585,7 +585,7 @@ fn reference_samples_match_the_graded_world() {
             120.0,
             48,
             0x3c2e_9c0d_e176_5645,
-            Some(0x2aa6_265d_39ef_a447),
+            Some(0x8330_4b2f_fa0a_832e),
         ),
         ("same seed", (6, 3), 64.0, 16, 0x92b2_bb53_e963_3730, None),
         ("same seed", (-6, -3), 64.0, 16, 0x9654_32eb_de7b_fd29, None),
@@ -636,12 +636,12 @@ fn default_output_matches_its_golden_hash() {
     assert_eq!(
         hashes,
         [
-            0x5e85_071f_ddb5_5b74,
-            0x2a3f_792f_906b_7d87,
-            0xf1af_8e47_03be_c2d2,
-            0x2aa6_265d_39ef_a447,
+            0x3699_35d5_3f0f_7efb,
+            0xc079_f415_5286_72f0,
+            0xee0d_5d3c_953f_58e9,
+            0x8330_4b2f_fa0a_832e,
             0x0a23_3cc9_954f_79b8,
-            0xae19_20b7_be32_5b2f,
+            0x68e9_c8c8_27da_1c1a,
         ],
         "default chunk output drifted from its fixture"
     );
@@ -651,7 +651,7 @@ fn default_output_matches_its_golden_hash() {
     hash_floats(&mut hash, &demo.colors);
     hash_floats(&mut hash, &demo.spawn);
     assert_eq!(
-        hash, 0x6a08_567b_246f_b447,
+        hash, 0xc4b7_7225_9d33_ad4c,
         "default demo world drifted from its fixture"
     );
 }
@@ -669,12 +669,12 @@ fn valley_output_matches_its_golden_hash() {
     assert_eq!(
         chunks,
         [
-            0x5d84_2c09_7a64_0319,
-            0x6089_53b9_201b_bf48,
-            0x712b_fbab_b183_9bc3,
-            0xb8f9_a875_4bd8_be29,
-            0xc273_7fad_d526_4770,
-            0x55ec_c946_7abb_e85f
+            0x175b_6e24_e5fc_61d1,
+            0x0c0a_f518_41dd_3cc1,
+            0xfe7f_21f2_6f1c_cf42,
+            0x9eb3_a5fe_fb26_b438,
+            0x5299_7226_a8a9_fc9b,
+            0xd42e_1180_8eae_fe13
         ],
         "valley chunk output changed"
     );
@@ -695,5 +695,5 @@ fn valley_output_matches_its_golden_hash() {
             fnv1a(&mut hash, &index.to_le_bytes());
         }
     }
-    assert_eq!(hash, 0x1f8c_b20f_c2f2_df1a, "valley detail output changed");
+    assert_eq!(hash, 0xa71b_26f1_02d6_ac3d, "valley detail output changed");
 }

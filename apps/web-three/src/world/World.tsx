@@ -14,7 +14,7 @@ import {
   type StreamedChunk,
 } from "./activeChunks";
 import { SceneryColliders } from "./Scenery";
-import { waterLevelIn } from "./waterLevel";
+import { waterIn } from "./water";
 import { PhysicsProbeRunner } from "./PhysicsProbeRunner";
 import { TerrainCollider } from "./Terrain";
 import {
@@ -119,7 +119,7 @@ export function World({
   /** What the player swims in: the water of the chunks it collides with. */
   const nearChunks = useRef(probeChunks);
   nearChunks.current = probeChunks;
-  const waterAt = useCallback((x: number, z: number) => waterLevelIn(nearChunks.current, x, z), []);
+  const waterAt = useCallback((x: number, z: number) => waterIn(nearChunks.current, x, z), []);
 
   // The simplified far terrain beyond the shown chunks (#150): the request last sent and the mesh
   // last built, which a lane that starts late draws too.

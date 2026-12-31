@@ -37,7 +37,7 @@ import {
 } from "../src/world/sceneryColliders";
 import { terrainHeightfield } from "../src/world/terrainHeightfield";
 import type { ChunkSnapshot } from "../src/world/types";
-import { waterLevelIn } from "../src/world/waterLevel";
+import { type Water, waterIn } from "../src/world/water";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -120,8 +120,8 @@ class Ground {
     for (const { solids } of this.#chunks.values()) solids.around(x, z);
   }
 
-  water(x: number, z: number): number | null {
-    return waterLevelIn(
+  water(x: number, z: number): Water | null {
+    return waterIn(
       [...this.#chunks.values()].map(({ chunk }) => chunk),
       x,
       z,

@@ -1949,7 +1949,7 @@ dependencies = [
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#9bee413a4680dbebedc30367d740222e470b2dea"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -1968,7 +1968,7 @@ dependencies = [
 [[package]]
 name = "render-engine-animation"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#9bee413a4680dbebedc30367d740222e470b2dea"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "glam 0.34.4",
 ]
@@ -1976,7 +1976,7 @@ dependencies = [
 [[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#9bee413a4680dbebedc30367d740222e470b2dea"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "basisu",
  "gltf",
@@ -1989,7 +1989,7 @@ dependencies = [
 [[package]]
 name = "render-engine-web"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?branch=main#9bee413a4680dbebedc30367d740222e470b2dea"
+source = "git+https://github.com/moritzbrantner/render-engine?branch=main#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "js-sys",
  "render-engine",
@@ -2151,9 +2151,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.157"
+version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
 dependencies = [
  "itoa",
  "memchr",
